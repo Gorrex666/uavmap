@@ -12,6 +12,6 @@ The installer is not signed, so Windows may show "Windows protected your PC": cl
 - **uavmap data folder** (`%LOCALAPPDATA%\uavmap`): `config.ini`, city data, missions, recordings. Kept when you update or uninstall.
 - Windows Firewall asks once: allow it, for telemetry over WiFi (UDP).
 - Radio over USB: pick the radio's COM port in the page (Device Manager → Ports shows which one).
-- Buenos Aires city buildings (optional): drop the Tejido Urbano `.shp` file on the uavmap icon, or copy `city_buildings.sqlite` from another PC into the data folder.
+- Building data: in the page, **Building data** → **Download Buenos Aires**, or **Import file** for another city ([docs/BUILDING_DATA.md](https://github.com/Gorrex666/uavmap/blob/main/docs/BUILDING_DATA.md)).
 
 First Windows version: tested by the build on GitHub's Windows machine (self-test, demo mode, silent install), not yet with a real radio. Please report problems in Issues.

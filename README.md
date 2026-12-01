@@ -56,23 +56,13 @@ page (http://127.0.0.1:8766) opens by itself. From a terminal: `./run_mid.sh`.
 `1install.sh` asks for your password once (system packages) and can be run again at any
 time. Only the icons again: `sh install_launcher.sh`.
 
-### Buenos Aires city buildings (optional, much better inside the city)
+### Building data (much better inside a city)
 
-Download the city's **Tejido Urbano** shapefile from
-[BA Data](https://data.buenosaires.gob.ar/), then:
-
-```sh
-sh 1install.sh /path/to/tejido.shp       # or: .venv/bin/python build_city.py /path/to/tejido.shp
-```
-
-This creates `city_buildings.sqlite` (about 230 MB, takes about a minute). Outside
-the city, Google Open Buildings is used.
-
-### Other cities and data sources
-
-You can use building data from another city, OpenStreetMap, Overture Maps or a
-global dataset instead. [docs/BUILDING_DATA.md](docs/BUILDING_DATA.md) lists where to
-get it and shows how to import it, step by step.
+In the page, **Building data** box: **Download Buenos Aires** gets the city's Tejido Urbano
+data and uses it a few minutes later. **Import file…** takes building data for any other
+city (a .zip or .geojson; the height field is found by itself). Elsewhere, Google Open
+Buildings is used. Where to get data, and what the app does with it:
+[docs/BUILDING_DATA.md](docs/BUILDING_DATA.md).
 
 ## Try it without an account or a radio
 

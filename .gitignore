@@ -10,6 +10,9 @@ project_id.txt
 
 # Generated or downloaded data (rebuilt on your machine, some over GitHub's size limit)
 city_buildings.sqlite
+*.part
+downloads/
+imports/
 city_ground_fabdem.npz
 city_tiles/
 *.tmp

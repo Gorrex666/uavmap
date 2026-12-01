@@ -1,8 +1,9 @@
 #!/bin/sh
 # Installs everything uavmap needs on a Linux Mint / Ubuntu notebook,
 # then adds the desktop and menu shortcuts. Run once, with internet:
-#   sh 1install.sh                       (city data already in this folder)
-#   sh 1install.sh ~/tejido/tejido.shp   (build the city data from the shapefile)
+#   sh 1install.sh                   (offers to download the Buenos Aires building data)
+#   sh 1install.sh buildings.zip     (building data from a file: .zip, .shp, .geojson)
+# Building data can also be added or changed later in the page: Building data.
 set -e
 DIR="$(cd "$(dirname "$0")" && pwd)"
 cd "$DIR"
@@ -19,14 +20,20 @@ python3 -m venv .venv
 .venv/bin/python -m pip install --upgrade pip
 .venv/bin/python -m pip install earthengine-api shapely pyshp pillow numpy
 
-step "3/6 City building data"
-if [ -f city_buildings.sqlite ]; then
-    echo "Already here (copied from the other PC)."
-elif [ -n "$1" ] && [ -f "$1" ]; then
+step "3/6 Building data"
+if [ -n "$1" ] && [ -f "$1" ]; then
     .venv/bin/python build_city.py "$1"
+elif [ -f city_buildings.sqlite ]; then
+    echo "Already here."
+elif [ -z "$SKIP_CITY" ] && [ -t 0 ]; then
+    printf "Download the Buenos Aires building data now (a few minutes)? [Y/n] "
+    read answer
+    case "$answer" in
+        n|N) echo "Skipped: Open Buildings is used. Later: Building data in the page." ;;
+        *) .venv/bin/python build_city.py --download-ba || echo "Not downloaded: try again later with Building data in the page." ;;
+    esac
 else
-    echo "No city_buildings.sqlite and no shapefile given: the app will use Open Buildings only."
-    echo "Later: .venv/bin/python build_city.py /path/to/tejido.shp"
+    echo "None: Open Buildings is used. Add it later with Building data in the page."
 fi
 
 step "4/6 Checks"
