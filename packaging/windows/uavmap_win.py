@@ -38,7 +38,14 @@ def sign_in():
     import ee
     print("A browser window opens: sign in with the Google account of your Earth Engine project.")
     ee.Authenticate(auth_mode="localhost")
-    print("Signed in. Start uavmap again.")
+    print("Signed in.")
+    import ee_setup
+    ee_setup.ask()   # project ID, if not set yet
+    p = ee_setup.project()[0]
+    if p:
+        print("\nChecking Earth Engine with your project...")
+        ee_setup.check(p)
+    print("Start uavmap again.")
     pause()
 
 
@@ -50,25 +57,13 @@ def build_city(shp):
 
 
 def project_id(args):
-    """Earth Engine project: --project, UAVMAP_PROJECT, or project_id.txt in the data folder.
-    Asked once at the first start and saved there."""
-    from paths import DATA
+    """Earth Engine project ID: asked once at the first start and saved in config.ini
+    ([earthengine] project) in the data folder, where the app reads it. An older
+    project_id.txt there is moved into config.ini."""
     if "--project" in args or "--fake-obstacles" in args:
-        return None
-    env = os.environ.get("UAVMAP_PROJECT", "").strip()
-    if env:
-        return env
-    f = DATA / "project_id.txt"
-    if f.exists():
-        return (f.read_text().strip().splitlines() or [""])[0].strip() or None
-    if sys.stdin and sys.stdin.isatty():
-        print("Earth Engine Cloud project ID, used to check new missions against buildings")
-        print("and ground (e.g. my-project-123). Press Enter to skip: saved missions still work.")
-        p = input("Project ID: ").strip()
-        f.write_text(p + "\n")   # empty: not asked again; edit the file to set it later
-        print(f"Saved in {f}")
-        return p or None
-    return None
+        return
+    import ee_setup
+    ee_setup.ask(first_time_only=True)
 
 
 def selftest():
@@ -77,7 +72,7 @@ def selftest():
     os.environ["UAVMAP_DATA"] = tmp
     import importlib
     for name in ("ee", "googleapiclient.discovery", "shapely", "shapefile", "PIL.Image", "numpy", "serial",
-                 "app", "analysis", "radio_feed", "mission_io", "mission_edit", "feed", "trace_log"):
+                 "app", "analysis", "ee_setup", "radio_feed", "mission_io", "mission_edit", "feed", "trace_log"):
         importlib.import_module(name)
         print("import", name, "OK")
     import shapefile
@@ -136,9 +131,7 @@ def main():
             webbrowser.open(url)
         time.sleep(2)
         return
-    p = project_id(args)
-    if p:
-        args = ["--project", p] + args
+    project_id(args)
     if browser:
         def open_when_up():
             for _ in range(600):

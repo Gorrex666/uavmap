@@ -39,15 +39,38 @@ else echo "For telemetry from the radio over USB run once: sudo usermod -aG dial
 step "5/6 Shortcuts"
 sh install_launcher.sh
 
-step "6/6 Earth Engine sign-in (needed only to analyze NEW missions)"
+step "6/6 Earth Engine (needed only to analyze NEW missions)"
+# Each user needs their own Google Cloud project registered for Earth Engine:
+# see README.md, "Earth Engine setup". The project ID is saved in config.ini.
 if [ -n "$SKIP_EE" ]; then echo "Skipped."
 else
-    printf "Sign in to Earth Engine now in the browser? [y/N] "
-    read answer
-    case "$answer" in
-        y|Y|s|S) .venv/bin/earthengine authenticate ;;
-        *) echo "Skipped. Later: cd $DIR && .venv/bin/earthengine authenticate" ;;
-    esac
+    set +e   # a failed check must not stop the install
+    .venv/bin/python ee_setup.py --ask --no-check
+    if .venv/bin/python -c "import ee_setup, sys; sys.exit(0 if ee_setup.project()[0] else 1)"; then
+        .venv/bin/python ee_setup.py; rc=$?
+        if [ $rc -eq 3 ]; then
+            printf "Sign in to Earth Engine now in the browser? [Y/n] "
+            read answer
+            case "$answer" in
+                n|N) ;;
+                *) .venv/bin/earthengine authenticate && { .venv/bin/python ee_setup.py; rc=$?; } ;;
+            esac
+        elif [ $rc -eq 4 ]; then
+            printf "Sign in again, maybe with another Google account? [y/N] "
+            read answer
+            case "$answer" in
+                y|Y|s|S) .venv/bin/earthengine authenticate --force && { .venv/bin/python ee_setup.py; rc=$?; } ;;
+            esac
+        fi
+        if [ $rc -ne 0 ]; then
+            echo "Earth Engine is not ready yet (see above). Saved missions still work."
+            echo "Fix it, then check again: cd $DIR && .venv/bin/python ee_setup.py"
+        fi
+    else
+        echo "No project ID: new missions can't be analyzed until you set one."
+        echo "Later: cd $DIR && .venv/bin/python ee_setup.py --set YOUR-PROJECT-ID"
+    fi
+    set -e
 fi
 
 echo

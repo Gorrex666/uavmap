@@ -21,6 +21,7 @@
  input[type=number]{width:70px} label{margin-right:8px}
  .box{color:#fff;padding:8px;margin:8px 0;font-weight:bold;background:#37474f}
  #fake{background:#6a1b9a;display:none}
+ #eewarn{background:#8d4b00;display:none;font-weight:normal}
  #report div{margin:3px 0}
  #maptip{position:fixed;display:none;z-index:2000;pointer-events:none;background:rgba(0,0,0,.85);color:#fff;border:1px solid #0f0;border-radius:3px;padding:3px 6px;font:bold 12px monospace}
  .prec{background:#232a2e;padding:6px;border-radius:4px;margin:6px 0} .prec select{font-size:14px;margin-top:3px}
@@ -196,6 +197,7 @@
  <p class="prec"><b>Calculation precision</b><br><select id="presetSel" title="Low: fastest, coarsest · Mid: default · High: slowest, finest"></select></p>
  <div id="preset" style="color:#666"></div>
  <div class="box" id="fake">FAKE OBSTACLE HEIGHTS: testing only</div>
+ <div class="box" id="eewarn" title="Saved missions still work. See README.md, Earth Engine setup"></div>
  <input type="file" id="file" accept=".mission,.xml,text/xml">
  <textarea id="text" placeholder="…or paste INAV mission XML"></textarea>
  <button id="check">Analyze</button> <button id="fit">Fit</button> <button id="clear">Clear</button>

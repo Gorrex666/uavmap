@@ -1324,6 +1324,10 @@ request('/api/info').then(i => {
   $('presetSel').value = i.preset;
   $('preset').textContent = `Ground ${i.ground}` + (i.city ? ' · city data installed' : ' · no city data');
   if (!i.city) { $('src').value = 'ob'; $('src').disabled = true; }
+  if (i.ee_problem) {   // Earth Engine can't be used: new missions won't be analyzed (README.md, Earth Engine setup)
+    $('eewarn').textContent = 'New missions can\'t be analyzed. ' + i.ee_problem;
+    $('eewarn').style.display = 'block';
+  }
 });
 let hasCity = false, groundGrid = false;
 // roof height above sea level (city height + local ground), building height in brackets

@@ -13,8 +13,9 @@ ON THE NOTEBOOK, with internet (once)
        tar -xzf uavmap_field.tar.gz
        sh ~/uavmap/1install.sh     (use the folder name that 1pack.sh printed)
      It asks for your password (system packages), installs the Python
-     libraries, adds the desktop and menu icons, and offers the Earth Engine
-     sign-in (say y if you want to analyze NEW missions on the notebook).
+     libraries, adds the desktop and menu icons, and sets up Earth Engine
+     (only needed to analyze NEW missions on the notebook). The project ID
+     comes along in config.ini; it offers the sign-in and checks it works.
   4. No mwp needed. For the radio over USB run once:
        sudo usermod -aG dialout $USER     (then log out and in)
 

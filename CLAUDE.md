@@ -10,7 +10,9 @@ User docs: README.md (GitHub), README.txt (full manual), FIELD_INSTALL.txt.
 - Setup: `python3 -m venv .venv && .venv/bin/pip install earthengine-api shapely pyshp pillow numpy`
 - No accounts, no radio: `.venv/bin/python app.py --fake-obstacles --demo`, then open http://127.0.0.1:8766
 - Real data: `./run_mid.sh` (also run_low / run_high). The Earth Engine project ID comes from
-  `UAVMAP_PROJECT` or `project_id.txt` (git-ignored; never commit it).
+  `--project`, `UAVMAP_PROJECT`, `config.ini [earthengine] project` or the old `project_id.txt`
+  (all git-ignored; never commit an ID). `ee_setup.py` resolves it, explains Earth Engine errors
+  and checks every dataset (`python3 ee_setup.py`).
 - Fake radio over WiFi: start the app with source "Radio over WiFi (UDP)", load
   `test/dummy_mission.mission`, then `python3 test/fake_flight.py`.
 - There is no automated test suite. At minimum: `python3 -m py_compile *.py test/*.py`,
@@ -18,7 +20,9 @@ User docs: README.md (GitHub), README.txt (full manual), FIELD_INSTALL.txt.
 
 ## Layout
 
-- `app.py`: HTTP server and `/api/*` routes, start-up, Earth Engine init
+- `app.py`: HTTP server and `/api/*` routes, start-up, Earth Engine init (through `ee_setup.py`)
+- `ee_setup.py`: Earth Engine project ID (config.ini), plain error messages, dataset check; used by
+  app.py, 1install.sh and the Windows launcher. Add new Earth Engine datasets to its DATASETS list.
 - `analysis.py`: mission parsing, route sampling, obstacle and line-of-sight checks; precision PRESETS (LOW/MID/HIGH)
 - `city.py` / `build_city.py`: local building index (`city_buildings.sqlite`, Buenos Aires "Tejido Urbano"
   by default; any source via `--source`, see `docs/BUILDING_DATA.md`) and map tiles
