@@ -97,8 +97,11 @@ const ZOOM_BAR_MIN = 10;   // left end of the zoom bar (you can still zoom furth
 const map = L.map('map', { zoomControl: false, preferCanvas: true, minZoom: 3, maxZoom: MAP_MAX_ZOOM,
   zoomSnap: ZOOM_STEP, zoomDelta: ZOOM_STEP, wheelPxPerZoomLevel: 200, doubleClickZoom: false }).setView([-34.603722, -58.381592], 13);   // starting view: the Obelisco, zoom 13
 // background: black (default, buildings easiest to read) or OpenStreetMap streets
+// Fixed drawing order of the map images, bottom to top, whatever order they are switched on:
+// streets, Open Buildings roofs, city buildings (city data is more exact, so it stays on top).
+const Z_STREETS = 0, Z_OPEN_BUILDINGS = 1, Z_CITY = 2;
 const streets = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-  { maxZoom: MAP_MAX_ZOOM, maxNativeZoom: 19, attribution: '&copy; OpenStreetMap contributors' });   // enlarged past 19
+  { maxZoom: MAP_MAX_ZOOM, maxNativeZoom: 19, zIndex: Z_STREETS, attribution: '&copy; OpenStreetMap contributors' });   // enlarged past 19, always at the bottom
 const black = L.layerGroup();
 let dark = true;
 try { dark = localStorage.getItem('uavmap-bg') !== 'streets'; } catch (e) { /* storage unavailable */ }
@@ -106,7 +109,7 @@ try { dark = localStorage.getItem('uavmap-bg') !== 'streets'; } catch (e) { /* s
 const routeLayer = L.layerGroup().addTo(map);
 const cursor = L.circleMarker([0, 0], { radius: 12, color: '#fff', weight: 3, fill: false });
 const layerControl = L.control.layers({ 'Black background': black, 'Streets (OpenStreetMap)': streets },
-  { 'Route': routeLayer }).addTo(map);
+  { 'Route': routeLayer }, { autoZIndex: false }).addTo(map);   // keep the fixed Z_ order above
 // zoom bar (bottom left of the map): grey line with a round knob and the current level
 const ZoomBar = L.Control.extend({
   options: { position: 'bottomleft' },
@@ -1330,7 +1333,7 @@ function buildingText(r) {
   return `roof ${r.asl.toFixed(1)} m ASL`;
 }
 // v=asl: not the old (above ground) tiles still in the browser cache
-const cityLayer = L.tileLayer('/city/{z}/{x}/{y}.png?v=asl', { minZoom: 13, maxZoom: MAP_MAX_ZOOM, opacity: .9,
+const cityLayer = L.tileLayer('/city/{z}/{x}/{y}.png?v=asl', { minZoom: 13, maxZoom: MAP_MAX_ZOOM, opacity: .9, zIndex: Z_CITY,
   attribution: '' });   // set from the data's own name (build_city.py --source)
 request('/api/info').then(i => {
   hasCity = !!i.city; groundGrid = !!i.ground_grid;
@@ -1343,7 +1346,8 @@ request('/api/info').then(i => {
   return request('/api/overlay');
 }).then(o => {
   if (!o || !o.url) return;
-  const roofs = L.tileLayer(o.url, { opacity: .85, maxZoom: MAP_MAX_ZOOM, maxNativeZoom: 20, attribution: 'Google Earth Engine' });
+  const roofs = L.tileLayer(o.url, { opacity: .85, maxZoom: MAP_MAX_ZOOM, maxNativeZoom: 20, zIndex: Z_OPEN_BUILDINGS,
+                                     attribution: 'Google Earth Engine' });   // under the city buildings
   if (!hasCity) roofs.addTo(map);   // with city data, Open Buildings stays available but off
   layerControl.addOverlay(roofs, 'Open Buildings roof height (m ASL)');
 }).catch(e => console.warn('Roof overlay:', e.message));
