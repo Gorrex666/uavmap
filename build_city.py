@@ -22,7 +22,9 @@ from pathlib import Path
 
 import shapefile
 
-OUT = Path(__file__).resolve().parent / "city_buildings.sqlite"
+from paths import DATA
+
+OUT = DATA / "city_buildings.sqlite"
 CELL_DEG = 0.0025   # coverage grid, about 230 x 280 m
 
 

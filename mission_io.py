@@ -28,6 +28,8 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from xml.sax.saxutils import quoteattr
 
+from paths import DATA
+
 ACTIONS = {"UNASSIGNED": 0, "WAYPOINT": 1, "POSHOLD_UNLIM": 2, "POSHOLD_TIME": 3, "RTH": 4,
            "SET_POI": 5, "JUMP": 6, "SET_HEAD": 7, "LAND": 8}
 ACTION_NAMES = {v: k for k, v in ACTIONS.items()}
@@ -382,7 +384,7 @@ def _config_mode():
     import configparser
     cp = configparser.ConfigParser()
     try:
-        cp.read(Path(__file__).resolve().parent / "config.ini")
+        cp.read(DATA / "config.ini")
         mode = cp.get("waypoints", "altitude_mode", fallback="asl").strip().lower()
     except configparser.Error:
         mode = "asl"
