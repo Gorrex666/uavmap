@@ -284,7 +284,10 @@ def build(path, source=None, progress=print, finish=True, height=None, floors=No
         db.executemany("INSERT INTO meta VALUES (?,?)", [
             ("source", source), ("file", path.name), ("cell_deg", str(CELL_DEG)),
             ("built", time.strftime("%Y-%m-%d")), ("count", str(n)), ("no_height", str(no_height)),
-            ("fields", json.dumps({"height": height, "floors": floors, "per_floor": per_floor}))])
+            ("fields", json.dumps({"height": height, "floors": floors, "per_floor": per_floor})),
+            # new for every build: the same file built twice in a day (other height fields)
+            # would otherwise reuse the old map tiles and route checks (city.City.stamp)
+            ("build_id", str(time.time_ns()))])
         db.commit()
         db.execute("VACUUM")
         db.close()
