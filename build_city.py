@@ -1,11 +1,17 @@
 #!/usr/bin/env python3
-"""Convert the city's "Tejido Urbano" shapefile into a compact local index.
+"""Convert a building shapefile into the compact local index the app uses.
 
   python3 build_city.py /path/to/tejido.shp
+  python3 build_city.py /path/to/buildings.shp --source "Overture Maps buildings (ODbL)"
+
+The shapefile needs WGS84 (GPS) coordinates and an 'altura' field: building
+height in metres above ground. Buenos Aires "Tejido Urbano" has both; for other
+sources see docs/BUILDING_DATA.md. --source is the name shown in the app.
 
 Writes city_buildings.sqlite next to this script. Run once (takes minutes).
 Needs: pip install pyshp
 """
+import argparse
 import array
 import math
 import sqlite3
@@ -29,14 +35,18 @@ def pack(shape):
     return zlib.compress(a.tobytes(), 6)
 
 
-def main(path):
+TEJIDO = "Tejido Urbano, Gobierno de la Ciudad de Buenos Aires (CC-BY-2.5-AR)"
+
+
+def main(path, source=TEJIDO):
     src = shapefile.Reader(str(Path(path).with_suffix("")))
     prj = Path(path).with_suffix(".prj")
     if prj.exists() and "WGS_1984" not in prj.read_text():
         sys.exit("Expected WGS84 (GPS) coordinates; this file uses another system.")
     fields = [f[0] for f in src.fields[1:]]
     if "altura" not in fields:
-        sys.exit("No 'altura' field: is this the Tejido Urbano dataset?")
+        sys.exit("No 'altura' field (height in metres above ground). "
+                 "For data other than Tejido Urbano see docs/BUILDING_DATA.md.")
     tmp = OUT.with_suffix(".tmp")
     tmp.unlink(missing_ok=True)
     db = sqlite3.connect(tmp)
@@ -62,7 +72,7 @@ def main(path):
             print(f"{n} buildings, {time.time() - t0:.0f} s")
     db.executemany("INSERT INTO cover VALUES (?,?)", sorted(cells))
     db.executemany("INSERT INTO meta VALUES (?,?)", [
-        ("source", "Tejido Urbano, Gobierno de la Ciudad de Buenos Aires (CC-BY-2.5-AR)"),
+        ("source", source),
         ("file", Path(path).name), ("cell_deg", str(CELL_DEG)),
         ("built", time.strftime("%Y-%m-%d"))])
     db.commit()
@@ -74,6 +84,9 @@ def main(path):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
-        sys.exit(__doc__)
-    main(sys.argv[1])
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("shapefile", help="building outlines (.shp) with an 'altura' field")
+    ap.add_argument("--source", default=TEJIDO,
+                    help="data name and licence, shown in the app (default: Tejido Urbano)")
+    a = ap.parse_args()
+    main(a.shapefile, a.source)

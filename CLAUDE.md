@@ -20,7 +20,8 @@ User docs: README.md (GitHub), README.txt (full manual), FIELD_INSTALL.txt.
 
 - `app.py`: HTTP server and `/api/*` routes, start-up, Earth Engine init
 - `analysis.py`: mission parsing, route sampling, obstacle and line-of-sight checks; precision PRESETS (LOW/MID/HIGH)
-- `city.py` / `build_city.py`: Buenos Aires "Tejido Urbano" building index (`city_buildings.sqlite`) and map tiles
+- `city.py` / `build_city.py`: local building index (`city_buildings.sqlite`, Buenos Aires "Tejido Urbano"
+  by default; any source via `--source`, see `docs/BUILDING_DATA.md`) and map tiles
 - `mission_io.py`: lossless read/write of INAV/mwp `.mission` files; `mission_edit.py`: waypoint edits through it
 - `radio_feed.py`: CRSF reader (USB serial or UDP); also holds the default `config.ini` text (CONFIG_TEXT)
 - `feed.py`: shared live UAV state, `/latest` and `/stream` (SSE)

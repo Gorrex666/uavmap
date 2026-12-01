@@ -14,6 +14,7 @@ INSTALL (once, with internet, on the PC that analyzes missions)
 CITY BUILDINGS (Buenos Aires "Tejido Urbano", optional but much better)
   .venv/bin/python build_city.py ~/Desktop/tejido/tejido.shp
   Creates city_buildings.sqlite (about 230 MB, takes about a minute).
+  Other cities or data sources (OpenStreetMap, Overture, ...): docs/BUILDING_DATA.md
 
 RUN (all use http://127.0.0.1:8766, one at a time)
   ./run_mid.sh
