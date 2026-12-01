@@ -8,7 +8,7 @@
 # The same line again updates it. Inside an app folder (release .tar.gz, field notebook):
 #   sh 1install.sh                   (offers to download the Buenos Aires building data)
 #   sh 1install.sh buildings.zip     (building data from a file: .zip, .shp, .geojson)
-# Building data can also be added or changed later in the page: Building data.
+# Building data can also be changed later in the page: Building data > Import file.
 set -e
 step() { echo; echo "== $*"; }
 DIR="$(cd "$(dirname "$0")" 2>/dev/null && pwd)"
@@ -75,11 +75,14 @@ elif [ -z "$SKIP_CITY" ] && [ -t 0 ]; then
     printf "Download the Buenos Aires building data now (a few minutes)? [Y/n] "
     read answer
     case "$answer" in
-        n|N) echo "Skipped: Open Buildings is used. Later: Building data in the page." ;;
-        *) .venv/bin/python build_city.py --download-ba || echo "Not downloaded: try again later with Building data in the page." ;;
+        n|N) echo "Skipped: Open Buildings is used."
+             echo "Later: download tejido.zip (docs/BUILDING_DATA.md), then Building data > Import file in the page." ;;
+        *) .venv/bin/python build_city.py --download-ba || { echo "Not downloaded. Try again: sh 1install.sh"
+             echo "Later: download tejido.zip (docs/BUILDING_DATA.md), then Building data > Import file in the page."; } ;;
     esac
 else
-    echo "None: Open Buildings is used. Add it later with Building data in the page."
+    echo "None: Open Buildings is used."
+    echo "Later: download tejido.zip (docs/BUILDING_DATA.md), then Building data > Import file in the page."
 fi
 
 step "4/6 Checks"

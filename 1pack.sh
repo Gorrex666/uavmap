@@ -1,18 +1,28 @@
 #!/bin/sh
 # Run on the PC where the app already works. Packs the app WITH its built data
-# (city buildings, ground heights, drawn map tiles, analyzed missions) into
+# (city buildings, ground heights, drawn map tiles, analyzed missions, config.ini with
+# your Earth Engine project ID) into
 #   ~/uavmap_field.tar.gz
 # Copy that file to the field notebook (USB stick) and follow FIELD_INSTALL.txt.
 set -e
 DIR="$(cd "$(dirname "$0")" && pwd)"
+NAME="$(basename "$DIR")"
 OUT="$HOME/uavmap_field.tar.gz"
-[ -f "$DIR/city_buildings.sqlite" ] || echo "Note: no city_buildings.sqlite here: the notebook can download it (Building data in the page)."
+[ -f "$DIR/city_buildings.sqlite" ] || echo "Note: no building data here: the notebook uses Open Buildings (or Import file in the page)."
 [ -f "$DIR/city_ground_fabdem.npz" ] || echo "Note: no ground heights yet: start the app once with internet before packing, or the notebook downloads them."
+[ -d "$DIR/missions" ] || echo "Note: no analyzed missions yet: Analyze the ones you will fly before packing (they then work offline)."
+if [ -f "$DIR/.venv/bin/python" ] && ! (cd "$DIR" && .venv/bin/python -c "import ee_setup, sys; ee_setup.move_old_file(); sys.exit(0 if ee_setup.from_config() else 1)") 2>/dev/null; then
+    echo "Note: no Earth Engine project ID in config.ini: the notebook can't analyze NEW missions until you set it there."
+fi
 echo "Packing $DIR -> $OUT (a few hundred MB, takes a minute)…"
+# left out: the Python environment and the icon script (1install.sh makes them on the notebook),
+# uploads and downloads, backups, half-written files, logs
 tar -czf "$OUT" -C "$(dirname "$DIR")" \
-    --exclude="$(basename "$DIR")/.venv" --exclude='__pycache__' --exclude='*.tmp' \
-    --exclude="$(basename "$DIR")/imports" --exclude="$(basename "$DIR")/downloads" --exclude='*.bak' --exclude='*.part' \
-    --exclude="$(basename "$DIR")/start_standalone.sh" --exclude="$(basename "$DIR")/standalone_icon.png" \
-    "$(basename "$DIR")"
+    --exclude="$NAME/.venv" --exclude='__pycache__' --exclude='*.tmp' --exclude='*.part' \
+    --exclude="$NAME/imports" --exclude="$NAME/downloads" --exclude="$NAME/logs" \
+    --exclude='*.bak' --exclude='*.before_*' \
+    --exclude="$NAME/city_buildings.new.sqlite" --exclude="$NAME/city_buildings.old.sqlite" \
+    --exclude="$NAME/start_standalone.sh" --exclude="$NAME/standalone_icon.png" \
+    "$NAME"
 ls -lh "$OUT"
-echo "Done. On the notebook: tar -xzf uavmap_field.tar.gz -C ~   then   sh ~/$(basename "$DIR")/1install.sh"
+echo "Done. On the notebook: tar -xzf uavmap_field.tar.gz -C ~   then   sh ~/$NAME/1install.sh"
