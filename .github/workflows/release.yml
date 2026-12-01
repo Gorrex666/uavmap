@@ -1,0 +1,122 @@
+# Builds the release packages and publishes them as GitHub releases.
+#   tag v0.1-linux   -> uavmap-0.1-linux.tar.gz          (release "uavmap 0.1 for Linux")
+#   tag v0.1-windows -> uavmap-0.1-windows-setup.exe     (release "uavmap 0.1 for Windows")
+# The number in the tag must match version.py. "Run workflow" (manual) builds both and keeps
+# them as downloadable artifacts of the run, without a release.
+name: release
+
+on:
+  push:
+    tags: ["v*-linux", "v*-windows"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  linux:
+    if: github.event_name == 'workflow_dispatch' || endsWith(github.ref_name, '-linux')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Version
+        run: |
+          VER=$(python3 -c 'import version; print(version.VERSION)')
+          echo "VER=$VER" >> "$GITHUB_ENV"
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$VER-linux" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match version.py ($VER)"; exit 1
+          fi
+      - name: Smoke test (demo mode)
+        run: |
+          python3 -m venv .venv
+          .venv/bin/pip install -q earthengine-api shapely pyshp pillow numpy
+          .venv/bin/python -m py_compile *.py test/*.py
+          for f in *.sh; do sh -n "$f"; done
+          (.venv/bin/python app.py --fake-obstacles --demo --port 8766 > app.log 2>&1 &)
+          for i in $(seq 30); do curl -fs http://127.0.0.1:8766/api/info && break; sleep 1; done
+          echo
+          curl -fsS -o /dev/null http://127.0.0.1:8766/
+          curl -fsS -o /dev/null http://127.0.0.1:8766/favicon.ico
+          cat app.log
+      - name: Package
+        run: |
+          git archive --format=tar.gz --prefix=uavmap/ -o "uavmap-$VER-linux.tar.gz" HEAD
+          tar -tzf "uavmap-$VER-linux.tar.gz" | head -50
+      - uses: actions/upload-artifact@v4
+        with:
+          name: uavmap-linux
+          path: uavmap-*-linux.tar.gz
+      - name: Release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sed "s/VERSION/$VER/g" packaging/release-notes-linux.md > notes.md
+          gh release create "$GITHUB_REF_NAME" "uavmap-$VER-linux.tar.gz" \
+            --title "uavmap $VER for Linux" --notes-file notes.md
+
+  windows:
+    if: github.event_name == 'workflow_dispatch' || endsWith(github.ref_name, '-windows')
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Version
+        run: |
+          $ver = python -c "import version; print(version.VERSION)"
+          "VER=$ver" | Out-File -FilePath $env:GITHUB_ENV -Append
+          if ($env:GITHUB_REF_TYPE -eq "tag" -and $env:GITHUB_REF_NAME -ne "v$ver-windows") {
+            throw "Tag $env:GITHUB_REF_NAME does not match version.py ($ver)"
+          }
+      - name: Libraries
+        run: pip install pyinstaller earthengine-api shapely pyshp pillow numpy pyserial
+      - name: Build uavmap.exe
+        run: pyinstaller --noconfirm packaging/windows/uavmap.spec
+      - name: Self-test (packaged libraries, city data, drawing)
+        run: |
+          .\dist\uavmap\uavmap.exe --selftest
+          if ($LASTEXITCODE -ne 0) { throw "selftest failed" }
+      - name: Smoke test (demo mode)
+        run: |
+          $env:UAVMAP_DATA = "$env:RUNNER_TEMP\uavmap-data"
+          $p = Start-Process -FilePath .\dist\uavmap\uavmap.exe -ArgumentList "--fake-obstacles","--demo","--no-browser" -PassThru -RedirectStandardOutput app.log -RedirectStandardError app.err
+          $ok = $false
+          for ($i = 0; $i -lt 40 -and -not $ok; $i++) {
+            Start-Sleep 1
+            try { $r = Invoke-WebRequest http://127.0.0.1:8766/api/info -UseBasicParsing; $ok = $true; $r.Content } catch {}
+          }
+          if (-not $ok) { Get-Content app.log, app.err; throw "the app did not answer" }
+          Invoke-WebRequest http://127.0.0.1:8766/ -UseBasicParsing | Out-Null
+          Invoke-WebRequest http://127.0.0.1:8766/favicon.ico -UseBasicParsing | Out-Null
+          Stop-Process -Id $p.Id -Force
+          Get-Content app.log
+          Get-ChildItem $env:UAVMAP_DATA
+      - name: Build installer
+        run: |
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=$env:VER" packaging\windows\uavmap.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed" }
+          Get-ChildItem Output
+      - name: Install test (silent)
+        run: |
+          $setup = Get-ChildItem Output\uavmap-*-windows-setup.exe | Select-Object -First 1
+          Start-Process -FilePath $setup.FullName -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/CURRENTUSER","/NORESTART" -Wait
+          $exe = "$env:LOCALAPPDATA\Programs\uavmap\uavmap.exe"
+          if (-not (Test-Path $exe)) { throw "not installed at $exe" }
+          & $exe --selftest
+          if ($LASTEXITCODE -ne 0) { throw "installed selftest failed" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: uavmap-windows
+          path: Output/uavmap-*-windows-setup.exe
+      - name: Release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          (Get-Content packaging\release-notes-windows.md) -replace 'VERSION', $env:VER | Set-Content notes.md
+          gh release create $env:GITHUB_REF_NAME "Output\uavmap-$env:VER-windows-setup.exe" --title "uavmap $env:VER for Windows" --notes-file notes.md

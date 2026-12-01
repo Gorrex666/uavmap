@@ -18,9 +18,22 @@ Buenos Aires but usable anywhere.
 > incomplete and partly out of date, and no dataset reliably includes wires,
 > masts, antennas, cranes or trees. Always check the route yourself.
 
+## Download
+
+Ready-made packages are on the [Releases](https://github.com/Gorrex666/uavmap/releases) page:
+
+- **Windows 10/11**: `uavmap-…-windows-setup.exe`. Run it (no administrator rights needed; the
+  installer is not signed, so Windows may ask: More info → Run anyway). Start menu: **uavmap**,
+  **uavmap - Earth Engine sign-in** and **uavmap data folder** (`%LOCALAPPDATA%\uavmap`, where
+  `config.ini`, city data and missions are kept). For the radio over USB, pick its COM port in the page.
+- **Linux**: `uavmap-…-linux.tar.gz`. `tar -xzf uavmap-*-linux.tar.gz -C ~` then
+  `sh ~/uavmap/1install.sh`.
+
+Or install from source as below.
+
 ## Requirements
 
-- Linux (tested on Linux Mint) with Python 3.
+- Linux (tested on Linux Mint) with Python 3, or Windows 10/11 (installer above).
 - A Google account with a Google Cloud project registered for
   [Earth Engine](https://earthengine.google.com/) (free for non-commercial use).
   It's used to download building and ground heights. You can try the app without

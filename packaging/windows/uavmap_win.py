@@ -1,0 +1,161 @@
+"""uavmap.exe: the Windows program the installer puts in the Start menu.
+
+  uavmap.exe                     start the app, open http://127.0.0.1:8766 in the browser
+  uavmap.exe --sign-in           sign in to Earth Engine (once)
+  uavmap.exe path\\to\\tejido.shp  build the city building data (or drop the .shp on the icon)
+  uavmap.exe --selftest          check the packaged libraries work (used by the build)
+  any other options go to app.py (--demo, --fake-obstacles, --preset HIGH ...); --no-browser
+  does not open the browser.
+
+Settings and data live in %LOCALAPPDATA%\\uavmap (see paths.py).
+"""
+import multiprocessing
+import os
+import socket
+import sys
+import tempfile
+import threading
+import time
+import webbrowser
+
+PORT = 8766
+
+
+def up(port):
+    try:
+        socket.create_connection(("127.0.0.1", port), 1).close()
+        return True
+    except OSError:
+        return False
+
+
+def pause():
+    if sys.stdin and sys.stdin.isatty():
+        input("\nPress Enter to close this window.")
+
+
+def sign_in():
+    import ee
+    print("A browser window opens: sign in with the Google account of your Earth Engine project.")
+    ee.Authenticate(auth_mode="localhost")
+    print("Signed in. Start uavmap again.")
+    pause()
+
+
+def build_city(shp):
+    import build_city as bc
+    print(f"Building the city data from {shp} (takes a few minutes)...")
+    bc.main(shp)
+    pause()
+
+
+def project_id(args):
+    """Earth Engine project: --project, UAVMAP_PROJECT, or project_id.txt in the data folder.
+    Asked once at the first start and saved there."""
+    from paths import DATA
+    if "--project" in args or "--fake-obstacles" in args:
+        return None
+    env = os.environ.get("UAVMAP_PROJECT", "").strip()
+    if env:
+        return env
+    f = DATA / "project_id.txt"
+    if f.exists():
+        return (f.read_text().strip().splitlines() or [""])[0].strip() or None
+    if sys.stdin and sys.stdin.isatty():
+        print("Earth Engine Cloud project ID, used to check new missions against buildings")
+        print("and ground (e.g. my-project-123). Press Enter to skip: saved missions still work.")
+        p = input("Project ID: ").strip()
+        f.write_text(p + "\n")   # empty: not asked again; edit the file to set it later
+        print(f"Saved in {f}")
+        return p or None
+    return None
+
+
+def selftest():
+    """Every library the app needs, and the city drawing, inside the packaged program."""
+    tmp = tempfile.mkdtemp(prefix="uavmap-selftest-")
+    os.environ["UAVMAP_DATA"] = tmp
+    import importlib
+    for name in ("ee", "googleapiclient.discovery", "shapely", "shapefile", "PIL.Image", "numpy", "serial",
+                 "app", "analysis", "radio_feed", "mission_io", "mission_edit", "feed", "trace_log"):
+        importlib.import_module(name)
+        print("import", name, "OK")
+    import shapefile
+    w = shapefile.Writer(os.path.join(tmp, "t"), shapeType=5)
+    w.field("altura", "N", decimal=2)
+    for i in range(30):
+        for j in range(30):
+            x, y = -58.41 + i * 0.0005, -34.61 + j * 0.0005
+            w.poly([[[x, y], [x + .0003, y], [x + .0003, y + .0003], [x, y + .0003], [x, y]]])
+            w.record(20 + i)
+    w.close()
+    with open(os.path.join(tmp, "t.prj"), "w") as f:
+        f.write('GEOGCS["GCS_WGS_1984",DATUM["D_WGS_1984",SPHEROID["WGS_1984",6378137.0,298.257223563]],'
+                'PRIMEM["Greenwich",0.0],UNIT["Degree",0.0174532925199433]]')
+    import build_city
+    build_city.main(os.path.join(tmp, "t.shp"))
+    import city
+    c = city.City()
+    h, _ = c.strip_max([(-58.4101, -34.6099), (-58.3960, -34.6099)], 20)
+    import math
+    z, lat, lon = 16, -34.603, -58.403   # a tile over the test buildings
+    s = math.sin(math.radians(lat))
+    tx = int((lon + 180) / 360 * 2 ** z)
+    ty = int((0.5 - math.log((1 + s) / (1 - s)) / (4 * math.pi)) * 2 ** z)
+    png = city.tile_png.__wrapped__(c, z, tx, ty)
+    import io
+    from PIL import Image
+    import numpy as np
+    drawn = int((np.asarray(Image.open(io.BytesIO(png)).getchannel("A")) > 0).sum())
+    assert h > 0 and drawn > 1000, (h, drawn)
+    print(f"city data OK: tallest {h} m, tile with {drawn} building pixels")
+    from paths import APP
+    assert (APP / "static" / "index.html").is_file(), "static files missing"
+    print("selftest OK")
+
+
+def main():
+    multiprocessing.freeze_support()   # the map tile workers start this program again
+    for stream in (sys.stdout, sys.stderr):   # a Windows console or log file may not print every character
+        if stream and hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="replace")
+    args = sys.argv[1:]
+    if args[:1] == ["--selftest"]:
+        return selftest()
+    if args[:1] == ["--sign-in"]:
+        return sign_in()
+    if args and args[0].lower().endswith(".shp"):
+        return build_city(args[0])
+    browser = "--no-browser" not in args
+    args = [a for a in args if a != "--no-browser"]
+    port = int(args[args.index("--port") + 1]) if "--port" in args else PORT
+    url = f"http://127.0.0.1:{port}"
+    if up(port):   # already running (second click): just show the page
+        print("uavmap is already running: opening", url)
+        if browser:
+            webbrowser.open(url)
+        time.sleep(2)
+        return
+    p = project_id(args)
+    if p:
+        args = ["--project", p] + args
+    if browser:
+        def open_when_up():
+            for _ in range(600):
+                if up(port):
+                    webbrowser.open(url)
+                    return
+                time.sleep(0.5)
+        threading.Thread(target=open_when_up, daemon=True).start()
+    import app
+    sys.argv = ["uavmap"] + args
+    try:
+        app.main()
+    except KeyboardInterrupt:
+        pass
+    print("\nuavmap has stopped.")
+    pause()
+
+
+if __name__ == "__main__":
+    main()
