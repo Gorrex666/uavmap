@@ -14,6 +14,13 @@ usable anywhere.
 > incomplete and partly out of date, and no dataset reliably includes wires,
 > masts, antennas, cranes or trees. Always check the route yourself.
 
+## Requirements
+
+- Linux Mint / Ubuntu, or Windows 10/11
+- Internet for the install and for checking new missions
+- A free Google Earth Engine project ID (see below), only for checking new missions
+- For live telemetry: an EdgeTX radio with ELRS (USB or WiFi)
+
 ## Install
 
 **Linux (Mint / Ubuntu):** open a terminal and paste:
