@@ -1,0 +1,28 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+
+# Your own settings (created at the first start)
+config.ini
+telemetry_settings.json
+project_id.txt
+
+# Generated or downloaded data (rebuilt on your machine, some over GitHub's size limit)
+city_buildings.sqlite
+city_ground_fabdem.npz
+city_tiles/
+*.tmp
+
+# Your flights and logs
+missions/
+recordings/
+logs/
+
+# Backups
+*.bak
+*.before_*
+
+# Made by install_launcher.sh on each machine
+start_standalone.sh
+standalone_icon.png

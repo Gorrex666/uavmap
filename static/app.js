@@ -1,0 +1,1818 @@
+'use strict';
+const $ = id => document.getElementById(id);
+// ---- tracing (config.ini [debug] trace): what this page does goes to the app every 2 s
+// (logs/trace_<date>.jsonl). If these reports stop, the app writes down that the page froze.
+const TRACE = { on: true, buf: [], page: Math.random().toString(36).slice(2, 10), editsPending: 0, t0: Date.now() };
+function trace(k, data) {
+  if (!TRACE.on) return;
+  TRACE.buf.push({ ms: Date.now() - TRACE.t0, k, ...data });
+  if (TRACE.buf.length > 600) TRACE.buf.splice(0, 100);
+}
+window.addEventListener('error', e => trace('js_error', { msg: String(e.message), at: `${e.filename}:${e.lineno}:${e.colno}`,
+  stack: e.error && e.error.stack ? String(e.error.stack).slice(0, 1500) : null }));
+window.addEventListener('unhandledrejection', e => trace('js_rejection', { msg: String(e.reason && (e.reason.stack || e.reason.message) || e.reason).slice(0, 1500) }));
+try { new PerformanceObserver(l => l.getEntries().forEach(x => { if (x.duration > 200) trace('long_task', { took_ms: Math.round(x.duration) }); })).observe({ entryTypes: ['longtask'] }); }
+catch (e) { /* not supported */ }
+function traceState() {
+  let banner = '';
+  try { banner = $('banner').textContent.slice(0, 120); } catch (e) { /* not built yet */ }
+  return { mission: typeof M !== 'undefined' && !!M, wps: typeof M !== 'undefined' && M ? M.wps.length : 0,
+    edited: typeof EDIT !== 'undefined' && !!EDIT, analyzing: typeof busy !== 'undefined' && busy,
+    dragging: typeof wpDragging !== 'undefined' && wpDragging, edits_pending: TRACE.editsPending,
+    popup: !!document.querySelector('.wppop'), banner, uptime_s: Math.round((Date.now() - TRACE.t0) / 1000) };
+}
+function traceSend(bye) {
+  const body = JSON.stringify({ page: TRACE.page, bye: !!bye, events: TRACE.on ? TRACE.buf.splice(0) : [], state: traceState() });
+  if (bye) { try { navigator.sendBeacon('/api/trace', new Blob([body], { type: 'application/json' })); } catch (e) { /* closing */ } return; }
+  fetch('/api/trace', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body })
+    .then(r => r.json()).then(r => { if (r && r.trace === false) { TRACE.on = false; TRACE.buf.length = 0; } else if (r) TRACE.on = true; })
+    .catch(() => { /* app stopped */ });
+}
+setInterval(() => {
+  if (typeof wpDragging !== 'undefined' && wpDragging && Date.now() - lastDragEvent > 10000) {
+    trace('drag_stuck', { since_s: Math.round((Date.now() - lastDragEvent) / 1000), from: 'watchdog' });
+    dragFinished();
+    if (M) render();
+  }
+  traceSend(false);
+}, 2000);
+window.addEventListener('pagehide', () => traceSend(true));
+trace('page_load', { agent: navigator.userAgent.slice(0, 120) });
+const COL = ['#00c853', '#fb8c00', '#d50000'];
+const ROUTE_COL = ['#f5f5f5', '#ffa726', '#ff5252'], ROUTE_W = 2;   // map route: OK white, caution, unsafe (+ 1 px dark edge each side)
+// home: helipad (dark disc, white ring with dark edge, white H), same family as the UAV icon
+const HOME_SVG = `<svg width="28" height="28" viewBox="-14 -14 28 28" style="display:block">`
+  + `<circle r="11" fill="#111" stroke="#000" stroke-width="5"/><circle r="11" fill="#111" stroke="#fff" stroke-width="2.5"/>`
+  + `<text y="4.5" text-anchor="middle" fill="#fff" style="font:bold 12px sans-serif">H</text></svg>`;
+// a fix can pause a few seconds with a healthy link (seen in a real mwp log)
+const STALE_S = 10;
+let M = null, uav = null, onRoute = null;
+let EDIT = null;          // waypoint editor: {wps} while the edited route is checked again
+let wpPopupRefresh = null;   // the open waypoint popup's clearance update (set by wpPopup)
+let missionName = null;   // file name for Save
+let wpDragging = false, renderAfterDrag = false, lastDragEvent = 0;
+let dragWaiters = [];
+function dragEnded() { return wpDragging ? new Promise(r => dragWaiters.push(r)) : Promise.resolve(); }
+function dragFinished() { wpDragging = false; dragWaiters.splice(0).forEach(f => f()); }
+let recheckDelayMs = 3000;   // config.ini [waypoints] recheck_delay_s
+let onGraph = null;   // where the UAV is drawn on the graph: {d, asl, forward, inCorridor}
+const GRAPH_NEAR_M = 30;   // shown on the graph within this distance of the route
+let hover = null, hoverMark = null;
+let LOS = null, losMsg = '', sel = null, peaks = [], ticket = 0;
+const PEAK_COL = '#ab47bc';   // peaks: one colour (not used by anything else), ranked by number
+function peakSvg(n, size = 22) {   // numbered triangle, centred on its point
+  return `<svg width="${size}" height="${size}" viewBox="-12 -12 24 24" style="display:block">`
+    + `<path d="M0 -11 L10.5 8 L-10.5 8 Z" fill="${PEAK_COL}" stroke="#000" stroke-width="1.8" stroke-linejoin="round"/>`
+    + `<text x="0" y="5.5" text-anchor="middle" fill="#fff" style="font:bold 10px sans-serif">${n}</text></svg>`;
+}
+const peakTop = p => (p.lineTop !== undefined && p.lineTop !== null ? p.lineTop : p.obs);
+// ---- themes: dark (default) and light, switched with the button at the bottom right ----
+let LIGHT = false;
+try { LIGHT = localStorage.getItem('uavmap-theme') === 'light'; } catch (e) { /* no storage */ }
+const THEMES = {
+  dark: { gridText: '#9e9e9e', gridLine: 'rgba(236,239,241,.28)', numOutline: '#161616', legend: '#bdbdbd', sel: '#b0bec5',
+    cross: '#cfd8dc', plan: '#26c6a6', tick: '#9e9e9e', ok: '#66bb6a', caution: '#ffa726', bad: '#ef5350', uavHere: '#4fc3f7', peak: '#ce93d8',
+    floor: '#9e9e9e' },
+  light: { gridText: '#555', gridLine: 'rgba(0,0,0,.14)', numOutline: '#ffffff', legend: '#222', sel: '#455a64',
+    cross: '#263238', plan: '#00897b', tick: '#808080', ok: '#2e7d32', caution: '#e65100', bad: '#c62828', uavHere: '#0277bd', peak: '#8e24aa',
+    floor: '#808080' },
+};
+const TH = () => THEMES[LIGHT ? 'light' : 'dark'];
+let PLAN_COL = TH().plan;   // planned flight line on the graph (light enough for the dark background)
+const LINK_DOT_PX = 10;   // radio dots on the graph: one every this many pixels at most
+const LINK_COL = ['#42a5f5', '#ffa726', '#ff1744'], LINK_TXT = ['OK', 'WEAK', 'LOST'];   // OK blue, weak amber, lost red
+// link shown as estimated % of packets received, from the dB margin, assuming Rayleigh
+// fading (cautious): 20 dB ~ 99 %, 10 dB ~ 90 % (OK/weak), 0 dB ~ 37 % (weak/lost)
+function linkPct(m) { return Math.round(100 * Math.exp(-Math.pow(10, -m / 10))); }
+const PALETTE = ['000000', '0000FF', '00FFFF', 'FFFF00', 'FF0000'], ASL_MAX = 150;
+const HOME_AGL = 2, IGNORE_M = 10, WEAK_DB = 10;
+const RADIOS = [   // f MHz, TX dBm, TX/RX antenna dBi, RX sensitivity dBm
+  { name: '2.4G control', f: 2440, tx: 20, gt: 2, gr: 2, sens: -108 },
+  { name: '915M control', f: 915, tx: 24, gt: 2, gr: 2, sens: -112 },
+  { name: '5.8G video', f: 5800, tx: 23, gt: 2, gr: 3, sens: -90 }];
+
+const MAP_MAX_ZOOM = 22;   // closest zoom; city buildings are drawn sharp at every zoom
+const ZOOM_STEP = 0.5;      // map zoom: half levels (16, 16.5, 17 …) for the wheel, + / − and the zoom bar
+const ZOOM_BAR_MIN = 10;   // left end of the zoom bar (you can still zoom further out with the wheel or −)
+const map = L.map('map', { zoomControl: false, preferCanvas: true, minZoom: 3, maxZoom: MAP_MAX_ZOOM,
+  zoomSnap: ZOOM_STEP, zoomDelta: ZOOM_STEP, wheelPxPerZoomLevel: 200, doubleClickZoom: false }).setView([-34.603722, -58.381592], 13);   // starting view: the Obelisco, zoom 13
+// background: black (default, buildings easiest to read) or OpenStreetMap streets
+const streets = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+  { maxZoom: MAP_MAX_ZOOM, maxNativeZoom: 19, attribution: '&copy; OpenStreetMap contributors' });   // enlarged past 19
+const black = L.layerGroup();
+let dark = true;
+try { dark = localStorage.getItem('uavmap-bg') !== 'streets'; } catch (e) { /* storage unavailable */ }
+(dark ? black : streets).addTo(map);
+const routeLayer = L.layerGroup().addTo(map);
+const cursor = L.circleMarker([0, 0], { radius: 12, color: '#fff', weight: 3, fill: false });
+const layerControl = L.control.layers({ 'Black background': black, 'Streets (OpenStreetMap)': streets },
+  { 'Route': routeLayer }).addTo(map);
+// zoom bar (bottom left of the map): grey line with a round knob and the current level
+const ZoomBar = L.Control.extend({
+  options: { position: 'bottomleft' },
+  onAdd() {
+    const box = L.DomUtil.create('div', 'zoombar');
+    box.innerHTML = `<span class="zl">zoom</span><input type="range" min="${ZOOM_BAR_MIN}" max="${MAP_MAX_ZOOM}" step="${ZOOM_STEP}"><span class="zv"></span>`;
+    L.DomEvent.disableClickPropagation(box); L.DomEvent.disableScrollPropagation(box);
+    const bar = box.querySelector('input'), val = box.querySelector('.zv');
+    const show = () => { const z = map.getZoom(); bar.value = z; val.textContent = z % 1 ? z.toFixed(1) : z; };
+    bar.oninput = () => map.setZoom(+bar.value);
+    map.on('zoomend', show); show();
+    return box;
+  },
+});
+new ZoomBar().addTo(map);
+map.on('baselayerchange', e => {
+  dark = e.layer === black;
+  try { localStorage.setItem('uavmap-bg', dark ? 'black' : 'streets'); } catch (err) { /* ignore */ }
+  setDark();
+});
+// live UAV: ring with a red dot at the exact GPS position, and a speed line that starts
+// on the ring and points along the GPS course (longer = faster)
+const UAV_RING_R = 11;          // ring radius in px (ring is 22 px across)
+const UAV_DOT_R = 1.33;         // red centre dot radius in px (the exact GPS position)
+const UAV_LINE_MIN = 6;         // stub shown when stopped or slow (last known direction)
+const UAV_LINE_PER_MS = 1.5;    // extra px of line per m/s of ground speed
+const UAV_LINE_MAX = 80;        // longest line (reached at about 50 m/s)
+const UAV_ICON_PX = 2 * (UAV_RING_R + UAV_LINE_MAX + 6);   // icon box, centred on the position
+function speedLine(ms) {
+  return Math.min(UAV_LINE_MAX, UAV_LINE_MIN + UAV_LINE_PER_MS * Math.max(0, ms || 0));
+}
+const UAV_SVG = (() => {
+  const c = UAV_ICON_PX / 2, r = UAV_RING_R;
+  return `<svg width="${UAV_ICON_PX}" height="${UAV_ICON_PX}" viewBox="${-c} ${-c} ${UAV_ICON_PX} ${UAV_ICON_PX}">
+ <g stroke-linecap="round" fill="none">
+  <line class="sl" x1="0" y1="${-r}" x2="0" y2="${-r - UAV_LINE_MIN}" stroke="#000" stroke-width="5"/>
+  <line class="sl" x1="0" y1="${-r}" x2="0" y2="${-r - UAV_LINE_MIN}" stroke="#fff" stroke-width="2.5"/>
+  <circle r="${r}" stroke="#000" stroke-width="5"/><circle r="${r}" stroke="#fff" stroke-width="2.5"/>
+ </g><circle r="${UAV_DOT_R}" fill="#e53935" stroke="#000" stroke-width="0.4"/></svg>`;
+})();
+const marker = L.marker([0, 0], { interactive: false, keyboard: false, zIndexOffset: 1000,
+  icon: L.divIcon({ className: 'uavicon', iconSize: [UAV_ICON_PX, UAV_ICON_PX], iconAnchor: [UAV_ICON_PX / 2, UAV_ICON_PX / 2],
+    html: UAV_SVG }) });
+let uavCourse = 0, uavTurn = 0;   // uavTurn: shown angle, kept continuous so 359° -> 1° turns 2°, not back round
+function placeUav(u, bad) {
+  if (!u || u.lat === null) return marker.remove();
+  marker.setLatLng([u.lat, u.lon]).addTo(map);
+  // course is unreliable when standing still: keep the last one
+  if (u.course_deg !== null && u.course_deg !== undefined && (u.speed_ms === null || u.speed_ms >= 1)) uavCourse = u.course_deg;
+  const el = marker.getElement();
+  if (!el) return;
+  uavTurn += ((uavCourse - uavTurn) % 360 + 540) % 360 - 180;
+  el.firstChild.style.transform = `rotate(${uavTurn}deg)`;
+  const y2 = -UAV_RING_R - speedLine(u.speed_ms);
+  el.querySelectorAll('.sl').forEach(l => l.setAttribute('y2', y2));
+  el.classList.toggle('stale', !!bad);
+}
+
+function say(id, text, color) { $(id).textContent = text; $(id).style.background = color || '#37474f'; }
+// Home m ASL field = height of the ground station (line of sight and radio only);
+// empty = the ground at home. Relative waypoint altitudes always use the ground at home.
+function homeAlt() { const v = parseFloat($('home').value); return isFinite(v) ? v : (M.home ?? null); }
+function homeGround() { return M.home ?? homeAlt(); }
+
+function show(m, fit = true) {
+  M = m; onRoute = null; onGraph = null; EDIT = null;
+  if (armMark) armMark.remove();   // the analysis for the new home is in: its H marker replaces it
+  M.homePt = m.home_pt || { lat: m.wps[0].lat, lon: m.wps[0].lon, src: 'WP1' };   // older saves
+  $('fake').style.display = m.fake ? 'block' : 'none';
+  // a home set on a roof keeps its roof height (for line of sight); otherwise the field is cleared
+  const keepAlt = homeOverride && homeOverride.alt != null && M.homePt
+    && Math.abs(homeOverride.lat - M.homePt.lat) < 1e-7 && Math.abs(homeOverride.lon - M.homePt.lon) < 1e-7;
+  $('home').value = keepAlt ? homeOverride.alt.toFixed(1) : '';
+  $('home').placeholder = m.home === null ? '?' : Math.round(m.home);
+  if (fit) map.fitBounds([...m.wps.map(w => [w.lat, w.lon]), [M.homePt.lat, M.homePt.lon]], { padding: [30, 30] });
+  homeInfo();
+  render();
+}
+function homeInfo() {
+  if (!M) { $('homeinfo').textContent = homeOverride ? `Home: ${homeOverride.src} (used at next Analyze)` : 'Home: from mission file, else WP1'; return; }
+  const h = M.homePt, d = map.distance([h.lat, h.lon], [M.wps[0].lat, M.wps[0].lon]);
+  $('homeinfo').textContent = `Home: ${h.src}` + (h.src === 'WP1' ? '' : `, ${Math.round(d)} m from WP1`);
+}
+
+// obstacle top (m ASL) for one sample, from the chosen building source
+function obsFor(p, src) {
+  if (p.ob === undefined) return p.obs ?? null;            // mission saved by an older version
+  const c = p.city_h === null || p.ground === null ? null : p.ground + p.city_h;
+  const ground = p.ground ?? -Infinity;
+  if (src === 'ob' || !p.cov) return p.ob;
+  if (src === 'city' && p.cov === 2) return c === null ? null : Math.max(ground, c);
+  const v = [p.ob, ground, c].filter(x => x !== null && isFinite(x));   // edge of city data, or "highest"
+  return v.length ? Math.max(...v) : null;
+}
+function source() { return $('src').value; }
+
+// Graph profile: what the route line itself crosses (alerts keep using the 20 m corridor).
+// City data: footprints cut exactly against the route; Open Buildings: a 1 m strip per sample.
+function exactProfile() {
+  const src = source(), pts = M.pts, exact = M.city_line !== undefined;
+  M.bars = [];    // [d_from, d_to, top ASL, kind] drawn on the graph
+  pts.forEach((p, i) => {
+    const a = i ? (pts[i - 1].d + p.d) / 2 : p.d, b = i < pts.length - 1 ? (p.d + pts[i + 1].d) / 2 : p.d;
+    p.span = [a, b];
+    if (!exact) { p.lineTop = p.obs; if (p.obs !== null) M.bars.push([a, b, p.obs, 'old']); return; }
+    const obLine = p.ob_line ?? p.ob, ground = p.ground;
+    const useCity = src !== 'ob' && p.cov >= 1;
+    const useOb = !useCity || p.cov === 1 || src === 'max';
+    const base = useOb ? Math.max(obLine ?? -Infinity, ground ?? -Infinity) : ground;
+    p.lineTop = base === null || base === undefined || !isFinite(base) ? null : base;
+    p.useCity = useCity;
+    if (p.lineTop !== null) M.bars.push([a, b, p.lineTop, useOb ? 'ob' : 'ground']);
+  });
+  if (!exact) return;
+  // each crossed building at its exact position and width, on the ground of the sample under it
+  let i = 0;
+  for (const [d0, d1, h] of [...M.city_line].sort((x, y) => x[0] - y[0])) {
+    while (i < pts.length - 1 && pts[i].span[1] < d0) i++;
+    for (let j = i; j < pts.length && pts[j].span[0] <= d1; j++) {
+      const p = pts[j];
+      if (!p.useCity || p.ground === null) continue;
+      const from = Math.max(d0, p.span[0]), to = Math.min(d1, p.span[1]);
+      if (to < from) continue;
+      const top = p.ground + h;
+      M.bars.push([from, to, top, 'city']);
+      if (p.lineTop === null || top > p.lineTop) p.lineTop = top;
+    }
+  }
+}
+
+function render() {
+  if (wpDragging && Date.now() - lastDragEvent > 10000) {   // drag end never arrived
+    trace('drag_stuck', { since_s: Math.round((Date.now() - lastDragEvent) / 1000), from: 'render' });
+    dragFinished();
+  }
+  const t0 = performance.now();
+  try { renderNow(); } finally {
+    const took = Math.round(performance.now() - t0);
+    if (took > 100) trace('render_slow', { took_ms: took, wps: M ? M.wps.length : 0, pts: M && M.pts ? M.pts.length : 0 });
+  }
+}
+function renderNow() {
+  if (!M) return;
+  if (wpDragging) { renderAfterDrag = true; return; }   // a waypoint is being dragged: redraw when it is dropped
+  graphVer++;   // the graph's fixed layer is redrawn
+  const home = homeAlt(), ground = homeGround(), margin = parseFloat($('clr').value) || 0, mode = $('mode').value;
+  routeLayer.clearLayers(); $('report').textContent = '';
+  if (home === null || ground === null) return say('banner', 'No home altitude: enter it', '#b71c1c');
+  M.wps.forEach(w => { w.asl = (mode === 'asl' || (mode === 'auto' && (w.p3 & 1))) ? w.alt : ground + w.alt; });
+  const legs = {};
+  let min = Infinity, missing = 0;
+  const src = source();
+  M.pts.forEach(p => {
+    p.obs = obsFor(p, src);
+    p.plan = M.wps[p.leg].asl + (M.wps[p.leg + 1].asl - M.wps[p.leg].asl) * p.t;
+    p.clr = p.obs === null ? null : p.plan - p.obs;
+    p.st = p.clr === null ? 1 : p.clr < 0 ? 2 : p.clr < margin ? 1 : 0;
+    if (p.clr === null) { missing++; return; }
+    min = Math.min(min, p.clr);
+    if (!legs[p.leg] || p.clr < legs[p.leg].clr) legs[p.leg] = p;
+  });
+  // route: dark edge first (all of it), then the line on top: white OK, orange caution, red unsafe
+  M.pts.forEach(p => L.polyline(p.strip.map(c => [c[1], c[0]]), { color: '#000', weight: ROUTE_W + 2, interactive: false }).addTo(routeLayer));
+  M.pts.forEach(p => L.polyline(p.strip.map(c => [c[1], c[0]]), { color: ROUTE_COL[p.st], weight: ROUTE_W }).addTo(routeLayer));
+  // waypoints: drag to move, click for the altitude popup (editor below)
+  if (EDIT) {   // edited, new check not in yet: old route faded, new one dashed
+    routeLayer.eachLayer(l => l.setStyle && l.setStyle({ opacity: 0.3 }));
+    L.polyline(EDIT.wps.map(w => [w.lat, w.lon]), { color: '#fff', weight: 2, dashArray: '6 6', interactive: false }).addTo(routeLayer);
+  }
+  drawWps(EDIT ? EDIT.wps : M.wps);
+  L.marker([M.homePt.lat, M.homePt.lon], { keyboard: false, zIndexOffset: 800,
+    icon: L.divIcon({ className: 'homeicon', iconSize: [28, 28], iconAnchor: [14, 14], html: HOME_SVG }) })
+    .bindTooltip('Home', { direction: 'top', offset: [0, -12] }).addTo(routeLayer);
+  const worst = Object.values(legs).filter(p => p.st > 0).sort((a, b) => a.clr - b.clr);
+  const unsafe = worst.filter(p => p.st === 2).length;
+  if (unsafe) say('banner', `UNSAFE: below obstacles on ${unsafe} leg(s)`, '#b71c1c');
+  else if (missing) say('banner', `INCOMPLETE: no data at ${missing} point(s)`, '#e65100');
+  else if (worst.length) say('banner', `CAUTION: under ${margin} m on ${worst.length} leg(s)`, '#e65100');
+  else say('banner', `CLEAR: minimum ${Math.round(min)} m`, '#1b5e20');
+  if (EDIT) say('banner', 'EDITED: checking the route…');
+  const line = t => { const d = document.createElement('div'); d.textContent = t; $('report').appendChild(d); };
+  line(`${M.wps.length} WPs, ${(M.total / 1000).toFixed(2)} km, ground at home ${Math.round(ground)} m ASL`
+    + (Math.round(home) !== Math.round(ground) ? `, ground station ${Math.round(home)} m ASL` : '') + `, preset ${M.preset || '?'}`);
+  if (M.pts[0].cov !== undefined) {
+    const n = [0, 1, 2].map(c => M.pts.filter(p => p.cov === c).length), pct = k => Math.round(100 * n[k] / M.pts.length);
+    if (!M.city) line('City data not installed: Open Buildings only');
+    else if (src !== 'ob') line(`Buildings: city data ${pct(2)}%, city edge (highest of both) ${pct(1)}%, Open Buildings ${pct(0)}% of route`);
+    const sus = Math.max(0, ...M.pts.filter(p => p.cov && src !== 'ob').map(p => p.suspect || 0), (src !== 'ob' && LOS && LOS.suspect) || 0);
+    if (sus) line(`Check: city data has a ${Math.round(sus)} m structure near the route (probably a data error, kept to be safe)`);
+  }
+  worst.forEach(p => line(`WP${p.leg + 1}→${p.leg + 2}: ${Math.round(p.clr)} m at ${(p.d / 1000).toFixed(2)} km (obstacle ${Math.round(p.obs)}, plan ${Math.round(p.plan)})`));
+  exactProfile();
+  extras(home, line);
+  osd();
+  live();
+  if (wpPopupRefresh) wpPopupRefresh();
+}
+
+function rayGeom(h0, tg) {
+  const kx = 111320 * Math.cos(h0.lat * Math.PI / 180), ky = 110574;
+  const dx = (tg.lon - h0.lon) * kx, dy = (tg.lat - h0.lat) * ky;
+  return { D: Math.hypot(dx, dy) };
+}
+function J(v) { return v > -0.78 ? 6.9 + 20 * Math.log10(Math.sqrt((v - 0.1) * (v - 0.1) + 1) + v - 0.1) : 0; }
+// worst knife edge between two points of the path (dA,hA) -> (dB,hB)
+function worstEdge(pts, dA, hA, dB, hB, lam, ignA, ignB) {
+  const best = { v: -99, i: -1 };
+  for (let i = 0; i < pts.length; i++) {
+    const d = pts[i].d;
+    if (d <= dA + ignA || d >= dB - ignB) continue;
+    const d1 = d - dA, d2 = dB - d, h = pts[i].Hc - (hA + (hB - hA) * d1 / (dB - dA));
+    const v = h * Math.sqrt(2 * (d1 + d2) / (lam * d1 * d2));
+    if (v > best.v) { best.v = v; best.i = i; }
+  }
+  return best;
+}
+function linkFor(j, homeEle, R, alt) {   // alt: UAV altitude to test (default: the planned one)
+  const tg = M.pts[j], prof = LOS.prof[source()] || LOS.prof;   // older saves have one profile
+  return linkProf(prof[j] || [], Math.max(rayGeom(M.homePt, tg).D, 1), homeEle, R, alt === undefined ? tg.plan : alt);
+}
+// link margin along one obstacle profile (pts: [{d, H}]) to a point D m from home at B m ASL;
+// edge = distance from home (m) of the main knife edge, or null
+function linkProf(pts, D, homeEle, R, B) {
+  const lam = 299.792458 / R.f, A = homeEle + HOME_AGL, Re = 8.5e6, ig = IGNORE_M;
+  pts.forEach(p => { p.Hc = p.H + p.d * (D - p.d) / (2 * Re); });   // earth bulge
+  const e = worstEdge(pts, 0, A, D, B, lam, ig, ig);                 // Deygout 3-edge
+  let loss = J(e.v);
+  if (e.i >= 0 && e.v > -0.78) {
+    const E = pts[e.i];
+    loss += J(worstEdge(pts, 0, A, E.d, E.Hc, lam, ig, 1).v) + J(worstEdge(pts, E.d, E.Hc, D, B, lam, 1, ig).v);
+  }
+  const D3 = Math.sqrt(D * D + (B - A) * (B - A));
+  const fspl = D3 < 1 ? 0 : 20 * Math.log10(D3 / 1000) + 20 * Math.log10(R.f) + 32.44;
+  const m = R.tx + R.gt + R.gr - fspl - loss - R.sens;
+  return { m, st: m < 0 ? 2 : (m < WEAK_DB ? 1 : 0), edge: e.i >= 0 && e.v > -0.78 ? pts[e.i].d : null };
+}
+// lowest UAV altitude (m ASL) at this ray with a margin of at least `need` dB
+// (0: not lost, WEAK_DB: full signal); null if not even LINK_FLOOR_MAX m is enough
+const LINK_FLOOR_MAX = 1000;
+function linkFloor(j, homeEle, R, need) {
+  const tg = M.pts[j];
+  let lo = (tg.ground !== null && tg.ground !== undefined ? tg.ground : 0) + 1, hi = LINK_FLOOR_MAX;
+  if (linkFor(j, homeEle, R, lo).m >= need) return lo;
+  if (linkFor(j, homeEle, R, hi).m < need) return null;
+  for (let i = 0; i < 12; i++) {   // to about 0.25 m
+    const mid = (lo + hi) / 2;
+    if (linkFor(j, homeEle, R, mid).m >= need) hi = mid; else lo = mid;
+  }
+  return hi;
+}
+// margin for every route sample: between two rays take the worse one
+function linkMargins(homeEle) {
+  const R = RADIOS[$('radio').selectedIndex], rays = LOS.rays, at = {};
+  rays.forEach(j => {
+    at[j] = linkFor(j, homeEle, R);
+    at[j].lostBelow = linkFloor(j, homeEle, R, 0);      // radio lost below this altitude
+    at[j].fullFrom = linkFloor(j, homeEle, R, WEAK_DB); // full signal from this altitude
+    at[j].ray = j;                                       // the ray that decides (radio obstacle list)
+  });
+  let k = 0;
+  return M.pts.map((_, j) => {
+    while (k < rays.length - 1 && rays[k + 1] <= j) k++;
+    const a = at[rays[k]], b = rays[k] === j || k === rays.length - 1 ? a : at[rays[k + 1]];
+    return a.m <= b.m ? a : b;
+  });
+}
+
+// ---- radio obstacles (list at the top left, purple triangles on the map and graph) ----
+// For every ray, the main knife edge of the Deygout calculation is the building that costs the
+// link the most there. Edges of neighbouring rays within OBST_MERGE_M are the same building.
+// Each building is credited with the route samples whose link is weak or lost and whose deciding
+// ray has it as main edge; the list shows the OBST_SHOW that ruin the most route (km).
+const OBST_MERGE_M = 30, OBST_SHOW = 3, OBST_STRIP_GAP_M = 40;   // strip: gaps up to this are joined
+function mainEdge(j, homeEle, R) {   // same geometry as linkFor, at the planned altitude
+  const lam = 299.792458 / R.f, A = homeEle + HOME_AGL, tg = M.pts[j], B = tg.plan;
+  const D = Math.max(rayGeom(M.homePt, tg).D, 1), Re = 8.5e6;
+  const prof = LOS.prof[source()] || LOS.prof, pts = prof[j] || [];
+  pts.forEach(p => { p.Hc = p.H + p.d * (D - p.d) / (2 * Re); });
+  const e = worstEdge(pts, 0, A, D, B, lam, IGNORE_M, IGNORE_M);
+  if (e.i < 0 || e.v <= -0.78) return null;   // no diffraction loss on this ray
+  const E = pts[e.i], f = E.d / D, h = M.homePt;
+  return { lat: h.lat + (tg.lat - h.lat) * f, lon: h.lon + (tg.lon - h.lon) * f, H: E.H, db: J(e.v), dHome: E.d };
+}
+function radioObstacles(home, lk) {
+  peaks = [];
+  M.pts.forEach(p => { p.obk = undefined; });
+  if (!lk) return;
+  const R = RADIOS[$('radio').selectedIndex], groups = [], ofRay = {};
+  const edges = LOS.rays.map(j => [j, mainEdge(j, home, R)]).filter(x => x[1]).sort((a, b) => b[1].db - a[1].db);
+  edges.forEach(([j, e]) => {   // strongest edge first: it names the building
+    let g = groups.find(o => map.distance([o.lat, o.lon], [e.lat, e.lon]) <= OBST_MERGE_M);
+    if (!g) { g = { ...e, len: 0, lost: 0, fix: -Infinity, worst: null, weakRuns: [], lostRuns: [] }; groups.push(g); }
+    ofRay[j] = g;
+  });
+  const P = M.pts, n = P.length;
+  P.forEach((p, j) => {
+    const a = lk[j];
+    if (!a || a.st < 1) return;
+    const g = ofRay[a.ray];
+    if (!g) return;   // weak only from distance, no building in the way
+    const step = ((P[Math.min(j + 1, n - 1)].d) - (P[Math.max(j - 1, 0)].d)) / 2;
+    g.len += step; if (a.st === 2) g.lost += step;
+    g.fix = Math.max(g.fix, a.fullFrom === null ? Infinity : a.fullFrom);
+    if (!g.worst || a.m < g.worst.link) g.worst = p;
+    const add = runs => {   // stretches for the strip: [from, to] m along the route
+      const last = runs[runs.length - 1];
+      if (last && p.d - last[1] <= OBST_STRIP_GAP_M) last[1] = p.d; else runs.push([p.d, p.d]);
+    };
+    add(g.weakRuns); if (a.st === 2) add(g.lostRuns);
+  });
+  peaks = groups.filter(g => g.len > 0).sort((a, b) => b.len - a.len || b.db - a.db).slice(0, OBST_SHOW);
+  peaks.forEach((g, k) => P.forEach((p, j) => { if (lk[j] && lk[j].st >= 1 && ofRay[lk[j].ray] === g) p.obk = k; }));
+}
+
+// click a radio obstacle (list row or map triangle): draw the area it ruins. For every route
+// stretch it makes weak or lost, a fan from the building to that stretch (the radio shadow it
+// casts), and the stretch itself thick on the route: amber weak, red lost. Click again, ✕ or Esc
+// to remove it. Stays drawn through new route checks (same number = same rank).
+const obLayer = L.layerGroup().addTo(map);
+let obSel = null;
+function obStretches(k) {   // consecutive ruined samples of obstacle k: [[p, p, …], …]
+  const out = [];
+  let last = null;
+  M.pts.forEach((p, j) => {
+    if (p.obk !== k) return;
+    if (last !== null && (j - last <= 1 || p.d - M.pts[last].d <= OBST_STRIP_GAP_M)) out[out.length - 1].push(p);
+    else out.push([p]);
+    last = j;
+  });
+  return out;
+}
+function drawObstacle() {
+  obLayer.clearLayers();
+  const o = obSel === null || !M ? null : peaks[obSel];
+  osdMark();
+  if (!o) return null;
+  const t = TH(), bld = [o.lat, o.lon], bounds = L.latLngBounds([bld, bld]);
+  const ll = p => [p.lat, p.lon];
+  obStretches(obSel).forEach(run => {
+    const pts = run.map(ll);
+    pts.forEach(q => bounds.extend(q));
+    const lost = run.some(p => p.lst === 2);
+    L.polygon([bld, ...pts], { stroke: false, fillColor: lost ? t.bad : t.caution, fillOpacity: 0.16, interactive: false }).addTo(obLayer);
+    // the stretch on the route: weak parts amber, lost parts red on top
+    L.polyline(pts.length > 1 ? pts : [pts[0], pts[0]], { color: t.caution, weight: 7, opacity: 0.85, interactive: false }).addTo(obLayer);
+    let seg = [];
+    const flush = () => { if (seg.length) L.polyline(seg.length > 1 ? seg : [seg[0], seg[0]], { color: t.bad, weight: 7, opacity: 0.95, interactive: false }).addTo(obLayer); seg = []; };
+    run.forEach(p => { if (p.lst === 2) seg.push(ll(p)); else flush(); });
+    flush();
+  });
+  L.circle(bld, { radius: OBST_MERGE_M / 2, color: PEAK_COL, weight: 2, fillOpacity: 0.15, interactive: false }).addTo(obLayer);
+  return bounds;
+}
+function pickObstacle(k) {
+  obSel = obSel === k ? null : k;
+  const b = drawObstacle();
+  if (b && b.isValid()) map.fitBounds(b, { padding: [60, 60], maxZoom: 18 });
+}
+function osdMark() {   // highlight the chosen row
+  document.querySelectorAll('#osd .ob').forEach(r => r.classList.toggle('chosen', +r.dataset.k === obSel));
+}
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && obSel !== null && !/^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) { obSel = null; drawObstacle(); }
+});
+
+function extras(home, line) {
+  const lk = LOS ? linkMargins(home) : null;
+  M.pts.forEach((p, j) => {
+    p.link = lk ? lk[j].m : null; p.lst = lk ? lk[j].st : null;
+    p.lostBelow = lk ? lk[j].lostBelow : undefined; p.fullFrom = lk ? lk[j].fullFrom : undefined;
+  });
+  radioObstacles(home, lk);
+  peaks.forEach((o, k) => L.marker([o.lat, o.lon], { keyboard: false, zIndexOffset: 500,
+    icon: L.divIcon({ className: 'peakicon', iconSize: [22, 22], iconAnchor: [11, 13], html: peakSvg(k + 1) }) })
+    .bindTooltip(`Radio obstacle ${k + 1}: −${Math.round(o.db)} dB, roof ${Math.round(o.H)} m ASL, ruins ${(o.len / 1000).toFixed(2)} km of route`)
+    .on('click', () => pickObstacle(k)).addTo(routeLayer));
+  drawObstacle();   // keep the chosen area up to date
+  const name = RADIOS[$('radio').selectedIndex].name;
+  if (!lk) { line(losMsg); $('report').lastChild.id = 'losline'; return; }
+  const lost = M.pts.find(p => p.lst === 2), weak = M.pts.filter(p => p.lst >= 1).length;
+  const pct = Math.round(100 * weak / M.pts.length);
+  const lowest = Math.min(...M.pts.filter(p => p.link !== null).map(p => linkPct(p.link)));
+  line(lost ? `${name}: link LOST from ${(lost.d / 1000).toFixed(2)} km (weak or lost on ${pct}% of the route, lowest ${lowest}%)`
+    : weak ? `${name}: weak on ${pct}% of the route (lowest ${lowest}%)` : `${name}: link OK on the whole route (lowest ${lowest}%)`);
+}
+
+// radio obstacle list (top left of the map): the buildings that ruin the most route for the
+// radio (see radioObstacles), and the point selected on the graph. Clicking a row goes there.
+function clrCol(c) {
+  const margin = parseFloat($('clr').value) || 0;
+  const t = TH();
+  return c === null || c === undefined ? t.caution : c < 0 ? t.bad : c < margin ? t.caution : t.ok;
+}
+const signed = c => (c === null || c === undefined ? '?' : (c >= 0 ? '+' : '') + Math.round(c) + ' m');
+let osdOpen = false;   // the radio obstacle list starts minimized; it stays as the user leaves it
+function osd() {
+  const box = $('osd');
+  if (!M) { box.style.display = 'none'; return; }
+  box.style.display = 'block';
+  box.classList.toggle('folded', !osdOpen);
+  const head = `<div class="ohead">${osdOpen ? '<span class="otitle">Worst for radio</span>' : peaks.map((p, k) => peakSvg(k + 1, 16)).join('')}`
+    + `<button class="ofold" title="${osdOpen ? 'Hide the radio obstacle list' : 'Show the radio obstacle list'}">${osdOpen ? '–' : '+'}</button></div>`;
+  if (!osdOpen) { box.innerHTML = head; return; }
+  const total = M.pts[M.pts.length - 1].d || 1, t = TH();
+  const rows = peaks.map((o, k) => {
+    const fix = o.fix === Infinity ? `> ${LINK_FLOOR_MAX} m` : `≥ ${Math.round(o.fix)} m`;
+    const seg = (runs, c) => runs.map(r => `<i style="left:${(100 * r[0] / total).toFixed(2)}%;width:${Math.max(0.6, 100 * (r[1] - r[0]) / total).toFixed(2)}%;`
+      + `background:${c}"></i>`).join('');
+    const strip = seg(o.weakRuns, t.caution) + seg(o.lostRuns, t.bad);   // weak (amber) under lost (red)
+    return `<div class="pk ob" data-k="${k}" title="Click: show the area it ruins on the map (click again or Esc to hide)"><span class="tri">${peakSvg(k + 1)}</span><span class="mid">`
+      + `<span class="l1"><b style="color:${o.lost > 0 ? t.bad : t.caution}">−${Math.round(o.db)} dB</b>`
+      + `<small><span class="w">${(o.len / 1000).toFixed(2)} km</span> · fly <span style="color:${t.ok}">${fix}</span></small></span>`
+      + `<span class="ostrip">${strip}</span></span></div>`;
+  });
+  if (!rows.length) rows.push(`<div class="pk none"><small>${!LOS ? 'waiting for line of sight'
+    : 'no building ruins the radio link on this route'}</small></div>`);
+  if (sel) {
+    const link = sel.link !== null && sel.link !== undefined ? ` · radio ${linkPct(sel.link)}% ${LINK_TXT[sel.lst]}` : '';
+    rows.push(`<div class="pk sel" data-k="sel"><span class="tri"><svg width="22" height="22" viewBox="-12 -12 24 24"><circle r="8" fill="none" stroke="#fff" stroke-width="2.5"/></svg></span>`
+      + `<span class="mid"><b>${Math.round(sel.plan)} m</b><small>${(sel.d / 1000).toFixed(2)} km · WP${sel.leg + 1}→${sel.leg + 2} · obstacle ${sel.obs === null ? '?' : Math.round(sel.obs) + ' m'}${link}</small></span>`
+      + `<span class="end"><b style="color:${clrCol(sel.clr)}">${signed(sel.clr)}</b></span></div>`);
+  }
+  box.innerHTML = head + rows.join('');
+  osdMark();
+}
+function selectPoint(p) {
+  sel = p;
+  cursor.setLatLng([sel.lat, sel.lon]).addTo(map);
+  map.setView([sel.lat, sel.lon], Math.max(map.getZoom(), 18));
+  osd(); draw();
+}
+$('osd').onclick = e => {
+  if (e.target.closest('.ofold') || !osdOpen) { osdOpen = !osdOpen; osd(); return; }
+  const row = e.target.closest('.pk');
+  if (!row || !M) return;
+  if (row.dataset.k === undefined) return;
+  if (row.dataset.k === 'sel') selectPoint(sel); else pickObstacle(+row.dataset.k);
+};
+
+// distance (m) from a position to one sample's strip, and how far along the route that is
+function project(p, lat, lon) {
+  const kx = 111320 * Math.cos(lat * Math.PI / 180), ky = 110574;
+  const xy = c => [(c[0] - lon) * kx, (c[1] - lat) * ky];
+  const pts = p.strip.map(xy), own = xy([p.lon, p.lat]);
+  let best = { off: Math.hypot(...pts[0]), d: p.d };
+  for (let i = 1; i < pts.length; i++) {
+    const [ax, ay] = pts[i - 1], [bx, by] = pts[i], dx = bx - ax, dy = by - ay;
+    const t = Math.max(0, Math.min(1, -(ax * dx + ay * dy) / (dx * dx + dy * dy || 1)));
+    const x = ax + t * dx, y = ay + t * dy, off = Math.hypot(x, y);
+    if (off <= best.off) {
+      const before = Math.hypot(ax - own[0], ay - own[1]) > Math.hypot(bx - own[0], by - own[1]);
+      best = { off, d: p.d + (before ? -1 : 1) * Math.hypot(x - own[0], y - own[1]) };
+    }
+  }
+  return best;
+}
+
+const SRC_NAME = { replay: 'recording', usb: 'radio (USB)', udp: 'radio (WiFi)', demo: 'simulator' };
+// why the live data cannot be used right now, or null if it can
+function problem(u) {
+  if (!u) return 'No live data';
+  const from = SRC_NAME[u.source] || 'radio';
+  if (!u.connected) return `No telemetry from the ${from}`;
+  if (u.lat === null || u.alt_asl_m === null) return `No position from the ${from} yet`;
+  const age = Date.now() / 1000 - u.pos_time;
+  if (age > STALE_S && u.source !== 'replay') return `STALE: no new position for ${Math.round(age)} s`;
+  if (u.fix === null || u.fix < 3) return 'No 3D GPS fix';
+  return null;
+}
+
+// bearing of the route at a sample (degrees, 0 = north)
+function legBearing(p) {
+  const a = M.wps[p.leg], b = M.wps[p.leg + 1];
+  return (Math.atan2((b.lon - a.lon) * Math.cos(a.lat * Math.PI / 180), b.lat - a.lat) * 180 / Math.PI + 360) % 360;
+}
+// ---- next waypoint (card under the peak list) ----
+// On the route: distance along the route to the end of the current leg, in the direction
+// flown. Off the route (e.g. out from home): straight line to the waypoint it was heading
+// for (WP1 at the start). After the last waypoint: home.
+let nextIdx = 0, nextMission = null;   // index into M.wps, or -1 = home
+let nextOpen = true;   // – folds the card to a small tab, + opens it
+function wpDistances(m) {   // distance along the route of every waypoint
+  if (!m._wpD) {
+    m._wpD = [0];
+    m.pts.forEach(p => { m._wpD[p.leg + 1] = Math.max(m._wpD[p.leg + 1] || 0, p.d); });
+  }
+  return m._wpD;
+}
+// ---- approach scope (inside the next-waypoint card) ----
+// Shows within SCOPE_ON_M of the waypoint the UAV is heading for, stays while passing it and
+// hides SCOPE_OFF_M after it (or back past SCOPE_ON_M if the UAV turns away before reaching it).
+// North up. Green ring = 5 m, dashed = 10 m; the scale zooms in by itself as the UAV gets closer.
+const SCOPE_ON_M = 50, SCOPE_OFF_M = 25, SCOPE_PASS_M = 15, SCOPE_R_PX = 186;
+const SCOPE_EDGE_M = 50;   // metres from the waypoint to the scope's edge (fixed scale)
+let scopeIdx = null, scopeMission = null, scopeMin = Infinity, scopeDone = null;
+let scopeOn = true;
+try { scopeOn = localStorage.getItem('uavmap-scope') !== 'off'; } catch (e) { /* no storage */ }
+function scopeSvg(u, w) {
+  const s = SCOPE_R_PX / SCOPE_EDGE_M;                    // pixels per metre
+  const kx = 111320 * Math.cos(w.lat * Math.PI / 180);
+  let x = (u.lon - w.lon) * kx * s, y = -(u.lat - w.lat) * 110574 * s;
+  const r = Math.hypot(x, y), lim = SCOPE_R_PX + 6;
+  if (r > lim) { x *= lim / r; y *= lim / r; }            // keep the UAV just inside the view
+  const c = SCOPE_R_PX + 10, rot = uavTurn;
+  return `<svg class="scope" width="${2 * c}" height="${2 * c}" viewBox="${-c} ${-c} ${2 * c} ${2 * c}">`
+    + `<circle r="${20 * s}" fill="none" stroke="#777" stroke-width="1" stroke-dasharray="2 3"/>`
+    + `<circle r="${10 * s}" fill="none" stroke="#66bb6a" stroke-width="1.5"/>`
+    + `<text x="${20 * s + 3}" y="4" font-size="11" font-family="monospace" fill="#9e9e9e">20 m</text>`
+    + `<text x="${10 * s + 3}" y="4" font-size="11" font-family="monospace" fill="#66bb6a">10 m</text>`
+    + `<path d="M0 -4 V4 M-4 0 H4" stroke="currentColor" stroke-width="1.2"/>`
+    + `<g transform="translate(${x.toFixed(1)} ${y.toFixed(1)}) rotate(${rot})" stroke-linecap="round">`
+    + `<line x1="0" y1="-8" x2="0" y2="-16" stroke="#000" stroke-width="4"/><line x1="0" y1="-8" x2="0" y2="-16" stroke="#fff" stroke-width="2"/>`
+    + `<circle r="8" fill="none" stroke="#000" stroke-width="4"/><circle r="8" fill="none" stroke="#fff" stroke-width="2"/>`
+    + `<circle r="1.33" fill="#e53935"/></g></svg>`;
+}
+function scopeFor(u) {   // the waypoint index to show in the scope, or null
+  if (!scopeOn || !M) return null;
+  if (scopeMission !== M) { scopeMission = M; scopeIdx = null; scopeDone = null; }
+  const dist = i => map.distance([u.lat, u.lon], [M.wps[i].lat, M.wps[i].lon]);
+  if (scopeIdx !== null) {
+    // passed = it got within SCOPE_PASS_M, or the distance is growing again (it is moving away)
+    const d = dist(scopeIdx);
+    scopeMin = Math.min(scopeMin, d);
+    const passed = scopeMin <= SCOPE_PASS_M || d > scopeMin + 5;
+    if (d > (passed ? SCOPE_OFF_M : SCOPE_ON_M) && (passed || d > SCOPE_ON_M)) { scopeDone = scopeIdx; scopeIdx = null; }
+  }
+  if (scopeIdx === null && nextIdx >= 0 && nextIdx !== scopeDone && dist(nextIdx) <= SCOPE_ON_M) {
+    scopeIdx = nextIdx; scopeMin = dist(nextIdx);
+  }
+  return scopeIdx;
+}
+function showNext(u, best, stale) {
+  const box = $('nextwp');
+  if (!M || !u || u.lat === null || u.lat === undefined) { box.style.display = 'none'; return; }
+  if (nextMission !== M) { nextMission = M; nextIdx = 0; }
+  const wpD = wpDistances(M), last = M.wps.length - 1;
+  let dist, direct = false;
+  if (best && nextIdx !== -1) {   // on the route (once past the last waypoint it stays on home)
+    const leg = best.p.leg;
+    nextIdx = best.forward ? leg + 1 : leg;
+    dist = Math.abs(wpD[nextIdx] - best.d);
+    if (best.forward && nextIdx === last && dist < 15) nextIdx = -1;   // last waypoint reached: home next
+  }
+  if (!best || nextIdx === -1) {   // straight line
+    const t = nextIdx === -1 ? M.homePt : M.wps[nextIdx];
+    dist = map.distance([u.lat, u.lon], [t.lat, t.lon]);
+    direct = true;
+  }
+  const si = scopeFor(u);
+  if (si !== null && si !== nextIdx) {   // just passed it: the card stays on that waypoint until the scope hides
+    dist = map.distance([u.lat, u.lon], [M.wps[si].lat, M.wps[si].lon]); direct = false;
+  }
+  const name = si !== null ? `WP${si + 1}` : nextIdx === -1 ? 'Home' : `WP${nextIdx + 1}`;
+  const txt = dist >= 1000 ? `${(dist / 1000).toFixed(2)} km` : `${Math.round(dist)} m`;
+  box.classList.toggle('folded', !nextOpen);
+  box.classList.toggle('wide', nextOpen && si !== null);
+  box.innerHTML = nextOpen
+    ? `<button class="nfold" title="Hide">–</button><div class="row"><span class="wp">→ ${name}</span><span class="dist">${txt}</span></div>`
+      + (direct ? '<small>direct (off the route)</small>' : '')
+      + (si !== null ? scopeSvg(u, M.wps[si]) : '')
+    : `<span class="wp">→</span><button class="nfold" title="Show the distance to the next waypoint">+</button>`;
+  box.classList.toggle('stale', !!stale);
+  box.style.display = nextOpen ? 'block' : 'flex';
+}
+$('scopeon').checked = scopeOn;
+$('scopeon').onchange = () => {
+  scopeOn = $('scopeon').checked;
+  try { localStorage.setItem('uavmap-scope', scopeOn ? 'on' : 'off'); } catch (e) { /* no storage */ }
+  live();
+};
+$('nextwp').onclick = e => {
+  if (e.target.closest('.nfold') || !nextOpen) { nextOpen = !nextOpen; live(); }
+};
+function live() {
+  onRoute = null; onGraph = null;
+  const u = uav, bad = problem(u);
+  placeUav(u, bad);
+  let nb = null;
+  const done = (text, color) => {
+    say('live', text, color); draw();
+    showNext(u && u.lat !== null && u.lat !== undefined ? u : null, nb, !!bad);
+  };
+  if (bad) return done(bad);
+  const age = Math.max(0, Math.round(Date.now() / 1000 - u.pos_time));
+  const lq = u.lq_up !== null && u.lq_up !== undefined && Date.now() / 1000 - u.link_time < 5 ? `Radio LQ ${u.lq_up}%. ` : '';
+  const tag = (u.demo ? 'SIMULATED. ' : '') + `Fix ${age} s old. ` + lq;
+  // UAV altitude straight from the GPS: height above sea level (drifts: see the ± error)
+  const asl = u.alt_asl_m;
+  if (!M) return done(tag + `UAV ${Math.round(asl)} m ASL. No mission loaded`);
+  // only route samples near the UAV need the exact (slower) distance: quick check first
+  const kx = 111320 * Math.cos(u.lat * Math.PI / 180), NEAR = 120;
+  const all = M.pts.filter(p => Math.abs(p.lat - u.lat) * 110574 < NEAR && Math.abs(p.lon - u.lon) * kx < NEAR)
+    .map(p => ({ p, ...project(p, u.lat, u.lon) }));
+  // place on the graph: nearest part of the route flown in the UAV's direction
+  // (out-and-back routes overlap, the course tells which way it is going)
+  const cand = all.filter(n => n.off <= GRAPH_NEAR_M).map(n => {
+    const diff = Math.abs(((uavCourse - legBearing(n.p)) + 540) % 360 - 180);
+    return { ...n, forward: diff <= 90 };
+  });
+  const pick = list => list.reduce((a, b) => (b.off < a.off ? b : a));
+  const best = cand.length ? pick(cand.filter(n => n.forward).length ? cand.filter(n => n.forward) : cand) : null;
+  if (best) onGraph = { d: best.d, asl, forward: best.forward, inCorridor: best.off <= M.corridor };
+  nb = best;
+  // every strip within the corridor counts for clearance (routes can cross themselves)
+  const near = all.filter(n => n.off <= M.corridor);
+  if (!near.length) return done(tag + 'OFF ROUTE: no obstacle data here', '#e65100');
+  onRoute = { d: best && best.off <= M.corridor ? best.d : pick(near).d, asl };
+  if (near.some(n => n.p.obs === null)) return done(tag + 'No obstacle data here', '#e65100');
+  const clr = asl - Math.max(...near.map(n => n.p.obs));
+  const margin = parseFloat($('clr').value) || 0;
+  const err = Math.max(0, parseFloat($('err').value) || 0);
+  // colour by the worst case within the altitude error
+  done(tag + `Clearance ${Math.round(clr)} m ± ${err} (UAV about ${Math.round(asl)} m ASL)`,
+    clr < 0 ? '#b71c1c' : clr - err < margin ? '#e65100' : '#1b5e20');
+}
+
+// The graph has two layers: the fixed part (grid, buildings, alert level, plan, numbers,
+// peaks, radio dots) is drawn once into a stored picture and only redrawn when the
+// results, settings or size change (graphVer); mouse movement and live updates only
+// copy that picture and draw the crosshair, the selected point and the UAV on top.
+let graphVer = 0, graphCache = null;
+let GX = 150;   // graph: plot area starts GX px from the left (legend column + heights); set in draw()
+const GR = 10;   // and ends GR px from the right
+const FLOOR_STEP_PX = 14;   // radio lines: one point every this many pixels (the worst ray in it)
+const FLOOR_SMOOTH = 2;    // radio lines: each point is the highest of this many points each side
+const TOP_LABEL_PX = 250;   // radio lines above the graph: at most one "full/lost ↑ m" label per this many pixels
+const TOP_GAP_PX = 60;      // and a stretch above the graph only ends at a gap wider than this (no rays)
+function graphScale(W, H, margin, compare) {
+  if (!M.scaleCache || M.scaleCache.key !== `${graphVer}|${margin}|${compare}`) {
+    let hi = -Infinity, lo = Infinity;
+    M.pts.forEach(p => {
+      for (const v of [p.plan, p.obs === null ? null : p.obs + margin, p.lineTop, compare ? p.ob : null]) {
+        if (v === null || v === undefined) continue;
+        if (v > hi) hi = v; if (v < lo) lo = v;
+      }
+    });
+    // the radio lines do not change the scale: above the top they are cut and marked (drawRadioLines)
+    M.scaleCache = { key: `${graphVer}|${margin}|${compare}`, hi, lo };
+  }
+  let { hi, lo } = M.scaleCache;
+  if (onGraph) { hi = Math.max(hi, onGraph.asl); lo = Math.min(lo, onGraph.asl); }
+  const top = Math.ceil((hi + 10) / 10) * 10, bottom = Math.min(0, Math.floor(lo / 10) * 10);
+  return { top, bottom, X: d => GX + (W - GX - GR) * d / (M.total || 1), Y: v => H - 20 - (H - 30) * (v - bottom) / (top - bottom) };
+}
+// legend column on the left of the graph: a sample of each element and a few words
+function legendItems(compare) {
+  const t = TH(), items = [
+    ['plan', g2 => { g2.strokeStyle = PLAN_COL; g2.lineWidth = 1.5; g2.beginPath(); g2.moveTo(0, 0); g2.lineTo(22, 0); g2.stroke(); }],
+    ['building', g2 => { g2.fillStyle = 'rgba(229,57,53,.75)'; g2.fillRect(7, -6, 8, 12); }],
+    ['alert level', g2 => { g2.fillStyle = '#fb8c00'; g2.fillRect(0, -1, 22, 2); }],
+  ];
+  if (LOS) items.push(
+    ['100% link', g2 => { g2.strokeStyle = t.floor; g2.lineWidth = 1.2; g2.setLineDash([6, 12]); g2.beginPath(); g2.moveTo(0, 0); g2.lineTo(22, 0); g2.stroke(); g2.setLineDash([]); }],
+    ['0% link', g2 => { g2.strokeStyle = t.floor; g2.lineWidth = 1.6; g2.setLineDash([2, 12]); g2.beginPath(); g2.moveTo(2, 0); g2.lineTo(22, 0); g2.stroke(); g2.setLineDash([]); }]);
+  if (compare) items.push(['Open Bldgs', g2 => { g2.strokeStyle = 'rgba(96,125,139,.9)'; g2.lineWidth = 1; g2.setLineDash([3, 3]); g2.beginPath(); g2.moveTo(0, 0); g2.lineTo(22, 0); g2.stroke(); g2.setLineDash([]); }]);
+  if (peaks.length) items.push(['radio obstacle', g2 => { g2.fillStyle = PEAK_COL; g2.strokeStyle = '#000'; g2.lineWidth = 1; g2.beginPath(); g2.moveTo(11, -6); g2.lineTo(17, 5); g2.lineTo(5, 5); g2.closePath(); g2.fill(); g2.stroke(); }]);
+  items.push(['UAV', g2 => { [['#000', 4], ['#fff', 2]].forEach(([c, w]) => { g2.strokeStyle = c; g2.lineWidth = w; g2.beginPath(); g2.arc(11, 0, 5, 0, 7); g2.stroke(); }); }]);
+  return items;
+}
+// where the plot starts: right after the longest legend label and the height numbers
+function graphLeft(g, compare) {
+  g.save(); g.font = '11px sans-serif';
+  const label = Math.max(...legendItems(compare).map(([l]) => g.measureText(l).width));
+  const nums = g.measureText('8888').width;
+  g.restore();
+  return Math.ceil(36 + label + 8 + nums + 6);
+}
+function drawLegend(g, H, compare) {
+  const t = TH(), items = legendItems(compare);
+  g.save(); g.font = '11px sans-serif'; g.textBaseline = 'middle';
+  items.forEach(([label, sample], i) => {
+    const y = 14 + i * 16;
+    if (y > H - 26) return;
+    g.save(); g.translate(8, y); sample(g); g.restore();
+    g.fillStyle = t.legend; g.fillText(label, 36, y);
+  });
+  g.fillStyle = t.gridText; g.textBaseline = 'alphabetic'; g.fillText('m ASL', GX - 40, H - 6);
+  g.restore();
+}
+function drawFixed(g, W, H, X, Y, bottom, top, margin, compare) {
+  g.font = '11px sans-serif'; g.fillStyle = TH().gridText; g.strokeStyle = TH().gridLine;
+  for (let i = 0; i <= 4; i++) {
+    const v = bottom + (top - bottom) * i / 4, d = M.total * i / 4;
+    g.beginPath(); g.moveTo(GX, Y(v)); g.lineTo(W - GR, Y(v)); g.stroke();
+    g.textAlign = 'right'; g.fillText(Math.round(v), GX - 5, Y(v) + 4); g.textAlign = 'start';
+    g.fillText((d / 1000).toFixed(1) + ' km', Math.max(GX + 2, Math.min(X(d) - 12, W - 42)), H - 6);
+  }
+  // what the route line crosses (exact), lowest first so taller buildings stay on top
+  if (M.bars && !M.bars.sorted) M.bars.sorted = [...M.bars].sort((x, y) => x[2] - y[2]);
+  g.fillStyle = 'rgba(229,57,53,.45)';
+  (M.bars ? M.bars.sorted : []).forEach(([a, b, t]) => g.fillRect(X(a), Y(t), Math.max(1, X(b) - X(a)), Y(bottom) - Y(t)));
+  // alert level: tallest obstacle within the 20 m corridor + margin (what UNSAFE / CAUTION use)
+  g.fillStyle = '#fb8c00';
+  M.pts.forEach(p => {
+    if (p.obs === null || !p.span) return;
+    g.fillRect(X(p.span[0]), Y(p.obs + margin), X(p.span[1]) - X(p.span[0]) + .5, 1.5);
+  });
+  if (compare) {   // Open Buildings, for comparison (optional)
+    g.strokeStyle = 'rgba(96,125,139,.9)'; g.lineWidth = 1; g.setLineDash([3, 3]); g.beginPath();
+    let pen = false;
+    M.pts.forEach(p => { if (p.ob === null) { pen = false; return; } g[pen ? 'lineTo' : 'moveTo'](X(p.d), Y(p.ob)); pen = true; });
+    g.stroke(); g.setLineDash([]);
+  }
+  if (LOS) {   // radio: lost below the dotted line, full signal above the dashed line (one point per ray)
+    // one point every FLOOR_STEP_PX, the highest value of the rays in that stretch (you need to be
+    // above the worst one). They do not change the graph's scale: where a line is above the top it
+    // is cut, and the stretch is marked at the top edge with its highest value ("lost ↑320 m").
+    // Rays where even LINK_FLOOR_MAX is not enough count as Infinity (shown as ">1000 m").
+    const line = (key, w, dash) => {
+      const bins = new Map();
+      LOS.rays.forEach(j => {
+        const p = M.pts[j], v = p[key];
+        if (v === undefined) return;
+        const k = Math.floor((X(p.d) - GX) / FLOOR_STEP_PX), h = v === null ? Infinity : v;
+        if (!bins.has(k) || h > bins.get(k)) bins.set(k, h);
+      });
+      const ks = [...bins.keys()].sort((a, b) => a - b);
+      if (!ks.length) return [];
+      // smooth: each point takes the highest of its neighbours (FLOOR_SMOOTH each side): a calm,
+      // safe upper edge instead of a zig-zag from ray to ray
+      const env = k => { let h = -Infinity; for (let i = -FLOOR_SMOOTH; i <= FLOOR_SMOOTH; i++) if (bins.has(k + i)) h = Math.max(h, bins.get(k + i)); return h; };
+      const xk = k => GX + (k + 0.5) * FLOOR_STEP_PX, over = [];
+      g.strokeStyle = TH().floor; g.lineWidth = w; g.setLineDash(dash); g.beginPath();
+      let pen = false, run = null;
+      ks.forEach(k => {
+        const h = env(k);
+        if (h > top) {   // above the graph: lift the pen, remember the stretch and its values
+          pen = false;
+          // the rays are a few bins apart: empty bins in between do not end the stretch,
+          // only a point back inside the graph (or a gap wider than TOP_GAP_PX) does
+          if (run && (k - run.k1) * FLOOR_STEP_PX <= TOP_GAP_PX) { run.k1 = k; run.pts.push([k, h]); }
+          else { run = { k0: k, k1: k, pts: [[k, h]] }; over.push(run); }
+        } else { g[pen ? 'lineTo' : 'moveTo'](xk(k), Y(h)); pen = true; run = null; }
+      });
+      g.stroke(); g.setLineDash([]);
+      // one label per TOP_LABEL_PX of a stretch, centred on its part, showing that part's highest value
+      return over.map(r => {
+        const a = xk(r.k0) - FLOOR_STEP_PX / 2, b = xk(r.k1) + FLOOR_STEP_PX / 2;
+        const n = Math.max(1, Math.round((b - a) / TOP_LABEL_PX)), w = (b - a) / n;
+        const parts = [];
+        for (let i = 0; i < n; i++) {
+          const pa = a + i * w, pb = pa + w;
+          const max = Math.max(...r.pts.filter(([k]) => xk(k) >= pa - 0.01 && xk(k) <= pb + 0.01).map(([, h]) => h), -Infinity);
+          if (max > -Infinity) parts.push({ a: pa, b: pb, max });
+        }
+        return { a, b, parts };
+      });
+    };
+    const lost = line('lostBelow', 1.6, [2, 12]);
+    const full = line('fullFrom', 1.2, [6, 12]);
+    // marks at the top edge: a short bar over each stretch and its highest value
+    const yT = Y(top), val = v => (v === Infinity ? `>${LINK_FLOOR_MAX}` : Math.round(v)) + ' m';
+    const bar = (r, h, alpha) => {
+      const a = Math.max(r.a, GX), b = Math.min(r.b, W - GR);
+      g.globalAlpha = alpha; g.fillStyle = TH().floor; g.fillRect(a, yT, Math.max(2, b - a), h); g.globalAlpha = 1;
+    };
+    const label = (p, txt) => {
+      const a = Math.max(p.a, GX), b = Math.min(p.b, W - GR);
+      g.fillStyle = TH().legend; g.font = '11px system-ui,sans-serif'; g.textAlign = 'center'; g.textBaseline = 'top';
+      const tw = g.measureText(txt).width, x = Math.min(Math.max((a + b) / 2, GX + tw / 2 + 2), W - GR - tw / 2 - 2);
+      g.fillText(txt, x, yT + 5); g.textAlign = 'left'; g.textBaseline = 'alphabetic';
+    };
+    lost.forEach(r => bar(r, 3, 1));
+    full.forEach(r => bar(r, 2, 0.6));
+    const lostParts = lost.flatMap(r => r.parts);
+    lostParts.forEach(p => label(p, `lost ↑${val(p.max)}`));
+    // full-signal labels only where no "lost" label is already there
+    full.flatMap(r => r.parts).filter(p => !lostParts.some(l => l.a < p.b && p.a < l.b))
+      .forEach(p => label(p, `full ↑${val(p.max)}`));
+  }
+  g.strokeStyle = PLAN_COL; g.lineWidth = 1.5; g.beginPath();
+  M.pts.forEach((p, i) => g[i ? 'lineTo' : 'moveTo'](X(p.d), Y(p.plan))); g.stroke();
+  g.strokeStyle = TH().tick; g.lineWidth = 1.2;   // waypoint ticks across the line
+  M.pts.forEach(p => {
+    if (!((p.leg === 0 && p.t === 0) || p.t === 1)) return;
+    g.beginPath(); g.moveTo(X(p.d), Y(p.plan) - 6); g.lineTo(X(p.d), Y(p.plan) + 6); g.stroke();
+  });
+  // waypoint numbers above the flight line, in its colour (dark outline to stay readable)
+  g.save();
+  g.font = 'bold 16px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'bottom';
+  g.lineJoin = 'round'; g.lineWidth = 4; g.strokeStyle = TH().numOutline; g.fillStyle = PLAN_COL;
+  M.pts.forEach(p => {
+    if (!((p.leg === 0 && p.t === 0) || p.t === 1)) return;
+    const n = String(p.t === 0 ? 1 : p.leg + 2), x = Math.max(GX + 8, Math.min(X(p.d), W - 18)), y = Math.max(18, Y(p.plan) - 6);
+    g.strokeText(n, x, y); g.fillText(n, x, y);
+  });
+  g.restore();
+  peaks.forEach((o, k) => {   // numbered purple triangles on the plan line where that building's loss is worst
+    const p = o.worst, x = X(p.d), y = Y(p.plan) - 1;   // on the plan line
+    g.fillStyle = PEAK_COL; g.strokeStyle = '#000'; g.lineWidth = 1.5; g.lineJoin = 'round';
+    g.beginPath(); g.moveTo(x, y - 9); g.lineTo(x + 8.5, y + 6); g.lineTo(x - 8.5, y + 6); g.closePath(); g.fill(); g.stroke();
+    g.fillStyle = '#fff'; g.font = 'bold 9px sans-serif'; g.textAlign = 'center'; g.fillText(k + 1, x, y + 4.5); g.textAlign = 'start';
+    g.font = '11px sans-serif';
+  });
+  drawLegend(g, H, compare);
+}
+function draw() {
+  const c = $('chart'), g = c.getContext('2d'), r = window.devicePixelRatio || 1;
+  const W = c.clientWidth, H = c.clientHeight;
+  if (c.width !== Math.round(W * r) || c.height !== Math.round(H * r)) { c.width = W * r; c.height = H * r; }
+  g.setTransform(r, 0, 0, r, 0, 0);
+  g.clearRect(0, 0, W, H);
+  if (!M || M.pts[0].plan === undefined) return;
+  const margin = parseFloat($('clr').value) || 0;
+  const compare = $('compare').checked && source() !== 'ob' && M.pts[0].ob !== undefined;
+  GX = graphLeft(g, compare);
+  const { top, bottom, X, Y } = graphScale(W, H, margin, compare);
+  const key = `${graphVer}|${W}|${H}|${r}|${top}|${bottom}|${margin}|${compare}|${GX}`;
+  if (!graphCache || graphCache.key !== key) {
+    const off = graphCache && graphCache.canvas || document.createElement('canvas');
+    off.width = W * r; off.height = H * r;
+    const og = off.getContext('2d'); og.setTransform(r, 0, 0, r, 0, 0);
+    drawFixed(og, W, H, X, Y, bottom, top, margin, compare);
+    graphCache = { key, canvas: off };
+  }
+  g.setTransform(1, 0, 0, 1, 0, 0); g.drawImage(graphCache.canvas, 0, 0); g.setTransform(r, 0, 0, r, 0, 0);
+  if (sel) { g.fillStyle = TH().sel; g.fillRect(X(sel.d), 10, 1, H - 30); }
+  if (hover) {   // crosshair and markers at the hovered sample
+    g.strokeStyle = TH().cross; g.lineWidth = 1; g.setLineDash([4, 3]);
+    g.beginPath(); g.moveTo(X(hover.d), 10); g.lineTo(X(hover.d), H - 20); g.stroke(); g.setLineDash([]);
+    const dot = (v, col) => { if (v === null || v === undefined) return; g.fillStyle = col; g.strokeStyle = '#000'; g.beginPath(); g.arc(X(hover.d), Y(v), 4, 0, 7); g.fill(); g.stroke(); };
+    dot(hover.obs, '#e53935'); dot(hover.plan, PLAN_COL);
+  }
+  if (onGraph) {   // the UAV icon, pointing right when flying forward along the route, left when coming back
+    // same icon as on the map: ring, red dot, speed line pointing along the route
+    const rr = UAV_RING_R, len = speedLine(uav && uav.speed_ms), sgn = onGraph.forward ? 1 : -1;
+    g.save(); g.translate(X(onGraph.d), Y(onGraph.asl));
+    g.globalAlpha = onGraph.inCorridor ? 1 : 0.5;   // faded: off the obstacle corridor
+    g.lineCap = 'round';
+    [['#000', 5], ['#fff', 2.5]].forEach(([col, w]) => {
+      g.strokeStyle = col; g.lineWidth = w;
+      g.beginPath(); g.moveTo(sgn * rr, 0); g.lineTo(sgn * (rr + len), 0); g.stroke();
+      g.beginPath(); g.arc(0, 0, rr, 0, 2 * Math.PI); g.stroke();
+    });
+    g.fillStyle = '#e53935'; g.strokeStyle = '#000'; g.lineWidth = 0.4;
+    g.beginPath(); g.arc(0, 0, UAV_DOT_R, 0, 2 * Math.PI); g.fill(); g.stroke();
+    g.restore();
+  }
+}
+
+async function request(url, options) {
+  const res = await fetch(url, options), body = await res.json();
+  if (!res.ok) throw new Error(body.error);
+  return body;
+}
+async function refreshSaved() {
+  const list = await request('/api/missions');
+  $('saved').replaceChildren(new Option(list.length ? 'choose…' : 'none yet', ''), ...list.map(m => new Option(m.label, m.id)));
+}
+function post(url, mission, preset, home) {
+  return request(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mission, preset, home }) });
+}
+// drop the old mission first so it is never mistaken for the new one
+function clearView() {
+  EDIT = null;   // (the waypoint popup stays open while an edited route is checked again)
+  M = null; LOS = null; sel = null; hover = null; peaks = []; cursor.remove(); $('tip').style.display = 'none'; if (hoverMark) hoverMark.remove();
+  routeLayer.clearLayers(); obLayer.clearLayers(); $('report').textContent = ''; osd(); live();
+}
+function reset(text) {
+  ticket++;
+  map.closePopup();   // another mission: its popup goes
+  obSel = null;       // and its radio obstacle area
+  clearView();
+  say('banner', text);
+}
+// choosing a mission file analyzes it straight away (no need to press Analyze)
+$('file').onchange = async () => {
+  if (!$('file').files[0]) return;
+  $('text').value = await $('file').files[0].text();
+  missionName = $('file').files[0].name;
+  $('check').click();
+};
+// home: null = mission file (mwp planned home) or WP1; else {lat, lon, src}
+let homeOverride = null, picking = false, busy = false;
+function uavHome() {
+  if (!$('follow').checked || !uav || !uav.connected || uav.home_lat === null || uav.home_lat === undefined) return null;
+  return { lat: uav.home_lat, lon: uav.home_lon, src: 'UAV arm point' };
+}
+async function analyze(keep = false, why = 'home') {
+  // keep = update for a new home without clearing the current results first
+  const known = uavHome();
+  if (known && (!homeOverride || homeOverride.src === 'UAV arm point')) homeOverride = known;   // arm point first: no second run
+  const text = $('text').value, preset = $('presetSel').value, home = homeOverride;
+  const ta = performance.now();
+  trace('check_start', { why: keep ? why : 'new', chars: text.length });
+  if (!keep) reset('Analyzing…');
+  else say('banner', why === 'edit' ? 'EDITED: checking the route…' : 'Updating for the new home…');
+  const mine = ++ticket;
+  busy = true;
+  // route check and line of sight run at the same time
+  let shown = false, newLos = null, losErr = null;
+  losPillStart(mine);
+  post('/api/los', text, preset, home).then(r => { newLos = r; }, e => { losErr = e.message; }).then(() => {
+    losPillEnd(mine, losErr);
+    if (mine !== ticket || !shown) return;   // not shown yet: picked up below
+    LOS = newLos; if (losErr) losMsg = 'Line of sight failed: ' + losErr;
+    render();
+  });
+  try {
+    const res = await post('/api/analyze', text, preset, home);
+    if (wpDragging) { trace('check_waits_for_drag', {}); await dragEnded(); }   // markers are not swapped under the mouse
+    trace('check_done', { why: keep ? why : 'new', took_ms: Math.round(performance.now() - ta), current: mine === ticket });
+    if (mine !== ticket) return;
+    clearView();
+    LOS = newLos;
+    losMsg = losErr ? 'Line of sight failed: ' + losErr : 'Calculating line of sight…';
+    shown = true;
+    show(res, !keep);
+    refreshSaved();
+
+  } catch (e) {
+    trace('check_failed', { why: keep ? why : 'new', took_ms: Math.round(performance.now() - ta), error: String(e.message).slice(0, 300) });
+    if (mine !== ticket) return;
+    if (keep && M) {
+      render();
+      if (why === 'edit') say('banner', 'Edited, but the route could not be checked: ' + e.message, '#b71c1c');
+      else {
+        say('banner', 'Home changed but the analysis could not be updated: ' + e.message, '#b71c1c');
+        $('homeinfo').textContent = 'Home: UAV arm point (dashed circle), analysis NOT updated: ' + e.message;
+      }
+    }
+    else say('banner', e.message, '#b71c1c');
+  } finally { busy = false; }
+}
+$('check').onclick = () => analyze(false);
+// line of sight progress at the top left of the map ("LOS 62%" and a thin line):
+// waiting for Earth Engine = moving line, rays = percent, done = "✓ 23 s" for LOS_PILL_DONE_MS,
+// failed = red until the next calculation. Hidden when nothing is being calculated.
+const LOS_PILL_DONE_MS = 5000;
+const losPill = { el: null, txt: null, bar: null, state: 'idle', t0: 0, ticket: 0, hideAt: 0 };
+const LosPill = L.Control.extend({
+  options: { position: 'topleft' },
+  onAdd() {
+    const box = L.DomUtil.create('div', 'lospill idle');
+    box.innerHTML = '<div><span class="ll">LOS</span> <span class="lv"></span></div><div class="lt"><div class="lb"></div></div>';
+    box.title = 'Line of sight calculation';
+    L.DomEvent.disableClickPropagation(box);
+    losPill.el = box; losPill.txt = box.querySelector('.lv'); losPill.bar = box.querySelector('.lb');
+    return box;
+  },
+});
+new LosPill().addTo(map);
+function losPillSet(state, info = {}) {
+  const P = losPill;
+  P.state = state;
+  if (!P.el) return;
+  ['idle', 'wait', 'run', 'done', 'fail'].forEach(c => P.el.classList.toggle(c, c === state));
+  P.bar.classList.toggle('ind', state === 'wait');
+  if (state === 'wait') { P.txt.textContent = 'EE…'; P.bar.style.width = ''; }
+  if (state === 'run') { const pc = info.total ? Math.floor(100 * info.done / info.total) : 0; P.txt.textContent = pc + '%'; P.bar.style.width = pc + '%'; }
+  if (state === 'done') { P.txt.textContent = `✓ ${Math.round((performance.now() - P.t0) / 1000)} s`; P.bar.style.width = '100%'; P.hideAt = Date.now() + LOS_PILL_DONE_MS; }
+  if (state === 'fail') { P.txt.textContent = 'failed'; P.bar.style.width = '0'; P.el.title = 'Line of sight failed: ' + (info.msg || ''); }
+  else P.el.title = 'Line of sight calculation';
+}
+function losPillStart(t) { losPill.t0 = performance.now(); losPill.ticket = t; losPillSet('wait'); }
+function losPillEnd(t, err) { if (t === losPill.ticket) losPillSet(err ? 'fail' : 'done', { msg: err }); }
+setInterval(() => { if (losPill.state === 'done' && Date.now() > losPill.hideAt) losPillSet('idle'); }, 500);
+// while the line of sight is calculated on the server, show how far it got
+setInterval(async () => {
+  if (losPill.state === 'wait' || losPill.state === 'run') {
+    try {
+      const p = await (await fetch('/api/los_progress')).json();
+      if (losPill.state === 'wait' || losPill.state === 'run') {
+        if (p.stage === 'rays') losPillSet('run', p);
+        else if (p.stage) losPillSet('wait');
+      }
+    } catch (e) { /* app stopped */ }
+  }
+  if (LOS || !M || !/^(Calculating|Line of sight:)/.test(losMsg)) return;
+  try {
+    const p = await (await fetch('/api/los_progress')).json();
+    if (!p.stage || LOS) return;
+    losMsg = p.stage === 'rays' ? `Line of sight: ${p.done} / ${p.total} rays, ${p.seconds} s`
+      : `Line of sight: waiting for Earth Engine (${p.total} rays), ${p.seconds} s`;
+    if ($('losline')) $('losline').textContent = losMsg;
+  } catch (e) { /* app stopped */ }
+}, 1000);
+$('sethome').onclick = () => {
+  picking = !picking;
+  $('sethome').textContent = picking ? 'Click the map…' : 'Set home on map';
+  $('map').classList.toggle('picking', picking);
+};
+let pickedAt = 0;
+map.on('click', async e => {
+  if (!picking) return;
+  pickedAt = Date.now();   // this click sets home: no building popup for it
+  picking = false; $('sethome').textContent = 'Set home on map'; $('map').classList.remove('picking');
+  homeOverride = { lat: e.latlng.lat, lon: e.latlng.lng, src: 'set on map', alt: null };
+  // ground station on that spot: roof height above sea level if it is a city building
+  try {
+    const r = await request(`/api/city_at?lat=${e.latlng.lat}&lon=${e.latlng.lng}`);
+    homeOverride.alt = r.asl ?? r.ground ?? null;
+  } catch (err) { /* no city data here: the ground at home is used */ }
+  if (homeOverride.alt != null) { $('home').value = homeOverride.alt.toFixed(1); if (M) render(); }
+  if (M) analyze(true); else homeInfo();
+});
+$('resethome').onclick = () => { homeOverride = null; if (M) analyze(true); else homeInfo(); };
+// INAV sets home where the UAV arms: follow it when the radio feed reports one
+// re-analyze (line of sight from the new home) only when a NEW home arrives,
+// i.e. when the flight controller sets one at arming
+let lastUavHome = null, pendingHome = null;
+function followUavHome() {
+  const h = uavHome();
+  if (h && (!lastUavHome || map.distance([h.lat, h.lon], [lastUavHome.lat, lastUavHome.lon]) > 1)) {
+    lastUavHome = h;
+    pendingHome = h;   // a new home: handle it once (now, or when the current analysis ends)
+  }
+  if (!pendingHome || !M || busy) return;
+  const nh = pendingHome; pendingHome = null;
+  if (homeOverride && homeOverride.src === 'set on map') {   // your choice wins: say so
+    homeInfo();
+    $('homeinfo').textContent += ' · the UAV armed elsewhere: Reset to use its arm point';
+    return;
+  }
+  if (map.distance([nh.lat, nh.lon], [M.homePt.lat, M.homePt.lon]) <= 15) return;   // same place: results still valid
+  homeOverride = nh;
+  // show the new home at once; the analysis from it follows (it may take a while online)
+  armMark = armMark || L.circleMarker([0, 0], { radius: 12, color: '#fff', weight: 2.5, dashArray: '4 3', fill: false });
+  armMark.setLatLng([nh.lat, nh.lon]).bindTooltip('UAV arm point: new home', { direction: 'top' }).addTo(map);
+  $('homeinfo').textContent = 'Home: UAV arm point (updating the analysis…)';
+  analyze(true);
+}
+let armMark = null;   // the new home while the analysis for it runs
+$('saved').onchange = async () => {
+  if (!$('saved').value) return;
+  reset('Loading…');
+  const m = await request('/api/mission/' + $('saved').value);
+  LOS = m.los || null; losMsg = 'No saved line of sight: press Analyze with internet';
+  $('text').value = m.text || '';
+  const OLD = { LITE: 'LOW', BALANCED: 'MID', PRECISE: 'HIGH' };   // saved before the rename
+  if (m.preset) $('presetSel').value = OLD[m.preset] || m.preset;
+  show(m);
+};
+$('fit').onclick = () => { if (M) map.fitBounds(M.wps.map(w => [w.lat, w.lon]), { padding: [30, 30] }); };
+$('clear').onclick = () => { reset('Cleared'); $('saved').value = ''; };
+$('chart').onclick = e => {
+  if (!M) return;
+  const W = $('chart').clientWidth;
+  const d = Math.max(0, Math.min(1, (e.offsetX - GX) / (W - GX - GR))) * M.total;
+  selectPoint(M.pts.reduce((a, b) => (Math.abs(b.d - d) < Math.abs(a.d - d) ? b : a)));
+};
+// hover readout: every value at the point under the pointer
+function sampleAt(e) {
+  const W = $('chart').clientWidth, d = Math.max(0, Math.min(1, (e.offsetX - GX) / (W - GX - GR))) * M.total;
+  return M.pts.reduce((a, b) => (Math.abs(b.d - d) < Math.abs(a.d - d) ? b : a));
+}
+function srcName(p) {
+  const s = source();
+  if (p.ob === undefined || s === 'ob' || !p.cov) return 'Open Buildings';
+  if (s === 'city' && p.cov === 2) return 'city data';
+  return 'highest of city and Open Buildings';
+}
+// hover tip: a header and label / value rows (compact; heights in m ASL like the graph)
+function tipLines(p) {
+  const r = v => (v === null || v === undefined ? '?' : Math.round(v));
+  const rows = [];
+  rows.push(['Flight', `${r(p.plan)} m`]);
+  // building: roof height from the city database (Tejido Urbano) at this point of the route
+  let bld = '—';
+  if (p.ob !== undefined) bld = p.cov && p.city_h !== null && p.city_h !== undefined && p.ground !== null ? `${r(p.ground + p.city_h)} m` : 'none';
+  else if (p.lineTop !== null && p.lineTop !== undefined) bld = `${r(p.lineTop)} m`;   // older saves / no city data
+  rows.push(['Building', bld]);
+  const clr = p.clr;
+  rows.push(['Clearance', clr === null ? 'no data' : (clr >= 0 ? '+' : '') + Math.round(clr) + ' m', clrCol(clr)]);
+  if (p.link !== null && p.link !== undefined) {
+    const ok = p.lostBelow === undefined ? '' : p.lostBelow === null ? ` · ok >${LINK_FLOOR_MAX} m` : ` · ok ≥${Math.round(p.lostBelow)} m`;
+    rows.push(['Radio', `${linkPct(p.link)}%${ok}`, LINK_COL[p.lst]]);
+  } else rows.push(['Radio', LOS ? 'between rays' : (losMsg || 'not calculated yet').replace(/^Line of sight: /, '')]);
+  const home = M.homePt, km = map.distance([home.lat, home.lon], [p.lat, p.lon]) / 1000;
+  rows.push(['Home', `${km.toFixed(2)} km`]);
+  if (p.obk !== undefined && peaks[p.obk]) rows.push(['Blocked by', `${p.obk + 1} (−${Math.round(peaks[p.obk].db)} dB)`, TH().peak]);
+  if (onRoute && Math.abs(onRoute.d - p.d) < 60) rows.push(['UAV now', `${Math.round(onRoute.asl)} m`, TH().uavHere]);
+  if (p.suspect) rows.push(['Check', `${Math.round(p.suspect)} m structure?`, TH().caution]);
+  return { head: `${(p.d / 1000).toFixed(2)} km · WP${p.leg + 1}→${p.leg + 2}`, rows };
+}
+let hoverEv = null, hoverFrame = 0;
+$('chart').onpointermove = e => {   // handled at most once per screen refresh
+  hoverEv = e;
+  if (!hoverFrame) hoverFrame = requestAnimationFrame(() => { hoverFrame = 0; hoverAt(hoverEv); });
+};
+function hoverAt(e) {
+  if (!M || M.pts[0].plan === undefined) return;
+  const p = sampleAt(e);
+  if (p !== hover) {
+    hover = p;
+    // a light marker (not drawn in the map's canvas, so the route is not redrawn on every move)
+    hoverMark = hoverMark || L.marker([0, 0], { interactive: false, keyboard: false, zIndexOffset: 900,
+      icon: L.divIcon({ className: 'hovermark', iconSize: [18, 18], iconAnchor: [9, 9] }) });
+    hoverMark.setLatLng([p.lat, p.lon]).addTo(map);
+    const t = tipLines(p), head = document.createElement('div'), grid = document.createElement('div');
+    head.className = 'th'; head.textContent = t.head; grid.className = 'tg';
+    t.rows.forEach(([label, value, col]) => {
+      const a = document.createElement('span'), b = document.createElement('b');
+      a.textContent = label; b.textContent = value; if (col) b.style.color = col;
+      grid.append(a, b);
+    });
+    $('tip').replaceChildren(head, grid);
+    draw();
+  }
+  const tip = $('tip'); tip.style.display = 'block';
+  const w = tip.offsetWidth, h = tip.offsetHeight;
+  tip.style.left = Math.min(e.clientX + 14, innerWidth - w - 6) + 'px';
+  tip.style.top = Math.max(6, e.clientY - h - 12) + 'px';
+}
+$('chart').onpointerleave = () => {
+  if (hoverFrame) { cancelAnimationFrame(hoverFrame); hoverFrame = 0; }
+  hover = null; $('tip').style.display = 'none';
+  if (hoverMark) hoverMark.remove();
+  draw();
+};
+
+// hover over the map: height of the city building under the pointer
+let hoverSeq = 0, hoverTimer = null;
+function mapTip(text, ev) {
+  const t = $('maptip');
+  if (!text) { t.style.display = 'none'; return; }
+  t.textContent = text; t.style.display = 'block';
+  t.style.left = Math.min(ev.clientX + 14, innerWidth - t.offsetWidth - 6) + 'px';
+  t.style.top = (ev.clientY + 16) + 'px';
+}
+// coordinates as INAV Configurator's mission planner shows them: decimal degrees, 7 decimals
+function fmtLL(ll) { return `${ll.lat.toFixed(7)}, ${ll.lng.toFixed(7)}`; }
+function coordsOn() { return $('coords').checked; }
+function cityHere() { return hasCity && map.hasLayer(cityLayer) && map.getZoom() >= 15; }
+map.on('mousemove', e => {
+  const ev = e.originalEvent, ll = coordsOn() ? fmtLL(e.latlng) : '';
+  if (!cityHere()) return mapTip(ll || null, ev);
+  if (ll) mapTip(ll, ev);   // coordinates at once, roof height once the pointer pauses
+  clearTimeout(hoverTimer);
+  hoverTimer = setTimeout(async () => {   // ask only once the pointer pauses
+    const mine = ++hoverSeq;
+    try {
+      const r = await request(`/api/city_at?lat=${e.latlng.lat}&lon=${e.latlng.lng}`);
+      if (mine !== hoverSeq) return;       // the pointer has moved on
+      mapTip(buildingText(r) + (ll ? '  ·  ' + ll : ''), ev);
+    } catch (err) { mapTip(ll || null, ev); }
+  }, 120);
+  if ($('maptip').style.display === 'block') mapTip($('maptip').textContent, ev);
+});
+// click: roof height (city data) and, with the option on, the coordinates (copied).
+// The popups stay open (several at once, also while waypoints are moved or edited) until you
+// close them with their ✕. A double click (adds a waypoint) makes no popup.
+let lastMapClick = 0;
+map.on('click', async e => {
+  if (picking || Date.now() - pickedAt < 500 || wpDragging || Date.now() - lastDragEvent < 500) return;   // not the end of a waypoint drag
+  const t0 = lastMapClick = performance.now();
+  const parts = [];
+  if (hasCity && map.hasLayer(cityLayer)) {
+    try {
+      const r = await request(`/api/city_at?lat=${e.latlng.lat}&lon=${e.latlng.lng}`);
+      if (r.h !== null) parts.push(buildingText(r));
+    } catch (err) { /* no city answer: coordinates only */ }
+  }
+  if (coordsOn()) {
+    const ll = fmtLL(e.latlng);
+    let copied = false;
+    try { await navigator.clipboard.writeText(ll); copied = true; } catch (err) { /* clipboard not allowed */ }
+    parts.push(ll + (copied ? ' (copied)' : ''));
+  }
+  await new Promise(r => setTimeout(r, Math.max(0, 300 - (performance.now() - t0))));
+  if (lastMapClick !== t0) return;   // a second click came: double click, not a roof measurement
+  if (parts.length) L.popup({ className: 'roofpop', autoClose: false, closeOnClick: false, closeOnEscapeKey: false, autoPan: false })
+    .setLatLng(e.latlng).setContent(parts.map(t => t.replace(/&/g, '&amp;').replace(/</g, '&lt;')).join('<br>')).addTo(map);
+});
+function stopMapTip() { clearTimeout(hoverTimer); hoverSeq++; mapTip(null); }
+map.on('zoomstart movestart', stopMapTip);
+$('map').addEventListener('mouseleave', stopMapTip);   // not Leaflet's mouseout: that fires between tiles
+
+// hide / show the left panel, leaving only map and graph
+function setPanel(open) {
+  document.body.classList.toggle('collapsed', !open);
+  try { localStorage.setItem('uavmap-panel', open ? 'open' : 'closed'); } catch (e) { /* ignore */ }
+  map.invalidateSize(); draw();
+}
+$('hide').onclick = () => setPanel(false);
+$('show').onclick = () => setPanel(true);
+try { if (localStorage.getItem('uavmap-panel') === 'closed') setPanel(false); } catch (e) { /* ignore */ }
+
+RADIOS.forEach(r => $('radio').add(new Option(r.name)));
+$('radio').onchange = render;
+$('src').onchange = render;
+try { $('coords').checked = localStorage.getItem('uavmap-coords') === 'on'; } catch (e) { /* ignore */ }
+$('coords').onchange = () => { try { localStorage.setItem('uavmap-coords', coordsOn() ? 'on' : 'off'); } catch (e) { /* ignore */ } };
+try { $('compare').checked = localStorage.getItem('uavmap-compare') === 'on'; } catch (e) { /* ignore */ }
+$('compare').onchange = () => {
+  graphVer++;
+  try { localStorage.setItem('uavmap-compare', $('compare').checked ? 'on' : 'off'); } catch (e) { /* ignore */ }
+  draw();
+};
+// a new preset means a new analysis (saved missions keep the preset they were made with)
+$('presetSel').onchange = () => { if ($('text').value.trim()) $('check').click(); };
+// legend for the building colours
+function buildLegend() {
+  const P = PALETTE, title = $('legend').firstChild;
+  $('legend').replaceChildren(title);
+  for (let i = 6; i >= 0; i--) {
+    const x = i / 6 * (P.length - 1), k = Math.min(Math.floor(x), P.length - 2);
+    const rgb = [0, 2, 4].map(n => Math.round(parseInt(P[k].substr(n, 2), 16) * (1 - (x - k)) + parseInt(P[k + 1].substr(n, 2), 16) * (x - k)));
+    const row = document.createElement('div'), sw = document.createElement('i');
+    sw.style.background = `rgb(${rgb})`;
+    row.append(sw, String(Math.round(ASL_MAX * i / 6)));
+    $('legend').append(row);
+  }
+}
+function setDark() {
+  $('map').style.background = dark ? '#000' : '#2a2a2a';
+  buildLegend();
+}
+request('/api/info').then(i => {
+  const label = { LOW: 'Low (fastest, coarsest)', MID: 'Mid (default)', HIGH: 'High (slowest, finest)' };
+  $('presetSel').replaceChildren(...i.presets.map(n => new Option(label[n] || n, n)));
+  $('presetSel').value = i.preset;
+  $('preset').textContent = `Ground ${i.ground}` + (i.city ? ' · city data installed' : ' · no city data');
+  if (!i.city) { $('src').value = 'ob'; $('src').disabled = true; }
+});
+let hasCity = false, groundGrid = false;
+// roof height above sea level (city height + local ground), building height in brackets
+function buildingText(r) {
+  if (r.h === null) return 'no building';
+  if (r.asl === null) return `building ${r.h.toFixed(1)} m tall (no ground data: sea level unknown)`;
+  return `roof ${r.asl.toFixed(1)} m ASL`;
+}
+// v=asl: not the old (above ground) tiles still in the browser cache
+const cityLayer = L.tileLayer('/city/{z}/{x}/{y}.png?v=asl', { minZoom: 13, maxZoom: MAP_MAX_ZOOM, opacity: .9,
+  attribution: 'Tejido Urbano, GCBA (CC-BY-2.5-AR)' });
+request('/api/info').then(i => {
+  hasCity = !!i.city; groundGrid = !!i.ground_grid;
+  if (hasCity) {
+    cityLayer.addTo(map);
+    layerControl.addOverlay(cityLayer, 'City buildings (m ASL)');
+  }
+  setLegend();
+  return request('/api/overlay');
+}).then(o => {
+  if (!o || !o.url) return;
+  const roofs = L.tileLayer(o.url, { opacity: .85, maxZoom: MAP_MAX_ZOOM, maxNativeZoom: 20, attribution: 'Google Earth Engine' });
+  if (!hasCity) roofs.addTo(map);   // with city data, Open Buildings stays available but off
+  layerControl.addOverlay(roofs, 'Open Buildings roof height (m ASL)');
+}).catch(e => console.warn('Roof overlay:', e.message));
+map.on('zoomend overlayadd overlayremove', setLegend);
+setDark();
+function setLegend() {
+  const city = hasCity && map.hasLayer(cityLayer);
+  $('legend').firstChild.textContent = city
+    ? (map.getZoom() < 13 ? 'city: zoom in' : groundGrid ? 'm ASL' : 'm above ground!') : 'm ASL';
+}
+window.onresize = draw;
+$('err').oninput = live;
+// typing in these recalculates at once in the page (clearance, alerts, line of sight, radio):
+// no new Earth Engine request is needed
+['mode', 'home', 'clr'].forEach(id => { $(id).oninput = render; $(id).onchange = render; });
+
+// ---- telemetry panel floating on the map (drag by its top strip, – folds it) ----
+const TP_KEY = 'uavmap_panel';
+let tpState = { x: null, y: 10, folded: false };
+try { Object.assign(tpState, JSON.parse(localStorage.getItem(TP_KEY)) || {}); } catch (e) { /* no storage */ }
+const tpSave = () => { try { localStorage.setItem(TP_KEY, JSON.stringify(tpState)); } catch (e) { /* no storage */ } };
+const tpEl = $('tpanel');
+function tpPopout() {
+  window.open('/panel', 'uavpanel', 'width=320,height=900');
+  tpanel.setFolded(true);
+}
+const tpanel = TelemetryPanel.create(tpEl, { foldable: true, onPopout: tpPopout, resizable: true, draggable: true,
+  onFold: f => { tpState.folded = f; tpSave(); tpPlace(); },
+  onScaling: () => tpPlace(), onScale: s => { tpState.scale = s; tpSave(); tpPlace(); } });
+tpanel.setScale(tpState.scale || 1);
+L.DomEvent.disableClickPropagation(tpEl);
+L.DomEvent.disableScrollPropagation(tpEl);
+function tpPlace() {   // keep it inside the map area
+  const box = $('mapbox'), W = box.clientWidth, H = box.clientHeight;
+  const w = tpEl.offsetWidth, h = Math.min(tpEl.offsetHeight, H - 20);
+  if (tpState.x === null) tpState.x = W - w - 60;   // first time: right side, clear of the layers button
+  tpState.x = Math.max(0, Math.min(tpState.x, W - w));
+  tpState.y = Math.max(0, Math.min(tpState.y, H - Math.min(h, 40)));
+  tpEl.style.left = tpState.x + 'px'; tpEl.style.top = tpState.y + 'px';
+}
+tpanel.head.addEventListener('pointerdown', e => {
+  if (e.target.tagName === 'BUTTON') return;
+  const sx = e.clientX - tpState.x, sy = e.clientY - tpState.y;
+  const move = ev => { tpState.x = ev.clientX - sx; tpState.y = ev.clientY - sy; tpPlace(); };
+  const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); tpSave(); };
+  window.addEventListener('pointermove', move); window.addEventListener('pointerup', up);
+  e.preventDefault();
+});
+tpanel.setFolded(tpState.folded);
+window.addEventListener('resize', tpPlace);
+tpPlace();
+tpanel.update(null);
+
+// live position and graph: at most 5 times a second (the telemetry panel updates on every message)
+let liveTimer = null, liveLast = 0;
+function liveSoon() {
+  if (liveTimer) return;
+  const wait = Math.max(0, 200 - (Date.now() - liveLast));
+  liveTimer = setTimeout(() => { liveTimer = null; liveLast = Date.now(); live(); }, wait);
+}
+const feed = new EventSource('/stream');
+feed.onmessage = e => {
+  uav = JSON.parse(e.data);
+  tpanel.update(uav);
+  liveSoon();
+  followUavHome();
+};
+feed.onerror = () => { uav = null; tpanel.update(uav); live(); };
+setInterval(() => { live(); tpanel.update(uav); }, 1000);   // so a silent feed turns STALE
+refreshSaved();
+
+// ---- telemetry from the radio (USB or WiFi) ----
+function telShow(t) {
+  const s = t.settings, st = t.status;
+  $('telsrc').value = s.source; $('teldev').value = s.usb_dev; $('telport').value = s.udp_port;
+  $('tomwp').checked = s.to_mwp; $('mwpport').value = s.mwp_port; $('mwpportx').textContent = s.mwp_port;
+  $('homerule').value = s.home_rule;
+  tpanel.setInvert(t.config);
+  if (t.config && isFinite(t.config.recheck_delay_s)) recheckDelayMs = 1000 * t.config.recheck_delay_s;
+  if (t.config && typeof t.config.trace === 'boolean') TRACE.on = t.config.trace;
+  const radio = true;
+  const demo = !!(uav && uav.source === 'demo');
+  ['telsrc', 'teldev', 'telport', 'tomwp', 'mwpport', 'homerule'].forEach(id => { $(id).disabled = demo; });
+  $('telusb').style.display = s.source === 'usb' ? '' : 'none';
+  $('teludp').style.display = s.source === 'udp' ? '' : 'none';
+  $('telfwd').style.display = s.source === 'replay' ? 'none' : '';
+  $('telhome').style.display = radio ? '' : 'none';
+  replayShow(t);
+  let txt = '';
+  if (uav && uav.source === 'demo') txt = 'Simulated UAV (--demo)';
+  else if (radio) {
+    txt = st.error ? 'Problem: ' + st.error : s.source === 'replay' ? 'Replaying ' + (st.from || '')
+      : st.open ? (st.frames ? `Receiving: ${st.frames} frames` : 'Open, waiting for data…') : 'Opening…';
+    if (st.from && s.source !== 'replay') txt += `\nfrom ${st.from}`;
+    if (t.recording) txt += `\n● recording this flight`;
+    if (s.to_mwp) txt += `\ncopied to mwp: ${st.forwarded}`;
+    if (uav && uav.flight_mode) txt += `\nFlight mode ${uav.flight_mode} (${uav.armed ? 'ARMED' : 'disarmed'})`;
+    if (uav && uav.home_note) txt += `\nHome: ${uav.home_note}`;
+  }
+  $('telstat').textContent = txt;
+}
+async function telLoad() {
+  try { telShow(await (await fetch('/api/telemetry')).json()); } catch (e) { /* app stopped */ }
+}
+// ---- replay of recorded flights ----
+const fmtT = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+let replayActive = false, replayFile = null, rDragging = false, recList = '';
+async function refreshRecordings(selected) {
+  let list = [];
+  try { list = await (await fetch('/api/recordings')).json(); } catch (e) { return; }
+  const key = JSON.stringify(list) + selected;
+  if (key === recList) return;
+  recList = key;
+  $('recsel').replaceChildren(...(list.length ? list.map(r => {
+    const o = new Option(`${r.started.slice(5, 16).replace('-', '/')} · ${fmtT(r.dur)}${r.mission ? '' : ' · no mission'}`, r.name);
+    o.selected = r.name === selected;
+    return o;
+  }) : [new Option('no recorded flights yet', '')]));
+}
+function replayShow(t) {
+  const on = t.settings.source === 'replay', r = t.replay || {};
+  replayActive = on;
+  $('telreplay').style.display = on ? '' : 'none';
+  $('replaybar').style.display = on && r.file ? 'flex' : 'none';
+  $('replaytag').style.display = on ? 'block' : 'none';
+  if (!on) { replayFile = null; return; }
+  refreshRecordings(t.settings.replay_file);
+  if (!r.file) return;
+  $('rplay').textContent = r.playing ? '❚❚' : '▶';
+  $('rspeed').textContent = `${r.speed}×`;
+  $('rpos').max = r.dur || 1;
+  if (!rDragging) $('rpos').value = r.pos;
+  $('rtime').innerHTML = `<b>${fmtT(r.pos)}</b><small>/ ${fmtT(r.dur)}</small>`;
+  if (replayFile !== r.file) {   // a new recording: marks, and the mission flown with it
+    replayFile = r.file;
+    $('rmarks').innerHTML = (r.marks || []).map(([s, k]) => {
+      const x = (100 * s / (r.dur || 1)).toFixed(2);
+      return `<i class="${k}" style="left:${x}%"></i><span style="left:${x}%;color:${k === 'arm' ? '#ff8a80' : '#c5e1a5'}">${k}</span>`;
+    }).join('');
+    if (r.mission) fetch('/api/recording_mission?name=' + encodeURIComponent(r.file)).then(x => x.json()).then(m => {
+      if (m.mission && m.mission !== $('text').value) { $('file').value = ''; $('text').value = m.mission; $('check').click(); }
+    }).catch(() => {});
+  }
+}
+async function replayCmd(action, value) {
+  try {
+    const r = await fetch('/api/replay', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action, value }) });
+    telShow(await r.json());
+  } catch (e) { /* app stopped */ }
+}
+$('rplay').onclick = () => replayCmd($('rplay').textContent === '▶' ? 'play' : 'pause');
+$('rspeed').onclick = () => {
+  const order = [1, 2, 4, 8, 16], now = parseFloat($('rspeed').textContent);
+  replayCmd('speed', order[(order.indexOf(now) + 1) % order.length]);
+};
+$('rpos').oninput = () => { rDragging = true; $('rtime').firstChild.textContent = fmtT(+$('rpos').value); };
+$('rpos').onchange = () => { rDragging = false; replayCmd('seek', +$('rpos').value); };
+$('recsel').onchange = telSave;
+L.DomEvent.disableClickPropagation($('replaybar'));
+setInterval(() => { if (replayActive) telLoad(); }, 400);   // smooth timeline while replaying
+async function telSave() {
+  const body = { source: $('telsrc').value, usb_dev: $('teldev').value, udp_port: +$('telport').value,
+    to_mwp: $('tomwp').checked, mwp_port: +$('mwpport').value, home_rule: $('homerule').value,
+    replay_file: $('recsel').value || '' };
+  const r = await fetch('/api/telemetry', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const t = await r.json();
+  if (t.error) alert(t.error);
+  telShow(t);
+}
+['telsrc', 'teldev', 'telport', 'tomwp', 'mwpport', 'homerule'].forEach(id => { $(id).onchange = telSave; });
+setInterval(telLoad, 2000);
+telLoad();
+$('panelbtn').onclick = tpPopout;
+function applyTheme() {
+  document.body.classList.toggle('light', LIGHT);
+  $('themebtn').textContent = LIGHT ? '☾' : '☀';
+  $('themebtn').title = LIGHT ? 'Dark theme' : 'Light theme';
+  PLAN_COL = TH().plan;
+  graphVer++; draw(); osd(); live();
+}
+$('themebtn').onclick = () => {
+  LIGHT = !LIGHT;
+  try { localStorage.setItem('uavmap-theme', LIGHT ? 'light' : 'dark'); } catch (e) { /* no storage */ }
+  applyTheme();
+};
+applyTheme();
+
+
+// ---- waypoint editor: drag a waypoint to move it, click it for altitude / delete,
+// double-click the map to add one at the end, Save (bottom of the panel) writes the file.
+// Every edit is done on the server on the WHOLE mission file (mission_io), the text box
+// gets the new file, and the route is checked again automatically.
+let editChain = Promise.resolve(), editTimer = null;
+const WP_ICON = L.divIcon({ className: 'wpicon', iconSize: [14, 14], iconAnchor: [7, 7] });
+function postJson(url, body) {
+  return request(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+}
+function absAlt(w) { const mode = $('mode').value; return mode === 'asl' || (mode === 'auto' && (w.p3 & 1)); }
+function aslOf(w) { const g = homeGround(); return absAlt(w) ? w.alt : (g === null ? null : g + w.alt); }
+function rawAlt(w, asl) { const g = homeGround(); return absAlt(w) ? asl : asl - g; }
+const WP_TYPES = { WAYPOINT: 'Waypoint', POSHOLD_TIME: 'Loiter', LAND: 'Land' };
+function wpDetails() {
+  const doc = new DOMParser().parseFromString($('text').value, 'application/xml');
+  if (doc.getElementsByTagName('parsererror').length) return [];
+  const out = [];
+  for (const el of doc.getElementsByTagName('*')) {
+    if (el.localName.toLowerCase() !== 'missionitem') continue;
+    const a = {};
+    for (const at of el.attributes) a[at.name.toLowerCase()] = at.value;
+    const act = (a.action ?? 'WAYPOINT').toUpperCase();
+    if (!(act in WP_TYPES)) continue;
+    const lat = parseFloat(a.lat), lon = parseFloat(a.lon), alt = parseFloat(a.alt);
+    if (![lat, lon, alt].every(isFinite) || Math.abs(lat) > 90 || Math.abs(lon) > 180 || !(lat || lon)) continue;
+    out.push({ action: act, p1: Math.round(parseFloat(a.parameter1) || 0), p2: Math.round(parseFloat(a.parameter2) || 0) });
+  }
+  return out;
+}
+let wpMarkers = [];
+function drawWps(wps) {
+  wpMarkers = [];
+  const det = wpDetails();
+  wps.forEach((w, i) => {
+    if (det.length === wps.length && det[i].action === 'POSHOLD_TIME')   // loiter: dashed ring
+      L.circleMarker([w.lat, w.lon], { radius: 16, color: '#26c6a6', weight: 1.5, dashArray: '4 4', fill: false, interactive: false }).addTo(routeLayer);
+    const mk = L.marker([w.lat, w.lon], { icon: WP_ICON, draggable: true, keyboard: false, zIndexOffset: 700 })
+      .bindTooltip('WP' + (i + 1), { direction: 'top', offset: [0, -8] }).addTo(routeLayer);
+    let line = null;
+    mk.on('dragstart', () => {
+      wpDragging = true; lastDragEvent = Date.now();
+      trace('drag_start', { wp: i + 1 });
+      map.closePopup();
+      line = L.polyline([], { color: '#fff', weight: 2, dashArray: '5 5', interactive: false }).addTo(map);
+    });
+    mk.on('drag', e => {
+      lastDragEvent = Date.now();
+      const p = [];
+      if (i > 0) p.push([wps[i - 1].lat, wps[i - 1].lon]);
+      p.push(e.latlng);
+      if (i < wps.length - 1) p.push([wps[i + 1].lat, wps[i + 1].lon]);
+      line.setLatLngs(p);
+    });
+    mk.on('dragend', e => {
+      dragFinished();
+      trace('drag_end', { wp: i + 1, px: Math.round(e.distance) });
+      if (line) { line.remove(); line = null; }
+      const ll = mk.getLatLng();
+      if (e.distance < 4) mk.setLatLng([w.lat, w.lon]);   // a click, not a move
+      else editOp({ op: 'move', index: i, lat: ll.lat, lon: ll.lng });
+      if (renderAfterDrag) { renderAfterDrag = false; render(); }
+    });
+    mk.on('click', e => { L.DomEvent.stopPropagation(e); wpPopup(wps, i, mk); });
+    wpMarkers[i] = mk;
+  });
+}
+function editOp(op, done) {
+  ticket++;   // a route check still running is for the mission before this edit
+  TRACE.editsPending++;
+  const what = { op: op.op, wp: op.index != null ? op.index + 1 : null, where: op.where, type: op.type };
+  trace('edit_queued', what);
+  editChain = editChain.then(async () => {
+    const t0 = performance.now();
+    try {
+      const r = await postJson('/api/mission_edit', { mission: $('text').value, ...op });
+      trace('edit_done', { ...what, took_ms: Math.round(performance.now() - t0), wps: r.wps.length });
+      $('text').value = r.mission;
+      ticket++;
+      EDIT = { wps: r.wps };
+      if (M) render();
+      if (done) done(r);
+      clearTimeout(editTimer);
+      editTimer = setTimeout(() => analyze(true, 'edit'), recheckDelayMs);
+    } catch (e) {
+      trace('edit_failed', { ...what, took_ms: Math.round(performance.now() - t0), error: String(e.message).slice(0, 300) });
+      say('banner', 'Edit not applied: ' + e.message, '#b71c1c');
+      if (M) { const keep = $('banner').textContent; render(); say('banner', keep, '#b71c1c'); }
+      if (EDIT) {   // earlier edits still need their check (this one cancelled the running one)
+        clearTimeout(editTimer);
+        editTimer = setTimeout(() => analyze(true, 'edit'), recheckDelayMs);
+      }
+    } finally { TRACE.editsPending--; }
+  });
+  return editChain;
+}
+// building clearance at waypoint i for the popup: the lowest clearance of the route samples within
+// WP_CLR_WINDOW_M of it (GPS / position error), for altitude v m ASL (as typed, maybe not sent
+// yet: the plan line near the waypoint moves by the change × how close the sample is to it).
+// undefined = route not checked for these positions yet, null = no building / ground data there.
+const WP_CLR_WINDOW_M = 25;
+function wpClearance(wps, i, v) {
+  if (!M || !M.pts || !M.wps || M.wps.length !== wps.length || !isFinite(M.wps[i].asl)) return undefined;
+  const dAlt = v - M.wps[i].asl;
+  const same = (a, b) => Math.abs(a.lat - b.lat) < 1e-6 && Math.abs(a.lon - b.lon) < 1e-6;
+  if (!wps.every((w, k) => same(w, M.wps[k]))) return undefined;
+  const len = k => map.distance([M.wps[k].lat, M.wps[k].lon], [M.wps[k + 1].lat, M.wps[k + 1].lon]);
+  const lenIn = i > 0 ? len(i - 1) : 0, lenOut = i < M.wps.length - 1 ? len(i) : 0;
+  let worst = null;
+  M.pts.forEach(p => {
+    if (p.clr === null || p.clr === undefined) return;
+    let w;
+    if (p.leg === i && p.t * lenOut <= WP_CLR_WINDOW_M) w = 1 - p.t;
+    else if (p.leg === i - 1 && (1 - p.t) * lenIn <= WP_CLR_WINDOW_M) w = p.t;
+    else return;
+    const c = p.clr + dAlt * w;
+    if (worst === null || c < worst) worst = c;
+  });
+  return worst;
+}
+function wpPopup(wps, i, mk) {
+  trace('popup', { wp: i + 1 });
+  const w = wps[i], g = homeGround();
+  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; };
+  const box = el('div', 'wppop');
+  const inp = el('input');
+  inp.type = 'number'; inp.step = '1'; inp.setAttribute('aria-label', 'Altitude, m above sea level');
+  const a0 = aslOf(w);
+  inp.value = a0 === null ? '' : Math.round(a0);
+  const ud = el('span', 'ud'), up = el('button', '', '▲'), dn = el('button', '', '▼');
+  up.title = 'Up 5 m'; dn.title = 'Down 5 m'; ud.append(up, dn);
+  const rel = el('span', 'rel');
+  rel.title = `Building clearance: lowest within ±${WP_CLR_WINDOW_M} m of this waypoint along the route (updates as you type)`;
+  const more = el('button', 'more', '▾'), del = el('button', 'del', '✕');
+  more.title = 'Settings (click to close)'; more.setAttribute('aria-expanded', 'true');
+  more.classList.add('on');
+  del.title = 'Delete this waypoint';
+  box.append(el('b', '', String(i + 1)), inp, ud, el('span', '', 'm ASL'), rel, more, del);
+  // second line: leg speed (INAV: multirotors only; empty = flight controller default), type, loiter time
+  const d = wpDetails()[i] || { action: 'WAYPOINT', p1: 0, p2: 0 };
+  const row2 = el('div', 'wprow2');
+  const spd = el('input', 'spd');
+  spd.type = 'number'; spd.min = '0'; spd.step = '0.5'; spd.placeholder = 'auto';
+  spd.setAttribute('aria-label', 'Speed, m/s');
+  spd.title = 'Speed to this waypoint, m/s (INAV: multirotors only). Empty = flight controller default speed';
+  const cms = d.action === 'POSHOLD_TIME' ? d.p2 : d.p1;
+  spd.value = cms >= 50 ? +(cms / 100).toFixed(1) : '';
+  const typ = el('select', 'typ');
+  typ.setAttribute('aria-label', 'Waypoint type');
+  Object.entries(WP_TYPES).forEach(([v, t]) => typ.append(new Option(t, v)));
+  typ.value = d.action;
+  const hold = el('input', 'hold'), holdU = el('span', '', 's');
+  hold.type = 'number'; hold.min = '1'; hold.step = '1';
+  hold.setAttribute('aria-label', 'Loiter time, seconds');
+  hold.value = d.action === 'POSHOLD_TIME' ? d.p1 : 30;
+  row2.append(spd, el('span', '', 'm/s'), typ, hold, holdU);
+  const ins = el('div', 'wpins');
+  const addBefore = el('button', 'ins'), addAfter = el('button', 'ins');
+  addBefore.title = `Add a waypoint before ${i + 1}`; addAfter.title = `Add a waypoint after ${i + 1}`;
+  addBefore.setAttribute('aria-label', addBefore.title); addAfter.setAttribute('aria-label', addAfter.title);
+  addBefore.innerHTML = '<svg width="30" height="14" viewBox="0 0 30 14" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M2 7h6M5 4v6"/><path d="M12 7h10" stroke-dasharray="2 2"/><circle cx="25" cy="7" r="3.2" fill="currentColor" stroke="none"/></svg>';
+  addAfter.innerHTML = '<svg width="30" height="14" viewBox="0 0 30 14" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="5" cy="7" r="3.2" fill="currentColor" stroke="none"/><path d="M8 7h10" stroke-dasharray="2 2"/><path d="M22 7h6M25 4v6"/></svg>';
+  ins.append(addBefore, addAfter);
+  // everything you can set sits under ▾: open when the popup opens, ▾ closes it
+  const menu = el('div', 'wpmenu');
+  menu.append(row2, ins);
+  const wrap = el('div', 'wpwrap');
+  wrap.append(box, menu);
+  let timer = null;
+  const showRel = () => {
+    const v = parseFloat(inp.value), c = isFinite(v) ? wpClearance(wps, i, v) : undefined;
+    rel.textContent = c === undefined ? '…' : c === null ? '?' : (c >= 0 ? '+' : '') + Math.round(c);
+    rel.style.color = c === undefined || c === null ? '' : clrCol(c);
+  };
+  const send = () => {
+    clearTimeout(timer);
+    const v = parseFloat(inp.value);
+    if (!isFinite(v) || (!absAlt(w) && g === null)) return;
+    const raw = Math.round(rawAlt(w, v));
+    if (raw === w.alt) return;
+    w.alt = raw;
+    editOp({ op: 'alt', index: i, alt: raw });
+  };
+  const soon = () => { showRel(); clearTimeout(timer); timer = setTimeout(send, 700); };
+  const step = d => { inp.value = (parseFloat(inp.value) || 0) + d; soon(); };
+  inp.addEventListener('input', soon);
+  inp.addEventListener('keydown', e => { if (e.key === 'Enter') send(); });
+  inp.addEventListener('wheel', e => { e.preventDefault(); step(e.deltaY < 0 ? 1 : -1); }, { passive: false });
+  up.onclick = () => step(5);
+  dn.onclick = () => step(-5);
+  const setBody = () => ({ op: 'set', index: i, type: typ.value, speed: spd.value.trim(),
+    hold: typ.value === 'POSHOLD_TIME' ? hold.value.trim() : '' });
+  let lastSet = JSON.stringify(setBody()), t2 = null;
+  const sendSet = () => {
+    clearTimeout(t2);
+    const b = setBody(), key = JSON.stringify(b);
+    if (key === lastSet) return;
+    lastSet = key;
+    editOp(b);
+  };
+  const setSoon = () => { clearTimeout(t2); t2 = setTimeout(sendSet, 700); };
+  [spd, hold].forEach(f => {
+    f.addEventListener('input', setSoon);
+    f.addEventListener('keydown', e => { if (e.key === 'Enter') sendSet(); });
+  });
+  spd.addEventListener('wheel', e => {
+    e.preventDefault();
+    spd.value = Math.max(0, (parseFloat(spd.value) || 0) + (e.deltaY < 0 ? 1 : -1)) || '';
+    setSoon();
+  }, { passive: false });
+  hold.addEventListener('wheel', e => {
+    e.preventDefault();
+    hold.value = Math.max(1, (parseInt(hold.value) || 0) + (e.deltaY < 0 ? 5 : -5));
+    setSoon();
+  }, { passive: false });
+  let pop = null;
+  const showHold = () => { hold.hidden = holdU.hidden = typ.value !== 'POSHOLD_TIME'; if (pop) pop.update(); };
+  typ.onchange = () => { showHold(); sendSet(); };
+  showHold();
+  del.onclick = () => { map.closePopup(); editOp({ op: 'delete', index: i }); };
+  // the new waypoint goes halfway along the leg (before the first: towards home;
+  // after the last: a bit further on), same altitude; its popup opens to adjust it
+  const insert = where => {
+    const mid = (a, b) => ({ lat: (a.lat + b.lat) / 2, lon: (a.lon + b.lon) / 2 });
+    const prev = i > 0 ? wps[i - 1] : (M && M.homePt), next = wps[i + 1];
+    const far = (a, b) => a && map.distance([a.lat, a.lon], [b.lat, b.lon]) > 5;
+    let p;
+    if (where === 'before') p = far(prev, w) ? mid(prev, w) : null;
+    else if (next) p = mid(w, next);
+    else if (far(prev, w)) {
+      const k = Math.min(0.5, 300 / map.distance([prev.lat, prev.lon], [w.lat, w.lon]));
+      p = { lat: w.lat + (w.lat - prev.lat) * k, lon: w.lon + (w.lon - prev.lon) * k };
+    }
+    if (!p) p = { lat: w.lat + (where === 'before' ? -0.0005 : 0.0005), lon: w.lon };   // ~55 m
+    send(); sendSet();   // typed values go in first
+    map.closePopup();
+    const n = where === 'before' ? i : i + 1;
+    editOp({ op: 'insert', index: i, where, lat: p.lat, lon: p.lon },
+      r => { if (wpMarkers[n]) wpPopup(r.wps, n, wpMarkers[n]); });
+  };
+  addBefore.onclick = () => insert('before');
+  addAfter.onclick = () => insert('after');
+  showRel();
+  wpPopupRefresh = showRel;   // the route check comes back while the popup is open: new clearance
+  L.DomEvent.disableClickPropagation(wrap);
+  L.DomEvent.disableScrollPropagation(wrap);
+  pop = L.popup({ closeButton: false, className: 'wppopup', offset: [0, -6], autoPanPadding: [20, 20] })
+    .setLatLng(mk.getLatLng()).setContent(wrap).openOn(map);
+  more.onclick = () => {
+    menu.hidden = !menu.hidden;
+    more.setAttribute('aria-expanded', String(!menu.hidden));
+    more.classList.toggle('on', !menu.hidden);
+    more.title = menu.hidden ? 'Settings' : 'Settings (click to close)';
+    pop.update();
+  };
+  map.once('popupclose', () => { wpPopupRefresh = null; send(); sendSet(); });   // closing the popup keeps typed values
+}
+map.on('dblclick', e => {
+  lastMapClick = performance.now();   // the clicks of this double click make no roof popup
+  if (!M || picking) return;
+  editOp({ op: 'add', lat: e.latlng.lat, lon: e.latlng.lng });
+});
+$('savemission').onclick = async () => {
+  const text = $('text').value;
+  if (!text.trim()) return say('banner', 'Nothing to save: load a mission first', '#b71c1c');
+  trace('save_start', { edits_pending: TRACE.editsPending });
+  await editChain;   // edits still being applied go in first
+  try {
+    const r = await postJson('/api/mission_export', { mission: $('text').value,
+      home_ground: M ? homeGround() : null, home: M ? M.homePt : null });
+    let name = (missionName || 'mission.mission').replace(/\.(xml|txt)$/i, '');
+    if (!/\.mission$/i.test(name)) name += '.mission';
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([r.mission], { type: 'application/xml' }));
+    a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+    trace('save_done', { name, mode: r.mode, problems: r.problems.length });
+    const how = { asl: 'm ASL', relative: 'relative to home', keep: 'as in the file' }[r.mode] || r.mode;
+    say('banner', `Saved ${name} · altitudes ${how}` + (r.problems.length ? ' · check: ' + r.problems.join('; ') : ''),
+      r.problems.length ? '#e65100' : '#1b5e20');
+  } catch (e) {
+    say('banner', 'Not saved: ' + e.message, '#b71c1c');
+  }
+};

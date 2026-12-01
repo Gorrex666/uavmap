@@ -1,0 +1,749 @@
+#!/usr/bin/env python3
+"""Live telemetry straight from the radio (CRSF).
+
+Two ways in, chosen in the page (Telemetry source):
+  usb  EdgeTX radio on USB, set to "Serial (VCP)" with
+       System > Hardware > USB-VCP = Telemetry Mirror (e.g. /dev/ttyACM0)
+  udp  radio over WiFi (ELRS backpack), UDP port (config.ini [telemetry] udp_port, 14550 by default)
+
+Listen-only: nothing is ever sent to the radio or the aircraft.
+Optionally a copy of every valid frame goes to mwp on UDP (what crsf_bridge.py
+did), if you want mwp open too:  mwp -d udp://:3000 -a --no-poll
+
+Publishes position, speed, sats, home, attitude, battery, link quality and
+flight mode for the map page and the telemetry panel.
+Home: INAV does not send its home over CRSF, so it is taken here the same way
+INAV takes it: the GPS position at the moment the aircraft arms.
+"""
+import collections
+import json
+import math
+import os
+import select
+import socket
+import struct
+import threading
+import time
+from pathlib import Path
+
+import feed
+
+SETTINGS_FILE = Path(__file__).resolve().parent / "telemetry_settings.json"
+DEFAULTS = {"source": "usb", "usb_dev": "/dev/ttyACM0", "udp_port": 14550,
+            "to_mwp": False, "mwp_port": 3000, "home_rule": "FIRST_ARM", "replay_file": ""}
+settings = dict(DEFAULTS)
+gen = 0                       # bumped on every settings change: readers restart
+status = {"open": False, "error": None, "frames": 0, "rate": {}, "forwarded": 0,
+          "from": None}
+_lock = threading.Lock()
+
+SYNC = (0xC8, 0xEA, 0xEE, 0xEC)
+DISARMED = {"WAIT", "!ERR", "OK"}          # INAV telemetry/crsf.c, disarmed texts
+TX_MW = [0, 10, 25, 100, 500, 1000, 2000, 250, 50]
+NO_DATA_S = 3          # no valid frame for this long: "not connected"
+POWER_OFF_S = 30       # no frame for this long: treat as a battery change (new first arm)
+FORWARD_SKIP = {0x3A}  # radio-sync frames mwp has no use for (as crsf_bridge.py)
+
+
+def crc8(data):
+    c = 0
+    for b in data:
+        c ^= b
+        for _ in range(8):
+            c = ((c << 1) ^ 0xD5) & 0xFF if c & 0x80 else (c << 1) & 0xFF
+    return c
+
+
+def frames(buf):
+    """Take complete CRC-valid CRSF frames out of buf (bytearray, consumed).
+    Works on raw serial bytes and on UDP data with or without a wrapper."""
+    out, i = [], 0
+    while len(buf) - i >= 4:
+        n = buf[i + 1]
+        if buf[i] not in SYNC or not 2 <= n <= 62:
+            i += 1
+            continue
+        end = i + 2 + n
+        if end > len(buf):
+            break
+        if crc8(buf[i + 2:end - 1]) == buf[end - 1]:
+            out.append(bytes(buf[i:end]))
+            i = end
+        else:
+            i += 1
+    del buf[:i]
+    return out
+
+
+def dbm(b):
+    """RSSI byte to dBm. CRSF spec: positive, meaning -dBm (60 = -60 dBm).
+    ExpressLRS sends it already negative as a signed byte (248 = -8 dBm)."""
+    return b - 256 if b > 127 else -b
+
+
+class Decoder:
+    """Turns CRSF frames into feed updates, and works out home and vario."""
+
+    def __init__(self):
+        self.mode = None          # last flight mode text
+        self.armed = None
+        self.armed_once = False   # since power-on (for INAV's FIRST_ARM)
+        self.gps = None           # (time, lat, lon, alt) of the last good fix
+        self.want_home = False    # armed without a fix: take the next fix
+        self.last_frame = 0.0
+        self.vario_time = 0.0     # last real vario frame
+        self.alt_hist = []        # (time, alt) for vario from GPS height
+        self.connected = False
+
+    def frame(self, f, now):
+        kind, p = f[2], f[3:-1]
+        if now - self.last_frame > POWER_OFF_S and self.last_frame:
+            self.armed_once = False   # long silence: battery changed, FC restarted
+            self.armed = None
+        self.last_frame = now
+        if not self.connected:
+            self.connected = True
+            feed.publish(connected=True)
+        try:
+            handler = HANDLERS.get(kind)
+            if handler:
+                handler(self, p, now)
+        except struct.error:
+            pass   # short frame: ignore
+
+    def tick(self, now):
+        """Called about once a second, also when nothing arrives."""
+        if self.connected and now - self.last_frame > NO_DATA_S:
+            self.connected = False
+            feed.publish(connected=False)
+
+    # ---- frame types ---------------------------------------------------------
+    def gps_frame(self, p, now):
+        lat, lon, spd, hdg, alt, sats = struct.unpack(">iiHHHB", p[:15])
+        lat, lon, alt = lat / 1e7, lon / 1e7, alt - 1000   # alt: metres ASL
+        good = not (lat == 0 and lon == 0)
+        feed.position(lat, lon, alt)   # 0,0 (no fix) is not plotted
+        # CRSF has no fix type: count a position with 4+ satellites as 3D
+        feed.publish(speed_ms=round(spd / 36, 2), course_deg=hdg / 100, sats=sats,
+                     fix=3 if good and sats >= 4 else 0)
+        if not good:
+            return
+        self.gps = (now, lat, lon, alt)
+        if self.want_home:
+            self.want_home = False
+            self.set_home(lat, lon, "first fix after arming")
+        # vario from GPS height when the FC sends no vario frame
+        self.alt_hist = [(t, a) for t, a in self.alt_hist if now - t <= 3] + [(now, alt)]
+        if now - self.vario_time > 3 and len(self.alt_hist) >= 3:
+            t0, a0 = self.alt_hist[0]
+            if now - t0 >= 1.5:
+                feed.publish(vario_ms=round((alt - a0) / (now - t0), 1))
+
+    def vario_frame(self, p, now):
+        (v,) = struct.unpack(">h", p[:2])
+        self.vario_time = now
+        feed.publish(vario_ms=v / 100)
+
+    def battery_frame(self, p, now):
+        v, a = struct.unpack(">HH", p[:4])
+        mah = int.from_bytes(p[4:7], "big")
+        feed.publish(volt_v=v / 10, amp_a=a / 10, mah=mah, batt_pct=p[7])
+
+    def link_frame(self, p, now):
+        r1, r2, lq, snr, ant, mode, pwr, drssi, dlq, dsnr = struct.unpack(">BBBbBBBBBb", p[:10])
+        feed.publish(lq_up=lq, lq_down=dlq, rssi_up_dbm=dbm(r2 if ant else r1),
+                     snr_up=snr, rssi_down_dbm=dbm(drssi), snr_down=dsnr, rf_mode=mode,
+                     tx_mw=TX_MW[pwr] if pwr < len(TX_MW) else None, link_time=time.time())
+
+    def attitude_frame(self, p, now):
+        pitch, roll, yaw = struct.unpack(">hhh", p[:6])   # radians * 10000
+        deg = lambda r: math.degrees(r / 10000)
+        feed.publish(pitch_deg=round(deg(pitch), 1), roll_deg=round(deg(roll), 1),
+                     heading_deg=round(deg(yaw) % 360, 1))
+
+    def mode_frame(self, p, now):
+        text = p.split(b"\0")[0].decode("ascii", "replace").strip()
+        armed = not (text.rstrip("*") in DISARMED or text.endswith("*"))
+        was = self.armed
+        self.mode, self.armed = text, armed
+        if not armed and text == "WAIT":
+            # INAV shows WAIT after power-on while it waits for the GPS: a new battery.
+            # Like INAV, forget the old home (the next arm sets it) and count the next
+            # arm as the first one (FIRST_ARM)
+            self.armed_once = False
+            if feed.state["home_lat"] is not None:
+                feed.publish(home_lat=None, home_lon=None, home_note="none yet: new power-on (WAIT)")
+        feed.publish(flight_mode=text, armed=armed)
+        if armed and was is False:   # seen disarmed, now armed: INAV sets home now
+            first = not self.armed_once
+            self.armed_once = True
+            if first or settings["home_rule"] == "EACH_ARM":
+                g = self.gps
+                if g and now - g[0] <= 2:
+                    self.set_home(g[1], g[2], "arm point")
+                else:
+                    self.want_home = True
+                    feed.publish(home_note="armed without GPS: home at the next fix")
+        elif armed and was is None and feed.state["home_lat"] is None:
+            feed.publish(home_note="already armed when the app started listening: "
+                                   "home unknown (set it on the map)")
+
+    def set_home(self, lat, lon, how):
+        feed.publish(home_lat=lat, home_lon=lon,
+                     home_note=f"{how} {time.strftime('%H:%M:%S')}")
+
+
+HANDLERS = {0x02: Decoder.gps_frame, 0x07: Decoder.vario_frame,
+            0x08: Decoder.battery_frame, 0x14: Decoder.link_frame,
+            0x1E: Decoder.attitude_frame, 0x21: Decoder.mode_frame}
+
+
+# ---- readers -------------------------------------------------------------------
+class Forward:
+    """Copy of every frame to mwp (one frame per datagram, like crsf_bridge.py)."""
+
+    def __init__(self):
+        self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+
+    def send(self, f):
+        if settings["to_mwp"] and f[2] not in FORWARD_SKIP:
+            try:
+                self.sock.sendto(f, ("127.0.0.1", int(settings["mwp_port"])))
+                status["forwarded"] += 1
+            except OSError:
+                pass
+
+
+def open_serial(path):
+    import termios
+    import tty
+    fd = os.open(path, os.O_RDONLY | os.O_NOCTTY | os.O_NONBLOCK)
+    try:
+        tty.setraw(fd)   # raw: no byte translation
+        a = termios.tcgetattr(fd)
+        a[6][termios.VMIN], a[6][termios.VTIME] = 1, 0
+        termios.tcsetattr(fd, termios.TCSANOW, a)
+    except termios.error:
+        pass   # not a terminal (e.g. a test pipe): read it as is
+    return fd
+
+
+def run(my_gen):
+    """Read the chosen radio input until the settings change."""
+    src = settings["source"]
+    dec, fwd, counts = DEC, Forward(), {}
+    rec = Recorder(src)
+    fd = sock = None
+    bufs = {}
+    last_report = time.time()
+    status.update(open=False, error=None, frames=0, rate={}, forwarded=0, **{"from": None})
+    try:
+        while gen == my_gen:
+            now = time.time()
+            if fd is None and sock is None:   # (re)open
+                try:
+                    if src == "usb":
+                        fd = open_serial(settings["usb_dev"])
+                    else:
+                        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+                        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                        sock.bind(("0.0.0.0", int(settings["udp_port"])))
+                    status.update(open=True, error=None)
+                except OSError as e:
+                    fd = sock = None
+                    hint = ""
+                    if src == "usb" and e.errno == 13:
+                        hint = " (run once: sudo usermod -aG dialout $USER, then log out and in)"
+                    elif src == "usb" and e.errno == 2:
+                        hint = " (radio not plugged in, or not in USB Serial (VCP) mode)"
+                    elif src == "udp" and e.errno == 98:
+                        hint = " (another program uses this port, e.g. mwp: close it, or start it on another port and tick 'Also send to mwp')"
+                    status.update(open=False, error=f"{e.strerror}{hint}")
+                    dec.tick(now)
+                    for _ in range(20):
+                        if gen != my_gen:
+                            return
+                        time.sleep(0.1)
+                    continue
+            r, _, _ = select.select([fd if fd is not None else sock], [], [], 0.5)
+            now = time.time()
+            if r:
+                if fd is not None:
+                    data = os.read(fd, 1024)
+                    if not data:
+                        raise OSError(0, "radio disconnected")
+                    key = "usb"
+                else:
+                    data, addr = sock.recvfrom(4096)
+                    key = addr[0]
+                    status["from"] = f"{addr[0]}:{addr[1]}"
+                buf = bufs.setdefault(key, bytearray())
+                buf.extend(data)
+                if len(buf) > 8192:
+                    del buf[:-1024]
+                for f in frames(buf):
+                    status["frames"] += 1
+                    counts[f[2]] = counts.get(f[2], 0) + 1
+                    dec.frame(f, now)
+                    fwd.send(f)
+                    rec.frame(f, now, dec.armed)
+            dec.tick(now)
+            rec.tick(now)
+            if now - last_report >= 5:
+                status["rate"] = {f"0x{k:02X}": round(n / (now - last_report), 1)
+                                  for k, n in sorted(counts.items())}
+                counts.clear()
+                last_report = now
+    except OSError as e:
+        status.update(open=False, error=e.strerror or str(e))
+        time.sleep(1)
+    finally:
+        rec.close()
+        if fd is not None:
+            os.close(fd)
+        if sock is not None:
+            sock.close()
+
+
+# ---- flight recording ---------------------------------------------------------------
+# Every flight is saved (config.ini [recording] record_flights) as JSON lines:
+#   first line  {"type": "header", ...}  with the mission loaded in the app at arming
+#   then        {"t": seconds, "x": "<CRSF frame as hex>"}  every frame as received
+REC_DIR = Path(__file__).resolve().parent / "recordings"
+REC_BEFORE_S, REC_AFTER_S = 30, 10
+mission_text = lambda: None   # app.py sets this: the mission loaded in the page
+recording_now = {"name": None}
+
+
+class Recorder:
+    def __init__(self, source):
+        self.source = source
+        self.pre = collections.deque()   # last REC_BEFORE_S seconds, while not recording
+        self.fh, self.t0, self.stop_at, self.last = None, None, None, 0.0
+
+    def frame(self, f, now, armed):
+        self.last = now
+        if self.fh:
+            self.write(f, now)
+            if armed:
+                self.stop_at = None
+            elif self.stop_at is None:
+                self.stop_at = now + REC_AFTER_S
+            elif now >= self.stop_at:
+                self.close()
+            return
+        self.pre.append((now, f))
+        while self.pre and now - self.pre[0][0] > REC_BEFORE_S:
+            self.pre.popleft()
+        if armed and config().get("record_flights", True):
+            self.open(now)
+
+    def open(self, now):
+        try:
+            REC_DIR.mkdir(exist_ok=True)
+            name = time.strftime("flight_%Y%m%d_%H%M%S.jsonl")
+            self.fh = open(REC_DIR / name, "w", buffering=1)
+        except OSError as e:
+            print("Cannot record the flight:", e)
+            self.fh = None
+            return
+        self.t0 = self.pre[0][0] if self.pre else now
+        try:
+            mission = mission_text()
+        except Exception:
+            mission = None
+        self.fh.write(json.dumps({"type": "header", "version": 1, "start": self.t0,
+                                  "started": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(self.t0)),
+                                  "source": self.source, "home_rule": settings["home_rule"],
+                                  "mission": mission}) + "\n")
+        for t, f in self.pre:
+            self.write(f, t)
+        self.pre.clear()
+        recording_now["name"] = name
+        print("Recording the flight:", name)
+
+    def write(self, f, t):
+        try:
+            self.fh.write(json.dumps({"t": round(t - self.t0, 3), "x": f.hex()}) + "\n")
+        except OSError:
+            self.close()
+
+    def tick(self, now):
+        # 10 s after disarming (even if the radio went quiet), or telemetry gone for good
+        if self.fh and ((self.stop_at is not None and now >= self.stop_at) or now - self.last > POWER_OFF_S):
+            self.close()
+
+    def close(self):
+        if self.fh:
+            try:
+                self.fh.close()
+            except OSError:
+                pass
+            print("Recording saved:", recording_now["name"])
+            self.fh, self.stop_at = None, None
+            recording_now["name"] = None
+
+
+def recording_info(path):
+    """Header, length and arm / disarm times of a recording (None if unreadable)."""
+    try:
+        with open(path, "rb") as fh:
+            head = json.loads(fh.readline())
+            fh.seek(0, 2)
+            fh.seek(max(0, fh.tell() - 400))
+            tail = fh.read().decode("ascii", "replace").strip().splitlines()
+        dur = json.loads(tail[-1]).get("t", 0) if tail else 0
+        return {"name": path.name, "started": head.get("started", path.stem), "dur": dur,
+                "mission": bool(head.get("mission"))}
+    except (OSError, ValueError, IndexError, AttributeError):
+        return None
+
+
+def list_recordings():
+    if not REC_DIR.is_dir():
+        return []
+    out = [recording_info(p) for p in sorted(REC_DIR.glob("flight_*.jsonl"), reverse=True)]
+    return [r for r in out if r and r["name"] != recording_now["name"]]
+
+
+def recording_mission(name):
+    p = REC_DIR / Path(name).name
+    try:
+        with open(p) as fh:
+            return json.loads(fh.readline()).get("mission")
+    except (OSError, ValueError):
+        return None
+
+
+# ---- replay -----------------------------------------------------------------------------
+replay = {"file": None, "frames": [], "dur": 0.0, "pos": 0.0, "playing": False, "speed": 1,
+          "marks": [], "mission": False, "error": None, "seek": None, "start": 0.0}
+_replay_lock = threading.Lock()
+
+
+def load_replay(name):
+    replay.update(file=name, frames=[], dur=0.0, pos=0.0, playing=False, marks=[], mission=False,
+                  error=None, seek=None)
+    try:
+        with open(REC_DIR / name) as fh:
+            head = json.loads(fh.readline())
+            frs = []
+            for line in fh:
+                try:
+                    d = json.loads(line)
+                    frs.append((float(d["t"]), bytes.fromhex(d["x"])))
+                except (ValueError, KeyError):
+                    continue
+    except (OSError, ValueError) as e:
+        replay["error"] = f"cannot read {name}: {e}"
+        return
+    marks, armed = [], None
+    for t, f in frs:   # arm / disarm moments for the timeline
+        if f[2] == 0x21:
+            text = f[3:-1].split(b"\0")[0].decode("ascii", "replace").strip()
+            a = not (text.rstrip("*") in DISARMED or text.endswith("*"))
+            if armed is not None and a != armed:
+                marks.append([t, "arm" if a else "disarm"])
+            armed = a
+    replay.update(frames=frs, dur=frs[-1][0] if frs else 0.0, marks=marks,
+                  mission=bool(head.get("mission")), start=float(head.get("start", 0)), playing=True)
+
+
+def replay_control(action, value=None):
+    with _replay_lock:
+        if action == "play":
+            if replay["pos"] >= replay["dur"]:
+                replay["seek"] = 0.0
+            replay["playing"] = True
+        elif action == "pause":
+            replay["playing"] = False
+        elif action == "speed":
+            v = float(value)
+            if v not in (1, 2, 4, 8, 16):
+                raise ValueError("speed must be 1, 2, 4, 8 or 16")
+            replay["speed"] = v
+        elif action == "seek":
+            replay["seek"] = max(0.0, min(float(value), replay["dur"]))
+        else:
+            raise ValueError("unknown replay action")
+    return info()
+
+
+def run_replay(my_gen):
+    """Play a recording through the same decoder as live telemetry (nothing is sent anywhere)."""
+    name = settings["replay_file"]
+    status.update(open=False, error=None, frames=0, rate={}, forwarded=0, **{"from": None})
+    if not name:
+        status["error"] = "choose a recording"
+        while gen == my_gen:
+            time.sleep(0.2)
+        return
+    if replay["file"] != name or not replay["frames"]:
+        load_replay(name)
+    if replay["error"]:
+        status["error"] = replay["error"]
+        while gen == my_gen:
+            time.sleep(0.2)
+        return
+    status.update(open=True, **{"from": name})
+    frs, idx = replay["frames"], 0
+
+    def restart():
+        global DEC
+        DEC = Decoder()
+        feed.reset("replay")
+        return 0
+
+    idx = restart()
+    replay["pos"] = 0.0
+    last = time.monotonic()
+    while gen == my_gen:
+        with _replay_lock:
+            seek, replay["seek"] = replay["seek"], None
+            playing, speed = replay["playing"], replay["speed"]
+        if seek is not None:
+            if seek < replay["pos"]:
+                idx = restart()
+            while idx < len(frs) and frs[idx][0] <= seek:   # fast forward, no waiting
+                DEC.frame(frs[idx][1], replay["start"] + frs[idx][0])
+                idx += 1
+            replay["pos"] = seek
+        now = time.monotonic()
+        if playing:
+            replay["pos"] = min(replay["dur"], replay["pos"] + (now - last) * speed)
+            while idx < len(frs) and frs[idx][0] <= replay["pos"]:
+                DEC.frame(frs[idx][1], replay["start"] + frs[idx][0])
+                status["frames"] += 1
+                idx += 1
+            if idx >= len(frs):
+                replay["playing"] = False
+        last = now
+        DEC.tick(replay["start"] + replay["pos"])
+        time.sleep(0.02)
+
+
+DEC = Decoder()   # kept across reconnects (arm state, first arm); new on source change
+
+
+def worker():
+    while True:
+        my_gen = gen
+        if settings["source"] == "replay":
+            run_replay(my_gen)
+            continue
+        run(my_gen)
+        if gen == my_gen:   # device lost: report it and try again
+            feed.publish(connected=False)
+
+
+# ---- settings ------------------------------------------------------------------
+def clean(new):
+    s = dict(settings)
+    for k, v in (new or {}).items():
+        if k not in DEFAULTS:
+            continue
+        if k == "source" and v not in ("usb", "udp", "replay"):
+            raise ValueError("source must be usb, udp or replay")
+        if k == "replay_file":
+            v = str(v)
+            if v and (Path(v).name != v or not v.endswith(".jsonl") or not (REC_DIR / v).is_file()):
+                raise ValueError("unknown recording")
+        if k == "home_rule" and v not in ("FIRST_ARM", "EACH_ARM"):
+            raise ValueError("home rule must be FIRST_ARM or EACH_ARM")
+        if k in ("udp_port", "mwp_port"):
+            v = int(v)
+            if not 1 <= v <= 65535:
+                raise ValueError("port must be 1-65535")
+        if k == "usb_dev":
+            v = str(v).strip()
+            if not v.startswith("/dev/"):
+                raise ValueError("USB device must be like /dev/ttyACM0")
+        if k == "to_mwp":
+            v = bool(v)
+        s[k] = v
+    if s["source"] == "udp" and s["to_mwp"] and s["udp_port"] == s["mwp_port"]:
+        raise ValueError("mwp needs a different port than the radio")
+    return s
+
+
+def apply(new, save=True):
+    global settings, gen
+    s = clean(new)
+    with _lock:
+        changed_src = s["source"] != settings["source"]
+        restart = any(s[k] != settings[k] for k in ("source", "usb_dev", "udp_port", "replay_file"))
+        settings = s
+        if restart:
+            gen += 1
+            status.update(open=False, error=None, frames=0, rate={}, forwarded=0, **{"from": None})
+    if changed_src and feed.state["source"] != "demo":
+        global DEC
+        DEC = Decoder()
+        feed.reset(s["source"])
+    if save:
+        try:
+            SETTINGS_FILE.write_text(json.dumps(settings, indent=1))
+        except OSError:
+            pass
+    return info()
+
+
+# ---- config.ini: settings you edit by hand (created on the first start) ----------
+CONFIG_FILE = Path(__file__).resolve().parent / "config.ini"
+CONFIG_TEXT = """# uavmap: settings you can edit by hand.
+# Save the file: the app picks the change up within a few seconds (no restart needed).
+# Updates (unzip) never replace this file.
+#
+# Categories:
+#   [telemetry]  radio connection
+#   [horizon]    telemetry panel
+#   [recording]  flight recordings
+#   [waypoints]  waypoint editor / mission files
+#   [debug]      tracing problems (freezes)
+
+
+# ===================================================================== TELEMETRY
+[telemetry]
+# UDP port the app listens on for the radio over WiFi (ELRS backpack).
+# The TX12 backpack broadcasts on 14550 (measured with telemetry_finder.py).
+# Used when the app starts and whenever you save this file with a new value;
+# the port box on the page can still change it until then.
+udp_port = 14550
+
+[horizon]
+# Telemetry panel horizon. yes = flip that axis.
+# INAV sends pitch with the opposite sign (checked on the real UAV: nose up showed
+# nose down), so pitch is flipped. If a direction looks wrong on your aircraft,
+# change it here.
+invert_pitch = yes
+invert_roll = no
+
+# Telemetry panel style:
+#   classic = round horizon with speed, altitude and vertical speed as numbers
+#   pfd     = flight display: horizon with speed and altitude tapes and a
+#             vertical speed bar; radio signal (dBm) shown big in the link box
+panel_style = classic
+
+
+# ===================================================================== RECORDING
+[recording]
+# Save every flight (from 30 s before arming to 10 s after disarming) in the
+# recordings folder, to replay it later (Telemetry from the radio > Replay).
+record_flights = yes
+
+
+# ===================================================================== WAYPOINTS
+[waypoints]
+# Altitude mode written to the .mission files the editor saves
+# (INAV / mwp format, "parameter3" of each waypoint):
+#   asl      = metres above sea level (parameter3 = 1). Needs INAV 3.0 or newer.
+#   relative = metres above home (parameter3 = 0). Converted with the ground
+#              height at the mission's home point.
+#   keep     = keep the mode each waypoint already has in the loaded file;
+#              new waypoints use asl.
+# The map always shows heights in metres above sea level, whatever is chosen here.
+altitude_mode = asl
+
+# Seconds to wait after the last waypoint edit (move, altitude, add, delete) before the
+# route and the line of sight (rays) are calculated again. Several quick edits are
+# checked once. 0 = right away.
+recheck_delay_s = 3
+
+
+# ===================================================================== DEBUG
+[debug]
+# Record what the page and the app do (edits, route checks, slow steps, errors) in
+# logs/trace_<date>.jsonl. If the page stops answering (frozen), the app also writes
+# what it was doing at that moment. Small files. no = off.
+trace = yes
+"""
+ALTITUDE_MODES = ("asl", "relative", "keep")   # [waypoints] altitude_mode, asl = default
+_config = {"mtime": None, "values": {"invert_pitch": True, "invert_roll": False, "record_flights": True,
+                                     "altitude_mode": "asl", "udp_port": None, "recheck_delay_s": 3.0,
+                                     "trace": True, "panel_style": "classic"},
+           "error": None}
+
+
+def config():
+    """Values from config.ini, re-read whenever the file changes."""
+    import configparser
+    try:
+        if not CONFIG_FILE.exists():
+            CONFIG_FILE.write_text(CONFIG_TEXT)
+        mtime = CONFIG_FILE.stat().st_mtime
+        if mtime != _config["mtime"]:
+            cp = configparser.ConfigParser()
+            cp.read_string(CONFIG_FILE.read_text())
+            h = cp["horizon"] if cp.has_section("horizon") else {}
+            vals = {
+                "invert_pitch": cp.getboolean("horizon", "invert_pitch", fallback=True) if h else True,
+                "invert_roll": cp.getboolean("horizon", "invert_roll", fallback=False) if h else False,
+                "record_flights": cp.getboolean("recording", "record_flights", fallback=True),
+                "altitude_mode": cp.get("waypoints", "altitude_mode", fallback="asl").strip().lower(),
+                "udp_port": cp.getint("telemetry", "udp_port", fallback=None),
+                "recheck_delay_s": cp.getfloat("waypoints", "recheck_delay_s", fallback=3.0),
+                "trace": cp.getboolean("debug", "trace", fallback=True),
+                "panel_style": cp.get("horizon", "panel_style", fallback="classic").strip().lower()}
+            # check everything first: a wrong value keeps the last good settings
+            if not 0 <= vals["recheck_delay_s"] <= 600:
+                raise ValueError(f"recheck_delay_s = {vals['recheck_delay_s']:g} must be 0-600 seconds")
+            port = vals["udp_port"]
+            if port is not None and not 1 <= port <= 65535:
+                raise ValueError(f"udp_port = {port} must be 1-65535")
+            if vals["panel_style"] not in ("classic", "pfd"):
+                raise ValueError(f"panel_style = {vals['panel_style']} unknown (use classic or pfd)")
+            _config["values"] = vals
+            if vals["altitude_mode"] not in ALTITUDE_MODES:
+                bad = vals["altitude_mode"]
+                vals["altitude_mode"] = "asl"
+                _config["mtime"] = mtime
+                _config["error"] = f"config.ini: altitude_mode = {bad} unknown (use asl, relative or keep); using asl"
+                print(_config["error"])
+                return dict(_config["values"])
+            first = _config["mtime"] is None
+            _config["mtime"], _config["error"] = mtime, None
+            print("config.ini:", _config["values"])
+            if (not first and port is not None and port != _config.get("port_applied")
+                    and port != settings["udp_port"]):
+                threading.Thread(target=_apply_config_port, args=(port,), daemon=True).start()
+            _config["port_applied"] = port
+    except (OSError, ValueError, configparser.Error) as e:
+        _config["error"] = f"config.ini: {e}"   # keep the last good values
+    return dict(_config["values"])
+
+
+def _apply_config_port(port):
+    """config.ini udp_port changed while running: switch the reader to it."""
+    try:
+        apply({"udp_port": port})
+        print(f"config.ini: listening on UDP port {port}")
+    except ValueError as e:
+        _config["error"] = f"config.ini: udp_port {port}: {e}"
+
+
+def info():
+    r = {k: replay[k] for k in ("file", "dur", "pos", "playing", "speed", "marks", "mission", "error")}
+    return {"settings": settings, "status": dict(status), "config": config(),
+            "config_error": _config["error"], "replay": r, "recording": recording_now["name"]}
+
+
+def start(source=None, demo=False):
+    """Load saved settings and start the reader thread."""
+    global settings
+    try:
+        settings = clean(json.loads(SETTINGS_FILE.read_text()))
+    except (OSError, ValueError):
+        pass
+    if source:
+        settings = clean({"source": source})
+    port = config().get("udp_port")   # also creates config.ini on the first start
+    if port is not None:
+        try:
+            settings = clean({"udp_port": port})
+        except ValueError as e:
+            _config["error"] = f"config.ini: udp_port {port}: {e}"
+    if demo:
+        feed.state["source"] = "demo"
+        return
+    feed.state["source"] = settings["source"]
+    threading.Thread(target=worker, daemon=True).start()

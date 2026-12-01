@@ -1,0 +1,101 @@
+# uavmap
+
+A mission planning check and live telemetry map for INAV aircraft, made for
+Buenos Aires but usable anywhere.
+
+- **Mission check:** load an INAV / mwp `.mission` file and see, along the whole
+  route, how high the buildings and ground are compared with your planned altitudes.
+  Each leg is marked UNSAFE / CAUTION / OK, and you get line of sight and an
+  estimated radio link from your home point.
+- **Live telemetry straight from the radio** (EdgeTX / ELRS over USB or WiFi,
+  CRSF): the UAV on the map and on the route graph, plus a telemetry panel with
+  link, attitude, speed, altitude, vertical speed and battery. mwp is not needed.
+- **Mission editor:** move, add and delete waypoints on the map and save the file.
+- **Flight recordings:** every flight is saved and can be replayed.
+- **Works offline in the field** once missions are analyzed.
+
+> **Planning aid only. This is not collision avoidance.** The building data is
+> incomplete and partly out of date, and no dataset reliably includes wires,
+> masts, antennas, cranes or trees. Always check the route yourself.
+
+## Requirements
+
+- Linux (tested on Linux Mint) with Python 3.
+- A Google account with a Google Cloud project registered for
+  [Earth Engine](https://earthengine.google.com/) (free for non-commercial use).
+  It's used to download building and ground heights. You can try the app without
+  one (see "Try it" below).
+- For live telemetry: an EdgeTX radio with ELRS, over USB (Serial VCP,
+  Telemetry Mirror) or WiFi (ELRS backpack, UDP).
+
+## Install
+
+```sh
+git clone https://github.com/Gorrex666/uavmap.git
+cd uavmap
+sudo apt install python3-venv
+python3 -m venv .venv
+.venv/bin/pip install earthengine-api shapely pyshp pillow numpy
+.venv/bin/earthengine authenticate          # sign in once
+echo your-cloud-project-id > project_id.txt  # or: export UAVMAP_PROJECT=...
+./run_mid.sh                                # then open http://127.0.0.1:8766
+```
+
+`sh install_launcher.sh` adds a desktop and menu icon.
+
+### Buenos Aires city buildings (optional, much better inside the city)
+
+Download the city's **Tejido Urbano** shapefile from
+[BA Data](https://data.buenosaires.gob.ar/), then:
+
+```sh
+.venv/bin/python build_city.py /path/to/tejido.shp
+```
+
+This creates `city_buildings.sqlite` (about 230 MB, takes about a minute). Outside
+the city, Google Open Buildings is used.
+
+## Try it without an account or a radio
+
+```sh
+.venv/bin/python app.py --fake-obstacles --demo
+```
+
+Or, with the app running and "Radio over WiFi (UDP)" selected, load
+`test/dummy_mission.mission` and run `python3 test/fake_flight.py`. It pretends
+to be the radio and flies the mission.
+
+## Settings
+
+`config.ini` is created at the first start. Edit and save it; the app picks up
+changes within a few seconds. Among other things:
+
+```ini
+[horizon]
+invert_pitch = yes      # INAV sends pitch with the opposite sign
+invert_roll = no
+panel_style = classic   # classic = round horizon, pfd = flight display
+```
+
+All the details (precision levels, home position, telemetry setup, field
+notebook install, test tools) are in [README.txt](README.txt) and
+[FIELD_INSTALL.txt](FIELD_INSTALL.txt).
+
+## Data and credits
+
+The app downloads or builds these datasets on your machine. They are not in
+this repository, and each keeps its own licence:
+
+| Data | Licence |
+|---|---|
+| FABDEM ground heights (default) | CC BY-NC-SA 4.0: **non-commercial use only**. For commercial work start with `--ground copernicus`. |
+| Google Open Buildings 2.5D | CC BY 4.0 |
+| Tejido Urbano © Gobierno de la Ciudad de Buenos Aires | CC BY 2.5 AR |
+| Background map | © OpenStreetMap contributors |
+
+[Leaflet](https://leafletjs.com/) is included in `static/` under its own licence
+(`static/LEAFLET_LICENSE`).
+
+## Licence
+
+The code is under the MIT licence: see [LICENSE](LICENSE).

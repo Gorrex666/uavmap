@@ -1,0 +1,415 @@
+"""Local queries on the city building index (see build_city.py).
+
+Heights in the city data are metres above ground. Coverage per ~250 m cell:
+  2 = cell and all neighbours have city data      -> city data alone
+  1 = cell has data but a neighbour does not      -> edge: highest of city and fallback
+  0 = no city data                                -> fallback (Open Buildings)
+"""
+import array
+import math
+import io
+import os
+import sqlite3
+import threading
+import zlib
+from functools import lru_cache
+from pathlib import Path
+
+import numpy as np
+import shapely
+from shapely.geometry import LineString, Polygon
+from shapely.ops import unary_union
+
+HERE = Path(__file__).resolve().parent
+PATH = HERE / "city_buildings.sqlite"
+GRID_DEG = 0.00025   # ground grid spacing, about 25 m (the source data is 30 m)
+SUSPECT_M = 250   # taller than any real building in the city: probably a data error
+
+
+class Local:
+    """Metres east/north of an origin (good enough over tens of km here)."""
+    def __init__(self, lat0, lon0):
+        self.lat0, self.lon0 = lat0, lon0
+        self.kx = 111320 * math.cos(math.radians(lat0))
+        self.ky = 110574
+
+    def xy(self, lon, lat):
+        return ((lon - self.lon0) * self.kx, (lat - self.lat0) * self.ky)
+
+
+class City:
+    def __init__(self, path=PATH):
+        self.path = path
+        self.local = threading.local()   # one read-only connection per thread: no waiting
+        meta = dict(self.conn().execute("SELECT k, v FROM meta"))
+        self.source = meta["source"]
+        self.cell = float(meta["cell_deg"])
+        self.cover = set(self.conn().execute("SELECT cx, cy FROM cover"))
+        self.bbox = self.conn().execute(
+            "SELECT min(minx), min(miny), max(maxx), max(maxy) FROM idx").fetchone()
+        self.ground = None   # Ground grid, so heights can be shown above sea level
+
+    def conn(self):
+        c = getattr(self.local, "db", None)
+        if c is None:
+            c = self.local.db = sqlite3.connect(f"file:{self.path}?mode=ro", uri=True)
+        return c
+
+    def rows(self, lon0, lat0, lon1, lat1):
+        return self.conn().execute(
+                "SELECT b.id, b.h, b.geom FROM idx JOIN b USING(id) "
+                "WHERE idx.maxx >= ? AND idx.minx <= ? AND idx.maxy >= ? AND idx.miny <= ?",
+                (min(lon0, lon1), max(lon0, lon1), min(lat0, lat1), max(lat0, lat1))).fetchall()
+
+    def coverage(self, lon, lat):
+        cx, cy = math.floor(lon / self.cell), math.floor(lat / self.cell)
+        if (cx, cy) not in self.cover:
+            return 0
+        ok = all((cx + i, cy + j) in self.cover for i in (-1, 0, 1) for j in (-1, 0, 1))
+        return 2 if ok else 1
+
+    def boxes(self, lon0, lat0, lon1, lat1):
+        """Bounding boxes only (fast): [(minx, maxx, miny, maxy, h)]."""
+        return self.conn().execute(
+                "SELECT minx, maxx, miny, maxy, b.h FROM idx JOIN b USING(id) "
+                "WHERE idx.maxx >= ? AND idx.minx <= ? AND idx.maxy >= ? AND idx.miny <= ? "
+                "ORDER BY b.h", (lon0, lon1, lat0, lat1)).fetchall()
+
+    def buildings(self, lon0, lat0, lon1, lat1, local, cache=None):
+        """{id: (polygon in local metres, height above ground)} touching a lon/lat box.
+        cache: {id: (polygon, h)} already decoded in the same local frame (reused)."""
+        db = self.conn()
+        hits = db.execute(
+            "SELECT id FROM idx WHERE maxx >= ? AND minx <= ? AND maxy >= ? AND miny <= ?",
+            (min(lon0, lon1), max(lon0, lon1), min(lat0, lat1), max(lat0, lat1))).fetchall()
+        out, todo = {}, []
+        for (bid,) in hits:
+            if cache is not None and bid in cache:
+                out[bid] = cache[bid]
+            else:
+                todo.append(bid)
+        for k in range(0, len(todo), 2000):   # decode only what is new, in batches
+            ids = todo[k:k + 2000]
+            q = "SELECT id, h, geom FROM b WHERE id IN (%s)" % ",".join("?" * len(ids))
+            single, multi = [], []
+            for bid, h, blob in db.execute(q, ids):
+                a = np.frombuffer(zlib.decompress(blob), dtype=np.int32)
+                nparts = int(a[0])
+                xy = a[1 + nparts:].reshape(-1, 2) / 1e7
+                xy = np.column_stack(((xy[:, 0] - local.lon0) * local.kx, (xy[:, 1] - local.lat0) * local.ky))
+                if nparts == 1:
+                    if len(xy) >= 3:
+                        single.append((bid, h, xy))
+                else:
+                    starts = list(a[1:1 + nparts]) + [len(xy)]
+                    multi.append((bid, h, [xy[s0:e0] for s0, e0 in zip(starts, starts[1:]) if e0 - s0 >= 3]))
+            if single:
+                polys = shapely.polygons([shapely.linearrings(xy) for _, _, xy in single])
+                bad = ~shapely.is_valid(polys)
+                if bad.any():   # repair only the few invalid outlines
+                    polys[bad] = shapely.buffer(polys[bad], 0)
+                for (bid, h, _), poly in zip(single, polys):
+                    out[bid] = (poly, h)
+            for bid, h, rings in multi:   # holes are ignored: any part of the footprint counts
+                parts = [Polygon(r).buffer(0) for r in rings]
+                if parts:
+                    out[bid] = (parts[0] if len(parts) == 1 else unary_union(parts), h)
+            if cache is not None:
+                for bid in ids:
+                    if bid in out:
+                        cache[bid] = out[bid]
+        return out
+
+    def strip_max(self, strip, half_w):
+        """Tallest building (m above ground) within half_w metres of a lon/lat polyline.
+        Returns (height or 0.0, suspect height or None)."""
+        lat0 = strip[0][1]
+        local = Local(lat0, strip[0][0])
+        line = LineString([local.xy(*c) for c in strip]) if len(strip) > 1 else None
+        pad_lon, pad_lat = half_w / local.kx, half_w / local.ky
+        lons, lats = [c[0] for c in strip], [c[1] for c in strip]
+        found = self.buildings(min(lons) - pad_lon, min(lats) - pad_lat,
+                               max(lons) + pad_lon, max(lats) + pad_lat, local)
+        area = line.buffer(half_w) if line else LineString([(0, 0), (0, 0.01)]).buffer(half_w)
+        best, suspect = 0.0, None
+        for poly, h in found.values():
+            if poly.intersects(area):
+                if h > SUSPECT_M:
+                    suspect = max(suspect or 0, h)
+                best = max(best, h)
+        return best, suspect
+
+    def line_profile(self, a, b, half_w=1.0, chunk_m=150):
+        """Buildings within half_w metres of the straight line a -> b (exact footprint cut):
+        [(d_from, d_to, height above ground)] in metres from a."""
+        local = Local(a["lat"], a["lon"])
+        bx, by = local.xy(b["lon"], b["lat"])
+        length = math.hypot(bx, by)
+        if length < 0.01:
+            return []
+        ux, uy = bx / length, by / length
+        strip = LineString([(0, 0), (bx, by)]).buffer(half_w)   # round ends: no gap at turns
+        n = max(1, math.ceil(length / chunk_m))
+        pad_lon, pad_lat = (half_w + 1) / local.kx, (half_w + 1) / local.ky
+        found = {}
+        for k in range(n):
+            f0, f1 = k / n, (k + 1) / n
+            lo = [a["lon"] + (b["lon"] - a["lon"]) * f for f in (f0, f1)]
+            la = [a["lat"] + (b["lat"] - a["lat"]) * f for f in (f0, f1)]
+            found.update(self.buildings(min(lo) - pad_lon, min(la) - pad_lat,
+                                        max(lo) + pad_lon, max(la) + pad_lat, local))
+        out = []
+        for poly, h in found.values():
+            part = poly.intersection(strip)
+            for g in getattr(part, "geoms", [part]):
+                if g.is_empty or not hasattr(g, "exterior"):
+                    continue
+                ds = [x * ux + y * uy for x, y in g.exterior.coords]
+                out.append((max(0.0, min(ds)), min(length, max(ds)), h))
+        return sorted(out)
+
+    def ray_profile(self, home, target, half_w, chunk_m=150, cache=None):
+        """Buildings along home -> target: [{"d": metres from home, "h": m above ground}],
+        two points per building (where it starts and ends along the ray).
+        cache: shared by all rays from the same home (buildings decoded once)."""
+        import numpy as np
+        import shapely
+        local = Local(home["lat"], home["lon"])
+        tx, ty = local.xy(target["lon"], target["lat"])
+        dist = math.hypot(tx, ty)
+        if dist < 1:
+            return [], None
+        ux, uy = tx / dist, ty / dist
+        area = LineString([(0, 0), (tx, ty)]).buffer(half_w, cap_style=2)
+        n = max(1, math.ceil(dist / chunk_m))
+        found = {}
+        pad_lon, pad_lat = half_w / local.kx, half_w / local.ky
+        for k in range(n):   # small boxes along the ray, not one huge diagonal box
+            f0, f1 = k / n, (k + 1) / n
+            lo = [home["lon"] + (target["lon"] - home["lon"]) * f for f in (f0, f1)]
+            la = [home["lat"] + (target["lat"] - home["lat"]) * f for f in (f0, f1)]
+            found.update(self.buildings(min(lo) - pad_lon, min(la) - pad_lat,
+                                        max(lo) + pad_lon, max(la) + pad_lat, local, cache))
+        if not found:
+            return [], None
+        vals = list(found.values())
+        polys = np.array([v[0] for v in vals], dtype=object)
+        hit = shapely.intersects(polys, area)          # all at once, then exact cut for hits
+        prof, suspect = [], None
+        for (poly, h), ok in zip(vals, hit):
+            if not ok:
+                continue
+            part = poly.intersection(area)
+            if part.is_empty:
+                continue
+            ds = [x * ux + y * uy for g in getattr(part, "geoms", [part])
+                  if hasattr(g, "exterior") for x, y in g.exterior.coords]
+            if not ds:
+                continue
+            if h > SUSPECT_M:
+                suspect = max(suspect or 0, h)
+            prof += [{"d": max(0.0, min(ds)), "h": h}, {"d": min(dist, max(ds)), "h": h}]
+        return sorted(prof, key=lambda p: p["d"]), suspect
+
+
+# ------------------------------------------------------------- map overlay
+PALETTE = ["000000", "0000FF", "00FFFF", "FFFF00", "FF0000"]   # as the original script
+H_MAX = 150
+MIN_ZOOM = 13
+
+
+def colour(h):
+    pal = PALETTE
+    f = max(0.0, min(1.0, h / H_MAX)) * (len(pal) - 1)
+    i = min(int(f), len(pal) - 2)
+    t = f - i
+    a, b = (tuple(int(p[k:k + 2], 16) for k in (0, 2, 4)) for p in pal[i:i + 2])
+    return tuple(round(x + (y - x) * t) for x, y in zip(a, b))
+
+
+def rings(blob):
+    a = array.array("i")
+    a.frombytes(zlib.decompress(blob))
+    n = a[0]
+    starts = list(a[1:1 + n]) + [(len(a) - 1 - n) // 2]
+    xy = a[1 + n:]
+    return [[(xy[2 * k] / 1e7, xy[2 * k + 1] / 1e7) for k in range(s, e)]
+            for s, e in zip(starts, starts[1:])]
+
+
+def tile_bounds(z, x, y):
+    n = 2 ** z
+    def lat(t):
+        return math.degrees(math.atan(math.sinh(math.pi * (1 - 2 * t / n))))
+    return x / n * 360 - 180, lat(y + 1), (x + 1) / n * 360 - 180, lat(y)
+
+
+@lru_cache(maxsize=1024)
+def tile_png(city, z, x, y):
+    """256 px transparent PNG with city buildings coloured by height above ground."""
+    from PIL import Image, ImageDraw
+
+    img = Image.new("RGBA", (256, 256), (0, 0, 0, 0))
+    if z >= MIN_ZOOM:
+        n = 2 ** z * 256
+        def px(lon, lat):
+            s = math.sin(math.radians(lat))
+            return ((lon + 180) / 360 * n - x * 256,
+                    (0.5 - math.log((1 + s) / (1 - s)) / (4 * math.pi)) * n - y * 256)
+        draw = ImageDraw.Draw(img)
+        if z < 16:   # zoomed out: a pixel is 2 m or more, outlines are not visible anyway
+            rows = [(x0, x1, y0, y1, roof(city, h, (x0 + x1) / 2, (y0 + y1) / 2))
+                    for x0, x1, y0, y1, h in city.boxes(*tile_bounds(z, x, y))]
+            for x0, x1, y0, y1, top in sorted(rows, key=lambda r: r[4]):
+                (a, b), (c2, d) = px(x0, y1), px(x1, y0)
+                draw.rectangle([a, b, max(a, c2 - 1), max(b, d - 1)], fill=colour(top) + (235,))
+        else:
+            outline = (0, 0, 0, 90) if z >= 17 else None
+            shapes = []
+            for _, h, blob in city.rows(*tile_bounds(z, x, y)):
+                rs = rings(blob)
+                lon, lat = rs[0][0] if rs and rs[0] else (0, 0)
+                shapes.append((roof(city, h, lon, lat), rs))
+            for top, rs in sorted(shapes, key=lambda t: t[0]):
+                c = colour(top) + (235,)
+                for r in rs:
+                    if len(r) >= 3:
+                        draw.polygon([px(lo, la) for lo, la in r], fill=c, outline=outline)
+    buf = io.BytesIO()
+    img.save(buf, "PNG", optimize=False)
+    return buf.getvalue()
+
+
+def roof(city, h, lon, lat):
+    """Roof above sea level; building height alone if the ground is unknown."""
+    g = city.ground.at(lon, lat) if city.ground else None
+    return h + g if g is not None else h
+
+
+def building_at(city, lon, lat):
+    """{"h": building height above ground, "ground", "asl": roof above sea level}."""
+    from shapely.geometry import Point
+    local = Local(lat, lon)
+    best = None
+    pad_lon, pad_lat = 3 / local.kx, 3 / local.ky
+    for poly, h in city.buildings(lon - pad_lon, lat - pad_lat, lon + pad_lon, lat + pad_lat, local).values():
+        if poly.distance(Point(0, 0)) < 3:   # some structures are stacked thin slices
+            best = max(best or 0, h)
+    g = city.ground.at(lon, lat) if city.ground else None
+    return {"h": best, "ground": g,
+            "asl": best + g if best is not None and g is not None else None}
+
+
+# ------------------------------------------------------- ground (sea level)
+class Ground:
+    """Ground height above sea level on a regular grid over the city."""
+    def __init__(self, grid, lon0, lat1, step):
+        self.grid, self.lon0, self.lat1, self.step = grid, lon0, lat1, step
+
+    def at(self, lon, lat):
+        r = int((self.lat1 - lat) / self.step)
+        c = int((lon - self.lon0) / self.step)
+        if 0 <= r < self.grid.shape[0] and 0 <= c < self.grid.shape[1]:
+            v = float(self.grid[r, c])
+            return v if v == v else None   # NaN = no data
+        return None
+
+    def save(self, path):
+        import numpy as np
+        np.savez_compressed(path, grid=self.grid, meta=np.array([self.lon0, self.lat1, self.step]))
+
+    @classmethod
+    def load(cls, path):
+        import numpy as np
+        d = np.load(path)
+        lon0, lat1, step = d["meta"]
+        return cls(d["grid"], float(lon0), float(lat1), float(step))
+
+
+def ground_path(name):
+    return HERE / f"city_ground_{name}.npz"
+
+
+def fetch_ground(city, image, name):
+    """Download the ground grid for the city once from Earth Engine, keep it on disk."""
+    import ee
+    import numpy as np
+    pad = 0.005
+    x0, y0, x1, y1 = city.bbox
+    x0, y0, x1, y1 = x0 - pad, y0 - pad, x1 + pad, y1 + pad
+    w, h = math.ceil((x1 - x0) / GRID_DEG), math.ceil((y1 - y0) / GRID_DEG)
+    arr = ee.data.computePixels({
+        "expression": image.rename("ground").toFloat(),
+        "fileFormat": "NUMPY_NDARRAY",
+        "grid": {"dimensions": {"width": w, "height": h},
+                 "affineTransform": {"scaleX": GRID_DEG, "shearX": 0, "translateX": x0,
+                                     "shearY": 0, "scaleY": -GRID_DEG, "translateY": y1},
+                 "crsCode": "EPSG:4326"}})
+    grid = np.asarray(arr["ground"], dtype="float32")
+    if grid.shape != (h, w):
+        raise ValueError(f"unexpected ground grid shape {grid.shape}")
+    g = Ground(grid, x0, y1, GRID_DEG)
+    g.save(ground_path(name))
+    return g
+
+
+def fake_ground(city):
+    """Made-up ground for testing without Earth Engine: 5 m in the south, +1 m per km north."""
+    import numpy as np
+    x0, y0, x1, y1 = city.bbox
+    w, h = math.ceil((x1 - x0) / GRID_DEG), math.ceil((y1 - y0) / GRID_DEG)
+    km_from_south = (h - np.arange(h, dtype="float32")) * GRID_DEG * 110.574
+    return Ground(np.repeat((5 + km_from_south)[:, None], w, axis=1), x0, y1, GRID_DEG)
+
+
+# --------------------------------------------- tile rendering in worker processes
+TILE_VERSION = 1      # bump when the drawing changes, so old saved tiles are not reused
+PRE_ZOOMS = (13, 14, 15)   # drawn ahead of time once the ground heights exist
+_worker = {}
+
+
+def tile_dir(kind):
+    """Saved tiles: one folder per ground source (fabdem, copernicus, fake)."""
+    return HERE / "city_tiles" / f"{kind}-v{TILE_VERSION}"
+
+
+def worker_init():
+    import signal
+    signal.signal(signal.SIGINT, signal.SIG_IGN)   # Ctrl+C is handled by the app, which stops us
+
+
+def lower_priority():
+    worker_init()
+    os.nice(10)   # background pre-drawing must not slow the page
+
+
+def warm():
+    return True
+
+
+def render_tile(z, x, y, ground_file, fake):
+    """Runs in a worker process: its own database connection and ground grid."""
+    key = (ground_file, fake)
+    if _worker.get("key") != key:
+        c = City()
+        if fake:
+            c.ground = fake_ground(c)
+        elif ground_file and Path(ground_file).exists():
+            c.ground = Ground.load(ground_file)
+        _worker.update(key=key, city=c)
+    return tile_png.__wrapped__(_worker["city"], z, x, y)
+
+
+def tiles_covering(city, zooms=PRE_ZOOMS):
+    """Every tile with city data at the given zooms."""
+    x0, y0, x1, y1 = city.bbox
+    for z in zooms:
+        n = 2 ** z
+        def tx(lon):
+            return int((lon + 180) / 360 * n)
+        def ty(lat):
+            s = math.sin(math.radians(lat))
+            return int((0.5 - math.log((1 + s) / (1 - s)) / (4 * math.pi)) * n)
+        for x in range(tx(x0), tx(x1) + 1):
+            for y in range(ty(y1), ty(y0) + 1):
+                yield z, x, y

@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>UAV telemetry</title>
+<link rel="stylesheet" href="/panel.css">
+<style>html,body{margin:0;background:#1e1e1e} body.light{background:#e7eaec} #p{margin:0 auto}</style>
+</head><body>
+<div id="p"></div>
+<script>
+// same theme as the map page (switched there with the button at the bottom right)
+const theme = () => { try { document.body.classList.toggle('light', localStorage.getItem('uavmap-theme') === 'light'); } catch (e) { /* no storage */ } };
+theme(); addEventListener('storage', theme);
+</script>
+<script src="/panel.js"></script>
+<script>
+let u = null;
+const panel = TelemetryPanel.create(document.getElementById('p'), {
+  onStatus: msg => { document.title = msg ? `UAV telemetry: ${msg}` : 'UAV telemetry'; } });
+const es = new EventSource('/stream');
+es.onmessage = e => { u = JSON.parse(e.data); panel.update(u); };
+es.onerror = () => { u = null; panel.update(u); };
+setInterval(() => panel.update(u), 1000);
+// the panel fits the window: resize the window to make it bigger or smaller
+const box = document.getElementById('p');
+function fit() {
+  panel.setScale(1);
+  const h = box.offsetHeight || 1;
+  panel.setScale(Math.min((innerWidth - 8) / 300, (innerHeight - 8) / h));
+}
+addEventListener('resize', fit);
+setTimeout(fit, 50);
+// axis inversion from config.ini (re-read every few seconds)
+const inv = () => fetch('/api/telemetry').then(r => r.json()).then(t => panel.setInvert(t.config)).catch(() => {});
+inv(); setInterval(inv, 3000);
+panel.update(u);
+</script>
+</body></html>

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<mission>
+<mwp save-date="2026-11-29T01:40:00-0300" zoom="16" cx="-58.4520000" cy="-34.6680000" home-x="-58.4520000" home-y="-34.6680000" generator="dummy for testing"></mwp>
+<missionitem no="1" action="WAYPOINT" lat="-34.6666525" lon="-58.4509078" alt="110" parameter1="0" parameter2="0" parameter3="1" flag="0"></missionitem>
+<missionitem no="2" action="WAYPOINT" lat="-34.6639576" lon="-58.4481775" alt="125" parameter1="0" parameter2="0" parameter3="1" flag="0"></missionitem>
+<missionitem no="3" action="WAYPOINT" lat="-34.6648559" lon="-58.4443547" alt="125" parameter1="0" parameter2="0" parameter3="1" flag="0"></missionitem>
+<missionitem no="4" action="WAYPOINT" lat="-34.6684492" lon="-58.4465388" alt="115" parameter1="0" parameter2="0" parameter3="1" flag="165"></missionitem>
+</mission>

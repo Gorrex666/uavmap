@@ -1,0 +1,61 @@
+/* Telemetry panel: used in the popup window (/panel) and floating on the map */
+.tp{width:300px;box-sizing:border-box;display:flex;flex-direction:column;gap:4px;color:#fff;
+ font:13px system-ui,sans-serif;background:#1e1e1e;padding:4px;border-radius:8px}
+.tp *{box-sizing:border-box}
+.tp .t{background:#2b2b2b;border:1px solid #444;border-radius:6px;padding:4px 8px}
+.tp .l{font-size:12px;color:#bbb} .tp .u{font-size:11px;color:#bbb;margin-left:2px}
+.tp .n28{font:31px monospace;line-height:1.1}
+.tp .bar{height:5px;background:#444;border-radius:3px;margin:2px 0} .tp .bar i{display:block;height:100%;border-radius:3px;background:#3b7dd8}
+.tp .two{display:grid;grid-template-columns:1fr 1fr;gap:2px 8px}
+.tp .link>div:first-child{border-right:1px solid #444;padding-right:8px}
+.tp .lq{font:22px monospace} .tp .small{font:12px monospace;color:#ddd;white-space:pre}
+.tp .head{display:flex;align-items:center;gap:6px;padding:3px 6px;user-select:none}
+.tp .head .fm{font:bold 15px monospace;flex:1} .tp .armed{color:#ff5252;font-weight:bold} .tp .disarmed{color:#9ccc65}
+.tp .head button{background:#3a3a3a;color:#fff;border:1px solid #555;border-radius:4px;width:24px;height:22px;padding:0;cursor:pointer;font-size:13px}
+.tp.drag .head{cursor:move}
+.tp .msg{display:none;background:#b71c1c;font-weight:bold;text-align:center;padding:3px;border-radius:4px}
+.tp .hz{position:relative;display:flex;justify-content:center;padding:6px 4px}
+.tp .hz canvas{width:258px;height:258px;max-width:100%;display:block;border:0;cursor:default}
+.tp .vs{position:absolute;left:4px;top:6px;bottom:6px;width:14px}
+.tp .vs i{position:absolute;left:0;right:0;display:block}
+.tp .vs b{position:absolute;left:0;right:0;height:1px;background:#999;z-index:1}
+.tp .vs b.z{height:2px;background:#ccc;margin-top:-1px}
+.tp .fl{display:grid;grid-template-columns:repeat(3,1fr);text-align:center}
+.tp .batt{text-align:center;border:0;padding:4px 8px}
+.tp .batt .cell{font:32px monospace;line-height:1.1} .tp .batt .rest{font:14px monospace;opacity:.9}
+.tp.stale .data{opacity:.4}
+.tp.collapsed .body{display:none}
+.tp{position:relative}
+.tp .rsz{position:absolute;right:1px;bottom:1px;width:16px;height:16px;cursor:nwse-resize;touch-action:none;
+ background:linear-gradient(135deg,transparent 50%,#777 50%,#777 60%,transparent 60%,transparent 72%,#777 72%,#777 82%,transparent 82%)}
+.tp.collapsed .rsz{display:none}
+.tp.collapsed{width:auto}
+/* light theme */
+body.light .tp{background:#e7eaec;color:#212121}
+body.light .tp .t{background:#fff;border-color:#c8c8c8}
+body.light .tp .l,body.light .tp .u{color:#616161} body.light .tp .small{color:#424242}
+body.light .tp .bar{background:#ddd} body.light .tp .link>div:first-child{border-right-color:#ccc}
+body.light .tp .head button{background:#f2f2f2;color:#333;border-color:#bbb}
+body.light .tp .armed{color:#d32f2f} body.light .tp .disarmed{color:#558b2f}
+body.light .tp .vs b{background:#888} body.light .tp .vs b.z{background:#555}
+body.light .tp .batt{color:#fff}
+/* panel_style = pfd (config.ini): flight display instead of the round horizon and number row */
+.tp .pfd,.tp .strip{display:none}
+.tp.pfdmode .hz,.tp.pfdmode .fl{display:none}
+.tp.pfdmode .pfd{display:block;padding:3px}
+.tp .pfd canvas{display:block;width:100%;aspect-ratio:292/260;border-radius:4px}
+.tp.pfdmode .strip{display:grid;grid-template-columns:1fr auto 44px;align-items:start;font-size:11px;color:#bbb;padding:0 0 0 4px}
+.tp .strip .vsv{text-align:right;line-height:1.1;padding-right:1px}
+.tp .strip .vsv b{display:block;font:bold 16.25px monospace}
+.tp.pfdmode .hdgrow{position:relative;text-align:center}
+.tp.pfdmode .hdgrow .l{position:absolute;left:0;top:50%;transform:translateY(-50%)}
+/* battery: amps bigger, units small */
+.tp .batt .rest{white-space:pre}
+.tp .batt .amp{font-size:17.5px;font-weight:bold}
+.tp .batt .unit{font:14px monospace;font-weight:normal}
+body.light .tp .strip{color:#616161}
+.tp .link{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+.tp .link .small{overflow:hidden;text-overflow:ellipsis}
+.tp.pfdmode .lq{white-space:nowrap}
+.tp .lq .snr{font:12px monospace;color:#ddd;margin-left:8px}
+body.light .tp .lq .snr{color:#424242}

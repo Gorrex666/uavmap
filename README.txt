@@ -1,0 +1,268 @@
+uavmap v33
+
+Mission check and map for INAV missions, plus live telemetry straight from the
+radio over USB or WiFi: mwp is not needed. Runs on http://127.0.0.1:8766.
+
+FIELD NOTEBOOK: see FIELD_INSTALL.txt
+
+INSTALL (once, with internet, on the PC that analyzes missions)
+  sudo apt install python3-venv
+  python3 -m venv .venv
+  .venv/bin/pip install earthengine-api shapely pyshp pillow numpy
+  .venv/bin/earthengine authenticate               (you sign in once)
+
+CITY BUILDINGS (Buenos Aires "Tejido Urbano", optional but much better)
+  .venv/bin/python build_city.py ~/Desktop/tejido/tejido.shp
+  Creates city_buildings.sqlite (about 230 MB, takes about a minute).
+
+RUN (all use http://127.0.0.1:8766, one at a time)
+  ./run_mid.sh
+  Choose "Calculation precision" at the top of the panel (Low / Mid / High). Changing it
+  re-analyzes the current mission. run_low.sh and run_high.sh only change
+  which precision is selected when the page opens.
+    Low:  fastest (7.5 m samples, a ray every 25 m, up to 400 rays)
+    Mid:  default (5 m samples, a ray every 15 m, up to 700 rays)
+    High: slowest, finest (3 m samples, a ray every 10 m, up to 1200 rays)
+  Your Cloud project ID goes in project_id.txt (one line) or in UAVMAP_PROJECT.
+  Try without accounts: .venv/bin/python app.py --fake-obstacles --demo
+
+SPEED
+  City map tiles are drawn in separate processes and saved in city_tiles/,
+  so each is drawn once and then loads instantly, also after a restart.
+  After the ground heights exist, the zoomed-out tiles (zoom 13-15) are
+  drawn once in the background (about a minute, low priority).
+  The route check and line of sight run at the same time. A mission already
+  analyzed with the same home and precision opens instantly from missions/
+  (same data, so the same result). Delete missions/ to force a fresh run.
+
+FIELD PC
+  Analyze missions before you go, then copy the missions/ folder to the
+  field PC's uavmap folder. Saved missions open without internet or city
+  data (the background map still needs a connection).
+
+BUILDING SOURCES (selector in the page)
+  City data: inside the City of Buenos Aires. Near its border, and wherever
+    the two differ, the highest of city data and Open Buildings is used.
+  Open Buildings only: Google's estimate, heights capped at 100 m.
+  Highest of both: most cautious.
+  "Show Open Buildings on graph" (off by default) adds it as a grey dashed
+  line, for comparison only.
+
+LIVE TELEMETRY (panel "Telemetry from the radio", remembered between starts)
+  Radio over USB:        radio plugged in, USB mode "Serial (VCP)", and in EdgeTX
+                         System > Hardware > USB-VCP = Telemetry Mirror. Device
+                         usually /dev/ttyACM0. Needs the dialout group once:
+                           sudo usermod -aG dialout $USER   (log out and in)
+  Radio over WiFi (UDP): ELRS backpack telemetry; port 14551. If mwp is also
+                         open, it must not listen on 14551: start it on 3000
+                         and tick "Also send to mwp".
+  The app only listens: it never sends anything to the radio or the aircraft.
+  "Also send to mwp" (optional): every valid frame is copied to mwp, if you
+  want mwp open too (replaces crsf_bridge.py). Start mwp with:
+      mwp -d udp://:3000 -a --no-poll      (choose CRSF in mwp)
+  TELEMETRY PANEL floats on the map (it cannot be hidden by clicking the map).
+  Drag it by its top strip (flight mode / ARMED); "–" folds it to that strip,
+  "+" opens it again. Resize it with the handle in its bottom-right corner (the
+  whole panel scales). Position, size and folding are remembered. The separate
+  window (↗) fits the panel to the window: resize the window to resize it. "↗" (or "Telemetry
+  in its own window" in the left panel) opens it as a separate window, e.g. for
+  a second screen; to keep that window above others: Alt+Space > Always on top.
+  Shows: uplink and downlink (LQ, RSSI, SNR, TX power), heading, bearing and
+  range from home (hover for the home position), GPS position, satellites,
+  horizon with vertical speed bar (14 px, green up, red down, full at 10 m/s:
+  TP_VS_FULL in static/panel.js; marks at 0, half (5) and full (10 m/s) each way; without a vario
+  frame from the FC it is worked out from GPS height, so it lags 1-2 s), GPS speed in km/h, altitude m ASL, vertical
+  speed, battery (big = volts per cell, the cell count guessed from the highest
+  voltage seen; then pack volts, amps, mAh; green / orange below 3.7 / red
+  below 3.5 V per cell). No airspeed: there is no sensor.
+  Horizon direction: config.ini in this folder (created at the first start), section
+  [horizon]: invert_pitch = yes / no, invert_roll = yes / no. Pitch is inverted by
+  default because INAV sends it with the opposite sign (checked on the real UAV).
+  Edit and save: the app uses the change within a few seconds, no restart.
+  Updates never replace config.ini (it is not in the zip).
+  Home from the radio: INAV does not send its home over CRSF, so the app takes the
+  GPS position when the flight mode changes from disarmed (WAIT / OK / !ERR) to an
+  armed mode, like INAV. "first arm after power-on" matches INAV's default
+  (inav_reset_home = FIRST_ARM); "every arm" matches EACH_ARM. A battery change
+  (seen as WAIT after power-on, or 30 s without any telemetry) makes the next arm
+  set a new home; at WAIT the previous flight's home is forgotten, as in INAV.
+  A home set with "Set home on map" is forgotten when the page is reloaded or the
+  app restarts. If the app
+  starts listening while already armed, home stays unknown: set it on the map.
+  Start with a given source: ./run_mid.sh --source usb   (or udp)
+
+TRY IT AT THE DESK (no radio, no UAV): test/fake_flight.py pretends to be the radio
+  1. Start the app. Telemetry from the radio = Radio over WiFi (UDP), port 14551
+     (close mwp first: it would hold that port).
+  2. Choose File > test/dummy_mission.mission (it is analyzed by itself).
+     Keep "Follow UAV home" ticked.
+  3. In a terminal, from this folder:   python3 test/fake_flight.py
+  It waits for GPS, arms 40 m from the planned home (the app moves home there and
+  re-analyzes: needs internet, as any new analysis), climbs, flies the 4 waypoints
+  at 60 km/h, returns, lands and disarms (about 4 minutes).
+  Longer test over the south of the city (Parque Indoamericano, Villa Lugano,
+  Parque de la Ciudad, Villa Soldati, Nueva Pompeya, Flores sur, Parque
+  Avellaneda; 14 km, about 13 minutes): load test/dummy_mission_south.mission and run
+     python3 test/fake_flight_south.py
+  (Use the fake flight that matches the mission loaded in the app: the aircraft
+  shows on the graph only within 30 m of the loaded route.)
+  Speed: cruise 60 km/h; legs of 2 km or more are flown at up to 120 km/h, slowing
+  before each waypoint.
+  Options: --fast 4 (4 times quicker), --cruise 60 / --max 120 (km/h), --sprint-leg
+  2000 (m), --arm-away 0 (arm at the planned home), --vario (also send vario
+  frames). Sends only to this PC.
+
+GPS UPDATE RATE TEST (telemetry ratio): test/gps_rate_test.py, listen-only, offline
+  Measures how often GPS positions arrive, in milliseconds (average, median, fastest,
+  slowest, 95 %), and how often the coordinates really change. Close the app and mwp.
+    python3 test/gps_rate_test.py --label 1:16                     (WiFi, UDP 14551)
+    python3 test/gps_rate_test.py --usb /dev/ttyACM0 --label 1:16  (USB)
+  Change the ELRS telemetry ratio, run again with a new label: each run is added to
+  test/gps_rate_results.csv to compare. Move the UAV to measure "new coords".
+
+FLIGHT RECORDINGS AND REPLAY
+  Every flight is recorded by itself, from 30 s before arming to 10 s after
+  disarming, in the recordings folder (one file per flight, about 4 MB per 15 min).
+  It keeps the radio messages as received and the mission loaded at arming.
+  Turn it off in config.ini: [recording] record_flights = no.
+  The left panel shows "recording this flight" while it records.
+  Replay: Telemetry from the radio > Replay a recording, pick the flight (date and
+  length). Its mission loads by itself. The bar at the bottom of the map: play /
+  pause, speed (1, 2, 4, 8, 16x), drag the timeline (red mark = arm, green =
+  disarm). Everything works as in flight (panel, home at arming, next waypoint,
+  clearance). "REPLAY - not live" shows on the map and the panel. Replays are not
+  recorded again; nothing is ever sent to the radio or the UAV.
+  To delete a recording: delete its file in the recordings folder.
+
+HOME POSITION (used for line of sight, radio link and "relative to home" altitudes)
+  First available of:
+    1. UAV arm point: taken from the radio telemetry when the UAV arms
+       ("Follow UAV home" ticked).
+       The mission (and line of sight) is re-analyzed automatically only
+       when a NEW home arrives that is
+       more than 15 m from the current one. This needs
+       internet; offline the old results stay and the page says so.
+       When it arms, a dashed cyan circle shows the new home at once and the
+       panel says "updating the analysis"; the H marker moves there when the
+       analysis is in (online it can take a while; the terminal logs it).
+    2. "Set home on map", then click the take-off spot. It wins over the arm
+       point (the panel says so when the UAV arms elsewhere); Reset clears it.
+    3. The planned home mwp saves in the mission file.
+    4. WP1.
+  Tip: set the real take-off spot before the field, so saved results match.
+
+MAP AND GRAPH
+  The map starts at the Obelisco, zoom 13 (static/app.js, the line with setView).
+  Map route: thin white line with a dark edge, orange / red where the clearance is
+  short (ROUTE_W, ROUTE_COL in static/app.js). Home: helipad icon (dark disc, white
+  ring, H); a dashed white ring marks a new arm point while it is re-analyzed.
+  Graph: the plan is a thin white line (dark in the light theme) with grey ticks at
+  the waypoints.
+  Themes: dark (default) or light, switched with the round button at the bottom
+  right of the window (☀ / ☾); remembered, and the instrument window follows it.
+  The map background is chosen separately (layers button: black or streets).
+  All building and UAV heights are metres above sea level (ASL).
+  City buildings are drawn on the map from the local file (zoom in to see
+  them), coloured by roof height ASL. Hover or click a building for its roof height.
+  The first start with internet downloads the city's ground heights once
+  (city_ground_fabdem.npz, a few MB); after that this works offline.
+  Background: black by default; switch to streets in the layers menu.
+  Zoom: up to 22 (MAP_MAX_ZOOM in static/app.js). City buildings stay sharp;
+  the street map is enlarged (blurry) past zoom 19.
+  Hover over a building on the map (zoom 15 or closer) to see its height.
+  "Show GPS coordinates on the map" adds the pointer's position in the INAV
+  mission planner format (decimal degrees, 7 decimals); clicking copies it.
+  Radio altitude lines on the graph (grey): below the dotted line the radio link
+  would be lost, above the dashed line it has full signal (lowest altitudes for
+  each ray, same calculation as the dots; drawn as a smooth, safe upper edge).
+  The hover tip gives the value: "Radio 80% · ok ≥ X m" (lowest altitude with link).
+  The radio lines do not change the graph's height scale (only the plan, buildings
+  + margin and the UAV do). Where a line is above the top it is cut, and a bar at
+  the top edge marks the stretch (thick = lost, thin = full signal). Labels give the
+  highest value: "lost ↑320 m" (">1000 m" = no link at any altitude), "full ↑… m"
+  where there is no "lost" label. At most one label per 250 px: a long stretch gets
+  one label per part, each with that part's highest value.
+  Settings near the top of static/app.js: FLOOR_STEP_PX, FLOOR_SMOOTH,
+  TOP_LABEL_PX (label spacing), TOP_GAP_PX.
+  Map zoom: half levels (16, 16.5, 17 …) with the mouse wheel, + / − and the zoom
+  bar at the bottom left of the map (drag the circle; the number is the level).
+  Settings near the top of static/app.js: ZOOM_STEP, ZOOM_BAR_MIN.
+  Roof / coordinate popups (click the map): dark like the app, and they stay open,
+  several at once, also while you move or edit waypoints, until you close them
+  with their ✕. A double click (adds a waypoint) makes none.
+  Waypoint popup: the number after "m ASL" is the building clearance at that
+  waypoint (lowest within ±25 m along the route), coloured like the graph (green
+  clear, amber below the margin, red below the roof). It updates as you type or
+  step the altitude, before the edit is sent. "…" = the moved route is still being
+  checked, "?" = no building / ground data there. Setting: WP_CLR_WINDOW_M in
+  static/app.js.
+  Graph legend: the column on the left of the graph (plan, building, alert level,
+  100% link, 0% link, peak, UAV); its width follows the longest label.
+  Graph: red = buildings within 1 m each side of the route line. City
+  buildings are cut exactly against that 2 m strip (real width and position);
+  Open Buildings uses the same strip per sample. Orange = alert level: the tallest obstacle within
+  20 m of the route + margin, which is what UNSAFE / CAUTION use.
+  Changing Home m ASL, Margin or the altitude mode updates everything at once.
+  Home m ASL = height of the ground station (line of sight and radio only).
+  Relative waypoint altitudes are always measured from the ground at home.
+  "Set home on map" fills Home m ASL with the roof height ASL of the city
+  building you click (or the ground height in the street).
+  Move the pointer over the graph for a compact tip: distance and leg, Flight,
+  Building (roof height of the city database), Clearance, Radio, Home distance.
+  All altitudes are m ASL. Peak / UAV now / Check rows appear only when relevant.
+  The peak list starts minimized: click + (or the peak icons) to open it.
+  Waypoint numbers sit above the flight line on the graph.
+  The UAV icon is also drawn on the graph when it is within 30 m of the route
+  (faded beyond 20 m, where there is no obstacle data). Its speed line points
+  right when flying the route forward, left when flying it backwards.
+  Next waypoint: the card under the peak list shows the next waypoint and the
+  distance to it, along the route (or straight, marked "direct", when off the route,
+  e.g. from home to WP1). After the last waypoint it shows Home. "–" folds it.
+  Approach scope (tick box "Approach scope near waypoints", on by default): within
+  50 m of the waypoint the UAV is heading for, the card widens and shows a top-down view
+  (372 px across) centred on that waypoint (north up; the distance stays where it was) to aim the UAV over it:
+  green ring = 10 m, dashed ring = 20 m (labelled), fixed scale with the edge 50 m from the
+  waypoint. It hides 25 m
+  after the waypoint (or back past 50 m if you turn away before reaching it).
+  Realistic precision: about 2-3 m with open sky and low speed; worse between
+  buildings and at speed (the position is a few tenths of a second old).
+  Settings near the top of static/app.js: SCOPE_ON_M, SCOPE_OFF_M, SCOPE_PASS_M,
+  SCOPE_R_PX (size), SCOPE_EDGE_M (scale).
+  The live UAV is a white ring with a small red dot (UAV_DOT_R): the dot is the exact GPS position.
+  A line starts on the ring and points along the GPS course; its length shows the
+  ground speed (6 px stub when stopped, +1.5 px per m/s, longest 80 px at about
+  50 m/s). Faded grey when the data is stale. Settings: UAV_RING_R, UAV_LINE_MIN,
+  UAV_LINE_PER_MS and UAV_LINE_MAX near the top of static/app.js.
+  The ◀ button hides the left panel (☰ on the map brings it back).
+
+GROUND HEIGHT
+  Default: FABDEM (Copernicus with buildings and trees removed), licence
+  CC BY-NC-SA 4.0, NON-COMMERCIAL use only. For commercial work start with
+  --ground copernicus (includes some roof height, so ground reads high).
+
+LIMITS
+  - Planning aid only. Not collision avoidance.
+  - City data dates from 2021: newer buildings are missing.
+  - City data has a few impossible heights (e.g. 830 m). They are kept,
+    and the report warns if one is near your route.
+  - No dataset reliably includes wires, masts, antennas, cranes or trees.
+  - The live UAV height is the GPS altitude above sea level, used as is.
+    It drifted about 15 m in a real log: keep "UAV GPS altitude error" set.
+  - "Home m ASL" defaults to ground height at the home position. Check it.
+  - The legs home -> WP1 and last WP -> home are not checked.
+  - Data turns STALE only after 10 s without a change.
+  - Live clearance exists only within 20 m of the planned route.
+  - Radio link is a rough estimate, not a guarantee. It is shown as the
+    estimated % of packets received (from the dB margin, Rayleigh fading,
+    cautious): 99 % = 20 dB, 90 % = 10 dB (OK/weak), 37 % = 0 dB (weak/lost).
+    This is not the radio's own LQ reading (that one is shown in the live
+    box and the telemetry panel when the source is the radio).
+  - Line of sight: one ray every 25 / 15 / 10 m along the route (Low / Mid /
+    High) plus one at every waypoint. High on long routes takes about a minute;
+    with home far from the route (e.g. an arm point kilometres away) much longer.
+    While it runs, the result box shows "Line of sight: done / total rays, seconds"
+    (or "waiting for Earth Engine"); the terminal prints how long it took.
+
+Credits: Tejido Urbano (c) Gobierno de la Ciudad de Buenos Aires, CC-BY-2.5-AR.
+Google Open Buildings 2.5D, CC-BY 4.0. FABDEM, CC BY-NC-SA 4.0.
+Leaflet is bundled under static/ (see static/LEAFLET_LICENSE).

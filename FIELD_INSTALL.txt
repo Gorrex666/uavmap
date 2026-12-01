@@ -1,0 +1,26 @@
+UAVMAP: FIELD NOTEBOOK INSTALLATION (Linux Mint)
+
+ON THIS PC (where the app already works), with internet
+  1. Start the app once (icon or ./run_mid.sh), wait for "City map tiles ready"
+     in the terminal, and Analyze the missions you will fly. Stop it (Ctrl+C).
+  2. Pack everything:
+       sh 1pack.sh
+     -> creates ~/uavmap_field.tar.gz (about 150 MB). Copy it to a USB stick.
+
+ON THE NOTEBOOK, with internet (once)
+  3. Copy uavmap_field.tar.gz to the home folder, then in a terminal:
+       cd ~
+       tar -xzf uavmap_field.tar.gz
+       sh ~/uavmap/1install.sh     (use the folder name that 1pack.sh printed)
+     It asks for your password (system packages), installs the Python
+     libraries, adds the desktop and menu icons, and offers the Earth Engine
+     sign-in (say y if you want to analyze NEW missions on the notebook).
+  4. No mwp needed. For the radio over USB run once:
+       sudo usermod -aG dialout $USER     (then log out and in)
+
+IN THE FIELD (no internet needed)
+  Click "uavmap". A terminal opens and the page opens by itself.
+  Saved missions work offline; the background street map needs internet,
+  the black background and city buildings do not.
+  Clicking the icon again while it runs just opens the page.
+  To stop: Ctrl+C in the terminal window.

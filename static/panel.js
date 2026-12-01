@@ -1,0 +1,307 @@
+// Telemetry panel, shared by the map page (floating, draggable) and the popup (/panel).
+// Horizon axis inversion: set in config.ini in the app folder (invert_pitch, invert_roll).
+// Panel style: config.ini [horizon] panel_style = classic (round horizon) or pfd (flight display with tapes).
+const TP_VS_FULL = 10;  // vertical speed bar is full at this many m/s up or down
+
+window.TelemetryPanel = (() => {
+  const STALE_S = 10;   // same as the map page
+  const inv = { pitch: true, roll: false };   // until the saved settings arrive
+  const HTML = `
+<div class="t head"><span class="fm">—</span><span class="st"></span>
+ <button class="pop" title="Open in its own window">↗</button><button class="fold" title="Fold / unfold">–</button></div>
+<div class="msg"></div>
+<div class="body">
+ <div class="t two link data">
+  <div><div class="l">Uplink</div><div class="lq"><span class="ulq">—</span><span class="u udu"></span><span class="snr usn"></span></div><div class="bar"><i class="ubar"></i></div><div class="small ux"></div></div>
+  <div><div class="l">Downlink</div><div class="lq"><span class="dlq">—</span><span class="u ddu"></span><span class="snr dsn"></span></div><div class="bar"><i class="dbar"></i></div><div class="small dx"></div></div>
+ </div>
+ <div class="t pfd data"><canvas class="pfdc" width="580" height="516"></canvas></div>
+ <div class="strip data"><span>GS km/h</span><span>ALT m ASL</span><span class="vsv"><b class="vsp">—</b>m/s</span></div>
+ <div class="t data">
+  <div class="hdgrow"><span class="l">Heading</span> <span class="n28 hdg">—</span></div>
+  <div class="two">
+   <div><span class="l">Bearing</span> <span class="brg">—</span></div><div><span class="l">Range</span> <span class="rng">—</span></div>
+   <div style="grid-column:1/3;font-family:monospace" class="pos">—</div>
+   <div><span class="l">Sats</span> <span class="sats">—</span></div>
+  </div>
+ </div>
+ <div class="t hz data"><div class="vs" title="Vertical speed: green up, red down. Marks at half and full scale (${TP_VS_FULL / 2} and ${TP_VS_FULL} m/s) each way">${[0, 25, 75, 100].map(t => `<b style="top:calc(${t}% - ${t / 100}px)"></b>`).join("")}<b class="z" style="top:50%"></b><i class="vsi"></i></div><canvas width="540" height="540"></canvas></div>
+ <div class="t fl data">
+  <div><div class="l">Speed</div><div class="n28 spd">—</div><div class="u">km/h</div></div>
+  <div><div class="l">Altitude</div><div class="n28 alt">—</div><div class="u">m ASL</div></div>
+  <div><div class="l">Vert. speed</div><div class="n28 vsn">—</div><div class="u">m/s</div></div>
+ </div>
+ <div class="t batt data"><div class="cell">—</div><div class="rest"></div></div>
+</div>
+<div class="rsz" title="Drag to resize"></div>`;
+
+  const num = (v, d = 0) => v === null || v === undefined ? '—'
+    : Number(v).toLocaleString(undefined, { minimumFractionDigits: d, maximumFractionDigits: d });
+  const deg = v => v === null || v === undefined ? '—' : String(Math.round(v) % 360).padStart(3, '0') + '°';
+  const has = v => v !== null && v !== undefined;
+
+  function distBearing(lat1, lon1, lat2, lon2) {
+    const R = 6371000, r = Math.PI / 180;
+    const dlat = (lat2 - lat1) * r, dlon = (lon2 - lon1) * r;
+    const a = Math.sin(dlat / 2) ** 2 + Math.cos(lat1 * r) * Math.cos(lat2 * r) * Math.sin(dlon / 2) ** 2;
+    const y = Math.sin(dlon) * Math.cos(lat2 * r);
+    const x = Math.cos(lat1 * r) * Math.sin(lat2 * r) - Math.sin(lat1 * r) * Math.cos(lat2 * r) * Math.cos(dlon);
+    return [2 * R * Math.asin(Math.sqrt(a)), (Math.atan2(y, x) / r + 360) % 360];
+  }
+
+  function horizon(c, pitch, roll) {
+    const g = c.getContext('2d'), W = c.width, cx = W / 2, cy = W / 2, R = W / 2 - 4, k = W / 300;
+    const ppd = R / 45;   // pixels per degree of pitch
+    const known = has(pitch) && has(roll);
+    const p = known ? (inv.pitch ? -pitch : pitch) : 0, ro = known ? (inv.roll ? -roll : roll) : 0;
+    g.clearRect(0, 0, W, W);
+    g.save();
+    g.beginPath(); g.arc(cx, cy, R, 0, 2 * Math.PI); g.clip();
+    g.translate(cx, cy); g.rotate(-ro * Math.PI / 180); g.translate(0, p * ppd);
+    g.fillStyle = known ? '#3d8fd6' : '#555'; g.fillRect(-2 * W, -2 * W, 4 * W, 2 * W);
+    g.fillStyle = known ? '#9c6b2c' : '#444'; g.fillRect(-2 * W, 0, 4 * W, 2 * W);
+    g.strokeStyle = '#fff'; g.fillStyle = '#fff'; g.lineWidth = 2 * k;
+    g.beginPath(); g.moveTo(-2 * W, 0); g.lineTo(2 * W, 0); g.stroke();
+    g.font = `${12 * k}px sans-serif`; g.lineWidth = 1.5 * k; g.textBaseline = 'middle';
+    for (let d = -30; d <= 30; d += 5) {
+      if (!d) continue;
+      const y = -d * ppd, w = d % 10 ? R * 0.15 : R * 0.35;
+      g.beginPath(); g.moveTo(-w, y); g.lineTo(w, y); g.stroke();
+      if (d % 10 === 0) { g.textAlign = 'right'; g.fillText(Math.abs(d), -w - 4 * k, y); g.textAlign = 'left'; g.fillText(Math.abs(d), w + 4 * k, y); }
+    }
+    g.restore();
+    g.save(); g.translate(cx, cy); g.strokeStyle = '#fff'; g.lineWidth = 2 * k;
+    [-60, -45, -30, -20, -10, 0, 10, 20, 30, 45, 60].forEach(a => {
+      const t = (a - 90) * Math.PI / 180, l = (a % 30 ? 8 : 14) * k;
+      g.beginPath(); g.moveTo(Math.cos(t) * R, Math.sin(t) * R); g.lineTo(Math.cos(t) * (R - l), Math.sin(t) * (R - l)); g.stroke();
+    });
+    g.fillStyle = '#fff'; g.beginPath(); g.moveTo(0, -R + 2 * k); g.lineTo(-8 * k, -R + 16 * k); g.lineTo(8 * k, -R + 16 * k); g.fill();
+    g.rotate(-ro * Math.PI / 180);
+    g.strokeStyle = '#ffa000'; g.beginPath(); g.moveTo(0, -R + 20 * k); g.lineTo(-8 * k, -R + 34 * k); g.lineTo(8 * k, -R + 34 * k); g.closePath(); g.stroke();
+    g.restore();
+    g.save(); g.translate(cx, cy); g.scale(k, k); g.strokeStyle = '#000'; g.fillStyle = '#ffa000'; g.lineWidth = 1;
+    const r = R / k;
+    g.beginPath(); g.moveTo(-r * 0.55, -3); g.lineTo(-r * 0.18, -3); g.lineTo(0, 14); g.lineTo(r * 0.18, -3); g.lineTo(r * 0.55, -3);
+    g.lineTo(r * 0.55, 3); g.lineTo(r * 0.2, 3); g.lineTo(0, 22); g.lineTo(-r * 0.2, 3); g.lineTo(-r * 0.55, 3); g.closePath(); g.fill(); g.stroke();
+    g.restore();
+    g.beginPath(); g.arc(cx, cy, R, 0, 2 * Math.PI); g.strokeStyle = '#111'; g.lineWidth = 4 * k; g.stroke();
+    if (!known) { g.fillStyle = '#fff'; g.font = `${15 * k}px sans-serif`; g.textAlign = 'center'; g.fillText('no attitude data', cx, cy + R / 2); }
+  }
+
+  // Flight display (panel_style = pfd): horizon, speed tape (km/h), altitude tape (m ASL), vertical speed bar.
+  // Drawn in a 292 x 260 box, scaled to the canvas.
+  function pfd(c, pitch, roll, kmh, alt, vs) {
+    // speed tape 0-46 | attitude 46-234, centred on CX = 140 | altitude tape 234-280 | VS bar 280-292
+    const g = c.getContext('2d'), W = 292, H = 260, CX = 140, CY = 130, K = c.width / W;
+    const known = has(pitch) && has(roll);
+    const p = known ? (inv.pitch ? -pitch : pitch) : 0, ro = known ? (inv.roll ? -roll : roll) : 0;
+    g.setTransform(K, 0, 0, K, 0, 0);
+    g.clearRect(0, 0, W, H);
+    g.save();
+    g.translate(CX, CY); g.rotate(-ro * Math.PI / 180); g.translate(0, p * 3);
+    g.fillStyle = known ? '#2f6fd0' : '#555'; g.fillRect(-400, -600, 800, 600);
+    g.fillStyle = known ? '#7b4a22' : '#444'; g.fillRect(-400, 0, 800, 600);
+    g.strokeStyle = '#fff'; g.fillStyle = '#fff'; g.lineWidth = 1.5;
+    g.beginPath(); g.moveTo(-400, 0); g.lineTo(400, 0); g.stroke();
+    g.lineWidth = 1.2; g.font = '9px monospace'; g.textAlign = 'right';
+    for (let d = -30; d <= 30; d += 5) {
+      if (!d) continue;
+      const y = -d * 3, w = d % 10 ? 15 : 30;
+      g.beginPath(); g.moveTo(-w, y); g.lineTo(w, y); g.stroke();
+      if (d % 10 === 0) g.fillText(Math.abs(d), -w - 4, y + 3);
+    }
+    g.restore();
+    // roll scale (fixed) and roll pointer (turns with the horizon)
+    g.strokeStyle = '#fff'; g.fillStyle = '#fff'; g.lineWidth = 1.2;
+    g.beginPath(); g.arc(CX, CY, 90, -Math.PI * 5 / 6, -Math.PI / 6); g.stroke();
+    for (const a of [-60, -45, -30, -20, -10, 10, 20, 30, 45, 60]) {
+      const r = a * Math.PI / 180, l = Math.abs(a) % 30 ? 4 : 7;
+      g.beginPath(); g.moveTo(CX + 90 * Math.sin(r), CY - 90 * Math.cos(r));
+      g.lineTo(CX + (90 + l) * Math.sin(r), CY - (90 + l) * Math.cos(r)); g.stroke();
+    }
+    g.beginPath(); g.moveTo(CX, 39); g.lineTo(CX - 5, 31); g.lineTo(CX + 5, 31); g.fill();
+    g.save(); g.translate(CX, CY); g.rotate(-ro * Math.PI / 180);
+    g.beginPath(); g.moveTo(0, -88); g.lineTo(-5, -80); g.lineTo(5, -80); g.fill(); g.restore();
+    // aircraft symbol
+    g.fillStyle = '#ffd400'; g.strokeStyle = '#000'; g.lineWidth = 0.8;
+    for (const x of [CX - 52, CX + 18]) { g.fillRect(x, 128, 34, 5); g.strokeRect(x, 128, 34, 5); }
+    g.beginPath(); g.moveTo(CX, 128); g.lineTo(CX - 20, 142); g.lineTo(CX - 14, 142); g.lineTo(CX, 133);
+    g.lineTo(CX + 14, 142); g.lineTo(CX + 20, 142); g.closePath(); g.fill(); g.stroke();
+    if (!known) { g.fillStyle = '#fff'; g.font = '12px sans-serif'; g.textAlign = 'center'; g.fillText('no attitude data', CX, CY + 50); }
+    tape(g, true, kmh, 3, 10, 5);
+    tape(g, false, alt, 1.5, 20, 10);
+    // vertical speed bar, full at TP_VS_FULL m/s
+    g.fillStyle = 'rgba(0,0,0,.6)'; g.fillRect(280, 0, 12, H);
+    g.strokeStyle = '#999'; g.lineWidth = 1;
+    for (const y of [10, 70, 190, 250]) { g.beginPath(); g.moveTo(280, y); g.lineTo(292, y); g.stroke(); }
+    if (has(vs)) {
+      const h = Math.max(-1, Math.min(1, vs / TP_VS_FULL)) * 120;
+      g.fillStyle = vs >= 0 ? '#4caf50' : '#e53935';
+      g.fillRect(282, h >= 0 ? CY - h : CY, 8, Math.abs(h));
+    }
+    g.strokeStyle = '#ddd'; g.lineWidth = 2; g.beginPath(); g.moveTo(280, CY); g.lineTo(292, CY); g.stroke();
+  }
+
+  // moving tape: left = speed (ticks on its right edge), else altitude; v may be unknown
+  function tape(g, left, v, ppu, lab, tick) {
+    const x = left ? 0 : 234, w = 46, H = 260, CY = 130, ok = has(v) && isFinite(v);
+    g.save();
+    g.beginPath(); g.rect(x, 0, w, H); g.clip();
+    g.fillStyle = 'rgba(0,0,0,.45)'; g.fillRect(x, 0, w, H);
+    if (ok) {
+      g.strokeStyle = '#fff'; g.fillStyle = '#fff'; g.lineWidth = 1.2; g.font = '11px monospace';
+      g.textAlign = left ? 'right' : 'left';
+      const span = CY / ppu;
+      for (let t = Math.floor((v - span) / tick) * tick; t <= v + span; t += tick) {
+        if (left && t < 0) continue;
+        const y = CY - (t - v) * ppu, big = t % lab === 0, l = big ? 8 : 4, ex = left ? x + w : x;
+        g.beginPath(); g.moveTo(ex, y); g.lineTo(left ? ex - l : ex + l, y); g.stroke();
+        if (big) g.fillText(t, left ? x + w - 11 : x + 11, y + 4);
+      }
+    }
+    g.restore();
+    g.fillStyle = '#000'; g.strokeStyle = '#fff'; g.lineWidth = 1.2; g.beginPath();
+    if (left) { g.moveTo(1, 118); g.lineTo(40, 118); g.lineTo(47, 130); g.lineTo(40, 142); g.lineTo(1, 142); }
+    else { g.moveTo(233, 130); g.lineTo(240, 118); g.lineTo(279, 118); g.lineTo(279, 142); g.lineTo(240, 142); }   // mirror of the speed box
+    g.closePath(); g.fill(); g.stroke();
+    const txt = ok ? String(Math.round(v)) : '—';
+    g.fillStyle = '#fff'; g.font = `bold ${txt.length > 3 ? 13 : 16}px monospace`; g.textAlign = left ? 'right' : 'left';
+    g.fillText(txt, left ? 36 : 244, 136);
+  }
+
+  function create(outer, opts = {}) {
+    // the panel lives in an inner box: scaling it (zoom) leaves the outer box's position alone
+    const root = document.createElement('div');
+    root.className = 'tp' + (opts.draggable ? ' drag' : '');
+    root.innerHTML = HTML;
+    outer.replaceChildren(root);
+    const q = c => root.querySelector('.' + c);
+    const canvas = root.querySelector('.hz canvas'), pfdCanvas = q('pfdc');
+    let style = 'classic';
+    let maxCells = 1;
+    q('pop').style.display = opts.onPopout ? '' : 'none';
+    q('rsz').style.display = opts.resizable ? '' : 'none';
+    // size: the whole panel scales (zoom), so everything keeps its proportions
+    let scale = 1;
+    function setScale(s) {
+      scale = Math.max(0.6, Math.min(2.5, s || 1));
+      root.style.zoom = scale;
+      return scale;
+    }
+    if (opts.resizable) q('rsz').addEventListener('pointerdown', e => {
+      e.preventDefault(); e.stopPropagation();
+      const x0 = e.clientX, w0 = 300 * scale;
+      const move = ev => { setScale((w0 + ev.clientX - x0) / 300); if (opts.onScaling) opts.onScaling(scale); };
+      const up = () => {
+        window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up);
+        if (opts.onScale) opts.onScale(scale);
+      };
+      window.addEventListener('pointermove', move); window.addEventListener('pointerup', up);
+    });
+    q('fold').style.display = opts.foldable ? '' : 'none';
+    if (opts.onPopout) q('pop').onclick = opts.onPopout;
+    if (opts.foldable) q('fold').onclick = () => setFolded(!root.classList.contains('collapsed'));
+    function setFolded(f) {
+      root.classList.toggle('collapsed', f);
+      q('fold').textContent = f ? '+' : '–';
+      if (opts.onFold) opts.onFold(f);
+    }
+
+    function link(u, up, now) {
+      const lq = up ? u.lq_up : u.lq_down;
+      const fresh = has(lq) && now - (u.link_time || 0) < 5;
+      const rssi = up ? u.rssi_up_dbm : u.rssi_down_dbm, snr = up ? u.snr_up : u.snr_down;
+      const pfdStyle = style === 'pfd';
+      // pfd style: signal (dBm) big, LQ and SNR small; classic: LQ big, RSSI and SNR small
+      q(up ? 'ulq' : 'dlq').textContent = !fresh ? '—' : pfdStyle ? (has(rssi) ? rssi : '—') : `LQ ${lq}%`;
+      q(up ? 'udu' : 'ddu').textContent = fresh && pfdStyle ? 'dBm' : '';
+      q(up ? 'usn' : 'dsn').textContent = fresh && pfdStyle ? `SNR ${has(snr) ? snr : '—'}` : '';
+      const bar = q(up ? 'ubar' : 'dbar');
+      bar.style.width = fresh ? `${lq}%` : '0';
+      bar.style.background = lq >= 70 ? '#3b7dd8' : lq >= 40 ? '#ff9800' : '#e53935';
+      const tx = up && u.tx_mw ? ` · TX ${u.tx_mw} mW` : '';
+      // pfd style: SNR on the dBm line; LQ and TX power (watts) below
+      q(up ? 'ux' : 'dx').textContent = !fresh ? '' : pfdStyle
+        ? `LQ ${lq}%` + (up && u.tx_mw ? `  TX ${+(u.tx_mw / 1000).toFixed(3)} W` : '')
+        : `RSSI ${rssi} dBm\nSNR ${has(snr) ? snr : '—'}` + tx;
+    }
+
+    let last;
+    function update(u) {
+      last = u;
+      const now = Date.now() / 1000;
+      const src = { replay: 'recording', usb: 'radio (USB)', udp: 'radio (WiFi)', demo: 'simulator' }[u && u.source] || 'radio';
+      let msg = '';
+      if (!u) msg = 'App not reachable';
+      else if (!u.connected) msg = `No telemetry from ${src}`;
+      else if (u.pos_time && now - u.pos_time > STALE_S && u.source !== 'replay') msg = `STALE: no new position for ${Math.round(now - u.pos_time)} s`;
+      const replaying = !msg && u && u.source === 'replay';
+      q('msg').textContent = replaying ? 'REPLAY · not live' : msg;
+      q('msg').style.display = msg || replaying ? 'block' : 'none';
+      q('msg').style.background = replaying ? '#4a2a00' : '';
+      q('msg').style.color = replaying ? '#ffcc80' : '';
+      root.classList.toggle('stale', !!msg);
+      if (opts.onStatus) opts.onStatus(msg);
+      if (!u) return;
+
+      q('fm').textContent = u.flight_mode || '—';
+      q('st').textContent = has(u.armed) ? (u.armed ? 'ARMED' : 'disarmed') : '';
+      q('st').className = 'st ' + (u.armed ? 'armed' : 'disarmed');
+      link(u, true, now); link(u, false, now);
+
+      q('hdg').textContent = deg(u.heading_deg);
+      if (has(u.home_lat) && has(u.lat)) {
+        const [d, b] = distBearing(u.home_lat, u.home_lon, u.lat, u.lon);
+        q('rng').textContent = `${num(d)} m`; q('brg').textContent = d < 2 ? '—' : deg(b);
+      } else { q('rng').textContent = '—'; q('brg').textContent = '—'; }
+      const home = has(u.home_lat) ? `Home ${num(u.home_lat, 6)}, ${num(u.home_lon, 6)}` : 'No home yet: taken when the UAV arms';
+      q('rng').parentNode.title = q('brg').parentNode.title = home + (u.home_note ? ` (${u.home_note})` : '') + '. Bearing: from home to the UAV.';
+      q('pos').textContent = has(u.lat) ? `${num(u.lat, 6)}, ${num(u.lon, 6)}` : '—';
+      q('sats').textContent = has(u.sats) ? `${u.sats}` + (u.fix >= 3 ? '' : ' · no fix') : '—';
+
+      const vs = u.vario_ms, bar = q('vsi');
+      if (style === 'pfd') {
+        pfd(pfdCanvas, u.pitch_deg, u.roll_deg, has(u.speed_ms) ? u.speed_ms * 3.6 : null, u.alt_asl_m, vs);
+        const vp = q('vsp');
+        vp.textContent = has(vs) ? (vs > 0 ? '+' : '') + num(vs, 1) : '—';
+        vp.style.color = has(vs) && vs > 0.3 ? '#4caf50' : has(vs) && vs < -0.3 ? '#e53935' : '';
+      } else horizon(canvas, u.pitch_deg, u.roll_deg);
+      if (has(vs)) {
+        const f = Math.min(1, Math.abs(vs) / TP_VS_FULL) * 50;
+        bar.style.background = vs >= 0 ? '#43a047' : '#e53935';
+        bar.style.top = vs >= 0 ? `${50 - f}%` : '50%'; bar.style.height = `${f}%`;
+        q('vsn').textContent = (vs > 0 ? '+' : '') + num(vs, 1);
+        q('vsn').style.color = vs > 0.3 ? '#43a047' : vs < -0.3 ? '#e53935' : '';
+      } else { bar.style.height = '0'; q('vsn').textContent = '—'; q('vsn').style.color = ''; }
+      q('spd').textContent = has(u.speed_ms) ? num(u.speed_ms * 3.6) : '—';
+      q('alt').textContent = num(u.alt_asl_m);
+
+      // battery: big = volts per cell (cell count from the highest voltage seen)
+      const v = u.volt_v, b = q('batt');
+      if (!has(v) || v < 1) {
+        q('cell').textContent = '—'; q('rest').textContent = ''; q('cell').title = ''; b.style.background = '';
+      } else {
+        maxCells = Math.max(maxCells, Math.ceil(v / 4.35));
+        const pc = v / maxCells;
+        // big: volts per cell; below: amps (bigger) - mAh used. Units small.
+        const unit = t => Object.assign(document.createElement('span'), { className: 'unit', textContent: t });
+        q('cell').replaceChildren(`${num(pc, 2)}`, unit(' V'));
+        const rest = [];
+        if (has(u.amp_a)) rest.push(Object.assign(document.createElement('span'), { className: 'amp', textContent: num(u.amp_a, 1) }), unit(' A'));
+        if (has(u.mah)) rest.push(rest.length ? '  -  ' : '', `${num(u.mah)} mAh`);
+        q('rest').replaceChildren(...rest);
+        q('cell').title = `Pack ${num(v, 1)} V`;
+        b.title = `${maxCells} cells guessed from the voltage`;
+        b.style.background = pc >= 3.7 ? '#1b7a1b' : pc >= 3.5 ? '#e65100' : '#b71c1c';
+      }
+    }
+    function setInvert(s) {   // s: the [horizon] values from config.ini, via /api/telemetry
+      if (!s) return;
+      inv.pitch = !!s.invert_pitch; inv.roll = !!s.invert_roll;
+      const st = s.panel_style === 'pfd' ? 'pfd' : 'classic';
+      if (st !== style) { style = st; root.classList.toggle('pfdmode', st === 'pfd'); if (last !== undefined) update(last); }
+    }
+    return { update, setFolded, setInvert, setScale, head: q('head') };
+  }
+  return { create };
+})();

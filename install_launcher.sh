@@ -1,0 +1,172 @@
+#!/bin/sh
+# Creates a "uavmap" icon on the desktop and in the menu.
+# Clicking it opens a terminal running ./run_mid.sh in this folder.
+# Run once:  sh install_launcher.sh
+set -e
+DIR="$(cd "$(dirname "$0")" && pwd)"
+
+# what the icon runs: same as typing the commands, then waits so you can read any error
+cat > "$DIR/start_standalone.sh" <<'EOS'
+#!/bin/sh
+# Starts the app in this terminal and opens http://127.0.0.1:8766 once it answers.
+cd "$(dirname "$0")"
+URL=http://127.0.0.1:8766
+up() { python3 -c "import socket; socket.create_connection(('127.0.0.1', 8766), 1).close()" 2>/dev/null; }
+if up; then   # already running (e.g. second click): just show the page
+    echo "The app is already running: opening $URL"
+    xdg-open "$URL" >/dev/null 2>&1 &
+    sleep 2
+    exit 0
+fi
+( i=0; while [ $i -lt 600 ] && ! up; do sleep 0.5; i=$((i+1)); done
+  up && xdg-open "$URL" >/dev/null 2>&1 ) &
+./run_mid.sh
+echo
+echo "The app has stopped. Press Enter to close this window."
+read dummy
+EOS
+chmod +x "$DIR/start_standalone.sh" "$DIR"/run_*.sh
+
+# the icon picture
+base64 -d > "$DIR/standalone_icon.png" <<'EOI'
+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
+EOI
+
+DESKTOP_FILE="[Desktop Entry]
+Type=Application
+Name=uavmap
+Comment=Mission check and live telemetry from the radio, no mwp (opens http://127.0.0.1:8766 by itself)
+Exec=\"$DIR/start_standalone.sh\"
+Path=$DIR
+Icon=$DIR/standalone_icon.png
+Terminal=true
+Categories=Utility;"
+
+mkdir -p "$HOME/.local/share/applications"
+rm -f "$HOME/.local/share/applications/uavmap_standalone.desktop"   # old name
+printf '%s\n' "$DESKTOP_FILE" > "$HOME/.local/share/applications/uavmap.desktop"
+chmod +x "$HOME/.local/share/applications/uavmap.desktop"
+
+DESK="$(xdg-user-dir DESKTOP 2>/dev/null || echo "$HOME/Desktop")"
+if [ -d "$DESK" ]; then
+  rm -f "$DESK/uavmap_standalone.desktop"   # old name
+  printf '%s\n' "$DESKTOP_FILE" > "$DESK/uavmap.desktop"
+  chmod +x "$DESK/uavmap.desktop"
+  gio set "$DESK/uavmap.desktop" metadata::trusted true 2>/dev/null || true   # lets it launch without asking
+  echo "Icon added to $DESK"
+fi
+echo "Menu entry added: uavmap"

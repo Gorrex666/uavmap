@@ -1,0 +1,132 @@
+RADIO WIFI TEST (works offline)                       uavmap
+=========================================================================
+
+Goal: find out what the radio sends over WiFi on UDP port 14551
+(CRSF or something else, broadcast or unicast), and check the app live:
+horizon direction, flight mode, home at arming.
+
+SAFETY: PROPS OFF for the whole test. Nothing here sends anything to the
+radio or the aircraft: the probe and the app only listen.
+
+
+BEFORE YOU GO OFFLINE (now, with internet)
+-------------------------------------------------------------------------
+A. Unzip the kit (puts this file and radio_probe.py in the test folder):
+     cd ~/Downloads
+     unzip -o wifi_test_kit.zip
+   Check:
+     ls ~/Downloads/uavmap/test/radio_probe.py
+
+B. In the app, Analyze the mission you want to use and leave it in
+   "Saved missions" (new analyses need internet; saved ones open offline).
+
+C. Keep this file open, or print it:
+     xdg-open ~/Downloads/uavmap/test/WIFI_TEST.txt
+
+
+1. PREPARE (offline from here)
+-------------------------------------------------------------------------
+1.1 Close mwp and uavmap (both would hold port 14551).
+    Check that nothing is listening on the port (should print nothing):
+      ss -ulpn | grep 14551
+1.2 UAV on the bench, PROPS OFF. Power the radio, then the UAV.
+    Near a window helps the GPS (not required for the test).
+1.3 Connect the PC to the radio's WiFi, the same way you do for mwp.
+1.4 Firewall. Run:
+      sudo ufw status
+    If it says "Status: active", run once:
+      sudo ufw allow 14551/udp
+
+
+2. TEST 1: THE PROBE (about 2 minutes)
+-------------------------------------------------------------------------
+2.1 Start it:
+      cd ~/Downloads/uavmap/test
+      python3 radio_probe.py --seconds 120
+    Within a few seconds it should print "first packet from ...".
+    If nothing appears after 20 s: see TROUBLESHOOTING below.
+
+2.2 While it runs, in this order, slowly (count to 3 at each step):
+      a. Wait 15 s doing nothing.
+      b. ARM (props off). The probe prints the new flight mode.
+         If it will not arm while it says WAIT, the GPS probably has no
+         fix yet: move near a window and wait, or skip arming (note it).
+      c. Nose UP, hold 3 s, back level.
+      d. Bank RIGHT (right wing down), hold 3 s, back level.
+      e. DISARM.
+      f. Leave it alone until it finishes (or press Ctrl+C).
+
+2.3 It prints a REPORT and saves two files in the test folder:
+      radio_report_<date_time>.txt     (the summary)
+      radio_capture_<date_time>.jsonl  (every packet)
+    Write down: what flight mode text appeared when ARMED.
+
+
+3. TEST 2: THE APP LIVE (about 5 minutes)
+-------------------------------------------------------------------------
+3.1 Start uavmap (icon, or ./run_mid.sh in its folder).
+    Without internet the street map stays empty: the black background,
+    city buildings and saved missions work.
+3.2 Left panel, "Telemetry from the radio":
+      Radio over WiFi (UDP), port 14551
+    The status line should say "Receiving: ... frames".
+3.3 Load your saved mission (Saved missions list).
+    Keep "Follow UAV home" ticked.
+3.4 Check the telemetry panel (on the map):
+      - Flight mode shows (WAIT / OK), battery voltage, link quality,
+        satellites and position.
+      - Nose UP  -> the horizon shows more blue (the line moves DOWN).
+      - Bank RIGHT -> the horizon line tilts: its RIGHT end goes UP.
+    If a direction is wrong: open config.ini in the app folder,
+    change invert_pitch or invert_roll (yes / no), save. It changes in
+    a few seconds, no restart.
+3.5 ARM (props off). Check:
+      - The panel strip says ARMED.
+      - Left panel: "Home: UAV arm point" and the H marker moves to the UAV.
+      - Offline the mission cannot be re-analyzed for the new home: the
+        page says so and keeps the old results. That is expected.
+    DISARM.
+
+
+4. OPTIONAL TEST 3: MWP AT THE SAME TIME
+-------------------------------------------------------------------------
+4.1 With the app still on Radio over WiFi: tick "Also send to mwp on
+    UDP port" 3000.
+4.2 In a terminal:
+      mwp -d udp://:3000 -a --no-poll
+    In mwp choose CRSF. mwp should show the UAV like before.
+
+
+4b. OPTIONAL TEST 4: GPS UPDATE RATE PER TELEMETRY RATIO
+-------------------------------------------------------------------------
+Close the app first (it holds the port). For each ELRS telemetry ratio you want
+to compare (ELRS Lua script on the radio):
+      cd ~/Downloads/uavmap/test
+      python3 gps_rate_test.py --label 1:16 --seconds 60
+  (use the ratio you set as the label). Walk with the UAV, or move it, during
+  the run so the coordinates change. Results add up in gps_rate_results.csv.
+
+
+5. AFTER (back online)
+-------------------------------------------------------------------------
+Send me:
+  - the radio_report_<date_time>.txt file (or paste its text),
+  - gps_rate_results.csv if you ran test 4,
+  - the capture .jsonl too if the report says "No valid CRSF frames",
+  - what the flight mode said when ARMED,
+  - whether the horizon moved the right way (or what you changed in
+    config.ini),
+  - whether home moved to the arm point, and anything odd.
+
+
+TROUBLESHOOTING: the probe gets nothing
+-------------------------------------------------------------------------
+- "Cannot open UDP 14551": mwp or the app is still running. Close it,
+  or find it with:  ss -ulpn | grep 14551
+- Is the PC really on the radio's WiFi? Check the WiFi menu, and that
+  this shows an address on that network:  ip -4 addr
+- Is WiFi telemetry on in the radio, as when it works with mwp?
+- Firewall: step 1.4.
+- Try a longer run:  python3 radio_probe.py --seconds 300
+- Still nothing: note what mwp normally needs to receive it (its
+  command or settings) and send me that.

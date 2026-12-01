@@ -1,0 +1,239 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>uavmap</title>
+<link rel="stylesheet" href="/leaflet.css">
+<link rel="stylesheet" href="/panel.css">
+<style>
+ html,body{margin:0;height:100%;font:13px system-ui,sans-serif;background:#121212;color:#e0e0e0;color-scheme:dark}
+ a{color:#64b5f6}
+ input,select,textarea,button{background:#1e1e1e;color:#e0e0e0;border:1px solid #555;border-radius:3px}
+ button{background:#2c2c2c;cursor:pointer;padding:2px 8px} button:hover{background:#3a3a3a}
+ input:disabled,select:disabled,button:disabled{color:#777;background:#1a1a1a}
+ input[type=checkbox]{accent-color:#26a69a}
+ h3{color:#fff}
+ body{display:grid;grid-template:1fr 230px/320px 1fr}
+ aside{grid-row:1/3;overflow:auto;padding:10px;border-right:1px solid #333;background:#181818}
+ #map{min-height:0} #chart{width:100%;height:230px;display:block;border-top:1px solid #333;background:#161616}
+ textarea,select{width:100%;box-sizing:border-box} textarea{height:90px}
+ input[type=number]{width:70px} label{margin-right:8px}
+ .box{color:#fff;padding:8px;margin:8px 0;font-weight:bold;background:#37474f}
+ #fake{background:#6a1b9a;display:none}
+ #report div{margin:3px 0}
+ #maptip{position:fixed;display:none;z-index:2000;pointer-events:none;background:rgba(0,0,0,.85);color:#fff;border:1px solid #0f0;border-radius:3px;padding:3px 6px;font:bold 12px monospace}
+ .prec{background:#232a2e;padding:6px;border-radius:4px;margin:6px 0} .prec select{font-size:14px;margin-top:3px}
+ #map.leaflet-grab,#map .leaflet-grab,#map .leaflet-interactive{cursor:crosshair}
+ #map.leaflet-dragging .leaflet-grab{cursor:move}
+ #map.picking,#map.picking .leaflet-grab,#map.picking .leaflet-interactive{cursor:cell}
+ .uavicon{background:none;border:0;pointer-events:none} .uavicon svg{display:block;transition:transform .2s linear;overflow:visible}
+ .uavicon.stale svg{opacity:.45;filter:grayscale(1)}
+ .homeicon{background:none;border:0}
+ .homelabel{background:none;border:0;box-shadow:none;font-weight:bold;color:#000;padding:0}
+ .homelabel:before{display:none}
+ #tip{position:fixed;display:none;z-index:2000;pointer-events:none;background:rgba(30,30,30,.97);color:#e0e0e0;border:1px solid #546e7a;border-radius:4px;padding:6px 8px;font:12px system-ui,sans-serif;box-shadow:0 2px 6px rgba(0,0,0,.6);max-width:260px}
+ #tip .th{font-weight:bold;margin-bottom:3px} #tip .tg{display:grid;grid-template-columns:auto auto;gap:1px 16px}
+ #tip .tg span{color:#9e9e9e} #tip .tg b{font:12px monospace;text-align:right} body.light #tip .tg span{color:#616161}
+ #mapbox{position:relative;min-height:0} #map{height:100%} #chart{cursor:crosshair}
+ .over{position:absolute;z-index:1000;font:11px monospace;font-weight:bold}
+ #leftcol{left:10px;top:46px;display:flex;flex-direction:column;align-items:flex-start;gap:6px}
+ #osd{width:250px;box-sizing:border-box;background:rgba(30,30,30,.95);border:1px solid #444;border-radius:6px;color:#e0e0e0;padding:2px 6px;font:12px system-ui,sans-serif;display:none}
+ #osd .pk{display:flex;align-items:center;gap:8px;padding:4px 2px;cursor:pointer;border-top:1px solid #333}
+ #osd .pk:first-child{border-top:0} #osd .pk:hover{background:#2a2a2a}
+ #osd .mid{flex:1;min-width:0} #osd .end{text-align:right}
+ #osd b{display:block;font:15px monospace} #osd small{display:block;color:#9e9e9e;font-size:11px}
+ #osd .sel{border-top:1px solid #666}
+ #osd .ohead{display:flex;align-items:center;gap:3px;justify-content:flex-end;height:20px}
+ #osd .ohead svg{display:inline-block}
+ #osd .ofold{width:22px;height:18px;padding:0;margin-left:auto;font-size:13px;line-height:1}
+ #osd.folded{width:auto;cursor:pointer;padding:2px 4px}
+ #osd .otitle{color:#9e9e9e;font-size:11px;margin-right:auto}
+ #osd .ob{align-items:flex-start} #osd .ob .tri{margin-top:1px}
+ #osd .ob .l1{display:flex;align-items:baseline;gap:8px} #osd .ob .l1 b{display:inline;font:16px monospace}
+ #osd .ob .l1 small{display:inline} #osd .ob .w{font-family:monospace;color:#e0e0e0}
+ #osd .ostrip{display:block;position:relative;height:5px;margin-top:4px;background:#333;border-radius:2px;overflow:hidden}
+ #osd .ostrip i{position:absolute;top:0;bottom:0}
+ #osd .none{cursor:default} #osd .none:hover{background:none}
+ #osd .ob.chosen{background:#3a2a40;outline:1px solid #ab47bc;outline-offset:-1px}
+ #osd .ohead + .pk{border-top:0}
+ .peakicon{background:none;border:0}
+ .hovermark{border:2px solid #fff;border-radius:50%;background:rgba(38,50,56,.8);box-sizing:border-box}
+ #replaytag{display:none;position:absolute;z-index:1100;left:50%;top:10px;transform:translateX(-50%);background:#4a2a00;color:#ffcc80;font:bold 12px system-ui,sans-serif;padding:4px 12px;border-radius:4px;border:1px solid #8d5a00}
+ #replaybar{display:none;position:absolute;z-index:1100;left:50%;bottom:14px;transform:translateX(-50%);width:min(560px,80%);box-sizing:border-box;background:rgba(30,30,30,.96);border:1px solid #444;border-radius:8px;padding:8px 12px;align-items:center;gap:10px}
+ #replaybar button{height:30px;min-width:34px;font:15px monospace}
+ #rplay{border-radius:50%;width:34px}
+ #rtrack{position:relative;flex:1;height:30px}
+ #rpos{position:absolute;left:0;right:0;top:4px;width:100%;margin:0;accent-color:#26c6a6}
+ #rmarks{position:absolute;left:8px;right:8px;top:0;bottom:0;pointer-events:none}
+ #rmarks i{position:absolute;top:2px;width:2px;height:20px;margin-left:-1px} #rmarks i.arm{background:#ff5252} #rmarks i.disarm{background:#9ccc65}
+ #rmarks span{position:absolute;top:20px;font:10px system-ui,sans-serif;transform:translateX(-50%)}
+ #rtime{text-align:right;font:15px monospace;min-width:62px} #rtime small{display:block;color:#9e9e9e;font-size:11px}
+ #nextwp{display:none;width:250px;box-sizing:border-box;background:rgba(30,30,30,.95);border:1px solid #444;border-radius:6px;color:#e0e0e0;padding:4px 10px;font:12px system-ui,sans-serif}
+ #nextwp .row{display:flex;align-items:baseline;justify-content:space-between}
+ #nextwp .wp{font:bold 22px monospace;color:#26c6a6} #nextwp .dist{font:31px monospace}
+ #nextwp small{color:#9e9e9e;font-size:11px} #nextwp.stale{opacity:.45}
+ #nextwp{position:relative} #nextwp .nfold{position:absolute;right:4px;top:4px;width:22px;height:18px;padding:0;font-size:13px;line-height:1}
+ #nextwp .row{padding-right:26px}
+ #nextwp.wide{width:412px} #nextwp.wide .row{width:204px}   /* the distance keeps its small-card spot while the scope is open */
+ #nextwp .scope{display:block;margin:4px auto 2px;color:#fff;overflow:visible} body.light #nextwp .scope{color:#222}
+ #nextwp.folded{width:auto;cursor:pointer;display:flex;align-items:center;gap:6px;padding:2px 4px 2px 8px}
+ #nextwp.folded .nfold{position:static} #nextwp.folded .wp{font-size:16px}
+ #telbox div{margin-top:3px} #preset,#telstat,#telbox span[style]{color:#9e9e9e!important}
+ /* map controls, waypoint labels and attribution in dark */
+ .leaflet-bar a,.leaflet-control-layers{background:#232323;color:#e0e0e0;border-color:#444}
+ .leaflet-bar a:hover{background:#333}
+ .lospill{background:rgba(35,35,35,.92);border:1px solid #444;border-radius:4px;padding:4px 8px;min-width:62px;color:#e0e0e0;font:12px system-ui,sans-serif;cursor:default}
+ .lospill.idle{display:none} .lospill .ll{color:#9e9e9e} .lospill .lv{font:12px monospace}
+ .lospill .lt{height:2px;margin-top:3px;background:#555;border-radius:1px;position:relative;overflow:hidden}
+ .lospill .lb{position:absolute;left:0;top:0;bottom:0;width:0;background:#e0e0e0;transition:width .4s}
+ .lospill .lb.ind{width:40%;transition:none;animation:losind 1.4s linear infinite}
+ .lospill.fail .lv{color:#ff5252}
+ @keyframes losind{0%{left:-40%}100%{left:100%}}
+ .zoombar{display:flex;align-items:center;gap:8px;background:rgba(35,35,35,.92);border:1px solid #444;border-radius:4px;padding:4px 10px;color:#e0e0e0;font:12px system-ui,sans-serif}
+ .zoombar .zl{color:#9e9e9e} .zoombar .zv{font:12px monospace;min-width:30px;text-align:right}
+ .zoombar input{-webkit-appearance:none;appearance:none;width:150px;height:14px;margin:0;padding:0;border:0;outline:0;box-shadow:none;background:transparent;cursor:pointer}
+ .zoombar input::-webkit-slider-runnable-track{height:2px;background:#777;border-radius:1px}
+ .zoombar input::-webkit-slider-thumb{-webkit-appearance:none;width:12px;height:12px;margin-top:-5px;border-radius:50%;background:#e0e0e0;border:0}
+ .zoombar input::-moz-range-track{height:2px;background:#777;border-radius:1px}
+ .zoombar input::-moz-range-progress{background:transparent}
+ .zoombar input::-moz-range-thumb{width:12px;height:12px;border-radius:50%;background:#e0e0e0;border:0}
+ .leaflet-control-layers-toggle{filter:invert(.9)} .leaflet-control-layers-expanded{color:#e0e0e0}
+ .leaflet-tooltip{background:#232323;color:#e0e0e0;border-color:#555}
+ .leaflet-tooltip-top:before{border-top-color:#555} .leaflet-tooltip-bottom:before{border-bottom-color:#555}
+ .leaflet-tooltip-left:before{border-left-color:#555} .leaflet-tooltip-right:before{border-right-color:#555}
+ .leaflet-container .leaflet-control-attribution{background:rgba(24,24,24,.8);color:#aaa}
+ .leaflet-container .leaflet-control-attribution a{color:#64b5f6} #telbox input[type=number]{width:70px} #telstat{white-space:pre-wrap}
+ #tpanel{position:absolute;z-index:1100;max-height:calc(100% - 20px);overflow:auto;box-shadow:0 2px 8px rgba(0,0,0,.5)}
+ #legend{right:10px;top:70px;background:rgba(24,24,24,.9);color:#e0e0e0;padding:4px 6px;border:1px solid #444}
+ #legend i{display:inline-block;width:12px;height:9px;margin-right:3px;outline:1px solid #666}
+ #mapbox,#chart{grid-column:2}
+ body.collapsed{grid-template-columns:0 1fr} body.collapsed aside{display:none}
+ .panelbtn{cursor:pointer;border:1px solid #555;background:#2c2c2c;color:#e0e0e0;border-radius:4px;font:16px sans-serif;width:30px;height:30px;padding:0}
+ #hide{float:right} #show{position:absolute;z-index:1000;left:54px;top:10px;display:none;box-shadow:0 1px 4px rgba(0,0,0,.4)}
+ body.collapsed #show{display:block}
+
+ /* ---- light theme (body.light), switched with the button at the bottom right ---- */
+ #themebtn{position:fixed;right:12px;bottom:12px;z-index:3000;width:34px;height:34px;border-radius:50%;font:17px sans-serif;padding:0;box-shadow:0 1px 4px rgba(0,0,0,.5)}
+ body.light{background:#f2f2f2;color:#212121;color-scheme:light}
+ body.light a{color:#1565c0}
+ body.light input,body.light select,body.light textarea,body.light button{background:#fff;color:#212121;border-color:#b0b0b0}
+ body.light button{background:#eee} body.light button:hover{background:#e0e0e0}
+ body.light input:disabled,body.light select:disabled,body.light button:disabled{color:#999;background:#f5f5f5}
+ body.light h3{color:#111}
+ body.light aside{background:#fff;border-right-color:#ccc}
+ body.light #chart{background:#fff;border-top-color:#ccc}
+ body.light .prec{background:#eceff1}
+ body.light #tip{background:rgba(255,255,255,.97);color:#212121;border-color:#90a4ae;box-shadow:0 2px 6px rgba(0,0,0,.25)}
+ body.light #osd,body.light #nextwp,body.light #replaybar{background:rgba(255,255,255,.96);border-color:#bbb;color:#212121}
+ body.light #osd .pk{border-top-color:#ddd} body.light #osd .pk:hover{background:#f0f0f0} body.light #osd .sel{border-top-color:#999}
+ body.light #osd small,body.light #nextwp small,body.light #rtime small{color:#616161}
+ body.light #osd .ob.chosen{background:#f3e5f5} body.light #osd .ostrip{background:#ddd} body.light #osd .ob .w{color:#212121} body.light #osd .otitle{color:#616161}
+ body.light #nextwp .wp{color:#00897b}
+ body.light #preset,body.light #telstat,body.light #telbox span[style]{color:#616161!important}
+ body.light .leaflet-bar a,body.light .leaflet-control-layers{background:#fff;color:#333;border-color:#ccc}
+ body.light .leaflet-bar a:hover{background:#f4f4f4}
+ body.light .lospill{background:rgba(255,255,255,.92);border-color:#ccc;color:#212121} body.light .lospill .ll{color:#616161}
+ body.light .lospill .lt{background:#ccc} body.light .lospill .lb{background:#424242} body.light .lospill.fail .lv{color:#d32f2f}
+ body.light .zoombar{background:rgba(255,255,255,.92);border-color:#ccc;color:#212121} body.light .zoombar .zl{color:#616161}
+ body.light .zoombar input::-webkit-slider-runnable-track{background:#aaa} body.light .zoombar input::-webkit-slider-thumb{background:#424242}
+ body.light .zoombar input::-moz-range-track{background:#aaa} body.light .zoombar input::-moz-range-thumb{background:#424242}
+ body.light .leaflet-control-layers-toggle{filter:none} body.light .leaflet-control-layers-expanded{color:#333}
+ body.light .leaflet-tooltip{background:#fff;color:#222;border-color:#bbb}
+ body.light .leaflet-tooltip-top:before{border-top-color:#bbb} body.light .leaflet-tooltip-bottom:before{border-bottom-color:#bbb}
+ body.light .leaflet-tooltip-left:before{border-left-color:#bbb} body.light .leaflet-tooltip-right:before{border-right-color:#bbb}
+ body.light .leaflet-container .leaflet-control-attribution{background:rgba(255,255,255,.8);color:#555}
+ body.light #legend{background:rgba(255,255,255,.92);color:#212121;border-color:#bbb}
+ body.light .panelbtn{background:#fff;color:#333;border-color:#90a4ae}
+ body.light #tpanel{box-shadow:0 2px 8px rgba(0,0,0,.25)}
+ /* waypoint editor: draggable waypoints, one-line altitude popup, Save at the bottom of the panel */
+ .wpicon{background:#fff;border:2px solid #000;border-radius:50%;box-sizing:border-box;cursor:grab}
+ .leaflet-dragging .wpicon{cursor:grabbing}
+ .wppopup .leaflet-popup-content-wrapper{background:#1e1e1e;color:#e0e0e0;border:1px solid #555;border-radius:16px;box-shadow:0 3px 10px rgba(0,0,0,.6);padding:0}
+ .wppopup .leaflet-popup-content{margin:3px 4px 3px 12px;line-height:1}
+ .wppopup .leaflet-popup-tip{background:#1e1e1e;border:1px solid #555}
+ .roofpop .leaflet-popup-content-wrapper{background:#1e1e1e;color:#e0e0e0;border:1px solid #555;border-radius:8px;box-shadow:0 3px 10px rgba(0,0,0,.6)}
+ .roofpop .leaflet-popup-content{margin:8px 26px 8px 12px;font:12px monospace;line-height:1.5}
+ .roofpop .leaflet-popup-tip{background:#1e1e1e;border:1px solid #555}
+ .roofpop a.leaflet-popup-close-button{color:#9e9e9e} .roofpop a.leaflet-popup-close-button:hover{color:#fff}
+ .wppop{display:flex;align-items:center;gap:6px;white-space:nowrap;font:12px system-ui,sans-serif}
+ .wppop b{font:bold 13px monospace;color:#26c6a6}
+ .wppop input{width:48px;background:transparent;border:0;border-bottom:1px solid #26c6a6;border-radius:0;font:15px monospace;color:inherit;text-align:right;padding:0 2px;-moz-appearance:textfield}
+ .wppop input::-webkit-inner-spin-button,.wppop input::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
+ .wppop .ud{display:flex;flex-direction:column;gap:1px}
+ .wppop .ud button{width:18px;height:12px;padding:0;font-size:7px;line-height:1}
+ .wppop span{color:#9e9e9e} .wppop .rel{font:12px monospace;min-width:28px;cursor:help}
+ .wppop .del{width:24px;height:24px;padding:0;border-radius:50%;color:#ef9a9a}
+ .wppop .more{width:24px;height:24px;padding:0;border-radius:50%;font-size:12px}
+ .wppop .more.on{background:#26c6a6;color:#0b1f1b;border-color:#26c6a6}
+ .wprow2{display:flex;align-items:center;gap:6px;height:28px;padding-left:10px;font:12px system-ui,sans-serif}
+ .wprow2 span{color:#9e9e9e} .wprow2 span[hidden],.wprow2 input[hidden]{display:none}
+ .wprow2 input{background:transparent;border:0;border-bottom:1px solid #26c6a6;border-radius:0;font:15px monospace;color:inherit;text-align:right;padding:0 2px;-moz-appearance:textfield}
+ .wprow2 input::-webkit-inner-spin-button,.wprow2 input::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
+ .wprow2 input::placeholder{color:#777;font-size:12px}
+ .wprow2 .spd{width:38px} .wprow2 .hold{width:34px}
+ .wprow2 select{margin-left:auto;height:24px;border-radius:12px;padding:0 6px;font:12px system-ui,sans-serif;width:auto}
+ .wprow2 .hold + span{margin-right:4px}
+ .wpmenu{display:flex;flex-direction:column;gap:6px;margin:6px 0 2px -8px;padding:6px 4px 0 0;border-top:1px solid #333}
+ .wpmenu[hidden]{display:none}
+ .wpins{display:flex;justify-content:center;gap:10px}
+ .wpins .ins{width:44px;height:26px;padding:0;border-radius:13px;display:flex;align-items:center;justify-content:center;cursor:pointer}
+ body.light .wpmenu{border-top-color:#ddd} body.light .wprow2 span{color:#616161}
+ body.light .wppopup .leaflet-popup-content-wrapper,body.light .wppopup .leaflet-popup-tip{background:#fff;color:#212121;border-color:#bbb}
+ body.light .roofpop .leaflet-popup-content-wrapper,body.light .roofpop .leaflet-popup-tip{background:#fff;color:#212121;border-color:#bbb}
+ body.light .roofpop a.leaflet-popup-close-button{color:#757575} body.light .roofpop a.leaflet-popup-close-button:hover{color:#000}
+ body.light .wppop span{color:#616161} body.light .wppop b{color:#00897b}
+ #savebar{position:sticky;bottom:-10px;margin:10px -10px -10px;padding:8px 10px 10px;background:#181818;border-top:1px solid #333}
+ #savemission{width:100%;height:32px;background:#26c6a6;color:#0b1f1b;border:0;border-radius:4px;font:bold 13px system-ui,sans-serif}
+ #savemission:hover{background:#4dd0b6}
+ body.light #savebar{background:#fff;border-top-color:#ccc}
+ @media (max-width:760px){body{grid-template:auto 55vh 230px/1fr;height:auto} aside{grid-row:auto;border:0} #mapbox,#chart{grid-column:auto}
+  body.collapsed{grid-template:55vh 230px/1fr}}
+</style></head><body>
+<aside>
+ <button class="panelbtn" id="hide" title="Hide panel">◀</button>
+ <h3>uavmap</h3>
+ <p class="prec"><b>Calculation precision</b><br><select id="presetSel" title="Low: fastest, coarsest · Mid: default · High: slowest, finest"></select></p>
+ <div id="preset" style="color:#666"></div>
+ <div class="box" id="fake">FAKE OBSTACLE HEIGHTS: testing only</div>
+ <input type="file" id="file" accept=".mission,.xml,text/xml">
+ <textarea id="text" placeholder="…or paste INAV mission XML"></textarea>
+ <button id="check">Analyze</button> <button id="fit">Fit</button> <button id="clear">Clear</button>
+ <p>Saved missions<select id="saved"></select></p>
+ <p><select id="mode"><option value="auto">Auto (P3 flag)</option><option value="rel">Relative to home</option><option value="asl">ASL (AMSL)</option></select></p>
+ <p><label>Home m ASL <input type="number" id="home"></label><label>Margin m <input type="number" id="clr" value="10"></label></p>
+ <p><span id="homeinfo">Home: from mission file, else WP1</span><br>
+ <button id="sethome">Set home on map</button> <button id="resethome" title="Back to the mission file home, or WP1">Reset</button><br>
+ <label><input type="checkbox" id="follow" checked> Follow UAV home (arm point)</label><br>
+ <label><input type="checkbox" id="scopeon" checked> Approach scope near waypoints</label></p>
+ <p><label>UAV GPS altitude error ± m <input type="number" id="err" value="15" min="0"></label></p>
+ <p><select id="src"><option value="city">Buildings: city data (Open Buildings outside)</option><option value="ob">Buildings: Open Buildings only</option><option value="max">Buildings: highest of both</option></select><br>
+ <label><input type="checkbox" id="coords"> Show GPS coordinates on the map (click copies them)</label><br>
+ <label><input type="checkbox" id="compare"> Show Open Buildings on graph (grey dashed, for comparison)</label></p>
+ <p><select id="radio"></select></p>
+ <div class="box" id="banner">Load a mission</div>
+ <div class="box" id="live">No live data</div>
+ <div class="prec" id="telbox"><b>Telemetry from the radio</b>
+  <select id="telsrc"><option value="usb">Radio over USB</option><option value="udp">Radio over WiFi (UDP)</option><option value="replay">Replay a recording</option></select>
+  <div id="telreplay"><select id="recsel" size="4" style="width:100%"></select></div>
+  <div id="telusb">USB device <input id="teldev" size="14" value="/dev/ttyACM0"></div>
+  <div id="teludp">UDP port <input type="number" id="telport" value="14551"></div>
+  <div id="telfwd"><label><input type="checkbox" id="tomwp"> Also send to mwp on UDP port</label> <input type="number" id="mwpport" value="3000"><br>
+   <span style="color:#666">start mwp with: mwp -d udp://:<span id="mwpportx">3000</span> -a --no-poll</span></div>
+  <div id="telhome">Home <select id="homerule" style="width:auto"><option value="FIRST_ARM">first arm after power-on (INAV default)</option><option value="EACH_ARM">every arm</option></select></div>
+  <div id="telstat" style="color:#555;margin-top:3px"></div>
+  <button id="panelbtn" style="margin-top:4px">Telemetry in its own window ↗</button>
+ </div>
+ <div id="report"></div>
+ <div id="savebar"><button id="savemission" title="Save the mission as an INAV / mwp .mission file (altitudes: config.ini [waypoints])">Save mission</button></div>
+</aside>
+<div id="mapbox"><div id="map"></div><button class="panelbtn" id="show" title="Show panel">☰</button><div class="over" id="leftcol"><div id="osd"></div><div id="nextwp"></div></div><div class="over" id="legend">m ASL</div><div id="tpanel"></div>
+ <div id="replaytag">REPLAY · not live</div>
+ <div id="replaybar"><button id="rplay" title="Play / pause">▶</button><button id="rspeed" title="Replay speed">1×</button>
+  <div id="rtrack"><input type="range" id="rpos" min="0" max="1" step="0.1" value="0"><div id="rmarks"></div></div>
+  <div id="rtime"><b>0:00</b><small>/ 0:00</small></div></div></div>
+<canvas id="chart"></canvas>
+<div id="tip"></div><div id="maptip"></div>
+<script src="/leaflet.js"></script>
+<button id="themebtn" title="Light / dark theme">☀</button>
+<script src="/panel.js"></script>
+<script src="/app.js"></script>
+</body></html>
