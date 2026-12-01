@@ -2,7 +2,8 @@
 """uavmap: mission check plus live telemetry straight from the radio
 (USB or WiFi), no mwp needed.
 
-  python3 app.py --project YOUR_CLOUD_PROJECT    # real obstacles, live telemetry
+  python3 app.py                                 # real obstacles, live telemetry
+                                                 # (Earth Engine project: config.ini [earthengine])
   python3 app.py --fake-obstacles --demo         # try it with no accounts
 
 Then open http://127.0.0.1:8766
@@ -20,6 +21,7 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 import analysis
+import ee_setup
 import feed as mwp_feed   # shared live state + /latest and /stream
 import radio_feed
 import trace_log
@@ -127,7 +129,7 @@ class Handler(mwp_feed.Handler):
                         "city": analysis.CITY.source if analysis.CITY else None,
                         "ground_grid": bool(analysis.CITY and analysis.CITY.ground),
                         "tiles": tile_key() if analysis.CITY else None, "version": VERSION,
-                        "fake": args.fake_obstacles})
+                        "fake": args.fake_obstacles, "ee_problem": EE["problem"]})
         elif self.path == "/api/telemetry":
             self.reply(radio_feed.info())
         elif self.path == "/api/los_progress":
@@ -250,7 +252,11 @@ class Handler(mwp_feed.Handler):
             traceback.print_exc()
             trace_log.write({"src": "server", "k": "analysis_error", "path": self.path,
                              "traceback": traceback.format_exc()[-3000:]})
-            return self.reply({"error": f"{type(e).__name__}: {e}"[:300]}, 400)
+            if isinstance(e, ee_setup.Problem) or type(e).__module__.split(".")[0] in ("ee", "google", "googleapiclient"):
+                msg = ee_setup.explain(e, EE["project"])   # plain words: what to do
+            else:
+                msg = f"{type(e).__name__}: {e}"
+            return self.reply({"error": msg[:400]}, 400)
         self.reply(result)
 
 
@@ -294,6 +300,10 @@ def compute(path, body):
     else:
         result = None
     if result is None:
+        if not args.fake_obstacles and EE["problem"]:
+            ee_test()   # try again: the internet may be back, or the sign-in done meanwhile
+            if EE["problem"]:
+                raise ee_setup.Problem(EE["problem"] + " (Saved missions still work.)")
         if path == "/api/analyze":
             t0 = time.time()
             if home:
@@ -626,10 +636,28 @@ def load_ground(ee_ok):
     predraw()
 
 
+EE = {"project": None, "problem": None}   # Earth Engine state, shown in the page when it fails
+
+
+def ee_test():
+    """One small Earth Engine request at start, so a wrong project or sign-in shows at once
+    (in the terminal and the page) instead of at the first new mission."""
+    EE["project"] = ee_setup.project(args.project)[0]   # config.ini may have been fixed meanwhile
+    try:
+        ee_setup.init(EE["project"])   # Initialize again (cheap) + one small request
+        if EE["problem"]:
+            print("Earth Engine: OK now")
+        EE["problem"] = None
+    except ee_setup.Problem as e:
+        EE["problem"] = str(e)
+        print("Earth Engine:", e)
+
+
 def main():
     global args
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    p.add_argument("--project", help="Google Cloud project registered for Earth Engine")
+    p.add_argument("--project", help="Google Cloud project registered for Earth Engine "
+                   "(default: config.ini [earthengine] project)")
     p.add_argument("--demo", action="store_true", help="simulated UAV instead of the radio")
     p.add_argument("--fake-obstacles", action="store_true", help="made-up heights, no Earth Engine")
     p.add_argument("--demo-home", type=float, nargs=2, metavar=("LAT", "LON"),
@@ -649,12 +677,18 @@ def main():
 
     global EE_OK
     if not args.fake_obstacles:
+        # project ID: --project, UAVMAP_PROJECT, config.ini [earthengine] project, project_id.txt
+        project, where = ee_setup.project(args.project)
+        EE["project"] = project
         try:
-            import ee
-            ee.Initialize(project=args.project)
-            EE_OK = True
-        except Exception as e:
+            ee_setup.init(project, test=False)   # quick, works offline; tested below
+            EE_OK = True   # ground heights for the building data may be downloaded
+            print(f"Earth Engine project {project} (from {where})" if project
+                  else "Earth Engine: no project ID set (config.ini [earthengine] project)")
+            threading.Thread(target=ee_test, daemon=True).start()
+        except ee_setup.Problem as e:
             # Saved missions still work, e.g. in the field with no internet.
+            EE["problem"] = str(e)
             print("Earth Engine unavailable, saved missions only:", e)
     start_city()
 

@@ -29,6 +29,7 @@ from pathlib import Path
 
 import feed
 from paths import DATA, WINDOWS
+from ee_setup import section as ee_section   # config.ini [earthengine]
 
 SETTINGS_FILE = DATA / "telemetry_settings.json"
 DEFAULTS = {"source": "usb", "usb_dev": "COM3" if WINDOWS else "/dev/ttyACM0", "udp_port": 14550,
@@ -615,6 +616,7 @@ CONFIG_TEXT = """# uavmap: settings you can edit by hand.
 # Updates (unzip) never replace this file.
 #
 # Categories:
+#   [earthengine] your Google Earth Engine project (needed for new missions)
 #   [telemetry]  radio connection
 #   [horizon]    telemetry panel
 #   [recording]  flight recordings
@@ -622,6 +624,8 @@ CONFIG_TEXT = """# uavmap: settings you can edit by hand.
 #   [map]        what the map shows
 #   [debug]      tracing problems (freezes)
 
+
+""" + ee_section() + """
 
 # ===================================================================== TELEMETRY
 [telemetry]

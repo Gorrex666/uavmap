@@ -8,8 +8,22 @@ FIELD NOTEBOOK: see FIELD_INSTALL.txt
 INSTALL (once, with internet, on the PC that analyzes missions)
   sh 1install.sh
   It installs the system packages (asks for your password), the Python libraries
-  in .venv, the "uavmap" desktop and menu icon, and offers the Earth Engine
-  sign-in. Then put your Cloud project ID in project_id.txt (one line).
+  in .venv and the "uavmap" desktop and menu icon. Last it asks for your Earth
+  Engine Cloud project ID (saved in config.ini, [earthengine] project), signs you
+  in and checks every Earth Engine dataset the app uses.
+
+EARTH ENGINE (needed only to analyze NEW missions)
+  Each user needs their own Google Cloud project registered for Earth Engine:
+  https://code.earthengine.google.com/register  (non-commercial use is free).
+  Use the project ID (Cloud console, project picker, ID column), not the name.
+  Set or change it:  .venv/bin/python ee_setup.py --set my-project-123456
+                     (or edit config.ini [earthengine] project, then restart the app)
+  Sign in (once):    .venv/bin/earthengine authenticate
+  Check:             .venv/bin/python ee_setup.py   (add --at LAT LON for your area)
+  The check prints OK / FAILED for each dataset and says what to do when
+  something fails. Full explanation: README.md, "Earth Engine setup".
+  UAVMAP_PROJECT or app.py --project override config.ini; an old project_id.txt
+  is still read if config.ini has no project.
   Only the icons again: sh install_launcher.sh
 
 BUILDING DATA (optional but much better inside a city)
@@ -30,7 +44,7 @@ RUN (all use http://127.0.0.1:8766, one at a time)
     Low:  fastest (7.5 m samples, a ray every 25 m, up to 400 rays)
     Mid:  default (5 m samples, a ray every 15 m, up to 700 rays)
     High: slowest, finest (3 m samples, a ray every 10 m, up to 1200 rays)
-  Your Cloud project ID goes in project_id.txt (one line) or in UAVMAP_PROJECT.
+  Your Cloud project ID goes in config.ini, [earthengine] project (see EARTH ENGINE).
   Try without accounts: .venv/bin/python app.py --fake-obstacles --demo
 
 SPEED
