@@ -16,8 +16,8 @@ ON THE NOTEBOOK, with internet (once)
      libraries, adds the desktop and menu icons, and sets up Earth Engine
      (only needed to analyze NEW missions on the notebook). The project ID
      comes along in config.ini; it offers the sign-in and checks it works.
-  4. No mwp needed. For the radio over USB run once:
-       sudo usermod -aG dialout $USER     (then log out and in)
+  4. No mwp needed. The installer allows the radio over USB: log out and in
+     once (or restart) before using it.
 
 IN THE FIELD (no internet needed)
   Click "uavmap". A terminal opens and the page opens by itself.
