@@ -98,8 +98,10 @@ class Handler(mwp_feed.Handler):
             body, final = tile(z, x, y)
             self.send_response(200)
             self.send_header("Content-Type", "image/png")
-            # heights above ground (no ground grid yet) must not stay in the browser
-            self.send_header("Cache-Control", "max-age=86400" if final else "no-store")
+            # the page asks with ?v=<tile_key()>, which changes with the data or the drawing,
+            # so a finished tile can stay in the browser; heights above ground (no ground
+            # grid yet) must not
+            self.send_header("Cache-Control", "max-age=31536000, immutable" if final else "no-store")
             self.end_headers()
             self.wfile.write(body)
         elif self.path == "/api/city_cover":
@@ -118,6 +120,7 @@ class Handler(mwp_feed.Handler):
             self.reply({"preset": args.preset, "presets": list(analysis.PRESETS), "ground": analysis.GROUND,
                         "city": analysis.CITY.source if analysis.CITY else None,
                         "ground_grid": bool(analysis.CITY and analysis.CITY.ground),
+                        "tiles": tile_key() if analysis.CITY else None,
                         "fake": args.fake_obstacles})
         elif self.path == "/api/telemetry":
             self.reply(radio_feed.info())
@@ -331,6 +334,15 @@ def demo_flight():
                          batt_pct=None, lq_up=100 - int(demo_t) % 7, lq_down=98,
                          rssi_up_dbm=-62, snr_up=9, rssi_down_dbm=-65, snr_down=7, tx_mw=100,
                          rf_mode=None, link_time=demo_t)
+
+
+def tile_key():
+    """Changes whenever the city tiles would look different: drawing version, ground source,
+    building data. The page puts it in the tile address, so the browser never shows old ones."""
+    import city
+    c = analysis.CITY
+    data = json.dumps([c.source, list(c.bbox)]) if c else ""
+    return f"{city.TILE_VERSION}-{tile_kind() or 'none'}-{hashlib.sha1(data.encode()).hexdigest()[:8]}"
 
 
 def tile_kind():

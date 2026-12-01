@@ -246,38 +246,76 @@ def tile_bounds(z, x, y):
 
 @lru_cache(maxsize=1024)
 def tile_png(city, z, x, y):
-    """256 px transparent PNG with city buildings coloured by height above ground."""
+    """256 px transparent PNG with city buildings coloured by roof height, drawn with their
+    real outlines at every zoom (bounding boxes made diagonal blocks look like one big block)."""
     from PIL import Image, ImageDraw
 
     img = Image.new("RGBA", (256, 256), (0, 0, 0, 0))
     if z >= MIN_ZOOM:
         n = 2 ** z * 256
-        def px(lon, lat):
-            s = math.sin(math.radians(lat))
-            return ((lon + 180) / 360 * n - x * 256,
-                    (0.5 - math.log((1 + s) / (1 - s)) / (4 * math.pi)) * n - y * 256)
+        ox, oy = x * 256, y * 256
         draw = ImageDraw.Draw(img)
-        if z < 16:   # zoomed out: a pixel is 2 m or more, outlines are not visible anyway
-            rows = [(x0, x1, y0, y1, roof(city, h, (x0 + x1) / 2, (y0 + y1) / 2))
-                    for x0, x1, y0, y1, h in city.boxes(*tile_bounds(z, x, y))]
-            for x0, x1, y0, y1, top in sorted(rows, key=lambda r: r[4]):
-                (a, b), (c2, d) = px(x0, y1), px(x1, y0)
-                draw.rectangle([a, b, max(a, c2 - 1), max(b, d - 1)], fill=colour(top) + (235,))
-        else:
-            outline = (0, 0, 0, 90) if z >= 17 else None
-            shapes = []
-            for _, h, blob in city.rows(*tile_bounds(z, x, y)):
-                rs = rings(blob)
-                lon, lat = rs[0][0] if rs and rs[0] else (0, 0)
-                shapes.append((roof(city, h, lon, lat), rs))
-            for top, rs in sorted(shapes, key=lambda t: t[0]):
-                c = colour(top) + (235,)
-                for r in rs:
-                    if len(r) >= 3:
-                        draw.polygon([px(lo, la) for lo, la in r], fill=c, outline=outline)
+        outline = (0, 0, 0, 90) if z >= 17 else None
+        hs, arrs = [], []
+        for _, h, blob in city.rows(*tile_bounds(z, x, y)):
+            arrs.append(np.frombuffer(zlib.decompress(blob), dtype=np.int32))
+            hs.append(h)
+        if arrs:
+            # every point of every building in one array, projected to tile pixels at once
+            heads = np.array([int(v[0]) for v in arrs])                  # parts per building
+            npts = np.array([(len(v) - 1 - k) // 2 for v, k in zip(arrs, heads)])
+            ll = np.concatenate([v[1 + k:] for v, k in zip(arrs, heads)]).reshape(-1, 2) / 1e7
+            sn = np.sin(np.radians(ll[:, 1]))
+            px = (ll[:, 0] + 180) / 360 * n - ox
+            py = (0.5 - np.log((1 + sn) / (1 - sn)) / (4 * math.pi)) * n - oy
+            first = np.concatenate(([0], np.cumsum(npts)[:-1]))         # first point of each building
+            tops = np.asarray(hs, dtype=float) + ground_many(city, ll[first, 0], ll[first, 1])
+            rgba = colour_lut()[np.clip((tops / H_MAX * (LUT_N - 1)).round().astype(int), 0, LUT_N - 1)]
+            order = np.argsort(tops, kind="stable")                      # low roofs first, high on top
+            # buildings smaller than a pixel: one pixel each, painted at once
+            w = np.maximum.reduceat(px, first) - np.minimum.reduceat(px, first)
+            hgt = np.maximum.reduceat(py, first) - np.minimum.reduceat(py, first)
+            tiny = (w < 1) & (hgt < 1) if z < 16 else np.zeros(len(arrs), bool)
+            canvas = np.zeros((256, 256, 4), np.uint8)
+            t = order[tiny[order]]
+            cx, cy = px[first[t]].astype(int), py[first[t]].astype(int)
+            inside = (cx >= 0) & (cx < 256) & (cy >= 0) & (cy < 256)
+            canvas[cy[inside], cx[inside]] = rgba[t[inside]]
+            img = Image.fromarray(canvas, "RGBA")
+            draw = ImageDraw.Draw(img)
+            xy = np.column_stack((px, py))
+            for b in order[~tiny[order]]:
+                c = tuple(int(v) for v in rgba[b])
+                base, k = int(first[b]), int(heads[b])
+                starts = [int(v) for v in arrs[b][1:1 + k]] + [int(npts[b])]
+                for s0, s1 in zip(starts, starts[1:]):
+                    if s1 - s0 >= 3:
+                        draw.polygon(xy[base + s0:base + s1].ravel().tolist(), fill=c, outline=outline)
     buf = io.BytesIO()
     img.save(buf, "PNG", optimize=False)
     return buf.getvalue()
+
+
+LUT_N = 1024
+
+
+@lru_cache(maxsize=1)
+def colour_lut():
+    """colour() for LUT_N heights from 0 to H_MAX, as RGBA rows (alpha 235)."""
+    return np.array([colour(H_MAX * i / (LUT_N - 1)) + (235,) for i in range(LUT_N)], np.uint8)
+
+
+def ground_many(city, lons, lats):
+    """Ground above sea level at many points at once (0 where unknown)."""
+    g = city.ground
+    if not g:
+        return np.zeros(len(lons))
+    r = ((g.lat1 - lats) / g.step).astype(int)
+    c = ((lons - g.lon0) / g.step).astype(int)
+    ok = (r >= 0) & (r < g.grid.shape[0]) & (c >= 0) & (c < g.grid.shape[1])
+    out = np.zeros(len(lons))
+    out[ok] = g.grid[r[ok], c[ok]]
+    return np.nan_to_num(out)
 
 
 def roof(city, h, lon, lat):
@@ -363,8 +401,8 @@ def fake_ground(city):
 
 
 # --------------------------------------------- tile rendering in worker processes
-TILE_VERSION = 1      # bump when the drawing changes, so old saved tiles are not reused
-PRE_ZOOMS = (13, 14, 15)   # drawn ahead of time once the ground heights exist
+TILE_VERSION = 2      # bump when the drawing changes, so old saved tiles are not reused
+PRE_ZOOMS = (13, 14, 15, 16)   # drawn ahead of time once the ground heights exist (z16: ~1500 tiles, ~1 min)
 _worker = {}
 
 
