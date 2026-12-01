@@ -1388,22 +1388,76 @@ function cutOut(g, coords, size, masks) {
     }
   }
 }
+// Tiles from this app are drawn on request, which can take seconds on a slow notebook, and a
+// browser opens at most 6 connections to the app: the live feed holds one. So at most
+// APP_TILES_AT_ONCE city tiles are asked for at a time (the rest wait here, nearest first, as
+// Leaflet asks), leaving connections free for the rest of the page. A tile that leaves the
+// screen before it arrives is dropped or cancelled, so the app does not draw it for nothing.
+const APP_TILES_AT_ONCE = 3;
+const appTiles = { running: 0, queue: [] };
+function appTileNext() {
+  while (appTiles.running < APP_TILES_AT_ONCE && appTiles.queue.length) {
+    const job = appTiles.queue.shift();
+    if (job.cancelled) continue;
+    appTiles.running++;
+    job.ctl = new AbortController();
+    fetch(job.url, { signal: job.ctl.signal })
+      .then(r => { if (!r.ok) throw new Error('tile not available'); return r.blob(); })
+      .then(b => window.createImageBitmap ? createImageBitmap(b) : blobImage(b))
+      .then(img => { if (!job.cancelled) job.ok(img); }, e => { if (!job.cancelled) job.fail(e); })
+      .finally(() => { appTiles.running--; appTileNext(); });
+  }
+}
+function blobImage(b) {   // older browsers without createImageBitmap
+  return new Promise((ok, fail) => {
+    const img = new Image(), u = URL.createObjectURL(b);
+    img.onload = () => { URL.revokeObjectURL(u); ok(img); };
+    img.onerror = () => { URL.revokeObjectURL(u); fail(new Error('tile not available')); };
+    img.src = u;
+  });
+}
 const BuildingTiles = L.GridLayer.extend({
   initialize(url, name, options) { this._url = url; this._name = name; L.GridLayer.prototype.initialize.call(this, options); },
+  onAdd(map) {
+    L.GridLayer.prototype.onAdd.call(this, map);
+    this.on('tileunload', this._cancelTile, this);
+  },
+  onRemove(map) {
+    this.off('tileunload', this._cancelTile, this);
+    for (const t of Object.values(this._tiles || {})) this._cancelTile(t);
+    L.GridLayer.prototype.onRemove.call(this, map);
+  },
+  _cancelTile(e) {
+    const job = (e.tile || e.el || {})._load;
+    if (!job) return;
+    job.cancelled = true;
+    if (job.ctl) job.ctl.abort();
+    if (job.img) job.img.src = '';   // another site's tile: the browser stops loading it
+  },
   createTile(coords, done) {
     const size = this.getTileSize(), tile = document.createElement('canvas');
     tile.width = size.x; tile.height = size.y;
     const masks = masksFor(this._name, coords.z);
     if (hiddenTile(coords, size, masks)) { setTimeout(() => done(null, tile), 0); return tile; }   // nothing would show
-    const img = new Image();   // drawing another site's image is allowed; the page never reads its pixels
-    img.onload = () => {
+    const show = img => {
       const g = tile.getContext('2d');
       g.drawImage(img, 0, 0, size.x, size.y);
+      if (img.close) img.close();
       cutOut(g, coords, size, masks);
       done(null, tile);
     };
-    img.onerror = () => done(new Error('tile not available'), tile);
-    img.src = L.Util.template(this._url, { x: coords.x, y: coords.y, z: coords.z });
+    const url = L.Util.template(this._url, { x: coords.x, y: coords.y, z: coords.z });
+    const job = tile._load = { cancelled: false };
+    if (url.startsWith('/')) {   // this app: queued, see APP_TILES_AT_ONCE
+      Object.assign(job, { url, ok: show, fail: e => done(e, tile) });
+      appTiles.queue.push(job);
+      appTileNext();
+    } else {   // another site (Earth Engine): its own connections; drawing its image is allowed,
+      const img = job.img = new Image();   // the page never reads its pixels
+      img.onload = () => { if (!job.cancelled) show(img); };
+      img.onerror = () => { if (!job.cancelled) done(new Error('tile not available'), tile); };
+      img.src = url;
+    }
     return tile;
   },
 });
@@ -1430,13 +1484,22 @@ function setBuildingOrder(order) {   // from config.ini, via /api/telemetry; act
   appliedOrder = key; buildingOrder = order;
   showBuildingLayers();
 }
+// several changes come together at start (layers, coverage, config.ini order): each layer is
+// redrawn once after them, not once per change (every redraw asks for all its tiles again)
+const redrawPending = new Set();
+let redrawTimer = null;
 function redrawBuildings(changed) {   // changed: the layer switched on or off; only the ones below it change
   const all = buildingOrder[0] === 'all';
   for (const [name, layer] of Object.entries(buildingLayers)) {
     if (!map.hasLayer(layer) || layer === changed) continue;
     if (changed && (all || !wouldMask(changed, name))) continue;
-    layer.redraw();
+    redrawPending.add(layer);
   }
+  if (redrawPending.size && !redrawTimer) redrawTimer = setTimeout(() => {
+    redrawTimer = null;
+    for (const layer of redrawPending) if (map.hasLayer(layer)) layer.redraw();
+    redrawPending.clear();
+  }, 150);
 }
 function wouldMask(upper, name) {   // is layer `upper` above layer `name` in building_layers?
   const up = Object.keys(buildingLayers).find(n => buildingLayers[n] === upper);
@@ -1444,7 +1507,7 @@ function wouldMask(upper, name) {   // is layer `upper` above layer `name` in bu
   return j >= 0 && (i < 0 || j < i);
 }
 map.on('layeradd layerremove', e => { if (Object.values(buildingLayers).includes(e.layer)) redrawBuildings(e.layer); });
-const cityLayer = new BuildingTiles('/city/{z}/{x}/{y}.png', 'city', { minZoom: 13, maxZoom: MAP_MAX_ZOOM, opacity: .9, keepBuffer: 4,
+const cityLayer = new BuildingTiles('/city/{z}/{x}/{y}.png', 'city', { minZoom: 13, maxZoom: MAP_MAX_ZOOM, opacity: .9, keepBuffer: 2,
   zIndex: Z_CITY, attribution: '' });   // attribution: the data's own name (build_city.py --source)
 function applyCityInfo(i) {   // at start, and after building data is installed or removed
   hasCity = !!i.city; groundGrid = !!i.ground_grid;
@@ -1483,7 +1546,7 @@ request('/api/info').then(i => {
   return request('/api/overlay');
 }).then(o => {
   if (!o || !o.url) return;
-  const roofs = new BuildingTiles(o.url, 'openbuildings', { opacity: .85, maxZoom: MAP_MAX_ZOOM, maxNativeZoom: 20, keepBuffer: 4,
+  const roofs = new BuildingTiles(o.url, 'openbuildings', { opacity: .85, maxZoom: MAP_MAX_ZOOM, maxNativeZoom: 20, keepBuffer: 2,
     zIndex: Z_OPEN_BUILDINGS, attribution: 'Google Earth Engine' });   // under the city buildings
   buildingLayers.openbuildings = roofs;
   layerControl.addOverlay(roofs, 'Open Buildings roof height (m ASL)');
