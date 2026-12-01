@@ -317,43 +317,54 @@ def tile_png(city, z, x, y):
     if z >= MIN_ZOOM:
         n = 2 ** z * 256
         ox, oy = x * 256, y * 256
-        draw = ImageDraw.Draw(img)
         outline = (0, 0, 0, 90) if z >= 17 else None
-        hs, arrs = [], []
-        for _, h, blob in city.rows(*tile_bounds(z, x, y)):
-            arrs.append(np.frombuffer(zlib.decompress(blob), dtype=np.int32))
-            hs.append(h)
-        if arrs:
-            # every point of every building in one array, projected to tile pixels at once
-            heads = np.array([int(v[0]) for v in arrs])                  # parts per building
-            npts = np.array([(len(v) - 1 - k) // 2 for v, k in zip(arrs, heads)])
-            ll = np.concatenate([v[1 + k:] for v, k in zip(arrs, heads)]).reshape(-1, 2) / 1e7
-            sn = np.sin(np.radians(ll[:, 1]))
-            px = (ll[:, 0] + 180) / 360 * n - ox
-            py = (0.5 - np.log((1 + sn) / (1 - sn)) / (4 * math.pi)) * n - oy
-            first = np.concatenate(([0], np.cumsum(npts)[:-1]))         # first point of each building
-            tops = np.asarray(hs, dtype=float) + ground_many(city, ll[first, 0], ll[first, 1])
+        lon0, lat0, lon1, lat1 = tile_bounds(z, x, y)
+        # buildings smaller than a pixel (zoomed out: most of them) are one pixel each, placed
+        # from the index box: their outline is not read or unpacked (most of the time at z13-15)
+        kx = n / 360
+        ky = kx / math.cos(math.radians((lat0 + lat1) / 2))   # Mercator pixels per degree of latitude
+        rows = city.conn().execute(
+            "SELECT b.h, idx.minx, idx.maxx, idx.miny, idx.maxy, "
+            "CASE WHEN ? OR idx.maxx - idx.minx >= ? OR idx.maxy - idx.miny >= ? THEN b.geom END "
+            "FROM idx JOIN b USING(id) "
+            "WHERE idx.maxx >= ? AND idx.minx <= ? AND idx.maxy >= ? AND idx.miny <= ?",
+            (z >= 16, 1 / kx, 1 / ky, lon0, lon1, lat0, lat1)).fetchall()
+        if rows:
+            cols = list(zip(*rows))
+            hs = np.array(cols[0], dtype=float)
+            box = np.array(cols[1:5], dtype=float).T
+            geoms = cols[5]
+            big = np.fromiter((g is not None for g in geoms), bool, len(geoms))
+            clon, clat = (box[:, 0] + box[:, 1]) / 2, (box[:, 2] + box[:, 3]) / 2
+            tops = hs + ground_many(city, clon, clat)
             rgba = colour_lut()[np.clip((tops / H_MAX * (LUT_N - 1)).round().astype(int), 0, LUT_N - 1)]
             order = np.argsort(tops, kind="stable")                      # low roofs first, high on top
-            # buildings smaller than a pixel: one pixel each, painted at once
-            w = np.maximum.reduceat(px, first) - np.minimum.reduceat(px, first)
-            hgt = np.maximum.reduceat(py, first) - np.minimum.reduceat(py, first)
-            tiny = (w < 1) & (hgt < 1) if z < 16 else np.zeros(len(arrs), bool)
             canvas = np.zeros((256, 256, 4), np.uint8)
-            t = order[tiny[order]]
-            cx, cy = px[first[t]].astype(int), py[first[t]].astype(int)
+            t = order[~big[order]]
+            sn = np.sin(np.radians(clat[t]))
+            cx = ((clon[t] + 180) / 360 * n - ox).astype(int)
+            cy = ((0.5 - np.log((1 + sn) / (1 - sn)) / (4 * math.pi)) * n - oy).astype(int)
             inside = (cx >= 0) & (cx < 256) & (cy >= 0) & (cy < 256)
             canvas[cy[inside], cx[inside]] = rgba[t[inside]]
             img = Image.fromarray(canvas, "RGBA")
-            draw = ImageDraw.Draw(img)
-            xy = np.column_stack((px, py))
-            for b in order[~tiny[order]]:
-                c = tuple(int(v) for v in rgba[b])
-                base, k = int(first[b]), int(heads[b])
-                starts = [int(v) for v in arrs[b][1:1 + k]] + [int(npts[b])]
-                for s0, s1 in zip(starts, starts[1:]):
-                    if s1 - s0 >= 3:
-                        draw.polygon(xy[base + s0:base + s1].ravel().tolist(), fill=c, outline=outline)
+            b_idx = order[big[order]]                                    # the rest: real outlines
+            if len(b_idx):
+                arrs = [np.frombuffer(zlib.decompress(geoms[i]), dtype=np.int32) for i in b_idx]
+                heads = np.array([int(v[0]) for v in arrs])              # parts per building
+                npts = np.array([(len(v) - 1 - k) // 2 for v, k in zip(arrs, heads)])
+                ll = np.concatenate([v[1 + k:] for v, k in zip(arrs, heads)]).reshape(-1, 2) / 1e7
+                sn = np.sin(np.radians(ll[:, 1]))
+                xy = np.column_stack(((ll[:, 0] + 180) / 360 * n - ox,
+                                      (0.5 - np.log((1 + sn) / (1 - sn)) / (4 * math.pi)) * n - oy))
+                first = np.concatenate(([0], np.cumsum(npts)[:-1]))
+                draw = ImageDraw.Draw(img)
+                fills = [tuple(v) for v in rgba[b_idx].tolist()]
+                for j, c in enumerate(fills):
+                    base, k = int(first[j]), int(heads[j])
+                    starts = [int(v) for v in arrs[j][1:1 + k]] + [int(npts[j])]
+                    for s0, s1 in zip(starts, starts[1:]):
+                        if s1 - s0 >= 3:
+                            draw.polygon(xy[base + s0:base + s1].ravel().tolist(), fill=c, outline=outline)
     buf = io.BytesIO()
     img.save(buf, "PNG", optimize=False)
     return buf.getvalue()

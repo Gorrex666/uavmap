@@ -14,7 +14,9 @@ import os
 import json
 import math
 import threading
+import select
 import shutil
+import socket
 import sys
 import time
 import traceback
@@ -103,7 +105,9 @@ class Handler(mwp_feed.Handler):
                     raise ValueError
             except ValueError:
                 return self.send_error(404)
-            body, final = tile(z, x, y)
+            body, final = tile(z, x, y, self.connection)
+            if body is None:
+                return   # the page cancelled it (the map moved on): not drawn
             self.send_response(200)
             self.send_header("Content-Type", "image/png")
             # the page asks with ?v=<tile_key()>, which changes with the data or the drawing,
@@ -402,14 +406,45 @@ def tile_kind():
     return args.ground if GROUND_FILE else None
 
 
-def tile(z, x, y):
-    """PNG for a city tile: saved copy if drawn before, else drawn in a worker."""
+TILE_SLOTS = None    # tiles being drawn for the page at once: one per worker
+LAST_TILE = [0.0]    # when the page last asked for a tile: pre-drawing waits while the map is used
+
+
+def client_gone(sock):
+    """Has the browser closed this connection (a tile it no longer wants)?"""
+    try:
+        if not select.select([sock], [], [], 0)[0]:
+            return False
+        return sock.recv(1, socket.MSG_PEEK) == b""
+    except (OSError, ValueError):
+        return True
+
+
+def tile(z, x, y, sock=None):
+    """PNG for a city tile: saved copy if drawn before, else drawn in a worker.
+    (None, False): the page cancelled it while it waited for a worker."""
     import city
+    LAST_TILE[0] = time.time()
     kind = tile_kind()
     f = city.tile_dir(tile_key()) / str(z) / str(x) / f"{y}.png" if kind else None
     if f and f.is_file():
         return f.read_bytes(), True
-    body = TILES.submit(city.render_tile, z, x, y, GROUND_FILE, args.fake_obstacles, analysis.CITY.stamp).result()
+    slots = TILE_SLOTS
+    if slots:
+        while not slots.acquire(timeout=0.2):   # wait for a free worker; give up if the page did
+            if sock is not None and client_gone(sock):
+                return None, False
+        if sock is not None and client_gone(sock):
+            slots.release()
+            return None, False
+    try:
+        if f and f.is_file():   # drawn by pre-drawing meanwhile
+            return f.read_bytes(), True
+        body = TILES.submit(city.render_tile, z, x, y, GROUND_FILE, args.fake_obstacles, analysis.CITY.stamp).result()
+    finally:
+        if slots:
+            slots.release()
+    LAST_TILE[0] = time.time()
     if f:
         save_tile(f, body)
     return body, bool(f)
@@ -420,6 +455,9 @@ def save_tile(f, body):
     tmp = f.with_name(f"{f.stem}.{threading.get_ident()}.tmp")
     tmp.write_bytes(body)
     tmp.replace(f)
+
+
+PREDRAW_PAUSE_S = 3
 
 
 def predraw():
@@ -439,6 +477,10 @@ def predraw():
     for z, x, y in todo:
         if analysis.CITY is not c or tile_key() != key:
             return   # the data changed meanwhile: the new data draws its own
+        while time.time() - LAST_TILE[0] < PREDRAW_PAUSE_S:   # the map is being used: it goes first
+            time.sleep(0.5)
+            if analysis.CITY is not c:
+                return
         f = city.tile_dir(key) / str(z) / str(x) / f"{y}.png"
         if not f.is_file():   # the page may have asked for it meanwhile
             try:
@@ -457,7 +499,7 @@ JOB_LOCK = threading.Lock()
 def start_city():
     """Tile workers, ground heights and pre-drawing for the building data in analysis.CITY.
     Run at start and after new building data is installed."""
-    global TILES, PRE
+    global TILES, PRE, TILE_SLOTS
     import city
     if not analysis.CITY:
         return
@@ -465,8 +507,9 @@ def start_city():
         from concurrent.futures import ProcessPoolExecutor
         from multiprocessing import get_context
         ctx = get_context("spawn")   # clean workers, no copied database connections
-        TILES = ProcessPoolExecutor(max(1, (os.cpu_count() or 2) - 1), mp_context=ctx,
-                                    initializer=city.worker_init)
+        workers = max(1, (os.cpu_count() or 2) - 1)
+        TILES = ProcessPoolExecutor(workers, mp_context=ctx, initializer=city.worker_init)
+        TILE_SLOTS = threading.Semaphore(workers)
         PRE = ProcessPoolExecutor(1, mp_context=ctx, initializer=city.lower_priority)
         TILES.submit(city.warm)   # start the workers now, not at the first tile
     path = city.ground_path(args.ground)
