@@ -7,6 +7,9 @@ User docs: README.md (GitHub), README.txt (full manual), FIELD_INSTALL.txt.
 
 ## Run and test
 
+- Install from nothing (users): `wget -qO- https://raw.githubusercontent.com/Gorrex666/uavmap/main/1install.sh | sh`
+  (clones or updates ~/uavmap, then runs it; keep 1install.sh working both piped and inside a folder).
+  The Earth Engine project ID lives in `config.ini [earthengine] project`, picked up without restart.
 - Setup: `python3 -m venv .venv && .venv/bin/pip install earthengine-api shapely pyshp pillow numpy`
 - No accounts, no radio: `.venv/bin/python app.py --fake-obstacles --demo`, then open http://127.0.0.1:8766
 - Real data: `./run_mid.sh` (also run_low / run_high). The Earth Engine project ID comes from

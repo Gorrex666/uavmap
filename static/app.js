@@ -1324,7 +1324,7 @@ request('/api/info').then(i => {
   const label = { LOW: 'Low (fastest, coarsest)', MID: 'Mid (default)', HIGH: 'High (slowest, finest)' };
   $('presetSel').replaceChildren(...i.presets.map(n => new Option(label[n] || n, n)));
   $('presetSel').value = i.preset;
-  if (i.ee_problem) {   // Earth Engine can't be used: new missions won't be analyzed (README.md, Earth Engine setup)
+  if (i.ee_problem) {   // Earth Engine can't be used: new missions won't be analyzed (docs/EARTH_ENGINE.md)
     $('eewarn').textContent = 'New missions can\'t be analyzed. ' + i.ee_problem;
     $('eewarn').style.display = 'block';
   }

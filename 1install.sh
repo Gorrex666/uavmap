@@ -1,18 +1,64 @@
 #!/bin/sh
-# Installs everything uavmap needs on a Linux Mint / Ubuntu notebook,
-# then adds the desktop and menu shortcuts. Run once, with internet:
+# Installs everything uavmap needs on Linux Mint / Ubuntu, then adds the desktop and
+# menu icon. From nothing, with internet, paste this in a terminal:
+#
+#   wget -qO- https://raw.githubusercontent.com/Gorrex666/uavmap/main/1install.sh | sh
+#
+# It downloads the app into ~/uavmap (UAVMAP_DIR=... for another folder) and installs it.
+# The same line again updates it. Inside an app folder (release .tar.gz, field notebook):
 #   sh 1install.sh                   (offers to download the Buenos Aires building data)
 #   sh 1install.sh buildings.zip     (building data from a file: .zip, .shp, .geojson)
 # Building data can also be added or changed later in the page: Building data.
 set -e
-DIR="$(cd "$(dirname "$0")" && pwd)"
-cd "$DIR"
 step() { echo; echo "== $*"; }
+DIR="$(cd "$(dirname "$0")" 2>/dev/null && pwd)"
 
+# ---- run from the internet (wget ... | sh): get the app first, then install it
+if [ ! -f "$0" ] || [ ! -f "$DIR/app.py" ]; then   # piped: $0 is just "sh"
+    DEST="${UAVMAP_DIR:-$HOME/uavmap}"
+    REPO="${UAVMAP_REPO:-https://github.com/Gorrex666/uavmap.git}"
+    BRANCH="${UAVMAP_BRANCH:-main}"
+    if [ -z "$SKIP_APT" ]; then
+        step "System packages (asks for your password)"
+        sudo apt-get update
+        sudo apt-get install -y git python3 python3-venv xdg-utils
+    fi
+    if [ -d "$DEST/.git" ]; then
+        step "Updating the app in $DEST"
+        if [ -n "$(git -C "$DEST" status --porcelain --untracked-files=no)" ]; then
+            git -C "$DEST" stash push -q -m "own changes, before the update of $(date +%F)"
+            echo "Your own changes to the program files were put aside."
+            echo "To get them back: cd $DEST && git stash pop"
+        fi
+        git -C "$DEST" fetch -q origin "$BRANCH" && git -C "$DEST" checkout -q "$BRANCH" \
+            && git -C "$DEST" merge -q --ff-only "origin/$BRANCH" \
+            || { echo "Could not update $DEST (see above). Nothing else was changed."; exit 1; }
+    elif [ -e "$DEST" ]; then
+        echo "$DEST already exists and is not a uavmap download from GitHub."
+        echo "Rename it, or install somewhere else: ... | UAVMAP_DIR=~/uavmap2 sh"
+        exit 1
+    else
+        step "Downloading the app into $DEST"
+        git clone -q -b "$BRANCH" "$REPO" "$DEST"
+    fi
+    export SKIP_APT=1   # done above: one password question, not two
+    if (exec </dev/tty) 2>/dev/null; then   # piped: let the questions read the keyboard
+        exec sh "$DEST/1install.sh" "$@" </dev/tty
+    fi
+    exec sh "$DEST/1install.sh" "$@"
+fi
+
+cd "$DIR"
 step "1/6 System packages (asks for your password)"
 if [ -z "$SKIP_APT" ]; then
     sudo apt-get update
     sudo apt-get install -y python3 python3-venv xdg-utils
+else
+    echo "Done."
+fi
+if [ -z "$SKIP_DIALOUT" ] && ! id -nG "$USER" | grep -qw dialout; then
+    # the radio over USB is a serial port: only the dialout group may open it
+    sudo usermod -aG dialout "$USER" && NEW_DIALOUT=1
 fi
 
 step "2/6 Python environment in $DIR/.venv"
@@ -38,7 +84,8 @@ fi
 
 step "4/6 Checks"
 .venv/bin/python -c "import ee, shapely, shapefile, PIL, numpy; print('Python libraries: OK')"
-if id -nG "$USER" | grep -qw dialout; then echo "Radio over USB (serial port access): OK"
+if [ -n "$NEW_DIALOUT" ]; then echo "Radio over USB: allowed now. Log out and in once (or restart the PC) before using it."
+elif id -nG "$USER" | grep -qw dialout; then echo "Radio over USB (serial port access): OK"
 else echo "For telemetry from the radio over USB run once: sudo usermod -aG dialout $USER   (then log out and in)"; fi
 [ -f city_ground_fabdem.npz ] && echo "Ground heights: OK" || echo "Ground heights: downloaded at the first start with internet."
 [ -d missions ] && echo "Saved missions: $(ls missions | grep -vc los) (usable offline)" || echo "Saved missions: none yet"
@@ -47,8 +94,10 @@ step "5/6 Shortcuts"
 sh install_launcher.sh
 
 step "6/6 Earth Engine (needed only to analyze NEW missions)"
+# config.ini now, not at the first start: the project ID goes there, also when skipped below
+.venv/bin/python -c "import radio_feed; radio_feed.config()" || true
 # Each user needs their own Google Cloud project registered for Earth Engine:
-# see README.md, "Earth Engine setup". The project ID is saved in config.ini.
+# see docs/EARTH_ENGINE.md. The project ID is saved in config.ini ([earthengine] project).
 if [ -n "$SKIP_EE" ]; then echo "Skipped."
 else
     set +e   # a failed check must not stop the install
@@ -75,10 +124,11 @@ else
         fi
     else
         echo "No project ID: new missions can't be analyzed until you set one."
-        echo "Later: cd $DIR && .venv/bin/python ee_setup.py --set YOUR-PROJECT-ID"
+        echo "Later: put it in $DIR/config.ini, [earthengine] project = YOUR-PROJECT-ID"
     fi
     set -e
 fi
 
 echo
-echo "Installed. Start it with the 'uavmap' icon on the desktop or in the menu."
+echo "Installed in $DIR. Start it with the 'uavmap' icon on the desktop or in the menu."
+echo "Settings, and your Earth Engine project ID: $DIR/config.ini"
