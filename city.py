@@ -45,8 +45,12 @@ class City:
         self._conns = []                 # all of them, so close() can release the file
         meta = dict(self.conn().execute("SELECT k, v FROM meta"))
         self.source = meta["source"]
-        # changes when the data is rebuilt: saved tiles and analysed missions are then redone
+        # changes when the data is rebuilt: saved tiles and analysed missions are then redone.
+        # build_id is new for every build; data built before it existed keeps its old stamp,
+        # so missions already checked still open offline
         self.stamp = f"{meta.get('built')}-{meta.get('count') or meta.get('file')}"
+        if meta.get("build_id"):
+            self.stamp += f"-{meta['build_id']}"
         self.cell = float(meta["cell_deg"])
         self.cover = set(self.conn().execute("SELECT cx, cy FROM cover"))
         self.bbox = self.conn().execute(
