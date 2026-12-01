@@ -15,20 +15,24 @@ CC BY 2.5 AR) and uses it a few minutes later. `1install.sh` offers the same on 
 ## Another city or source
 
 1. Get a building file for your area (see the list below): a **.zip** with a shapefile or
-   GeoJSON inside, a **.geojson** or a **.geojsonl**, in GPS coordinates (WGS84).
-2. Click **Import file…** and pick it.
+   GeoJSON inside (a .zip inside the .zip is fine), a **.geojson**, or GeoJSON lines
+   (**.geojsonl**, .ndjson). In GPS coordinates: WGS84, or a datum that matches it, like
+   SIRGAS / POSGAR 2007 / ETRS89 / NAD83.
+2. Click **Import file…** and pick it. The app looks inside and shows what it found, with
+   its choice already selected:
+   - **Height**: the field with the height in metres above the ground (`altura`,
+     `height` …). Text like `"21 m"` or `"12,5"` is read.
+   - **Floors**: used where a building has no height: floors × **m/floor** (3 m). Choose
+     both for Overture (`height`, `num_floors`) or OpenStreetMap (`height`, `building:levels`).
+   - **Name**: what the map credits show. Put the source and licence here.
+3. Click **Import**.
 
-That's all. The app:
+The app leaves out buildings with no height and tells you how many. The new data replaces
+the one you had; map tiles, ground heights and analysed missions update by themselves, no
+restart.
 
-- finds the height by itself: a field called `altura`, `height`, `building_height` … in
-  metres above the ground, else a number of floors (`num_floors`, `building:levels`,
-  `pisos` …) × 3 m;
-- leaves out buildings with neither, and tells you how many;
-- replaces the data you had (kept as `city_buildings.sqlite.bak` in the data folder); map
-  tiles, ground heights and analysed missions update by themselves, no restart.
-
-**Remove** goes back to Open Buildings everywhere (the old file is kept as
-`city_buildings.sqlite.bak` in the data folder).
+**Restore** swaps back to the data you had before (the two swap, so you can go back and
+forth). **Remove** goes back to Open Buildings everywhere (the old data is kept for Restore).
 
 **Map shows** picks what the map draws where both have buildings (saved in `config.ini`).
 It only changes the map: the route check uses **Buildings:** above it.

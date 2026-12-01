@@ -36,10 +36,17 @@ TEJIDO_URL = ("https://cdn.buenosaires.gob.ar/datosabiertos/datasets/secretaria-
               "tejido-urbano/tejido.zip")
 TEJIDO = "Tejido Urbano, Gobierno de la Ciudad de Buenos Aires (CC-BY-2.5-AR)"
 FLOOR_M = 3.0
+SAMPLE = 5000                     # features read to list the fields
+MAX_UNZIPPED = 8 * 1024 ** 3      # bytes inside a .zip
+GEOJSON = (".geojson", ".json", ".geojsonl", ".geojsonseq", ".geojsons", ".ndjson", ".jsonl")
 # field names, lower case, best first
-HEIGHT_FIELDS = ["altura", "height", "building_height", "bldg_height", "height_m", "alt_m", "hgt", "h"]
-FLOOR_FIELDS = ["num_floors", "building:levels", "building_levels", "levels", "floors", "storeys",
-                "pisos", "cant_pisos", "n_pisos", "num_pisos"]
+HEIGHT_FIELDS = ["altura", "height", "height_m", "building_height", "altura_m", "alto", "alt", "h", "hgt",
+                 "bldg_height", "max_height", "ht", "alt_m"]
+FLOOR_FIELDS = ["num_floors", "building:levels", "building_levels", "levels", "floors", "pisos", "cant_pisos",
+                "n_pisos", "num_pisos", "storeys", "stories", "nivel", "niveles"]
+# geographic datums that match WGS84 within centimetres to a metre (a .prj naming one is fine)
+GOOD_DATUMS = ("wgs_1984", "wgs 84", "wgs84", "sirgas", "posgar_2007", "posgar 2007", "posgar_07",
+               "etrs", "nad_1983", "nad83", "gda2020", "gda_2020", "gda94", "gda_1994", "itrf", "grs_1980")
 NUMBER = re.compile(r"[-+]?\d+(?:[.,]\d+)?")
 
 
@@ -57,20 +64,17 @@ def number(v):
     return float(m.group().replace(",", ".")) if m else None
 
 
-def pick_fields(names):
-    """(height field, floors field) among the names, each or None."""
+def guess(names, wanted):
     low = {n.lower(): n for n in names}
-    h = next((low[f] for f in HEIGHT_FIELDS if f in low), None)
-    fl = next((low[f] for f in FLOOR_FIELDS if f in low), None)
-    return h, fl
+    return next((low[f] for f in wanted if f in low), None)
 
 
-def height_of(props, hf, ff):
+def height_of(props, hf, ff, per_floor=FLOOR_M):
     h = number(props.get(hf)) if hf else None
     if h is not None and h > 0:
         return h
     n = number(props.get(ff)) if ff else None
-    return n * FLOOR_M if n is not None and n > 0 else None
+    return n * per_floor if n is not None and n > 0 else None
 
 
 def pack(rings):
@@ -87,128 +91,159 @@ def pack(rings):
     return zlib.compress(a.tobytes(), 6)
 
 
-# ---------------------------------------------------------------- readers
-def read_geojson_features(path):
-    """Features of a GeoJSON file, or of a GeoJSON-lines file."""
+# ---------------------------------------------------------------- readers: (properties, rings)
+def geojson_features(path):
+    """(properties, rings) per feature; rings is None for anything that is not a polygon."""
     with open(path, "rb") as f:
         head = f.read(2048).lstrip()
     if head.startswith(b"{") and b'"FeatureCollection"' not in head and b"\n{" in head:
-        with open(path, encoding="utf-8") as f:   # GeoJSON lines
-            for line in f:
-                line = line.strip().lstrip("\x1e")
-                if line:
-                    yield json.loads(line)
-        return
-    with open(path, encoding="utf-8") as f:
-        doc = json.load(f)
-    crs = json.dumps(doc.get("crs") or {})
-    if crs != "{}" and not re.search(r"4326|CRS84|WGS ?84", crs, re.I):
-        raise ImportError_(f"{Path(path).name} is not in GPS coordinates ({crs[:80]}). "
-                           "Save it as GeoJSON in WGS84 (EPSG:4326), e.g. in QGIS, and try again.")
-    yield from doc.get("features", []) if doc.get("type") == "FeatureCollection" else [doc]
+        def feats():   # GeoJSON lines
+            with open(path, encoding="utf-8") as f:
+                for line in f:
+                    line = line.strip().lstrip("\x1e")
+                    if line:
+                        yield json.loads(line)
+    else:
+        with open(path, encoding="utf-8") as f:
+            doc = json.load(f)
+        crs = json.dumps(doc.get("crs") or {})
+        if crs != "{}" and not re.search(r"4326|CRS84|WGS ?84", crs, re.I):
+            raise ImportError_(f"{Path(path).name} is not in GPS coordinates ({crs[:80]}). "
+                               "Save it as GeoJSON in WGS84 (EPSG:4326), e.g. in QGIS, and try again.")
+        def feats():
+            yield from doc.get("features", []) if doc.get("type") == "FeatureCollection" else [doc]
+    for ft in feats():
+        g = ft.get("geometry") or {}
+        props = ft.get("properties") or {}
+        if g.get("type") == "Polygon":
+            polys = [g.get("coordinates") or []]
+        elif g.get("type") == "MultiPolygon":
+            polys = g.get("coordinates") or []
+        else:
+            yield props, None
+            continue
+        yield props, [[(p[0], p[1]) for p in ring] for poly in polys for ring in poly[:1] if len(ring) >= 3]
 
 
-def geojson_buildings(path):
-    """(height or None, rings) per building, and the field names used."""
-    feats = read_geojson_features(path)
-    head = [ft for _, ft in zip(range(1000), feats)]   # fields can differ between features
-    if not head:
-        raise ImportError_(f"{Path(path).name} has no features")
-    keys = {k for ft in head for k in (ft.get("properties") or {})}
-    hf, ff = pick_fields(keys)
-    def gen():
-        for ft in _chain(head, feats):
-            g = ft.get("geometry") or {}
-            props = ft.get("properties") or {}
-            if g.get("type") == "Polygon":
-                polys = [g.get("coordinates") or []]
-            elif g.get("type") == "MultiPolygon":
-                polys = g.get("coordinates") or []
-            else:
-                yield None, None
-                continue
-            rings = [[(p[0], p[1]) for p in ring] for poly in polys for ring in poly[:1] if ring]
-            yield height_of(props, hf, ff), rings
-    return gen(), hf, ff
-
-
-def _chain(head, rest):
-    yield from head
-    yield from rest
-
-
-def shapefile_buildings(path):
+def shapefile_features(path):
     import shapefile   # pyshp
-    prj = Path(path).with_suffix(".prj")
-    if prj.exists():
+    prj = next((p for p in Path(path).parent.glob(Path(path).stem + ".*") if p.suffix.lower() == ".prj"), None)
+    if prj is not None:
         text = prj.read_text(errors="replace")
-        if text.lstrip().upper().startswith("PROJCS") or "WGS" not in text.upper():
-            raise ImportError_(f"{Path(path).name} is not in GPS coordinates (WGS84). "
+        low = text.lower()
+        if text.lstrip().upper().startswith(("PROJCS", "PROJCRS")) or not any(d in low for d in GOOD_DATUMS):
+            name = re.search(r'(?:GEOGCS|GEOGCRS|PROJCS|PROJCRS)\s*\[\s*"([^"]*)"', text)
+            raise ImportError_(f"{Path(path).name} is not in GPS coordinates ({name.group(1) if name else 'its .prj'}). "
                                "Save it in EPSG:4326, e.g. in QGIS (Export > Save Features As), and try again.")
     src = shapefile.Reader(str(Path(path).with_suffix("")))
     names = [f[0] for f in src.fields[1:]]
-    hf, ff = pick_fields(names)
-    def gen():
-        for rec, shp in zip(src.iterRecords(), src.iterShapes()):
-            if shp.shapeType not in (5, 15, 25) or not shp.points:
-                yield None, None
-                continue
-            props = dict(zip(names, rec))
-            parts = list(shp.parts) + [len(shp.points)]
-            rings = [shp.points[a:b] for a, b in zip(parts, parts[1:]) if b - a >= 3]
-            yield height_of(props, hf, ff), [[(x, y) for x, y, *_ in r] for r in rings]
-    return gen(), hf, ff
+    for rec, shp in zip(src.iterRecords(), src.iterShapes()):
+        props = dict(zip(names, rec))
+        if shp.shapeType not in (5, 15, 25) or not shp.points:
+            yield props, None
+            continue
+        parts = list(shp.parts) + [len(shp.points)]
+        yield props, [[(p[0], p[1]) for p in shp.points[a:b]] for a, b in zip(parts, parts[1:]) if b - a >= 3]
 
 
-def open_buildings(path, tmp):
-    """Reader for any supported file; a .zip is unpacked into tmp first."""
+def prepare(path, workdir):
+    """The data file to read: path itself, or the biggest data file inside a .zip (unpacked
+    into workdir). Raises ImportError_ for files it cannot use."""
     p = Path(path)
     ext = p.suffix.lower()
     if ext == ".zip":
         with zipfile.ZipFile(p) as z:
-            names = [n for n in z.namelist() if not n.startswith("__MACOSX")]
-            shp = [n for n in names if n.lower().endswith(".shp")]
-            gj = [n for n in names if n.lower().endswith((".geojson", ".json", ".geojsonl", ".geojsonseq"))]
-            if shp:
-                pick = max(shp, key=lambda n: z.getinfo(n).file_size)   # the biggest layer
-                stem = pick[:-4]
-                for n in names:
-                    if n.lower().startswith(stem.lower() + "."):
-                        z.extract(n, tmp)
-                return open_buildings(Path(tmp) / pick, tmp)
-            if gj:
-                pick = max(gj, key=lambda n: z.getinfo(n).file_size)
-                z.extract(pick, tmp)
-                return open_buildings(Path(tmp) / pick, tmp)
-        raise ImportError_(f"{p.name} holds no shapefile (.shp) or GeoJSON")
+            infos = [i for i in z.infolist() if not i.is_dir() and "__MACOSX" not in i.filename]
+            if sum(i.file_size for i in infos) > MAX_UNZIPPED:
+                raise ImportError_(f"{p.name} unpacks to more than {MAX_UNZIPPED / 1e9:.0f} GB")
+            shp = [i for i in infos if i.filename.lower().endswith(".shp")]
+            gj = [i for i in infos if i.filename.lower().endswith(GEOJSON)]
+            pick = max(shp or gj, key=lambda i: i.file_size, default=None)
+            inner = [i for i in infos if i.filename.lower().endswith(".zip")]
+            if pick is None and inner:   # a .zip inside the .zip
+                big = max(inner, key=lambda i: i.file_size)
+                z.extract(big, workdir)
+                return prepare(Path(workdir) / big.filename, Path(workdir) / (big.filename + ".d"))
+            if pick is None:
+                raise ImportError_(f"{p.name} holds no shapefile (.shp) or GeoJSON")
+            stem = pick.filename.rsplit(".", 1)[0].lower()
+            for i in infos:   # the layer and its .dbf, .shx, .prj ...
+                if i is pick or (pick in shp and i.filename.lower().rsplit(".", 1)[0] == stem):
+                    z.extract(i, workdir)   # extract() keeps names inside workdir
+            return prepare(Path(workdir) / pick.filename, workdir)
     if ext == ".shp":
-        if not p.with_suffix(".dbf").exists():
+        if not any(q.suffix.lower() == ".dbf" for q in p.parent.glob(p.stem + ".*")):
             raise ImportError_(f"{p.name}: its .dbf file must be in the same folder (or send all of them in a .zip)")
-        return shapefile_buildings(p)
-    if ext in (".geojson", ".json", ".geojsonl", ".geojsonseq"):
-        return geojson_buildings(p)
+        return p
+    if ext in GEOJSON:
+        return p
     raise ImportError_(f"{p.name}: use a .zip, .shp, .geojson or .geojsonl file")
 
 
+def features(path):
+    return shapefile_features(path) if Path(path).suffix.lower() == ".shp" else geojson_features(path)
+
+
+def inspect(path, workdir):
+    """What a file holds, for the page to confirm before importing: the number fields, with how
+    many buildings have them and an example, and the best guess for height and floors."""
+    data = prepare(path, workdir)
+    seen = polys = 0
+    counts, samples, xs = {}, {}, []
+    for props, rings in features(data):
+        if seen >= SAMPLE:
+            break
+        seen += 1
+        if rings:
+            polys += 1
+            xs.append(rings[0][0])
+        for k, v in props.items():
+            counts.setdefault(k, 0)
+            if number(v) is not None:
+                counts[k] += 1
+                samples.setdefault(k, v)
+    if not seen:
+        raise ImportError_(f"{Path(path).name} has no buildings in it")
+    if not polys:
+        raise ImportError_(f"{Path(path).name} has no building outlines (polygons): points or lines can't be used")
+    if any(abs(x) > 180 or abs(y) > 90 for x, y in xs):
+        raise ImportError_(f"{Path(path).name} is in metres (a projected system), not GPS coordinates. "
+                           "Save it in WGS84 (EPSG:4326), e.g. in QGIS, and try again.")
+    fields = [{"name": k, "filled": round(100 * c / seen), "sample": str(samples[k])[:20]}
+              for k, c in counts.items() if c]
+    if not fields:
+        raise ImportError_(f"{Path(path).name} has no field with numbers (heights or floors)")
+    names = [f["name"] for f in fields]
+    h, fl = guess(names, HEIGHT_FIELDS), guess(names, FLOOR_FIELDS)
+    if not h and not fl:   # unknown names: the fullest number field, as height
+        h = max(fields, key=lambda f: f["filled"])["name"]
+    tejido = Path(path).name.lower().startswith("tejido") or (h or "").lower() == "altura"
+    return {"file": Path(path).name, "sampled": seen, "fields": fields, "height": h,
+            "floors": fl if fl != h else None, "per_floor": FLOOR_M,
+            "source": TEJIDO if tejido else f"{Path(path).stem.replace('_', ' ')} (imported {time.strftime('%Y-%m-%d')})"}
+
+
 # ---------------------------------------------------------------- build
-def build(path, source=None, progress=print, finish=True):
+def build(path, source=None, progress=print, finish=True, height=None, floors=None, per_floor=FLOOR_M):
     """Read `path`, write OUT. Returns a summary dict. progress(text) gets status lines.
+    height / floors: the fields to use (None: found by itself, as inspect() guesses).
     finish=False leaves the result in OUT + ".part": the running app swaps it in itself
     (it must first close the old file, which Windows cannot replace while it is open)."""
     t0 = time.time()
     path = Path(path)
     tmp = tempfile.mkdtemp(prefix="uavmap-import-")
     try:
-        rows, hf, ff = open_buildings(path, tmp)
-        if not hf and not ff:
-            raise ImportError_(f"{path.name} has no height or floors field (looked for "
-                               f"{', '.join(HEIGHT_FIELDS[:4])}, {', '.join(FLOOR_FIELDS[:3])} ...)")
-        how = f"height from '{hf}'" + (f", else '{ff}' x {FLOOR_M:g} m" if ff else "") if hf \
-            else f"height = '{ff}' x {FLOOR_M:g} m"
+        if height is None and floors is None:
+            guessed = inspect(path, tmp)
+            height, floors = guessed["height"], guessed["floors"]
+            source = source or guessed["source"]
+        if not height and not floors:
+            raise ImportError_("Choose a height or a floors field")
+        data = prepare(path, tmp)
+        how = (f"height from '{height}'" + (f", else '{floors}' x {per_floor:g} m" if floors else "")) if height \
+            else f"height = '{floors}' x {per_floor:g} m"
         progress(f"Reading {path.name}: {how}")
-        if source is None:
-            source = TEJIDO if path.name.lower().startswith("tejido") or (hf or "").lower() == "altura" \
-                else f"{path.stem} (imported {time.strftime('%Y-%m-%d')})"
+        source = source or f"{path.stem} (imported {time.strftime('%Y-%m-%d')})"
         part = OUT.with_name(OUT.name + ".part")
         part.unlink(missing_ok=True)
         db = sqlite3.connect(part)
@@ -218,10 +253,11 @@ def build(path, source=None, progress=print, finish=True):
             CREATE TABLE cover(cx INTEGER, cy INTEGER, PRIMARY KEY(cx, cy)) WITHOUT ROWID;
             CREATE TABLE meta(k TEXT PRIMARY KEY, v TEXT);""")
         cells, n, no_height, not_polygon = set(), 0, 0, 0
-        for h, rings in rows:
-            if rings is None or not rings:
+        for props, rings in features(data):
+            if not rings:
                 not_polygon += 1
                 continue
+            h = height_of(props, height, floors, per_floor)
             if h is None:
                 no_height += 1
                 continue
@@ -247,8 +283,8 @@ def build(path, source=None, progress=print, finish=True):
         db.executemany("INSERT INTO cover VALUES (?,?)", sorted(cells))
         db.executemany("INSERT INTO meta VALUES (?,?)", [
             ("source", source), ("file", path.name), ("cell_deg", str(CELL_DEG)),
-            ("built", time.strftime("%Y-%m-%d")), ("count", str(n)),
-            ("no_height", str(no_height)),
+            ("built", time.strftime("%Y-%m-%d")), ("count", str(n)), ("no_height", str(no_height)),
+            ("fields", json.dumps({"height": height, "floors": floors, "per_floor": per_floor})),
             # new for every build: the same file built twice in a day (other height fields)
             # would otherwise reuse the old map tiles and route checks (city.City.stamp)
             ("build_id", str(time.time_ns()))])
@@ -304,7 +340,11 @@ def job(kind, arg, queue):
     leaving the result in OUT + ".part". Sends ("line", text), then ("done", summary) or ("error", text)."""
     say = lambda text: queue.put(("line", text))
     try:
-        summary = download_ba(say, finish=False) if kind == "download" else build(arg, None, say, finish=False)
+        if kind == "download":
+            summary = download_ba(say, finish=False)
+        else:   # arg: {"path", "height", "floors", "per_floor", "source"} confirmed in the page
+            summary = build(arg["path"], arg.get("source"), say, False, arg.get("height"), arg.get("floors"),
+                            float(arg.get("per_floor") or FLOOR_M))
         queue.put(("done", summary))
     except ImportError_ as e:
         queue.put(("error", str(e)))
@@ -318,12 +358,15 @@ if __name__ == "__main__":
     ap.add_argument("file", nargs="?", help="building file (.zip, .shp, .geojson, .geojsonl)")
     ap.add_argument("--download-ba", action="store_true", help="download and build Buenos Aires Tejido Urbano")
     ap.add_argument("--source", help="data name and licence, shown in the app")
+    ap.add_argument("--height", help="field with the height in metres (default: found by itself)")
+    ap.add_argument("--floors", help="field with the number of floors, used where there is no height")
+    ap.add_argument("--per-floor", type=float, default=FLOOR_M, help="metres per floor (default 3)")
     a = ap.parse_args()
     try:
         if a.download_ba:
             download_ba()
         elif a.file:
-            build(a.file, a.source)
+            build(a.file, a.source, height=a.height, floors=a.floors, per_floor=a.per_floor)
         else:
             ap.print_help()
             sys.exit(2)

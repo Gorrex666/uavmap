@@ -97,7 +97,11 @@ jobs:
           # (Windows cannot replace an open file: swap_city must close it everywhere first)
           python -c "import json; f=lambda dx,h: {'type':'FeatureCollection','features':[{'type':'Feature','properties':{'height':h},'geometry':{'type':'Polygon','coordinates':[[[-58.41+i*.0005+dx,-34.61+j*.0005],[-58.4097+i*.0005+dx,-34.61+j*.0005],[-58.4097+i*.0005+dx,-34.6097+j*.0005],[-58.41+i*.0005+dx,-34.61+j*.0005]]]}} for i in range(30) for j in range(30)]}; json.dump(f(0,20),open('a.geojson','w')); json.dump(f(.03,40),open('b.geojson','w'))"
           foreach ($name in "a.geojson", "b.geojson") {
-            Invoke-WebRequest "http://127.0.0.1:8766/api/buildings/import?name=$name" -Method Post -ContentType application/octet-stream -InFile $name -UseBasicParsing | Out-Null
+            # upload: the app looks inside and answers with the fields; then build with its guess
+            $r = (Invoke-WebRequest "http://127.0.0.1:8766/api/buildings/import?name=$name" -Method Post -ContentType application/octet-stream -InFile $name -UseBasicParsing).Content | ConvertFrom-Json
+            "found in $name : height '$($r.height)', floors '$($r.floors)'"
+            $body = @{ token = $r.token; height = $r.height; floors = $r.floors; per_floor = 3; source = $name } | ConvertTo-Json
+            Invoke-WebRequest "http://127.0.0.1:8766/api/buildings/build" -Method Post -ContentType application/json -Body $body -UseBasicParsing | Out-Null
             $done = $false
             for ($i = 0; $i -lt 60 -and -not $done; $i++) {
               Start-Sleep 1

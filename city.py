@@ -47,8 +47,8 @@ class City:
         self.source = meta["source"]
         # changes when the data is rebuilt: saved tiles and analysed missions are then redone.
         # build_id is new for every build; data built before it existed keeps its old stamp,
-        # so missions already checked still open offline
-        self.stamp = f"{meta.get('built')}-{meta.get('count') or meta.get('file')}"
+        # so missions already checked still open offline ("buildings": the other importer's count)
+        self.stamp = f"{meta.get('built')}-{meta.get('count') or meta.get('buildings') or meta.get('file')}"
         if meta.get("build_id"):
             self.stamp += f"-{meta['build_id']}"
         self.cell = float(meta["cell_deg"])

@@ -30,7 +30,9 @@ BUILDING DATA (optional but much better inside a city)
   In the page, Building data box:
     Download Buenos Aires   gets the city's Tejido Urbano data (a few minutes)
     Import file...          any other city: .zip (shapefile or GeoJSON) or .geojson,
-                            the height or floors field is found by itself
+                            GPS coordinates; shows the height / floors fields it
+                            found, already chosen; Import to use it
+    Restore                 back to the data you had before (they swap)
     Remove                  back to Open Buildings everywhere
     Map shows               what the map draws where both have buildings
   Map tiles, ground heights and missions update by themselves, no restart.

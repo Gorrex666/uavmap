@@ -24,8 +24,9 @@ User docs: README.md (GitHub), README.txt (full manual), FIELD_INSTALL.txt.
 - `ee_setup.py`: Earth Engine project ID (config.ini), plain error messages, dataset check; used by
   app.py, 1install.sh and the Windows launcher. Add new Earth Engine datasets to its DATASETS list.
 - `analysis.py`: mission parsing, route sampling, obstacle and line-of-sight checks; precision PRESETS (LOW/MID/HIGH)
-- `build_city.py`: imports building data (.zip/.shp/.geojson(l), height field found by itself,
-  `--download-ba` for Tejido Urbano) into `city_buildings.sqlite`; `job()` runs it for the page.
+- `build_city.py`: imports building data (.zip/.shp/.geojson(l), WGS84-compatible datums) into
+  `city_buildings.sqlite`: `inspect()` lists the number fields and guesses height/floors (the page
+  shows them to confirm), `build()`, `--download-ba` for Tejido Urbano; `job()` runs it for the page.
   `city.py`: queries on it and map tiles. `app.py` `swap_city()` installs new data while running
   (closes the old file first: Windows cannot replace an open file). Page: Building data box.
 - `mission_io.py`: lossless read/write of INAV/mwp `.mission` files; `mission_edit.py`: waypoint edits through it

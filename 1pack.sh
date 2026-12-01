@@ -11,6 +11,7 @@ OUT="$HOME/uavmap_field.tar.gz"
 echo "Packing $DIR -> $OUT (a few hundred MB, takes a minute)…"
 tar -czf "$OUT" -C "$(dirname "$DIR")" \
     --exclude="$(basename "$DIR")/.venv" --exclude='__pycache__' --exclude='*.tmp' \
+    --exclude="$(basename "$DIR")/imports" --exclude="$(basename "$DIR")/downloads" --exclude='*.bak' --exclude='*.part' \
     --exclude="$(basename "$DIR")/start_standalone.sh" --exclude="$(basename "$DIR")/standalone_icon.png" \
     "$(basename "$DIR")"
 ls -lh "$OUT"

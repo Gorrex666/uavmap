@@ -1501,8 +1501,10 @@ async function bldRefresh() {
   $('bldinfo').textContent = d ? `${d.source} · ${d.buildings.toLocaleString()} buildings` + (d.built ? ` · ${d.built}` : '')
                                : 'None: Open Buildings everywhere';
   const busy = j.state === 'running';
-  for (const id of ['blddl', 'bldimp', 'bldrm']) $(id).disabled = busy;
+  for (const id of ['blddl', 'bldimp', 'bldrm', 'bldrestore']) $(id).disabled = busy;
   $('bldrm').style.display = d ? '' : 'none';
+  $('bldrestore').style.display = s.backup ? '' : 'none';
+  if (s.backup) $('bldrestore').textContent = 'Restore: ' + (s.backup.source || 'earlier data').split(',')[0];
   $('bldjob').textContent = busy ? j.lines.slice(-3).join('\n') || 'Starting…'
     : j.state === 'error' ? 'Not installed: ' + j.error
     : j.state === 'done' ? (j.lines.filter(l => l.startsWith('Done') || l.startsWith('Warning')).join('\n')) : '';
@@ -1526,7 +1528,7 @@ $('bldimp').onclick = () => $('bldfile').click();
 $('bldfile').onchange = () => {
   const f = $('bldfile').files[0];
   $('bldfile').value = '';
-  if (!f || (hasCity && !confirm(`Import ${f.name} and use it instead of the building data you have now?`))) return;
+  if (!f) return;   // nothing is replaced yet: the fields are shown first, Import confirms
   const x = new XMLHttpRequest();   // XMLHttpRequest, not fetch: it reports upload progress
   x.open('POST', '/api/buildings/import?name=' + encodeURIComponent(f.name));
   x.setRequestHeader('Content-Type', 'application/octet-stream');
@@ -1534,12 +1536,44 @@ $('bldfile').onchange = () => {
   x.onload = () => {
     let r = {};
     try { r = JSON.parse(x.responseText); } catch (e) { /* not JSON */ }
+    for (const id of ['blddl', 'bldimp', 'bldrm']) $(id).disabled = false;
     if (x.status !== 200) { $('bldjob').textContent = 'Not imported: ' + (r.error || x.status); return; }
-    bldState = 'running'; bldRefresh();
+    bldShowForm(r);
   };
   x.onerror = () => { $('bldjob').textContent = 'Not imported: the app did not answer'; };
   for (const id of ['blddl', 'bldimp', 'bldrm']) $(id).disabled = true;
   x.send(f);
+};
+// what the file holds, with the app's guesses chosen: Import builds with what is shown
+let bldToken = null;
+function bldShowForm(r) {
+  bldToken = r.token;
+  const opts = (none) => [new Option(none, '')].concat(r.fields.map(f =>
+    new Option(`${f.name}  (${f.filled} %, e.g. ${f.sample})`, f.name)));
+  $('bldheight').replaceChildren(...opts('none'));
+  $('bldfloors').replaceChildren(...opts('none'));
+  $('bldheight').value = r.height || ''; $('bldfloors').value = r.floors || '';
+  $('bldperfloor').value = r.per_floor; $('bldname').value = r.source;
+  $('bldfound').textContent = `${r.file}: ${r.fields.length} number field(s) in the first ${r.sampled.toLocaleString()} buildings`;
+  $('bldjob').textContent = 'Check the fields, then Import.';
+  $('bldform').style.display = 'block';
+}
+function bldHideForm() { $('bldform').style.display = 'none'; bldToken = null; }
+$('bldgo').onclick = async () => {
+  if (!$('bldheight').value && !$('bldfloors').value) { $('bldjob').textContent = 'Choose a height or a floors field.'; return; }
+  const body = { token: bldToken, height: $('bldheight').value, floors: $('bldfloors').value,
+                 per_floor: +$('bldperfloor').value, source: $('bldname').value };
+  bldHideForm();
+  await bldPost('/api/buildings/build', body);
+};
+$('bldcancel').onclick = () => {
+  request('/api/buildings/cancel', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: bldToken }) })
+    .catch(() => {});
+  bldHideForm(); $('bldjob').textContent = '';
+};
+$('bldrestore').onclick = () => {
+  if (confirm('Swap back to ' + $('bldrestore').textContent.replace('Restore: ', '') + '? The data you have now becomes the backup.'))
+    bldPost('/api/buildings/restore');
 };
 $('bldrm').onclick = async () => {
   if (!confirm('Remove the building data? Open Buildings is then used everywhere. '
