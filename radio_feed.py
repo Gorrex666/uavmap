@@ -619,10 +619,10 @@ invert_pitch = yes
 invert_roll = no
 
 # Telemetry panel style:
-#   classic = round horizon with speed, altitude and vertical speed as numbers
-#   pfd     = flight display: horizon with speed and altitude tapes and a
+#   pfd     = flight display (default): horizon with speed and altitude tapes and a
 #             vertical speed bar; radio signal (dBm) shown big in the link box
-panel_style = classic
+#   classic = round horizon with speed, altitude and vertical speed as numbers
+panel_style = pfd
 
 
 # ===================================================================== RECORDING
@@ -660,7 +660,7 @@ trace = yes
 ALTITUDE_MODES = ("asl", "relative", "keep")   # [waypoints] altitude_mode, asl = default
 _config = {"mtime": None, "values": {"invert_pitch": True, "invert_roll": False, "record_flights": True,
                                      "altitude_mode": "asl", "udp_port": None, "recheck_delay_s": 3.0,
-                                     "trace": True, "panel_style": "classic"},
+                                     "trace": True, "panel_style": "pfd"},
            "error": None}
 
 
@@ -683,7 +683,7 @@ def config():
                 "udp_port": cp.getint("telemetry", "udp_port", fallback=None),
                 "recheck_delay_s": cp.getfloat("waypoints", "recheck_delay_s", fallback=3.0),
                 "trace": cp.getboolean("debug", "trace", fallback=True),
-                "panel_style": cp.get("horizon", "panel_style", fallback="classic").strip().lower()}
+                "panel_style": cp.get("horizon", "panel_style", fallback="pfd").strip().lower()}
             # check everything first: a wrong value keeps the last good settings
             if not 0 <= vals["recheck_delay_s"] <= 600:
                 raise ValueError(f"recheck_delay_s = {vals['recheck_delay_s']:g} must be 0-600 seconds")

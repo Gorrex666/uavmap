@@ -1,6 +1,6 @@
 // Telemetry panel, shared by the map page (floating, draggable) and the popup (/panel).
 // Horizon axis inversion: set in config.ini in the app folder (invert_pitch, invert_roll).
-// Panel style: config.ini [horizon] panel_style = classic (round horizon) or pfd (flight display with tapes).
+// Panel style: config.ini [horizon] panel_style = pfd (flight display with tapes, default) or classic (round horizon).
 const TP_VS_FULL = 10;  // vertical speed bar is full at this many m/s up or down
 
 window.TelemetryPanel = (() => {
@@ -177,7 +177,8 @@ window.TelemetryPanel = (() => {
     outer.replaceChildren(root);
     const q = c => root.querySelector('.' + c);
     const canvas = root.querySelector('.hz canvas'), pfdCanvas = q('pfdc');
-    let style = 'classic';
+    let style = 'pfd';   // default until config.ini says otherwise
+    root.classList.add('pfdmode');
     let maxCells = 1;
     q('pop').style.display = opts.onPopout ? '' : 'none';
     q('rsz').style.display = opts.resizable ? '' : 'none';
@@ -298,7 +299,7 @@ window.TelemetryPanel = (() => {
     function setInvert(s) {   // s: the [horizon] values from config.ini, via /api/telemetry
       if (!s) return;
       inv.pitch = !!s.invert_pitch; inv.roll = !!s.invert_roll;
-      const st = s.panel_style === 'pfd' ? 'pfd' : 'classic';
+      const st = s.panel_style === 'classic' ? 'classic' : 'pfd';
       if (st !== style) { style = st; root.classList.toggle('pfdmode', st === 'pfd'); if (last !== undefined) update(last); }
     }
     return { update, setFolded, setInvert, setScale, head: q('head') };

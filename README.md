@@ -80,7 +80,7 @@ changes within a few seconds. Among other things:
 [horizon]
 invert_pitch = yes      # INAV sends pitch with the opposite sign
 invert_roll = no
-panel_style = classic   # classic = round horizon, pfd = flight display
+panel_style = pfd       # pfd = flight display (default), classic = round horizon
 ```
 
 All the details (precision levels, home position, telemetry setup, field
