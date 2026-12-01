@@ -42,8 +42,11 @@ class City:
     def __init__(self, path=PATH):
         self.path = path
         self.local = threading.local()   # one read-only connection per thread: no waiting
+        self._conns = []                 # all of them, so close() can release the file
         meta = dict(self.conn().execute("SELECT k, v FROM meta"))
         self.source = meta["source"]
+        # changes when the data is rebuilt: saved tiles and analysed missions are then redone
+        self.stamp = f"{meta.get('built')}-{meta.get('count') or meta.get('file')}"
         self.cell = float(meta["cell_deg"])
         self.cover = set(self.conn().execute("SELECT cx, cy FROM cover"))
         self.bbox = self.conn().execute(
@@ -53,8 +56,20 @@ class City:
     def conn(self):
         c = getattr(self.local, "db", None)
         if c is None:
-            c = self.local.db = sqlite3.connect(f"file:{self.path}?mode=ro", uri=True)
+            # check_same_thread off only so close() may close it from another thread
+            c = self.local.db = sqlite3.connect(f"file:{self.path}?mode=ro", uri=True, check_same_thread=False)
+            self._conns.append(c)
         return c
+
+    def close(self):
+        """Release the file (Windows cannot replace a file that is open)."""
+        for c in self._conns:
+            try:
+                c.close()
+            except sqlite3.Error:
+                pass
+        self._conns.clear()
+        self.local = threading.local()
 
     def rows(self, lon0, lat0, lon1, lat1):
         return self.conn().execute(
@@ -407,9 +422,25 @@ PRE_ZOOMS = (13, 14, 15, 16)   # drawn ahead of time once the ground heights exi
 _worker = {}
 
 
-def tile_dir(kind):
-    """Saved tiles: one folder per ground source (fabdem, copernicus, fake)."""
-    return DATA / "city_tiles" / f"{kind}-v{TILE_VERSION}"
+def tile_dir(key):
+    """Saved tiles: one folder per drawing version, ground source and building data (app.tile_key)."""
+    return DATA / "city_tiles" / key
+
+
+def prune_tiles(keep):
+    """Remove saved tiles of older drawings or data: they are never shown again."""
+    import shutil
+    root = DATA / "city_tiles"
+    for d in (root.iterdir() if root.is_dir() else []):
+        if d.is_dir() and d.name != keep:
+            shutil.rmtree(d, ignore_errors=True)
+
+
+def ground_covers(g, bbox):
+    """Does the ground grid g cover the building data's area?"""
+    x0, y0, x1, y1 = bbox
+    rows, cols = g.grid.shape
+    return g.lon0 <= x0 and g.lon0 + cols * g.step >= x1 and g.lat1 >= y1 and g.lat1 - rows * g.step <= y0
 
 
 def worker_init():
@@ -431,10 +462,13 @@ def warm():
     return True
 
 
-def render_tile(z, x, y, ground_file, fake):
-    """Runs in a worker process: its own database connection and ground grid."""
-    key = (ground_file, fake)
+def render_tile(z, x, y, ground_file, fake, stamp=None):
+    """Runs in a worker process: its own database connection and ground grid.
+    stamp changes when the building data is rebuilt, so the worker opens the new file."""
+    key = (ground_file, fake, stamp)
     if _worker.get("key") != key:
+        if _worker.get("city"):
+            _worker["city"].close()
         c = City()
         if fake:
             c.ground = fake_ground(c)

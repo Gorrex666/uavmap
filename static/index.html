@@ -210,6 +210,19 @@
  <p><select id="src"><option value="city">Buildings: city data (Open Buildings outside)</option><option value="ob">Buildings: Open Buildings only</option><option value="max">Buildings: highest of both</option></select><br>
  <label><input type="checkbox" id="coords"> Show GPS coordinates on the map (click copies them)</label><br>
  <label><input type="checkbox" id="compare"> Show Open Buildings on graph (grey dashed, for comparison)</label></p>
+ <div class="prec" id="bldbox"><b>Building data</b>
+  <div id="bldinfo" style="color:#9e9e9e">…</div>
+  <button id="blddl" title="Download the city's Tejido Urbano data (BA Data, CC-BY-2.5-AR) and use it. Takes a few minutes.">Download Buenos Aires</button>
+  <button id="bldimp" title="A .zip with a shapefile or GeoJSON, or a .geojson / .geojsonl file, in GPS coordinates, with a height or floors field. Replaces the data you have (kept as city_buildings.sqlite.bak). See docs/BUILDING_DATA.md for where to get one.">Import file…</button>
+  <button id="bldrm" title="Back to Open Buildings everywhere (the file is kept as city_buildings.sqlite.bak)">Remove</button>
+  <input type="file" id="bldfile" accept=".zip,.geojson,.json,.geojsonl,.geojsonseq" hidden>
+  <div style="margin-top:4px">Map shows <select id="maplayers" style="width:auto" title="Saved in config.ini [map] building_layers">
+   <option value="city, openbuildings">city data, Open Buildings outside</option>
+   <option value="openbuildings">Open Buildings only</option>
+   <option value="city">city data only</option>
+   <option value="all">both, on top of each other</option></select></div>
+  <div id="bldjob" style="color:#9e9e9e;white-space:pre-line"></div>
+ </div>
  <p><select id="radio"></select></p>
  <div class="box" id="banner">Load a mission</div>
  <div class="box" id="live">No live data</div>

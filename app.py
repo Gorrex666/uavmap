@@ -95,7 +95,7 @@ class Handler(mwp_feed.Handler):
             path = self.path.split("?")[0]
             try:
                 z, x, y = (int(v) for v in path[6:-4].split("/"))
-                if not analysis.CITY or not (0 <= z <= 22):
+                if not analysis.CITY or not TILES or not (0 <= z <= 22):
                     raise ValueError
             except ValueError:
                 return self.send_error(404)
@@ -108,6 +108,8 @@ class Handler(mwp_feed.Handler):
             self.send_header("Cache-Control", "max-age=31536000, immutable" if final else "no-store")
             self.end_headers()
             self.wfile.write(body)
+        elif self.path == "/api/buildings":
+            self.reply(buildings_status())
         elif self.path == "/api/city_cover":
             self.reply(city_cover())
         elif self.path.startswith("/api/city_at?"):
@@ -171,10 +173,27 @@ class Handler(mwp_feed.Handler):
         global current
         if not self.local():
             return
+        if self.path.startswith("/api/buildings/import?"):
+            # building file from the page; octet-stream (like JSON) cannot come from another site's form
+            if self.headers.get("Content-Type") != "application/octet-stream":
+                return self.send_error(404)
+            return self.reply(*buildings_upload(self))
         if (self.path not in ("/api/analyze", "/api/los", "/api/telemetry", "/api/replay",
-                              "/api/mission_edit", "/api/mission_export", "/api/trace")
+                              "/api/mission_edit", "/api/mission_export", "/api/trace",
+                              "/api/buildings/download", "/api/buildings/remove", "/api/map_layers")
                 or self.headers.get("Content-Type") != "application/json"):
             return self.send_error(404)
+        if self.path == "/api/buildings/download":
+            return self.reply(*buildings_start("download", None))
+        if self.path == "/api/buildings/remove":
+            return self.reply(*buildings_remove())
+        if self.path == "/api/map_layers":
+            try:
+                size = int(self.headers.get("Content-Length", 0))
+                body = json.loads(self.rfile.read(min(size, 10_000)))
+                return self.reply(radio_feed.set_building_layers(body.get("building_layers")))
+            except (ValueError, TypeError, AttributeError) as e:
+                return self.reply({"error": str(e)[:200]}, 400)
         if self.path == "/api/trace":
             try:
                 size = int(self.headers.get("Content-Length", 0))
@@ -261,7 +280,7 @@ def compute(path, body):
     wps = analysis.parse_mission(text)
     home = body.get("home")
     hp = analysis.choose_home(text, wps, home)
-    city = [analysis.CITY.source, list(analysis.CITY.bbox)] if analysis.CITY else None
+    city = [analysis.CITY.source, list(analysis.CITY.bbox), analysis.CITY.stamp] if analysis.CITY else None
     # the preset values, not just its name: changed settings must not reuse old results
     key = json.dumps([RESULT_VERSION, wps, analysis.P.name(), analysis.PRESETS[analysis.P.name()], analysis.GROUND, city,
                       round(hp["lat"], 6), round(hp["lon"], 6)])
@@ -345,7 +364,7 @@ def tile_key():
     building data. The page puts it in the tile address, so the browser never shows old ones."""
     import city
     c = analysis.CITY
-    data = json.dumps([c.source, list(c.bbox)]) if c else ""
+    data = json.dumps([c.source, list(c.bbox), c.stamp]) if c else ""
     return f"{city.TILE_VERSION}-{tile_kind() or 'none'}-{hashlib.sha1(data.encode()).hexdigest()[:8]}"
 
 
@@ -360,10 +379,10 @@ def tile(z, x, y):
     """PNG for a city tile: saved copy if drawn before, else drawn in a worker."""
     import city
     kind = tile_kind()
-    f = city.tile_dir(kind) / str(z) / str(x) / f"{y}.png" if kind else None
+    f = city.tile_dir(tile_key()) / str(z) / str(x) / f"{y}.png" if kind else None
     if f and f.is_file():
         return f.read_bytes(), True
-    body = TILES.submit(city.render_tile, z, x, y, GROUND_FILE, args.fake_obstacles).result()
+    body = TILES.submit(city.render_tile, z, x, y, GROUND_FILE, args.fake_obstacles, analysis.CITY.stamp).result()
     if f:
         save_tile(f, body)
     return body, bool(f)
@@ -379,20 +398,196 @@ def save_tile(f, body):
 def predraw():
     """Draw the zoomed-out city tiles once, at low priority, and save them."""
     import city
-    kind = tile_kind()
-    if not kind:
+    c = analysis.CITY
+    if not tile_kind() or not c or not PRE:
         return
-    todo = [t for t in city.tiles_covering(analysis.CITY)
-            if not (city.tile_dir(kind) / str(t[0]) / str(t[1]) / f"{t[2]}.png").is_file()]
+    key = tile_key()
+    city.prune_tiles(key)   # tiles of older drawings or data
+    todo = [t for t in city.tiles_covering(c)
+            if not (city.tile_dir(key) / str(t[0]) / str(t[1]) / f"{t[2]}.png").is_file()]
     if not todo:
         return
     print(f"Drawing {len(todo)} city map tiles in the background (once)…")
     t0 = time.time()
     for z, x, y in todo:
-        f = city.tile_dir(kind) / str(z) / str(x) / f"{y}.png"
+        if analysis.CITY is not c or tile_key() != key:
+            return   # the data changed meanwhile: the new data draws its own
+        f = city.tile_dir(key) / str(z) / str(x) / f"{y}.png"
         if not f.is_file():   # the page may have asked for it meanwhile
-            save_tile(f, PRE.submit(city.render_tile, z, x, y, GROUND_FILE, args.fake_obstacles).result())
+            try:
+                body = PRE.submit(city.render_tile, z, x, y, GROUND_FILE, args.fake_obstacles, c.stamp).result()
+            except Exception:   # workers stopped for new building data
+                return
+            save_tile(f, body)
     print(f"City map tiles ready ({time.time() - t0:.0f} s).")
+
+
+EE_OK = False
+JOB = {"state": "idle", "lines": [], "summary": None, "error": None}   # building data import / download
+JOB_LOCK = threading.Lock()
+
+
+def start_city():
+    """Tile workers, ground heights and pre-drawing for the building data in analysis.CITY.
+    Run at start and after new building data is installed."""
+    global TILES, PRE
+    import city
+    if not analysis.CITY:
+        return
+    if TILES is None:
+        from concurrent.futures import ProcessPoolExecutor
+        from multiprocessing import get_context
+        ctx = get_context("spawn")   # clean workers, no copied database connections
+        TILES = ProcessPoolExecutor(max(1, (os.cpu_count() or 2) - 1), mp_context=ctx,
+                                    initializer=city.worker_init)
+        PRE = ProcessPoolExecutor(1, mp_context=ctx, initializer=city.lower_priority)
+        TILES.submit(city.warm)   # start the workers now, not at the first tile
+    path = city.ground_path(args.ground)
+    if path.exists() and not args.fake_obstacles:   # quick: load now, if it covers this data
+        g = city.Ground.load(path)
+        if city.ground_covers(g, analysis.CITY.bbox):
+            load_ground_now(path)
+    threading.Thread(target=load_ground, args=(EE_OK,), daemon=True).start()
+
+
+def stop_pools():
+    global TILES, PRE
+    for pool in (TILES, PRE):
+        if pool:
+            pool.shutdown(wait=False, cancel_futures=True)
+            for proc in list((getattr(pool, "_processes", None) or {}).values()):
+                proc.terminate()
+    TILES = PRE = None
+
+
+def swap_city(new_file):
+    """Put new building data in place (or none, new_file=None) while the app runs: close the
+    old file everywhere first (Windows cannot replace an open file), then start again."""
+    global GROUND_FILE
+    import build_city
+    import city
+    old = analysis.CITY
+    analysis.CITY = None
+    stop_pools()
+    if old:
+        old.close()
+    time.sleep(0.5)   # let the stopped workers let go of the file
+    _cover.clear()
+    GROUND_FILE = None
+    out = build_city.OUT
+    for attempt in range(20):
+        try:
+            if out.exists():   # the data you had stays one step back
+                os.replace(out, out.with_name(out.name + ".bak"))
+            if new_file:
+                os.replace(new_file, out)
+            break
+        except PermissionError:   # Windows: a reader has not let go yet
+            time.sleep(0.5)
+    else:
+        raise OSError("the building data file is still in use: restart uavmap")
+    if out.exists():
+        analysis.CITY = city.City()
+        start_city()
+    print("Building data:", analysis.CITY.source if analysis.CITY else "none (Open Buildings only)")
+
+
+def buildings_status():
+    c = analysis.CITY
+    info = None
+    if c:
+        meta = dict(c.conn().execute("SELECT k, v FROM meta"))
+        info = {"source": c.source, "buildings": int(meta["count"]) if meta.get("count")
+                else c.conn().execute("SELECT count(*) FROM b").fetchone()[0],
+                "built": meta.get("built"), "file": meta.get("file")}
+    with JOB_LOCK:
+        job = {k: (list(v) if isinstance(v, list) else v) for k, v in JOB.items()}
+    return {"data": info, "job": job, "has_download": (DATA / "downloads").is_dir()}
+
+
+def buildings_start(kind, arg):
+    """Start a download or import in its own process; the page follows /api/buildings."""
+    with JOB_LOCK:
+        if JOB["state"] == "running":
+            return {"error": "Building data is already being installed"}, 409
+        JOB.update(state="running", lines=[], summary=None, error=None)
+    threading.Thread(target=_run_job, args=(kind, arg), daemon=True).start()
+    return {"ok": True}, 200
+
+
+def _run_job(kind, arg):
+    import build_city
+    from multiprocessing import get_context
+    ctx = get_context("spawn")
+    q = ctx.Queue()
+    proc = ctx.Process(target=build_city.job, args=(kind, arg, q), daemon=True)
+    proc.start()
+    result = None
+    while result is None:
+        try:
+            what, value = q.get(timeout=1)
+        except Exception:   # nothing yet
+            if not proc.is_alive():
+                result = ("error", "the import stopped unexpectedly")
+            continue
+        if what == "line":
+            print("Building data:", value)
+            with JOB_LOCK:
+                JOB["lines"] = (JOB["lines"] + [value])[-30:]
+        else:
+            result = (what, value)
+    proc.join(5)
+    if result[0] == "done":
+        try:
+            with JOB_LOCK:
+                JOB["lines"].append("Switching to the new data…")
+            swap_city(build_city.OUT.with_name(build_city.OUT.name + ".part"))
+            with JOB_LOCK:
+                JOB.update(state="done", summary=result[1])
+        except Exception as e:
+            traceback.print_exc()
+            with JOB_LOCK:
+                JOB.update(state="error", error=f"{e}")
+    else:
+        with JOB_LOCK:
+            JOB.update(state="error", error=result[1])
+    if kind == "import" and arg:
+        Path(arg).unlink(missing_ok=True)   # the uploaded copy
+
+
+def buildings_upload(handler):
+    """Save the uploaded building file in the data folder, then import it."""
+    from urllib.parse import parse_qs, urlsplit
+    name = (parse_qs(urlsplit(handler.path).query).get("name") or ["buildings"])[0]
+    name = "".join(ch for ch in Path(name).name if ch.isalnum() or ch in "._-")[:80] or "buildings"
+    if not name.lower().endswith((".zip", ".geojson", ".json", ".geojsonl", ".geojsonseq")):
+        return {"error": "Send a .zip (shapefile or GeoJSON inside), .geojson or .geojsonl file"}, 400
+    size = int(handler.headers.get("Content-Length", 0))
+    if not 0 < size <= 4_000_000_000:
+        return {"error": "empty or too large"}, 400
+    dest = DATA / "imports" / name
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    with open(dest, "wb") as f:
+        left = size
+        while left:
+            chunk = handler.rfile.read(min(left, 1 << 20))
+            if not chunk:
+                break
+            f.write(chunk)
+            left -= len(chunk)
+    if left:
+        dest.unlink(missing_ok=True)
+        return {"error": "upload interrupted"}, 400
+    return buildings_start("import", str(dest))
+
+
+def buildings_remove():
+    with JOB_LOCK:
+        if JOB["state"] == "running":
+            return {"error": "Building data is being installed"}, 409
+        JOB.update(state="idle", lines=[], summary=None, error=None)
+    swap_city(None)
+    return {"ok": True}, 200
 
 
 def load_ground_now(path):
@@ -414,7 +609,7 @@ def load_ground(ee_ok):
     try:
         if args.fake_obstacles:
             c.ground = city.fake_ground(c)   # testing only, never saved
-        elif path.exists():
+        elif path.exists() and city.ground_covers(city.Ground.load(path), c.bbox):
             c.ground = city.Ground.load(path)
             GROUND_FILE = str(path)
         elif ee_ok:
@@ -450,31 +645,18 @@ def main():
     analysis.configure(args.preset, args.ground)
     print(f"uavmap {VERSION}, data in {DATA}")
     print(f"preset {args.preset}, ground {args.ground}, city data: "
-          + (analysis.CITY.source if analysis.CITY else "not installed (see build_city.py)"))
+          + (analysis.CITY.source if analysis.CITY else "none (page: Building data)"))
 
-    ee_ok = False
+    global EE_OK
     if not args.fake_obstacles:
         try:
             import ee
             ee.Initialize(project=args.project)
-            ee_ok = True
+            EE_OK = True
         except Exception as e:
             # Saved missions still work, e.g. in the field with no internet.
             print("Earth Engine unavailable, saved missions only:", e)
-    if analysis.CITY:
-        global TILES, PRE
-        import city
-        from concurrent.futures import ProcessPoolExecutor
-        from multiprocessing import get_context
-        ctx = get_context("spawn")   # clean workers, no copied database connections
-        TILES = ProcessPoolExecutor(max(1, (os.cpu_count() or 2) - 1), mp_context=ctx,
-                                    initializer=city.worker_init)
-        PRE = ProcessPoolExecutor(1, mp_context=ctx, initializer=city.lower_priority)
-        TILES.submit(city.warm)   # start the workers now, not at the first tile
-        path = city.ground_path(args.ground)
-        if path.exists() and not args.fake_obstacles:   # quick: load now
-            load_ground_now(path)
-        threading.Thread(target=load_ground, args=(ee_ok,), daemon=True).start()
+    start_city()
 
     server = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
     server.daemon_threads = True
@@ -495,11 +677,7 @@ def main():
     except KeyboardInterrupt:
         pass
     finally:   # stop the tile workers with the app
-        for pool in (TILES, PRE):
-            if pool:
-                pool.shutdown(wait=False, cancel_futures=True)
-                for proc in list((getattr(pool, "_processes", None) or {}).values()):
-                    proc.terminate()
+        stop_pools()
         # files are written atomically, so nothing is lost by not waiting on the pools
         sys.stdout.flush()
         os._exit(0)

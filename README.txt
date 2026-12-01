@@ -12,10 +12,15 @@ INSTALL (once, with internet, on the PC that analyzes missions)
   sign-in. Then put your Cloud project ID in project_id.txt (one line).
   Only the icons again: sh install_launcher.sh
 
-CITY BUILDINGS (Buenos Aires "Tejido Urbano", optional but much better)
-  .venv/bin/python build_city.py ~/Desktop/tejido/tejido.shp
-  Creates city_buildings.sqlite (about 230 MB, takes about a minute).
-  Other cities or data sources (OpenStreetMap, Overture, ...): docs/BUILDING_DATA.md
+BUILDING DATA (optional but much better inside a city)
+  In the page, Building data box:
+    Download Buenos Aires   gets the city's Tejido Urbano data (a few minutes)
+    Import file...          any other city: .zip (shapefile or GeoJSON) or .geojson,
+                            the height or floors field is found by itself
+    Remove                  back to Open Buildings everywhere
+    Map shows               what the map draws where both have buildings
+  Map tiles, ground heights and missions update by themselves, no restart.
+  Where to get data: docs/BUILDING_DATA.md
 
 RUN (all use http://127.0.0.1:8766, one at a time)
   ./run_mid.sh
