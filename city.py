@@ -53,6 +53,7 @@ class City:
             self.stamp += f"-{meta['build_id']}"
         self.cell = float(meta["cell_deg"])
         self.cover = set(self.conn().execute("SELECT cx, cy FROM cover"))
+        self._cov = {}   # coverage() answers by cell
         self.bbox = self.conn().execute(
             "SELECT min(minx), min(miny), max(maxx), max(maxy) FROM idx").fetchone()
         self.ground = None   # Ground grid, so heights can be shown above sea level
@@ -83,10 +84,42 @@ class City:
 
     def coverage(self, lon, lat):
         cx, cy = math.floor(lon / self.cell), math.floor(lat / self.cell)
-        if (cx, cy) not in self.cover:
-            return 0
-        ok = all((cx + i, cy + j) in self.cover for i in (-1, 0, 1) for j in (-1, 0, 1))
-        return 2 if ok else 1
+        c = self._cov.get((cx, cy))   # asked thousands of times per line of sight
+        if c is None:
+            if (cx, cy) not in self.cover:
+                c = 0
+            else:
+                c = 2 if all((cx + i, cy + j) in self.cover for i in (-1, 0, 1) for j in (-1, 0, 1)) else 1
+            self._cov[(cx, cy)] = c
+        return c
+
+    def coverage_many(self, lons, lats):
+        """coverage() for many points at once (numpy arrays)."""
+        import numpy as np
+        if getattr(self, "_covgrid", None) is None:
+            cells = np.array(sorted(self.cover), dtype=np.int64).reshape(-1, 2)
+            grid = np.zeros((0, 0), np.int8)
+            x0 = y0 = 0
+            if len(cells):
+                x0, y0 = cells.min(axis=0) - 1
+                w, h = cells.max(axis=0) - (x0, y0) + 2
+                has = np.zeros((h, w), bool)
+                has[cells[:, 1] - y0, cells[:, 0] - x0] = True
+                full = has.copy()   # 2: the cell and its 8 neighbours have data
+                for i in (-1, 0, 1):
+                    for j in (-1, 0, 1):
+                        full[1:-1, 1:-1] &= has[1 + j:h - 1 + j, 1 + i:w - 1 + i]
+                full[[0, -1], :] = False
+                full[:, [0, -1]] = False
+                grid = has.astype(np.int8) + full
+            self._covgrid = (grid, x0, y0)
+        grid, x0, y0 = self._covgrid
+        cx = np.floor(np.asarray(lons) / self.cell).astype(np.int64) - x0
+        cy = np.floor(np.asarray(lats) / self.cell).astype(np.int64) - y0
+        inside = (cx >= 0) & (cy >= 0) & (cx < grid.shape[1]) & (cy < grid.shape[0])
+        out = np.zeros(len(cx), np.int8)
+        out[inside] = grid[cy[inside], cx[inside]]
+        return out
 
     def boxes(self, lon0, lat0, lon1, lat1):
         """Bounding boxes only (fast): [(minx, maxx, miny, maxy, h)]."""
@@ -188,48 +221,58 @@ class City:
                 out.append((max(0.0, min(ds)), min(length, max(ds)), h))
         return sorted(out)
 
-    def ray_profile(self, home, target, half_w, chunk_m=150, cache=None):
-        """Buildings along home -> target: [{"d": metres from home, "h": m above ground}],
-        two points per building (where it starts and ends along the ray).
-        cache: shared by all rays from the same home (buildings decoded once)."""
+    def area(self, home, lons, lats, half_w):
+        """Every building near the rays from home to the given points, decoded once in home's
+        frame, with a search tree: (polygons, heights, tree). One database read for all rays,
+        not one per 150 m of every ray (most of the time on slow notebooks)."""
+        import numpy as np
+        import shapely
+        local = Local(home["lat"], home["lon"])
+        lons, lats = list(lons) + [home["lon"]], list(lats) + [home["lat"]]
+        pad_lon, pad_lat = (half_w + 1) / local.kx, (half_w + 1) / local.ky
+        found = self.buildings(min(lons) - pad_lon, min(lats) - pad_lat,
+                               max(lons) + pad_lon, max(lats) + pad_lat, local)
+        polys = np.array([v[0] for v in found.values()], dtype=object)
+        hs = np.array([v[1] for v in found.values()], dtype=float)
+        return polys, hs, shapely.STRtree(polys)
+
+    def ray_profile(self, home, target, half_w, area=None):
+        """Buildings along home -> target: (starts, ends, heights) as arrays, in metres from home
+        along the ray and m above ground, plus the suspect height (or None).
+        area: from area(), shared by all rays from the same home."""
         import numpy as np
         import shapely
         local = Local(home["lat"], home["lon"])
         tx, ty = local.xy(target["lon"], target["lat"])
         dist = math.hypot(tx, ty)
+        none = (np.zeros(0), np.zeros(0), np.zeros(0)), None
         if dist < 1:
-            return [], None
+            return none
+        if area is None:
+            area = self.area(home, [target["lon"]], [target["lat"]], half_w)
+        polys, hs, tree = area
+        # candidates: small boxes along the ray (one box around a long diagonal strip would
+        # hold far too many buildings); the rectangle clip below is the exact test
+        n = max(1, math.ceil(dist / 40))
+        f = np.arange(n + 1) / n
+        xs, ys = tx * f, ty * f
+        boxes = shapely.box(np.minimum(xs[:-1], xs[1:]) - half_w, np.minimum(ys[:-1], ys[1:]) - half_w,
+                            np.maximum(xs[:-1], xs[1:]) + half_w, np.maximum(ys[:-1], ys[1:]) + half_w)
+        idx = np.unique(tree.query(boxes)[1])
+        if not len(idx):
+            return none
+        # turn the buildings so the ray lies along x: the strip is then the rectangle
+        # 0..dist x -half_w..half_w, and a rectangle clip is much faster than a general cut
         ux, uy = tx / dist, ty / dist
-        area = LineString([(0, 0), (tx, ty)]).buffer(half_w, cap_style=2)
-        n = max(1, math.ceil(dist / chunk_m))
-        found = {}
-        pad_lon, pad_lat = half_w / local.kx, half_w / local.ky
-        for k in range(n):   # small boxes along the ray, not one huge diagonal box
-            f0, f1 = k / n, (k + 1) / n
-            lo = [home["lon"] + (target["lon"] - home["lon"]) * f for f in (f0, f1)]
-            la = [home["lat"] + (target["lat"] - home["lat"]) * f for f in (f0, f1)]
-            found.update(self.buildings(min(lo) - pad_lon, min(la) - pad_lat,
-                                        max(lo) + pad_lon, max(la) + pad_lat, local, cache))
-        if not found:
-            return [], None
-        vals = list(found.values())
-        polys = np.array([v[0] for v in vals], dtype=object)
-        hit = shapely.intersects(polys, area)          # all at once, then exact cut for hits
-        prof, suspect = [], None
-        for (poly, h), ok in zip(vals, hit):
-            if not ok:
-                continue
-            part = poly.intersection(area)
-            if part.is_empty:
-                continue
-            ds = [x * ux + y * uy for g in getattr(part, "geoms", [part])
-                  if hasattr(g, "exterior") for x, y in g.exterior.coords]
-            if not ds:
-                continue
-            if h > SUSPECT_M:
-                suspect = max(suspect or 0, h)
-            prof += [{"d": max(0.0, min(ds)), "h": h}, {"d": min(dist, max(ds)), "h": h}]
-        return sorted(prof, key=lambda p: p["d"]), suspect
+        turned = shapely.transform(polys[idx], lambda xy: np.column_stack(
+            (xy[:, 0] * ux + xy[:, 1] * uy, xy[:, 1] * ux - xy[:, 0] * uy)))
+        cut = shapely.clip_by_rect(turned, 0.0, -half_w, dist, half_w)
+        ok = shapely.area(cut) > 0                     # touching the edge only: not in the way
+        box = shapely.bounds(cut[ok])
+        h = hs[idx][ok]
+        big = h[h > SUSPECT_M]
+        return (np.maximum(box[:, 0], 0.0), np.minimum(box[:, 2], dist), h), \
+            (float(big.max()) if len(big) else None)
 
 
 # ------------------------------------------------------------- map overlay

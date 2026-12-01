@@ -11,6 +11,7 @@ import math
 import random
 import re
 import threading
+import time
 
 PRESETS = {
     # step_m / max_pts: route sample spacing and cap; scale: Earth Engine pixel (m)
@@ -281,6 +282,17 @@ def bin_of(d, total):
         math.log(max(m, 0) / 5 + 1) / math.log(P["los_bin_grow"]))
 
 
+def bins_of(ds, total):
+    """bin_of() for many distances at once (same numbers)."""
+    import numpy as np
+    d = np.asarray(ds, dtype=float)
+    if not len(d):
+        return []
+    m = np.minimum(d, total - d)
+    k = np.floor(np.log(np.maximum(m, 0) / 5 + 1) / math.log(P["los_bin_grow"])).astype(int)
+    return (np.where(d > total / 2, 1000, 0) + k).tolist()
+
+
 def bin_ends(b, total):
     side, kb = (1, b - 1000) if b >= 1000 else (0, b)
     g = P["los_bin_grow"]
@@ -323,51 +335,99 @@ def query_los_ee(h0, pts, rays):
             for j, gr in zip(res["j"], res["g"])}
 
 
-def build_profiles(h0, tg, total, ee_bins, cache=None):
-    """Three obstacle profiles for one ray: city, ob (Open Buildings), max."""
-    bins = {b: {"ob": v[0], "g": v[1], "c": None} for b, v in ee_bins.items()
-            if v[0] is not None and v[1] is not None}
+def build_profiles(h0, tg, total, ee_bins, area=None):
+    """Three obstacle profiles for one ray: city, ob (Open Buildings), max.
+    Works on all bins at once (numpy): a Python loop per bin was slow on field notebooks."""
+    import numpy as np
+    keys = [b for b, v in ee_bins.items() if v[0] is not None and v[1] is not None]
+    ob_v = [ee_bins[b][0] for b in keys]
+    g_v = [ee_bins[b][1] for b in keys]
     suspect = None
+    c_by_bin = {}
     if CITY and total > 2 * LOS_IGNORE_M:
-        cpts, suspect = CITY.ray_profile(h0, tg, P["los_half_w"], cache=cache)
-        for p in cpts:
-            b = bin_of(p["d"], total)
-            e = bins.setdefault(b, {"ob": None, "g": None, "c": None})
-            e["c"] = max(e["c"] or 0, p["h"])
-    known_g = [e["g"] for e in bins.values() if e["g"] is not None]
-    g_max = max(known_g) if known_g else 0
-
-    def cov_at(d):
-        f = d / total if total else 0
-        return CITY.coverage(h0["lon"] + (tg["lon"] - h0["lon"]) * f,
-                             h0["lat"] + (tg["lat"] - h0["lat"]) * f) if CITY else 0
-
-    out = {"city": [], "ob": [], "max": []}
-    for b, e in bins.items():
-        lo, hi = bin_ends(b, total)
-        covs = {cov_at(lo), cov_at((lo + hi) / 2), cov_at(hi)}
-        cov = 2 if covs == {2} else 0 if covs == {0} else 1
-        g = e["g"] if e["g"] is not None else g_max          # no pixel in a tiny bin
-        ob = e["ob"] if e["ob"] is not None else g
-        c = g + e["c"] if e["c"] is not None else None
-        vals = {"ob": ob,
-                "max": max(ob, g, c or g),
-                "city": max(g, c or g) if cov == 2 else max(ob, g, c or g) if cov == 1 else ob}
-        for k, H in vals.items():
-            out[k] += [{"d": lo, "H": H}, {"d": hi, "H": H}]
-    for k in out:
-        out[k].sort(key=lambda q: q["d"])
+        (lo_d, hi_d, hb), suspect = CITY.ray_profile(h0, tg, P["los_half_w"], area=area)
+        if len(hb):
+            d = np.column_stack((lo_d, hi_d)).ravel()
+            cb = np.asarray(bins_of(d, total))
+            ch = np.repeat(hb, 2)
+            ub, inv = np.unique(cb, return_inverse=True)
+            cmax = np.zeros(len(ub))                       # starts at 0, as before
+            np.maximum.at(cmax, inv, ch)
+            c_by_bin = dict(zip(ub.tolist(), cmax.tolist()))
+            known = set(keys)
+            for bb in ub.tolist():                         # bins with only city buildings
+                if bb not in known:
+                    keys.append(bb); ob_v.append(np.nan); g_v.append(np.nan)
+    if not keys:
+        return {"city": [], "ob": [], "max": []}, suspect
+    bins = np.asarray(keys)
+    ob = np.asarray(ob_v, dtype=float)
+    g = np.asarray(g_v, dtype=float)
+    c = np.array([c_by_bin.get(k, np.nan) for k in keys])
+    known_g = g[~np.isnan(g)]
+    g = np.where(np.isnan(g), known_g.max() if len(known_g) else 0.0, g)   # no pixel in a tiny bin
+    ob = np.where(np.isnan(ob), g, ob)
+    c = np.where(np.isnan(c), np.nan, g + c)
+    cg = np.where(np.isnan(c) | (c == 0), g, c)           # "c or g", as before
+    # bin ends (bin_ends() for all bins)
+    gr = P["los_bin_grow"]
+    side = bins >= 1000
+    kb = np.where(side, bins - 1000, bins)
+    lo = 5 * (gr ** kb - 1)
+    hi = np.minimum(5 * (gr ** (kb + 1) - 1), total / 2)
+    lo, hi = np.where(side, total - hi, lo), np.where(side, total - lo, hi)
+    # city data coverage at both ends and the middle of each bin
+    if CITY:
+        f = np.concatenate((lo, (lo + hi) / 2, hi)) / total if total else np.zeros(3 * len(lo))
+        cov3 = CITY.coverage_many(h0["lon"] + (tg["lon"] - h0["lon"]) * f,
+                                  h0["lat"] + (tg["lat"] - h0["lat"]) * f).reshape(3, -1)
+        cov = np.where((cov3 == 2).all(axis=0), 2, np.where((cov3 == 0).all(axis=0), 0, 1))
+    else:
+        cov = np.zeros(len(bins), int)
+    mx = np.maximum(np.maximum(ob, g), cg)
+    vals = {"ob": ob, "max": mx,
+            "city": np.where(cov == 2, np.maximum(g, cg), np.where(cov == 1, mx, ob))}
+    # points in order along the ray; where one bin ends and the next starts (same distance),
+    # the end comes first, so the profile steps cleanly
+    d = np.column_stack((lo, hi)).ravel()
+    end = np.tile([1, 0], len(lo))
+    order = np.lexsort((end, d))
+    dl = d[order].tolist()
+    out = {}
+    for k, H in vals.items():
+        hl = np.repeat(H, 2)[order].tolist()
+        out[k] = [{"d": x, "H": y} for x, y in zip(dl, hl)]
     return out, suspect
 
 
-def line_of_sight(text, fake=False, home=None, progress=None):
-    """progress(stage, done, total) is called while it works (for the page)."""
+_worker = {}
+
+
+def los_part(preset, stamp, h0, box, items):
+    """Runs in a worker process (app.py's tile pool): build_profiles for some rays.
+    items: [(j, target, D, ee bins)]. Returns [(j, profiles, suspect)]."""
+    global CITY
+    set_preset(preset)
+    if _worker.get("stamp") != stamp:   # first call, or new building data
+        import city
+        CITY = city.City()
+        _worker.update(stamp=stamp, key=None)
+    key = (h0["lat"], h0["lon"], box, P["los_half_w"])
+    if _worker.get("key") != key:   # buildings are decoded in home's frame, once per home
+        _worker.update(key=key, area=CITY.area(h0, box[0::2], box[1::2], P["los_half_w"]))
+    return [(j, *build_profiles(h0, tg, D, bins, _worker["area"])) for j, tg, D, bins in items]
+
+
+def line_of_sight(text, fake=False, home=None, progress=None, pool=None):
+    """progress(stage, done, total) is called while it works (for the page); it may raise
+    to stop the work. pool: worker processes (one per core) that share the rays."""
     note = progress or (lambda *a: None)
     wps = parse_mission(text)
     pts, _ = sample_route(wps)
     h0 = choose_home(text, wps, home)
     rays = make_rays(h0, pts)
     note("Earth Engine", 0, len(rays))
+    t0 = time.time()
     if fake:
         rnd = random.Random(2)
         ee_bins = {r["j"]: {b: [20 + rnd.random() * 30, 20.0]
@@ -375,16 +435,40 @@ def line_of_sight(text, fake=False, home=None, progress=None):
                    for r in rays}
     else:
         ee_bins = query_los_ee(h0, pts, rays)
+    t_ee = time.time() - t0
     prof = {"city": {}, "ob": {}, "max": {}}
     suspects = []
-    cache = {}   # city buildings decoded once for all rays from this home
-    for i, r in enumerate(rays):
-        note("rays", i, len(rays))
-        if r["D"] <= 2 * LOS_IGNORE_M:
-            continue
-        per, s = build_profiles(h0, pts[r["j"]], r["D"], ee_bins.get(r["j"], {}), cache)
+    todo = [(r["j"], pts[r["j"]], r["D"], ee_bins.get(r["j"], {})) for r in rays if r["D"] > 2 * LOS_IGNORE_M]
+    done = {}
+    # the corners of all the rays: their buildings are read once, not once per ray
+    lons, lats = [t[1]["lon"] for t in todo], [t[1]["lat"] for t in todo]
+    box = (min(lons), min(lats), max(lons), max(lats)) if todo else None
+    workers = getattr(pool, "_max_workers", 0) if CITY else 0
+    if workers > 1 and len(todo) > 40:
+        # every n-th ray to each part, so long and short rays are spread evenly
+        n = workers * 4
+        futs = [pool.submit(los_part, P.name(), CITY.stamp, h0, box, todo[i::n]) for i in range(n)]
+        try:
+            from concurrent.futures import as_completed
+            for f in as_completed(futs):
+                for j, per, s in f.result():
+                    done[j] = (per, s)
+                note("rays", len(done), len(todo))
+        finally:
+            for f in futs:
+                f.cancel()   # stopped (a newer check): drop the parts not started
+    else:
+        area = CITY.area(h0, box[0::2], box[1::2], P["los_half_w"]) if CITY and todo else None
+        for i, (j, tg, D, bins) in enumerate(todo):
+            note("rays", i, len(todo))
+            done[j] = build_profiles(h0, tg, D, bins, area)
+    # where the time went, in the terminal: Earth Engine waits on the internet, buildings on the CPU
+    print(f"Line of sight times: Earth Engine {t_ee:.0f} s, buildings {time.time() - t0 - t_ee:.0f} s "
+          f"({len(todo)} rays, {max(workers, 1)} process(es))")
+    for j, *_ in todo:   # in ray order, as before
+        per, s = done[j]
         for k in prof:
-            prof[k][r["j"]] = per[k]
+            prof[k][j] = per[k]
         if s:
             suspects.append(s)
     return {"rays": [r["j"] for r in rays], "prof": prof, "home_pt": h0,
