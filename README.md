@@ -51,8 +51,8 @@ details: [docs/EARTH_ENGINE.md](docs/EARTH_ENGINE.md).
 ## Use
 
 - Click the **uavmap** icon: a terminal opens, then the page (http://127.0.0.1:8766).
-- **Building data** box in the page: **Download Buenos Aires**, or **Import file…** for
-  another city. See [docs/BUILDING_DATA.md](docs/BUILDING_DATA.md).
+- **Building data** box in the page: **Import file…** (Buenos Aires: `tejido.zip`, see
+  [docs/BUILDING_DATA.md](docs/BUILDING_DATA.md)) or **Remove**.
 - Radio over USB: plug it in and pick it in the page. The first time, log out and in once
   after installing.
 - Settings: `config.ini` (comments in the file explain each one).

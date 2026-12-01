@@ -29,14 +29,13 @@ EARTH ENGINE (needed only to analyze NEW missions)
 
 BUILDING DATA (optional but much better inside a city)
   In the page, Building data box:
-    Download Buenos Aires   gets the city's Tejido Urbano data (a few minutes)
     Import file...          any other city: .zip (shapefile or GeoJSON) or .geojson,
                             GPS coordinates; shows the height / floors fields it
                             found, already chosen; Import to use it
-    Restore                 back to the data you had before (they swap)
     Remove                  back to Open Buildings everywhere
     Map shows               what the map draws where both have buildings
   Map tiles, ground heights and missions update by themselves, no restart.
+  Buenos Aires: the installer offers it; later download tejido.zip and Import file.
   Where to get data: docs/BUILDING_DATA.md
 
 RUN (all use http://127.0.0.1:8766, one at a time)
