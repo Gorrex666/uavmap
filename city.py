@@ -20,8 +20,9 @@ import shapely
 from shapely.geometry import LineString, Polygon
 from shapely.ops import unary_union
 
-HERE = Path(__file__).resolve().parent
-PATH = HERE / "city_buildings.sqlite"
+from paths import DATA, WINDOWS
+
+PATH = DATA / "city_buildings.sqlite"
 GRID_DEG = 0.00025   # ground grid spacing, about 25 m (the source data is 30 m)
 SUSPECT_M = 250   # taller than any real building in the city: probably a data error
 
@@ -365,7 +366,7 @@ class Ground:
 
 
 def ground_path(name):
-    return HERE / f"city_ground_{name}.npz"
+    return DATA / f"city_ground_{name}.npz"
 
 
 def fetch_ground(city, image, name):
@@ -408,7 +409,7 @@ _worker = {}
 
 def tile_dir(kind):
     """Saved tiles: one folder per ground source (fabdem, copernicus, fake)."""
-    return HERE / "city_tiles" / f"{kind}-v{TILE_VERSION}"
+    return DATA / "city_tiles" / f"{kind}-v{TILE_VERSION}"
 
 
 def worker_init():
@@ -418,7 +419,12 @@ def worker_init():
 
 def lower_priority():
     worker_init()
-    os.nice(10)   # background pre-drawing must not slow the page
+    if WINDOWS:   # background pre-drawing must not slow the page
+        import ctypes
+        k32 = ctypes.windll.kernel32
+        k32.SetPriorityClass(k32.GetCurrentProcess(), 0x4000)   # BELOW_NORMAL_PRIORITY_CLASS
+    else:
+        os.nice(10)
 
 
 def warm():

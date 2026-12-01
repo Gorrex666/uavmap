@@ -17,6 +17,7 @@ INAV takes it: the GPS position at the moment the aircraft arms.
 """
 import collections
 import json
+import re
 import math
 import os
 import select
@@ -27,9 +28,10 @@ import time
 from pathlib import Path
 
 import feed
+from paths import DATA, WINDOWS
 
-SETTINGS_FILE = Path(__file__).resolve().parent / "telemetry_settings.json"
-DEFAULTS = {"source": "usb", "usb_dev": "/dev/ttyACM0", "udp_port": 14550,
+SETTINGS_FILE = DATA / "telemetry_settings.json"
+DEFAULTS = {"source": "usb", "usb_dev": "COM3" if WINDOWS else "/dev/ttyACM0", "udp_port": 14550,
             "to_mwp": False, "mwp_port": 3000, "home_rule": "FIRST_ARM", "replay_file": ""}
 settings = dict(DEFAULTS)
 gen = 0                       # bumped on every settings change: readers restart
@@ -215,6 +217,10 @@ class Forward:
 
 
 def open_serial(path):
+    """Linux: a raw file descriptor. Windows: a pyserial port (COM3...), read with a timeout."""
+    if WINDOWS:
+        import serial   # pyserial
+        return serial.Serial(path, 115200, timeout=0.5)   # USB VCP: the speed is not used
     import termios
     import tty
     fd = os.open(path, os.O_RDONLY | os.O_NOCTTY | os.O_NONBLOCK)
@@ -246,32 +252,41 @@ def run(my_gen):
                         fd = open_serial(settings["usb_dev"])
                     else:
                         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-                        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                        if not WINDOWS:   # on Windows this would let two programs share the port
+                            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
                         sock.bind(("0.0.0.0", int(settings["udp_port"])))
                     status.update(open=True, error=None)
                 except OSError as e:
                     fd = sock = None
                     hint = ""
-                    if src == "usb" and e.errno == 13:
+                    if src == "usb" and WINDOWS:
+                        hint = " (radio not plugged in, not in USB Serial (VCP) mode, or another COM port: see Device Manager)"
+                    elif src == "usb" and e.errno == 13:
                         hint = " (run once: sudo usermod -aG dialout $USER, then log out and in)"
                     elif src == "usb" and e.errno == 2:
                         hint = " (radio not plugged in, or not in USB Serial (VCP) mode)"
-                    elif src == "udp" and e.errno == 98:
+                    elif src == "udp" and e.errno in (98, 10048):   # address in use: Linux, Windows
                         hint = " (another program uses this port, e.g. mwp: close it, or start it on another port and tick 'Also send to mwp')"
-                    status.update(open=False, error=f"{e.strerror}{hint}")
+                    status.update(open=False, error=f"{e.strerror or e}{hint}")
                     dec.tick(now)
                     for _ in range(20):
                         if gen != my_gen:
                             return
                         time.sleep(0.1)
                     continue
-            r, _, _ = select.select([fd if fd is not None else sock], [], [], 0.5)
+            data = None
+            if fd is not None and WINDOWS:   # pyserial: waits up to 0.5 s, b"" = nothing yet
+                data = fd.read(fd.in_waiting or 1)
+                r = bool(data)
+            else:
+                r, _, _ = select.select([fd if fd is not None else sock], [], [], 0.5)
             now = time.time()
             if r:
                 if fd is not None:
-                    data = os.read(fd, 1024)
-                    if not data:
-                        raise OSError(0, "radio disconnected")
+                    if data is None:
+                        data = os.read(fd, 1024)
+                        if not data:
+                            raise OSError(0, "radio disconnected")
                     key = "usb"
                 else:
                     data, addr = sock.recvfrom(4096)
@@ -294,13 +309,16 @@ def run(my_gen):
                                   for k, n in sorted(counts.items())}
                 counts.clear()
                 last_report = now
-    except OSError as e:
+    except OSError as e:   # pyserial's SerialException is an OSError too
         status.update(open=False, error=e.strerror or str(e))
         time.sleep(1)
     finally:
         rec.close()
         if fd is not None:
-            os.close(fd)
+            if WINDOWS:
+                fd.close()
+            else:
+                os.close(fd)
         if sock is not None:
             sock.close()
 
@@ -309,7 +327,7 @@ def run(my_gen):
 # Every flight is saved (config.ini [recording] record_flights) as JSON lines:
 #   first line  {"type": "header", ...}  with the mission loaded in the app at arming
 #   then        {"t": seconds, "x": "<CRSF frame as hex>"}  every frame as received
-REC_DIR = Path(__file__).resolve().parent / "recordings"
+REC_DIR = DATA / "recordings"
 REC_BEFORE_S, REC_AFTER_S = 30, 10
 mission_text = lambda: None   # app.py sets this: the mission loaded in the page
 recording_now = {"name": None}
@@ -556,7 +574,9 @@ def clean(new):
                 raise ValueError("port must be 1-65535")
         if k == "usb_dev":
             v = str(v).strip()
-            if not v.startswith("/dev/"):
+            if WINDOWS and not re.fullmatch(r"COM\d{1,3}", v, re.I):
+                raise ValueError("USB port must be like COM3 (see Device Manager > Ports)")
+            if not WINDOWS and not v.startswith("/dev/"):
                 raise ValueError("USB device must be like /dev/ttyACM0")
         if k == "to_mwp":
             v = bool(v)
@@ -589,7 +609,7 @@ def apply(new, save=True):
 
 
 # ---- config.ini: settings you edit by hand (created on the first start) ----------
-CONFIG_FILE = Path(__file__).resolve().parent / "config.ini"
+CONFIG_FILE = DATA / "config.ini"
 CONFIG_TEXT = """# uavmap: settings you can edit by hand.
 # Save the file: the app picks the change up within a few seconds (no restart needed).
 # Updates (unzip) never replace this file.

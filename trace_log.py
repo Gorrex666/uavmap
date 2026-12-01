@@ -19,8 +19,9 @@ import traceback
 from pathlib import Path
 
 import radio_feed
+from paths import DATA
 
-LOG_DIR = Path(__file__).resolve().parent / "logs"
+LOG_DIR = DATA / "logs"
 MAX_BYTES = 20_000_000      # per day; writing stops above this
 SILENT_S = 8                # the page reports every 2 s
 SLOW_REQ_S = 15
@@ -141,7 +142,8 @@ def start():
     try:
         LOG_DIR.mkdir(exist_ok=True)
         _stack_file = open(LOG_DIR / "stacks.txt", "a")
-        faulthandler.register(signal.SIGUSR1, file=_stack_file, all_threads=True)
+        if hasattr(signal, "SIGUSR1"):   # not on Windows
+            faulthandler.register(signal.SIGUSR1, file=_stack_file, all_threads=True)
     except (OSError, AttributeError, ValueError):
         pass
     threading.Thread(target=_watch, daemon=True, name="trace-watch").start()

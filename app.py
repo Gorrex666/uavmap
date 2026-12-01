@@ -24,8 +24,10 @@ import feed as mwp_feed   # shared live state + /latest and /stream
 import radio_feed
 import trace_log
 
-HERE = Path(__file__).resolve().parent
-CACHE = HERE / "missions"
+from paths import APP, DATA
+from version import VERSION
+
+CACHE = DATA / "missions"
 FILES = {"/": ("index.html", "text/html; charset=utf-8"),
          "/app.js": ("app.js", "text/javascript"),
          "/leaflet.js": ("leaflet.js", "text/javascript"),
@@ -80,7 +82,7 @@ class Handler(mwp_feed.Handler):
         if self.path in FILES:
             name, kind = FILES[self.path]
             self.start(kind)
-            self.wfile.write((HERE / "static" / name).read_bytes())
+            self.wfile.write((APP / "static" / name).read_bytes())
         elif self.path == "/api/overlay":
             try:
                 if args.fake_obstacles:
@@ -122,7 +124,7 @@ class Handler(mwp_feed.Handler):
             self.reply({"preset": args.preset, "presets": list(analysis.PRESETS), "ground": analysis.GROUND,
                         "city": analysis.CITY.source if analysis.CITY else None,
                         "ground_grid": bool(analysis.CITY and analysis.CITY.ground),
-                        "tiles": tile_key() if analysis.CITY else None,
+                        "tiles": tile_key() if analysis.CITY else None, "version": VERSION,
                         "fake": args.fake_obstacles})
         elif self.path == "/api/telemetry":
             self.reply(radio_feed.info())
@@ -446,6 +448,7 @@ def main():
                    help="ground height under city buildings (fabdem = bare earth, non-commercial licence)")
     args = p.parse_args()
     analysis.configure(args.preset, args.ground)
+    print(f"uavmap {VERSION}, data in {DATA}")
     print(f"preset {args.preset}, ground {args.ground}, city data: "
           + (analysis.CITY.source if analysis.CITY else "not installed (see build_city.py)"))
 
