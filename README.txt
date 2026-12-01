@@ -6,10 +6,11 @@ radio over USB or WiFi: mwp is not needed. Runs on http://127.0.0.1:8766.
 FIELD NOTEBOOK: see FIELD_INSTALL.txt
 
 INSTALL (once, with internet, on the PC that analyzes missions)
-  sudo apt install python3-venv
-  python3 -m venv .venv
-  .venv/bin/pip install earthengine-api shapely pyshp pillow numpy
-  .venv/bin/earthengine authenticate               (you sign in once)
+  sh 1install.sh
+  It installs the system packages (asks for your password), the Python libraries
+  in .venv, the "uavmap" desktop and menu icon, and offers the Earth Engine
+  sign-in. Then put your Cloud project ID in project_id.txt (one line).
+  Only the icons again: sh install_launcher.sh
 
 CITY BUILDINGS (Buenos Aires "Tejido Urbano", optional but much better)
   .venv/bin/python build_city.py ~/Desktop/tejido/tejido.shp

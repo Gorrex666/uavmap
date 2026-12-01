@@ -46,15 +46,15 @@ Or install from source as below.
 ```sh
 git clone https://github.com/Gorrex666/uavmap.git
 cd uavmap
-sudo apt install python3-venv
-python3 -m venv .venv
-.venv/bin/pip install earthengine-api shapely pyshp pillow numpy
-.venv/bin/earthengine authenticate          # sign in once
+sh 1install.sh                               # libraries, desktop + menu icon, Earth Engine sign-in
 echo your-cloud-project-id > project_id.txt  # or: export UAVMAP_PROJECT=...
-./run_mid.sh                                # then open http://127.0.0.1:8766
 ```
 
-`sh install_launcher.sh` adds a desktop and menu icon.
+Start it with the **uavmap** icon on the desktop or in the menu: a terminal opens and the
+page (http://127.0.0.1:8766) opens by itself. From a terminal: `./run_mid.sh`.
+
+`1install.sh` asks for your password once (system packages) and can be run again at any
+time. Only the icons again: `sh install_launcher.sh`.
 
 ### Buenos Aires city buildings (optional, much better inside the city)
 
@@ -62,7 +62,7 @@ Download the city's **Tejido Urbano** shapefile from
 [BA Data](https://data.buenosaires.gob.ar/), then:
 
 ```sh
-.venv/bin/python build_city.py /path/to/tejido.shp
+sh 1install.sh /path/to/tejido.shp       # or: .venv/bin/python build_city.py /path/to/tejido.shp
 ```
 
 This creates `city_buildings.sqlite` (about 230 MB, takes about a minute). Outside
