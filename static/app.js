@@ -1331,10 +1331,11 @@ function buildingText(r) {
 }
 // v=asl: not the old (above ground) tiles still in the browser cache
 const cityLayer = L.tileLayer('/city/{z}/{x}/{y}.png?v=asl', { minZoom: 13, maxZoom: MAP_MAX_ZOOM, opacity: .9,
-  attribution: 'Tejido Urbano, GCBA (CC-BY-2.5-AR)' });
+  attribution: '' });   // set from the data's own name (build_city.py --source)
 request('/api/info').then(i => {
   hasCity = !!i.city; groundGrid = !!i.ground_grid;
   if (hasCity) {
+    cityLayer.options.attribution = String(i.city).replace(/[<>&]/g, '');
     cityLayer.addTo(map);
     layerControl.addOverlay(cityLayer, 'City buildings (m ASL)');
   }

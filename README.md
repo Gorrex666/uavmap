@@ -55,6 +55,12 @@ Download the city's **Tejido Urbano** shapefile from
 This creates `city_buildings.sqlite` (about 230 MB, takes about a minute). Outside
 the city, Google Open Buildings is used.
 
+### Other cities and data sources
+
+You can use building data from another city, OpenStreetMap, Overture Maps or a
+global dataset instead. [docs/BUILDING_DATA.md](docs/BUILDING_DATA.md) lists where to
+get it and shows how to import it, step by step.
+
 ## Try it without an account or a radio
 
 ```sh
