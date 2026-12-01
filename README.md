@@ -1,6 +1,6 @@
 # uavmap
 
-A mission planning check and live telemetry map for INAV aircraft, made for
+A mission editor and live telemetry map for INAV aircraft, made for
 Buenos Aires but usable anywhere.
 
 - **Mission check:** load an INAV / mwp `.mission` file and see, along the whole
