@@ -599,6 +599,7 @@ CONFIG_TEXT = """# uavmap: settings you can edit by hand.
 #   [horizon]    telemetry panel
 #   [recording]  flight recordings
 #   [waypoints]  waypoint editor / mission files
+#   [map]        what the map shows
 #   [debug]      tracing problems (freezes)
 
 
@@ -650,6 +651,23 @@ altitude_mode = asl
 recheck_delay_s = 3
 
 
+# ===================================================================== MAP
+[map]
+# Building data drawn on the map, in order of priority. Where two of them have
+# buildings in the same place, only the first one is drawn there.
+#   city          = local building data (Buenos Aires Tejido Urbano, or what you
+#                   imported with build_city.py)
+#   openbuildings = Google Open Buildings 2.5D (covers everywhere)
+# Examples:
+#   city, openbuildings = city data inside the city, Open Buildings outside (default)
+#   openbuildings       = Open Buildings only
+#   city                = city data only
+#   all                 = draw both on top of each other (city on top)
+# Only changes what the map draws: the route check is set with "Buildings:" in the page.
+# You can still switch layers on and off in the map's layers menu.
+building_layers = city, openbuildings
+
+
 # ===================================================================== DEBUG
 [debug]
 # Record what the page and the app do (edits, route checks, slow steps, errors) in
@@ -660,7 +678,8 @@ trace = yes
 ALTITUDE_MODES = ("asl", "relative", "keep")   # [waypoints] altitude_mode, asl = default
 _config = {"mtime": None, "values": {"invert_pitch": True, "invert_roll": False, "record_flights": True,
                                      "altitude_mode": "asl", "udp_port": None, "recheck_delay_s": 3.0,
-                                     "trace": True, "panel_style": "pfd"},
+                                     "trace": True, "panel_style": "pfd",
+                                     "building_layers": ["city", "openbuildings"]},
            "error": None}
 
 
@@ -683,13 +702,20 @@ def config():
                 "udp_port": cp.getint("telemetry", "udp_port", fallback=None),
                 "recheck_delay_s": cp.getfloat("waypoints", "recheck_delay_s", fallback=3.0),
                 "trace": cp.getboolean("debug", "trace", fallback=True),
-                "panel_style": cp.get("horizon", "panel_style", fallback="pfd").strip().lower()}
+                "panel_style": cp.get("horizon", "panel_style", fallback="pfd").strip().lower(),
+                "building_layers": [v.strip().lower() for v in cp.get(
+                    "map", "building_layers", fallback="city, openbuildings").split(",") if v.strip()]}
             # check everything first: a wrong value keeps the last good settings
             if not 0 <= vals["recheck_delay_s"] <= 600:
                 raise ValueError(f"recheck_delay_s = {vals['recheck_delay_s']:g} must be 0-600 seconds")
             port = vals["udp_port"]
             if port is not None and not 1 <= port <= 65535:
                 raise ValueError(f"udp_port = {port} must be 1-65535")
+            layers = vals["building_layers"]
+            if (not layers or len(set(layers)) != len(layers)
+                    or not (layers == ["all"] or set(layers) <= {"city", "openbuildings"})):
+                raise ValueError(f"building_layers = {', '.join(layers)} unknown "
+                                 "(use city and/or openbuildings, in order, or all)")
             if vals["panel_style"] not in ("classic", "pfd"):
                 raise ValueError(f"panel_style = {vals['panel_style']} unknown (use classic or pfd)")
             _config["values"] = vals

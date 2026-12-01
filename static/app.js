@@ -1332,24 +1332,112 @@ function buildingText(r) {
   if (r.asl === null) return `building ${r.h.toFixed(1)} m tall (no ground data: sea level unknown)`;
   return `roof ${r.asl.toFixed(1)} m ASL`;
 }
+// ---- building layers on the map: one data per place (config.ini [map] building_layers) ----
+// Each tile is drawn on a canvas, then the squares where a higher-priority layer that is
+// switched on has data are cut out, so overlapping data is never drawn twice.
+let buildingOrder = ['city', 'openbuildings'];   // config.ini [map] building_layers ('all' = no cutting)
+let cityCells = null, cityCell = 0, cityBox = null;   // squares fully inside the city data (/api/city_cover)
+const buildingLayers = {};   // name -> map layer, once it exists
+function coverOf(name) {     // where a layer has data: 'all', or a Set of "cx,cy" squares
+  return name === 'openbuildings' ? 'all' : name === 'city' ? cityCells : null;
+}
+function masksFor(name) {    // data of the switched-on layers that win over this one
+  if (buildingOrder[0] === 'all') return [];
+  const i = buildingOrder.indexOf(name);
+  const above = i < 0 ? buildingOrder : buildingOrder.slice(0, i);   // not listed: below all the listed ones
+  return above.filter(n => buildingLayers[n] && map.hasLayer(buildingLayers[n])).map(coverOf).filter(Boolean);
+}
+function cutOut(g, coords, size, masks) {
+  if (!masks.length) return;
+  if (masks.includes('all')) { g.clearRect(0, 0, size.x, size.y); return; }
+  if (!cityBox) return;
+  const z = coords.z, ox = coords.x * size.x, oy = coords.y * size.y;
+  const nw = map.unproject([ox, oy], z), se = map.unproject([ox + size.x, oy + size.y], z);
+  const x0 = Math.max(cityBox[0], Math.floor(nw.lng / cityCell)), x1 = Math.min(cityBox[2], Math.floor(se.lng / cityCell));
+  const y0 = Math.max(cityBox[1], Math.floor(se.lat / cityCell)), y1 = Math.min(cityBox[3], Math.floor(nw.lat / cityCell));
+  for (const cells of masks) {
+    for (let cx = x0; cx <= x1; cx++) {
+      for (let cy = y0; cy <= y1; cy++) {
+        if (!cells.has(cx + ',' + cy)) continue;
+        const a = map.project([(cy + 1) * cityCell, cx * cityCell], z), b = map.project([cy * cityCell, (cx + 1) * cityCell], z);
+        const px = Math.floor(a.x - ox), py = Math.floor(a.y - oy);   // whole pixels: no hairline gaps
+        g.clearRect(px, py, Math.ceil(b.x - ox) - px, Math.ceil(b.y - oy) - py);
+      }
+    }
+  }
+}
+const BuildingTiles = L.GridLayer.extend({
+  initialize(url, name, options) { this._url = url; this._name = name; L.GridLayer.prototype.initialize.call(this, options); },
+  createTile(coords, done) {
+    const size = this.getTileSize(), tile = document.createElement('canvas');
+    tile.width = size.x; tile.height = size.y;
+    const img = new Image();   // drawing another site's image is allowed; the page never reads its pixels
+    img.onload = () => {
+      const g = tile.getContext('2d');
+      g.drawImage(img, 0, 0, size.x, size.y);
+      cutOut(g, coords, size, masksFor(this._name));
+      done(null, tile);
+    };
+    img.onerror = () => done(new Error('tile not available'), tile);
+    img.src = L.Util.template(this._url, { x: coords.x, y: coords.y, z: coords.z });
+    return tile;
+  },
+});
+let appliedOrder = '';
+function showBuildingLayers() {   // switch layers on or off as building_layers says
+  const all = buildingOrder[0] === 'all';
+  let covered = false;   // a layer listed after one that covers everywhere would never show
+  const on = {};
+  for (const name of (all ? Object.keys(buildingLayers) : buildingOrder)) {
+    if (!buildingLayers[name]) continue;
+    on[name] = all || !covered;
+    if (!all && coverOf(name) === 'all') covered = true;
+  }
+  for (const [name, layer] of Object.entries(buildingLayers)) {
+    if (on[name] && !map.hasLayer(layer)) layer.addTo(map);
+    if (!on[name] && map.hasLayer(layer)) map.removeLayer(layer);
+  }
+  redrawBuildings();
+}
+function setBuildingOrder(order) {   // from config.ini, via /api/telemetry; acts only when it changes
+  if (!Array.isArray(order) || !order.length) return;
+  const key = order.join(',');
+  if (key === appliedOrder) return;
+  appliedOrder = key; buildingOrder = order;
+  showBuildingLayers();
+}
+function redrawBuildings() {
+  for (const layer of Object.values(buildingLayers)) if (map.hasLayer(layer)) layer.redraw();
+}
+map.on('layeradd layerremove', e => { if (Object.values(buildingLayers).includes(e.layer)) redrawBuildings(); });
 // v=asl: not the old (above ground) tiles still in the browser cache
-const cityLayer = L.tileLayer('/city/{z}/{x}/{y}.png?v=asl', { minZoom: 13, maxZoom: MAP_MAX_ZOOM, opacity: .9, zIndex: Z_CITY,
-  attribution: '' });   // set from the data's own name (build_city.py --source)
+const cityLayer = new BuildingTiles('/city/{z}/{x}/{y}.png?v=asl', 'city', { minZoom: 13, maxZoom: MAP_MAX_ZOOM, opacity: .9,
+  zIndex: Z_CITY, attribution: '' });   // attribution: the data's own name (build_city.py --source)
 request('/api/info').then(i => {
   hasCity = !!i.city; groundGrid = !!i.ground_grid;
   if (hasCity) {
     cityLayer.options.attribution = String(i.city).replace(/[<>&]/g, '');
-    cityLayer.addTo(map);
+    buildingLayers.city = cityLayer;
     layerControl.addOverlay(cityLayer, 'City buildings (m ASL)');
+    showBuildingLayers();
+    request('/api/city_cover').then(c => {
+      if (!c.cell || !c.cells.length) return;
+      cityCell = c.cell;
+      cityCells = new Set(c.cells.map(([x, y]) => x + ',' + y));
+      const xs = c.cells.map(v => v[0]), ys = c.cells.map(v => v[1]);
+      cityBox = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+      redrawBuildings();
+    }).catch(e => console.warn('City cover:', e.message));
   }
   setLegend();
   return request('/api/overlay');
 }).then(o => {
   if (!o || !o.url) return;
-  const roofs = L.tileLayer(o.url, { opacity: .85, maxZoom: MAP_MAX_ZOOM, maxNativeZoom: 20, zIndex: Z_OPEN_BUILDINGS,
-                                     attribution: 'Google Earth Engine' });   // under the city buildings
-  if (!hasCity) roofs.addTo(map);   // with city data, Open Buildings stays available but off
+  const roofs = new BuildingTiles(o.url, 'openbuildings', { opacity: .85, maxZoom: MAP_MAX_ZOOM, maxNativeZoom: 20,
+    zIndex: Z_OPEN_BUILDINGS, attribution: 'Google Earth Engine' });   // under the city buildings
+  buildingLayers.openbuildings = roofs;
   layerControl.addOverlay(roofs, 'Open Buildings roof height (m ASL)');
+  showBuildingLayers();
 }).catch(e => console.warn('Roof overlay:', e.message));
 map.on('zoomend overlayadd overlayremove', setLegend);
 setDark();
@@ -1428,6 +1516,7 @@ function telShow(t) {
   tpanel.setInvert(t.config);
   if (t.config && isFinite(t.config.recheck_delay_s)) recheckDelayMs = 1000 * t.config.recheck_delay_s;
   if (t.config && typeof t.config.trace === 'boolean') TRACE.on = t.config.trace;
+  if (t.config) setBuildingOrder(t.config.building_layers);
   const radio = true;
   const demo = !!(uav && uav.source === 'demo');
   ['telsrc', 'teldev', 'telport', 'tomwp', 'mwpport', 'homerule'].forEach(id => { $(id).disabled = demo; });

@@ -81,6 +81,9 @@ changes within a few seconds. Among other things:
 invert_pitch = yes      # INAV sends pitch with the opposite sign
 invert_roll = no
 panel_style = pfd       # pfd = flight display (default), classic = round horizon
+
+[map]
+building_layers = city, openbuildings   # where both have buildings, only the first is drawn
 ```
 
 All the details (precision levels, home position, telemetry setup, field
