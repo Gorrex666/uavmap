@@ -46,7 +46,7 @@ class City:
         meta = dict(self.conn().execute("SELECT k, v FROM meta"))
         self.source = meta["source"]
         # changes when the data is rebuilt: saved tiles and analysed missions are then redone
-        self.stamp = f"{meta.get('built')}-{meta.get('count') or meta.get('file')}"
+        self.stamp = f"{meta.get('built')}-{meta.get('count') or meta.get('buildings') or meta.get('file')}"
         self.cell = float(meta["cell_deg"])
         self.cover = set(self.conn().execute("SELECT cx, cy FROM cover"))
         self.bbox = self.conn().execute(

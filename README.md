@@ -129,8 +129,9 @@ The app, the installer and `ee_setup.py` say what's wrong in plain words. The us
 
 In the page, **Building data** box: **Download Buenos Aires** gets the city's Tejido Urbano
 data and uses it a few minutes later. **Import file…** takes building data for any other
-city (a .zip or .geojson; the height field is found by itself). Elsewhere, Google Open
-Buildings is used. Where to get data, and what the app does with it:
+city (a .zip or .geojson in GPS coordinates): the app shows the height and floors fields it
+found, already chosen, and **Import** uses it. **Restore** brings the previous data back.
+Elsewhere, Google Open Buildings is used. Where to get data, and what the app does with it:
 [docs/BUILDING_DATA.md](docs/BUILDING_DATA.md).
 
 ## Try it without an account or a radio

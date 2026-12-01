@@ -14,9 +14,11 @@ import os
 import json
 import math
 import threading
+import shutil
 import sys
 import time
 import traceback
+import uuid
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
@@ -182,13 +184,25 @@ class Handler(mwp_feed.Handler):
             return self.reply(*buildings_upload(self))
         if (self.path not in ("/api/analyze", "/api/los", "/api/telemetry", "/api/replay",
                               "/api/mission_edit", "/api/mission_export", "/api/trace",
-                              "/api/buildings/download", "/api/buildings/remove", "/api/map_layers")
+                              "/api/buildings/download", "/api/buildings/remove", "/api/buildings/restore",
+                              "/api/buildings/build", "/api/buildings/cancel", "/api/map_layers")
                 or self.headers.get("Content-Type") != "application/json"):
             return self.send_error(404)
         if self.path == "/api/buildings/download":
             return self.reply(*buildings_start("download", None))
         if self.path == "/api/buildings/remove":
             return self.reply(*buildings_remove())
+        if self.path == "/api/buildings/restore":
+            return self.reply(*buildings_restore())
+        if self.path in ("/api/buildings/build", "/api/buildings/cancel"):
+            try:
+                size = int(self.headers.get("Content-Length", 0))
+                body = json.loads(self.rfile.read(min(size, 10_000)))
+                if self.path == "/api/buildings/cancel":
+                    return self.reply(*buildings_cancel(body.get("token")))
+                return self.reply(*buildings_build(body))
+            except (ValueError, TypeError, AttributeError) as e:
+                return self.reply({"error": str(e)[:200]}, 400)
         if self.path == "/api/map_layers":
             try:
                 size = int(self.headers.get("Content-Length", 0))
@@ -507,12 +521,25 @@ def buildings_status():
     info = None
     if c:
         meta = dict(c.conn().execute("SELECT k, v FROM meta"))
-        info = {"source": c.source, "buildings": int(meta["count"]) if meta.get("count")
+        n = meta.get("count") or meta.get("buildings")   # "buildings": files from the other importer
+        info = {"source": c.source, "buildings": int(n) if n
                 else c.conn().execute("SELECT count(*) FROM b").fetchone()[0],
                 "built": meta.get("built"), "file": meta.get("file")}
     with JOB_LOCK:
         job = {k: (list(v) if isinstance(v, list) else v) for k, v in JOB.items()}
-    return {"data": info, "job": job, "has_download": (DATA / "downloads").is_dir()}
+    import build_city
+    bak = build_city.OUT.with_name(build_city.OUT.name + ".bak")
+    backup = None
+    if bak.exists():
+        try:
+            import sqlite3
+            db = sqlite3.connect(f"file:{bak}?mode=ro", uri=True)
+            m = dict(db.execute("SELECT k, v FROM meta"))
+            db.close()
+            backup = {"source": m.get("source"), "built": m.get("built")}
+        except Exception:
+            backup = {"source": "earlier data", "built": None}
+    return {"data": info, "job": job, "backup": backup}
 
 
 def buildings_start(kind, arg):
@@ -562,20 +589,27 @@ def _run_job(kind, arg):
         with JOB_LOCK:
             JOB.update(state="error", error=result[1])
     if kind == "import" and arg:
-        Path(arg).unlink(missing_ok=True)   # the uploaded copy
+        shutil.rmtree(Path(arg["path"]).parent, ignore_errors=True)   # the uploaded copy
 
 
 def buildings_upload(handler):
-    """Save the uploaded building file in the data folder, then import it."""
+    """Save the uploaded building file in the data folder and look inside it. The page shows
+    the fields found; /api/buildings/build then builds with the ones confirmed there."""
     from urllib.parse import parse_qs, urlsplit
+    with JOB_LOCK:
+        if JOB["state"] == "running":
+            return {"error": "Building data is being installed: wait until it is done"}, 409
     name = (parse_qs(urlsplit(handler.path).query).get("name") or ["buildings"])[0]
     name = "".join(ch for ch in Path(name).name if ch.isalnum() or ch in "._-")[:80] or "buildings"
-    if not name.lower().endswith((".zip", ".geojson", ".json", ".geojsonl", ".geojsonseq")):
+    import build_city
+    if not name.lower().endswith((".zip",) + build_city.GEOJSON):
         return {"error": "Send a .zip (shapefile or GeoJSON inside), .geojson or .geojsonl file"}, 400
     size = int(handler.headers.get("Content-Length", 0))
     if not 0 < size <= 4_000_000_000:
         return {"error": "empty or too large"}, 400
-    dest = DATA / "imports" / name
+    token = uuid.uuid4().hex[:12]
+    shutil.rmtree(DATA / "imports", ignore_errors=True)   # one upload at a time
+    dest = DATA / "imports" / token / name
     dest.parent.mkdir(parents=True, exist_ok=True)
     with open(dest, "wb") as f:
         left = size
@@ -588,7 +622,65 @@ def buildings_upload(handler):
     if left:
         dest.unlink(missing_ok=True)
         return {"error": "upload interrupted"}, 400
-    return buildings_start("import", str(dest))
+    work = dest.with_name(dest.name + ".unzipped")
+    try:
+        info = build_city.inspect(dest, work)
+    except build_city.ImportError_ as e:
+        buildings_cancel(token)
+        return {"error": str(e)}, 400
+    except Exception as e:   # a broken file
+        buildings_cancel(token)
+        return {"error": f"{type(e).__name__}: {e}"[:300]}, 400
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    return {"token": token, **info}, 200
+
+
+def upload_path(token):
+    """The uploaded file for a token from buildings_upload (only names it made)."""
+    if not (isinstance(token, str) and token.isalnum() and len(token) == 12):
+        return None
+    d = DATA / "imports" / token
+    files = [p for p in d.iterdir() if p.is_file()] if d.is_dir() else []
+    return files[0] if files else None
+
+
+def buildings_build(body):
+    """Build from an upload with the fields confirmed in the page."""
+    path = upload_path(body.get("token"))
+    if not path:
+        return {"error": "The uploaded file is gone: choose it again"}, 400
+    per_floor = float(body.get("per_floor") or 3)
+    if not 1 <= per_floor <= 10:
+        return {"error": "metres per floor must be 1-10"}, 400
+    arg = {"path": str(path), "height": body.get("height") or None, "floors": body.get("floors") or None,
+           "per_floor": per_floor, "source": (str(body.get("source") or "").strip()[:120] or None)}
+    if not arg["height"] and not arg["floors"]:
+        return {"error": "Choose a height or a floors field"}, 400
+    return buildings_start("import", arg)
+
+
+def buildings_cancel(token):
+    path = upload_path(token)
+    if path:
+        shutil.rmtree(path.parent, ignore_errors=True)
+    return {"ok": True}, 200
+
+
+def buildings_restore():
+    """Back to the data you had before the last import or removal (the two swap)."""
+    import build_city
+    bak = build_city.OUT.with_name(build_city.OUT.name + ".bak")
+    with JOB_LOCK:
+        if JOB["state"] == "running":
+            return {"error": "Building data is being installed"}, 409
+        if not bak.exists():
+            return {"error": "There is no earlier building data"}, 400
+        JOB.update(state="idle", lines=[], summary=None, error=None)
+    part = build_city.OUT.with_name(build_city.OUT.name + ".part")
+    os.replace(bak, part)
+    swap_city(part)   # the current data becomes the .bak
+    return {"ok": True}, 200
 
 
 def buildings_remove():
