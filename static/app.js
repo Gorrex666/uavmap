@@ -1492,7 +1492,7 @@ request('/api/info').then(i => {
 map.on('zoomend overlayadd overlayremove', setLegend);
 setDark();
 
-// ---- Building data (left panel): download Buenos Aires, import a file, remove, map order ----
+// ---- Building data (left panel): import a file, remove, map order ----
 let bldPoll = null, bldState = null;
 async function bldRefresh() {
   let s;
@@ -1501,10 +1501,8 @@ async function bldRefresh() {
   $('bldinfo').textContent = d ? `${d.source} · ${d.buildings.toLocaleString()} buildings` + (d.built ? ` · ${d.built}` : '')
                                : 'None: Open Buildings everywhere';
   const busy = j.state === 'running';
-  for (const id of ['blddl', 'bldimp', 'bldrm', 'bldrestore']) $(id).disabled = busy;
+  for (const id of ['bldimp', 'bldrm']) $(id).disabled = busy;
   $('bldrm').style.display = d ? '' : 'none';
-  $('bldrestore').style.display = s.backup ? '' : 'none';
-  if (s.backup) $('bldrestore').textContent = 'Restore: ' + (s.backup.source || 'earlier data').split(',')[0];
   $('bldjob').textContent = busy ? j.lines.slice(-3).join('\n') || 'Starting…'
     : j.state === 'error' ? 'Not installed: ' + j.error
     : j.state === 'done' ? (j.lines.filter(l => l.startsWith('Done') || l.startsWith('Warning')).join('\n')) : '';
@@ -1520,10 +1518,6 @@ async function bldPost(url, body, changesData = true) {
   if (changesData) bldState = 'running';   // an install or a removal: the map is refreshed when it ends
   bldRefresh();
 }
-$('blddl').onclick = () => {
-  if (!hasCity || confirm('Download Buenos Aires Tejido Urbano and use it instead of the building data you have now?'))
-    bldPost('/api/buildings/download');
-};
 $('bldimp').onclick = () => $('bldfile').click();
 $('bldfile').onchange = () => {
   const f = $('bldfile').files[0];
@@ -1536,12 +1530,12 @@ $('bldfile').onchange = () => {
   x.onload = () => {
     let r = {};
     try { r = JSON.parse(x.responseText); } catch (e) { /* not JSON */ }
-    for (const id of ['blddl', 'bldimp', 'bldrm']) $(id).disabled = false;
+    for (const id of ['bldimp', 'bldrm']) $(id).disabled = false;
     if (x.status !== 200) { $('bldjob').textContent = 'Not imported: ' + (r.error || x.status); return; }
     bldShowForm(r);
   };
   x.onerror = () => { $('bldjob').textContent = 'Not imported: the app did not answer'; };
-  for (const id of ['blddl', 'bldimp', 'bldrm']) $(id).disabled = true;
+  for (const id of ['bldimp', 'bldrm']) $(id).disabled = true;
   x.send(f);
 };
 // what the file holds, with the app's guesses chosen: Import builds with what is shown
@@ -1570,10 +1564,6 @@ $('bldcancel').onclick = () => {
   request('/api/buildings/cancel', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: bldToken }) })
     .catch(() => {});
   bldHideForm(); $('bldjob').textContent = '';
-};
-$('bldrestore').onclick = () => {
-  if (confirm('Swap back to ' + $('bldrestore').textContent.replace('Restore: ', '') + '? The data you have now becomes the backup.'))
-    bldPost('/api/buildings/restore');
 };
 $('bldrm').onclick = async () => {
   if (!confirm('Remove the building data? Open Buildings is then used everywhere. '

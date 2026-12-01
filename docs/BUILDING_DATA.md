@@ -9,8 +9,9 @@ the page, in the **Building data** box on the left.
 
 ## Buenos Aires
 
-Click **Download Buenos Aires**. The app downloads the city's Tejido Urbano data (BA Data,
-CC BY 2.5 AR) and uses it a few minutes later. `1install.sh` offers the same on Linux.
+The installer offers to download the city's Tejido Urbano data (BA Data, CC BY 2.5 AR).
+Later, download [tejido.zip](https://cdn.buenosaires.gob.ar/datosabiertos/datasets/secretaria-de-desarrollo-urbano/tejido-urbano/tejido.zip) yourself and use **Import file…** (below): the app picks
+the `altura` field by itself. Or in a terminal: `.venv/bin/python build_city.py --download-ba`.
 
 ## Another city or source
 
@@ -31,8 +32,7 @@ The app leaves out buildings with no height and tells you how many. The new data
 the one you had; map tiles, ground heights and analysed missions update by themselves, no
 restart.
 
-**Restore** swaps back to the data you had before (the two swap, so you can go back and
-forth). **Remove** goes back to Open Buildings everywhere (the old data is kept for Restore).
+**Remove** goes back to Open Buildings everywhere.
 
 **Map shows** picks what the map draws where both have buildings (saved in `config.ini`).
 It only changes the map: the route check uses **Buildings:** above it.
@@ -46,7 +46,7 @@ another source.
 
 | Source | Coverage | Heights | Licence | Get it |
 |---|---|---|---|---|
-| Tejido Urbano (GCBA) | City of Buenos Aires | Every building | CC BY 2.5 AR | **Download Buenos Aires** button |
+| Tejido Urbano (GCBA) | City of Buenos Aires | Every building | CC BY 2.5 AR | [tejido.zip](https://cdn.buenosaires.gob.ar/datosabiertos/datasets/secretaria-de-desarrollo-urbano/tejido-urbano/tejido.zip), then **Import file…** |
 | Overture Maps buildings | World | `height` and `num_floors` where known; often missing outside big cities | ODbL | `pip install overturemaps`, then `overturemaps download --bbox=WEST,SOUTH,EAST,NORTH -f geojson --type=building -o buildings.geojson` |
 | OpenStreetMap | World | `height` (includes the roof) or `building:levels` where mappers added them | ODbL | [overpass-turbo.eu](https://overpass-turbo.eu/): query `building` in your area, Export → GeoJSON. Or use Overture, which includes OSM |
 | GlobalBuildingAtlas (TU Munich, 2025) | World | Estimated from satellite images for almost every building (errors of a few metres) | Heights: CC BY-NC 4.0, **non-commercial** | [github.com/zhu-xlab/GlobalBuildingAtlas](https://github.com/zhu-xlab/GlobalBuildingAtlas) |

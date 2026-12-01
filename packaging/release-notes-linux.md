@@ -15,6 +15,6 @@ It installs Python and the libraries (asks for your password), adds the desktop 
 
 Or, without downloading anything first: `wget -qO- https://raw.githubusercontent.com/Gorrex666/uavmap/main/1install.sh | sh`
 
-Building data: the installer offers the Buenos Aires download; later, use the **Building data** box in the page (Download Buenos Aires, or Import file for another city). See [docs/BUILDING_DATA.md](https://github.com/Gorrex666/uavmap/blob/main/docs/BUILDING_DATA.md).
+Building data: the installer offers the Buenos Aires download; later, use the **Building data** box in the page (Import file: for Buenos Aires, tejido.zip from BA Data). See [docs/BUILDING_DATA.md](https://github.com/Gorrex666/uavmap/blob/main/docs/BUILDING_DATA.md).
 
 Try it with no account and no radio: `cd ~/uavmap && .venv/bin/python app.py --fake-obstacles --demo`
