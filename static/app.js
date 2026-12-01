@@ -1641,9 +1641,11 @@ refreshSaved();
 // ---- telemetry from the radio (USB or WiFi) ----
 function telShow(t) {
   const s = t.settings, st = t.status;
-  $('telsrc').value = s.source; $('teldev').value = s.usb_dev; $('telport').value = s.udp_port;
-  $('tomwp').checked = s.to_mwp; $('mwpport').value = s.mwp_port; $('mwpportx').textContent = s.mwp_port;
-  $('homerule').value = s.home_rule;
+  // the boxes are refreshed every 2 s: leave alone the one being edited (it is saved when you leave it)
+  const put = (id, k, v) => { if (document.activeElement !== $(id)) $(id)[k] = v; };
+  put('telsrc', 'value', s.source); put('teldev', 'value', s.usb_dev); put('telport', 'value', s.udp_port);
+  put('tomwp', 'checked', s.to_mwp); put('mwpport', 'value', s.mwp_port); $('mwpportx').textContent = s.mwp_port;
+  put('homerule', 'value', s.home_rule);
   tpanel.setInvert(t.config);
   if (t.config && isFinite(t.config.recheck_delay_s)) recheckDelayMs = 1000 * t.config.recheck_delay_s;
   if (t.config && typeof t.config.trace === 'boolean') TRACE.on = t.config.trace;
