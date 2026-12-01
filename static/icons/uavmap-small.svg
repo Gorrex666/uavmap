@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 512 512">
+<!-- uavmap "Lens", simplified for 16 and 32 px: fewer, wider buildings, thicker ring, bigger dot -->
+<defs><clipPath id="lens"><circle cx="256" cy="256" r="150"/></clipPath></defs>
+<rect x="0" y="0" width="512" height="512" rx="104" fill="#111"/>
+<g clip-path="url(#lens)">
+<rect x="96" y="290" width="96" height="140" fill="#2a4dff"/>
+<rect x="200" y="250" width="88" height="180" fill="#00d8ff"/>
+<rect x="296" y="200" width="120" height="230" fill="#ff3b30"/>
+</g>
+<g stroke-linecap="round" fill="none">
+<line x1="372" y1="140" x2="440" y2="72" stroke="#fff" stroke-width="56"/>
+<circle cx="256" cy="256" r="170" stroke="#fff" stroke-width="56"/>
+</g>
+<circle cx="214" cy="178" r="48" fill="#e53935"/>
+</svg>
