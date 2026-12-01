@@ -81,6 +81,10 @@ LIVE TELEMETRY (panel "Telemetry from the radio", remembered between starts)
   default because INAV sends it with the opposite sign (checked on the real UAV).
   Edit and save: the app uses the change within a few seconds, no restart.
   Updates never replace config.ini (it is not in the zip).
+  Map buildings: config.ini [map] building_layers = city, openbuildings (default).
+  Where both have buildings only the first one is drawn: city data inside the city,
+  Open Buildings outside. "openbuildings" or "city" alone = only that one,
+  "all" = both on top of each other. Only the map: the route check uses "Buildings:".
   Home from the radio: INAV does not send its home over CRSF, so the app takes the
   GPS position when the flight mode changes from disarmed (WAIT / OK / !ERR) to an
   armed mode, like INAV. "first arm after power-on" matches INAV's default

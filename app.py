@@ -102,6 +102,8 @@ class Handler(mwp_feed.Handler):
             self.send_header("Cache-Control", "max-age=86400" if final else "no-store")
             self.end_headers()
             self.wfile.write(body)
+        elif self.path == "/api/city_cover":
+            self.reply(city_cover())
         elif self.path.startswith("/api/city_at?"):
             from urllib.parse import parse_qs
             q = parse_qs(self.path.split("?", 1)[1])
@@ -224,6 +226,24 @@ class Handler(mwp_feed.Handler):
                              "traceback": traceback.format_exc()[-3000:]})
             return self.reply({"error": f"{type(e).__name__}: {e}"[:300]}, 400)
         self.reply(result)
+
+
+_cover = {}
+
+
+def city_cover():
+    """Map squares (about 250 m) fully inside the city data: the square and all 8
+    neighbours have city buildings. The page hides lower-priority building layers there
+    (config.ini [map] building_layers). Squares at the edge of the data are not listed,
+    so other data still shows along the border."""
+    c = analysis.CITY
+    if not c:
+        return {"cell": None, "cells": []}
+    if "v" not in _cover:
+        cells = sorted(xy for xy in c.cover
+                       if all((xy[0] + i, xy[1] + j) in c.cover for i in (-1, 0, 1) for j in (-1, 0, 1)))
+        _cover["v"] = {"cell": c.cell, "cells": cells}
+    return _cover["v"]
 
 
 def compute(path, body):
