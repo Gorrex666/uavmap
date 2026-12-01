@@ -168,7 +168,9 @@ function placeUav(u, bad) {
   el.classList.toggle('stale', !!bad);
 }
 
-function say(id, text, color) { $(id).textContent = text; $(id).style.background = color || '#37474f'; }
+function say(id, text, color) {   // an empty text hides the box (the route result box stays hidden until there is one)
+  $(id).textContent = text; $(id).style.background = color || '#37474f'; $(id).style.display = text ? '' : 'none';
+}
 // Home m ASL field = height of the ground station (line of sight and radio only);
 // empty = the ground at home. Relative waypoint altitudes always use the ground at home.
 function homeAlt() { const v = parseFloat($('home').value); return isFinite(v) ? v : (M.home ?? null); }
