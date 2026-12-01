@@ -110,7 +110,7 @@ asks for the project ID if it's missing and runs the same check.
 `ee_setup.py` prints OK or FAILED for each dataset (Open Buildings 2.5D, Copernicus DEM,
 FABDEM) and for the query the app runs. Open Buildings only covers parts of the world
 (Africa, Latin America, South and Southeast Asia); elsewhere, import local building data
-(see "Other cities and data sources").
+(see "Building data" below).
 
 **If something goes wrong**
 
@@ -125,23 +125,13 @@ The app, the installer and `ee_setup.py` say what's wrong in plain words. The us
 | The Earth Engine API is off | Cloud console > APIs & Services > Library > *Google Earth Engine API* > Enable. |
 | Not signed in to Earth Engine | `.venv/bin/earthengine authenticate` |
 
-### Buenos Aires city buildings (optional, much better inside the city)
+## Building data (much better inside a city)
 
-Download the city's **Tejido Urbano** shapefile from
-[BA Data](https://data.buenosaires.gob.ar/), then:
-
-```sh
-sh 1install.sh /path/to/tejido.shp       # or: .venv/bin/python build_city.py /path/to/tejido.shp
-```
-
-This creates `city_buildings.sqlite` (about 230 MB, takes about a minute). Outside
-the city, Google Open Buildings is used.
-
-### Other cities and data sources
-
-You can use building data from another city, OpenStreetMap, Overture Maps or a
-global dataset instead. [docs/BUILDING_DATA.md](docs/BUILDING_DATA.md) lists where to
-get it and shows how to import it, step by step.
+In the page, **Building data** box: **Download Buenos Aires** gets the city's Tejido Urbano
+data and uses it a few minutes later. **Import file…** takes building data for any other
+city (a .zip or .geojson; the height field is found by itself). Elsewhere, Google Open
+Buildings is used. Where to get data, and what the app does with it:
+[docs/BUILDING_DATA.md](docs/BUILDING_DATA.md).
 
 ## Try it without an account or a radio
 

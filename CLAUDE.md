@@ -24,8 +24,10 @@ User docs: README.md (GitHub), README.txt (full manual), FIELD_INSTALL.txt.
 - `ee_setup.py`: Earth Engine project ID (config.ini), plain error messages, dataset check; used by
   app.py, 1install.sh and the Windows launcher. Add new Earth Engine datasets to its DATASETS list.
 - `analysis.py`: mission parsing, route sampling, obstacle and line-of-sight checks; precision PRESETS (LOW/MID/HIGH)
-- `city.py` / `build_city.py`: local building index (`city_buildings.sqlite`, Buenos Aires "Tejido Urbano"
-  by default; any source via `--source`, see `docs/BUILDING_DATA.md`) and map tiles
+- `build_city.py`: imports building data (.zip/.shp/.geojson(l), height field found by itself,
+  `--download-ba` for Tejido Urbano) into `city_buildings.sqlite`; `job()` runs it for the page.
+  `city.py`: queries on it and map tiles. `app.py` `swap_city()` installs new data while running
+  (closes the old file first: Windows cannot replace an open file). Page: Building data box.
 - `mission_io.py`: lossless read/write of INAV/mwp `.mission` files; `mission_edit.py`: waypoint edits through it
 - `radio_feed.py`: CRSF reader (USB serial or UDP); also holds the default `config.ini` text (CONFIG_TEXT)
 - `feed.py`: shared live UAV state, `/latest` and `/stream` (SSE)
@@ -35,7 +37,7 @@ User docs: README.md (GitHub), README.txt (full manual), FIELD_INSTALL.txt.
 - `paths.py`: `APP` (code, static) and `DATA` (everything the app writes). Never use `__file__` for data:
   the Windows build keeps data in `%LOCALAPPDATA%\uavmap`. `version.py`: the version number.
 - `packaging/windows/`: `uavmap_win.py` (entry of uavmap.exe: browser, project ID, `--sign-in`,
-  `--selftest`, `.shp` drop), PyInstaller spec, Inno Setup script, icon
+  `--selftest`, building file drop), PyInstaller spec, Inno Setup script, icon
 - `.github/workflows/release.yml`: builds and publishes releases (see Releases below)
 
 ## Rules

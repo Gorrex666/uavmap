@@ -707,6 +707,28 @@ _config = {"mtime": None, "values": {"invert_pitch": True, "invert_roll": False,
            "error": None}
 
 
+def set_building_layers(value):
+    """The page's "Map shows" choice: rewrite only the building_layers line of config.ini
+    (comments and other settings stay as they are)."""
+    layers = [v.strip().lower() for v in str(value or "").split(",") if v.strip()]
+    if (not layers or len(set(layers)) != len(layers)
+            or not (layers == ["all"] or set(layers) <= {"city", "openbuildings"})):
+        raise ValueError("use city and/or openbuildings, in order, or all")
+    config()   # creates config.ini if it is missing
+    text = CONFIG_FILE.read_text()
+    line = f"building_layers = {', '.join(layers)}"
+    if re.search(r"(?m)^building_layers\s*=.*$", text):
+        text = re.sub(r"(?m)^building_layers\s*=.*$", line, text, count=1)
+    elif re.search(r"(?m)^\[map\]\s*$", text):
+        text = re.sub(r"(?m)^\[map\]\s*$", "[map]\n" + line, text, count=1)
+    else:
+        text = text.rstrip("\n") + "\n\n[map]\n" + line + "\n"
+    tmp = CONFIG_FILE.with_name(CONFIG_FILE.name + ".tmp")
+    tmp.write_text(text)
+    tmp.replace(CONFIG_FILE)
+    return {"ok": True, "building_layers": layers}
+
+
 def config():
     """Values from config.ini, re-read whenever the file changes."""
     import configparser

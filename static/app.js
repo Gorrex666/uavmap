@@ -168,7 +168,9 @@ function placeUav(u, bad) {
   el.classList.toggle('stale', !!bad);
 }
 
-function say(id, text, color) { $(id).textContent = text; $(id).style.background = color || '#37474f'; }
+function say(id, text, color) {   // an empty text hides the box (the route result box stays hidden until there is one)
+  $(id).textContent = text; $(id).style.background = color || '#37474f'; $(id).style.display = text ? '' : 'none';
+}
 // Home m ASL field = height of the ground station (line of sight and radio only);
 // empty = the ground at home. Relative waypoint altitudes always use the ground at home.
 function homeAlt() { const v = parseFloat($('home').value); return isFinite(v) ? v : (M.home ?? null); }
@@ -1322,8 +1324,6 @@ request('/api/info').then(i => {
   const label = { LOW: 'Low (fastest, coarsest)', MID: 'Mid (default)', HIGH: 'High (slowest, finest)' };
   $('presetSel').replaceChildren(...i.presets.map(n => new Option(label[n] || n, n)));
   $('presetSel').value = i.preset;
-  $('preset').textContent = `Ground ${i.ground}` + (i.city ? ' · city data installed' : ' · no city data');
-  if (!i.city) { $('src').value = 'ob'; $('src').disabled = true; }
   if (i.ee_problem) {   // Earth Engine can't be used: new missions won't be analyzed (README.md, Earth Engine setup)
     $('eewarn').textContent = 'New missions can\'t be analyzed. ' + i.ee_problem;
     $('eewarn').style.display = 'block';
@@ -1446,13 +1446,21 @@ function wouldMask(upper, name) {   // is layer `upper` above layer `name` in bu
 map.on('layeradd layerremove', e => { if (Object.values(buildingLayers).includes(e.layer)) redrawBuildings(e.layer); });
 const cityLayer = new BuildingTiles('/city/{z}/{x}/{y}.png', 'city', { minZoom: 13, maxZoom: MAP_MAX_ZOOM, opacity: .9, keepBuffer: 4,
   zIndex: Z_CITY, attribution: '' });   // attribution: the data's own name (build_city.py --source)
-request('/api/info').then(i => {
+function applyCityInfo(i) {   // at start, and after building data is installed or removed
   hasCity = !!i.city; groundGrid = !!i.ground_grid;
+  $('preset').textContent = `Ground ${i.ground}` + (i.city ? ' · city data installed' : ' · no city data');
+  if (i.city && $('src').disabled) $('src').value = 'city';   // new data: the route check uses it
+  $('src').disabled = !i.city;
+  if (!i.city) $('src').value = 'ob';
+  cityCells = null; cityBox = null;
   if (hasCity) {
     cityLayer.options.attribution = String(i.city).replace(/[<>&]/g, '');
     cityLayer._url = '/city/{z}/{x}/{y}.png?v=' + encodeURIComponent(i.tiles || '');   // new data or drawing: new address
-    buildingLayers.city = cityLayer;
-    layerControl.addOverlay(cityLayer, 'City buildings (m ASL)');
+    if (!buildingLayers.city) {
+      buildingLayers.city = cityLayer;
+      layerControl.addOverlay(cityLayer, 'City buildings (m ASL)');
+    }
+    if (map.hasLayer(cityLayer)) map.removeLayer(cityLayer);   // added again below: new tiles and credits
     showBuildingLayers();
     request('/api/city_cover').then(c => {
       if (!c.cell || !c.cells.length) return;
@@ -1462,8 +1470,16 @@ request('/api/info').then(i => {
       cityBox = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
       redrawBuildings();
     }).catch(e => console.warn('City cover:', e.message));
+  } else if (buildingLayers.city) {
+    if (map.hasLayer(cityLayer)) map.removeLayer(cityLayer);
+    layerControl.removeLayer(cityLayer);
+    delete buildingLayers.city;
+    showBuildingLayers();
   }
   setLegend();
+}
+request('/api/info').then(i => {
+  applyCityInfo(i);
   return request('/api/overlay');
 }).then(o => {
   if (!o || !o.url) return;
@@ -1475,6 +1491,63 @@ request('/api/info').then(i => {
 }).catch(e => console.warn('Roof overlay:', e.message));
 map.on('zoomend overlayadd overlayremove', setLegend);
 setDark();
+
+// ---- Building data (left panel): download Buenos Aires, import a file, remove, map order ----
+let bldPoll = null, bldState = null;
+async function bldRefresh() {
+  let s;
+  try { s = await request('/api/buildings'); } catch (e) { return; }
+  const d = s.data, j = s.job;
+  $('bldinfo').textContent = d ? `${d.source} · ${d.buildings.toLocaleString()} buildings` + (d.built ? ` · ${d.built}` : '')
+                               : 'None: Open Buildings everywhere';
+  const busy = j.state === 'running';
+  for (const id of ['blddl', 'bldimp', 'bldrm']) $(id).disabled = busy;
+  $('bldrm').style.display = d ? '' : 'none';
+  $('bldjob').textContent = busy ? j.lines.slice(-3).join('\n') || 'Starting…'
+    : j.state === 'error' ? 'Not installed: ' + j.error
+    : j.state === 'done' ? (j.lines.filter(l => l.startsWith('Done') || l.startsWith('Warning')).join('\n')) : '';
+  $('bldjob').style.color = j.state === 'error' ? '#ff8a80' : '#9e9e9e';
+  if (bldState === 'running' && j.state !== 'running') applyCityInfo(await request('/api/info'));   // new data: show it
+  bldState = j.state;
+  clearTimeout(bldPoll);
+  if (busy) bldPoll = setTimeout(bldRefresh, 1000);
+}
+async function bldPost(url, body, changesData = true) {
+  try { await request(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) }); }
+  catch (e) { $('bldjob').textContent = e.message; return; }
+  if (changesData) bldState = 'running';   // an install or a removal: the map is refreshed when it ends
+  bldRefresh();
+}
+$('blddl').onclick = () => {
+  if (!hasCity || confirm('Download Buenos Aires Tejido Urbano and use it instead of the building data you have now?'))
+    bldPost('/api/buildings/download');
+};
+$('bldimp').onclick = () => $('bldfile').click();
+$('bldfile').onchange = () => {
+  const f = $('bldfile').files[0];
+  $('bldfile').value = '';
+  if (!f || (hasCity && !confirm(`Import ${f.name} and use it instead of the building data you have now?`))) return;
+  const x = new XMLHttpRequest();   // XMLHttpRequest, not fetch: it reports upload progress
+  x.open('POST', '/api/buildings/import?name=' + encodeURIComponent(f.name));
+  x.setRequestHeader('Content-Type', 'application/octet-stream');
+  x.upload.onprogress = e => { $('bldjob').textContent = `Sending ${f.name}: ${Math.round(100 * e.loaded / e.total)} %`; };
+  x.onload = () => {
+    let r = {};
+    try { r = JSON.parse(x.responseText); } catch (e) { /* not JSON */ }
+    if (x.status !== 200) { $('bldjob').textContent = 'Not imported: ' + (r.error || x.status); return; }
+    bldState = 'running'; bldRefresh();
+  };
+  x.onerror = () => { $('bldjob').textContent = 'Not imported: the app did not answer'; };
+  for (const id of ['blddl', 'bldimp', 'bldrm']) $(id).disabled = true;
+  x.send(f);
+};
+$('bldrm').onclick = async () => {
+  if (!confirm('Remove the building data? Open Buildings is then used everywhere. '
+             + 'The file is kept as city_buildings.sqlite.bak in the data folder.')) return;
+  await bldPost('/api/buildings/remove');
+};
+$('maplayers').onchange = () => bldPost('/api/map_layers', { building_layers: $('maplayers').value }, false);
+bldRefresh();
 function setLegend() {
   const city = hasCity && map.hasLayer(cityLayer);
   $('legend').firstChild.textContent = city
@@ -1551,6 +1624,10 @@ function telShow(t) {
   if (t.config && isFinite(t.config.recheck_delay_s)) recheckDelayMs = 1000 * t.config.recheck_delay_s;
   if (t.config && typeof t.config.trace === 'boolean') TRACE.on = t.config.trace;
   if (t.config) setBuildingOrder(t.config.building_layers);
+  if (t.config && t.config.building_layers && document.activeElement !== $('maplayers')) {
+    const v = t.config.building_layers.join(', ');
+    $('maplayers').value = [...$('maplayers').options].some(o => o.value === v) ? v : $('maplayers').value;
+  }
   const radio = true;
   const demo = !!(uav && uav.source === 'demo');
   ['telsrc', 'teldev', 'telport', 'tomwp', 'mwpport', 'homerule'].forEach(id => { $(id).disabled = demo; });

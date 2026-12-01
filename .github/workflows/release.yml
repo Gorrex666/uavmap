@@ -93,6 +93,21 @@ jobs:
           if (-not $ok) { Get-Content app.log, app.err; throw "the app did not answer" }
           Invoke-WebRequest http://127.0.0.1:8766/ -UseBasicParsing | Out-Null
           Invoke-WebRequest http://127.0.0.1:8766/favicon.ico -UseBasicParsing | Out-Null
+          # building data: import one file, then another over it while the app has the first open
+          # (Windows cannot replace an open file: swap_city must close it everywhere first)
+          python -c "import json; f=lambda dx,h: {'type':'FeatureCollection','features':[{'type':'Feature','properties':{'height':h},'geometry':{'type':'Polygon','coordinates':[[[-58.41+i*.0005+dx,-34.61+j*.0005],[-58.4097+i*.0005+dx,-34.61+j*.0005],[-58.4097+i*.0005+dx,-34.6097+j*.0005],[-58.41+i*.0005+dx,-34.61+j*.0005]]]}} for i in range(30) for j in range(30)]}; json.dump(f(0,20),open('a.geojson','w')); json.dump(f(.03,40),open('b.geojson','w'))"
+          foreach ($name in "a.geojson", "b.geojson") {
+            Invoke-WebRequest "http://127.0.0.1:8766/api/buildings/import?name=$name" -Method Post -ContentType application/octet-stream -InFile $name -UseBasicParsing | Out-Null
+            $done = $false
+            for ($i = 0; $i -lt 60 -and -not $done; $i++) {
+              Start-Sleep 1
+              $s = (Invoke-WebRequest http://127.0.0.1:8766/api/buildings -UseBasicParsing).Content | ConvertFrom-Json
+              $done = $s.job.state -ne "running"
+            }
+            if ($s.job.state -ne "done" -or $s.data.file -ne $name) { $s | ConvertTo-Json -Depth 5; throw "import of $name failed" }
+            Invoke-WebRequest "http://127.0.0.1:8766/city/16/21843/39503.png?v=t" -UseBasicParsing | Out-Null
+            "imported $name : $($s.data.buildings) buildings"
+          }
           Stop-Process -Id $p.Id -Force
           Get-Content app.log
           Get-ChildItem $env:UAVMAP_DATA

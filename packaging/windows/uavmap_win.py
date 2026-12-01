@@ -2,7 +2,8 @@
 
   uavmap.exe                     start the app, open http://127.0.0.1:8766 in the browser
   uavmap.exe --sign-in           sign in to Earth Engine (once)
-  uavmap.exe path\\to\\tejido.shp  build the city building data (or drop the .shp on the icon)
+  uavmap.exe buildings.zip       install building data from a file (or drop it on the icon);
+                                 the page does the same: Building data > Import file
   uavmap.exe --selftest          check the packaged libraries work (used by the build)
   any other options go to app.py (--demo, --fake-obstacles, --preset HIGH ...); --no-browser
   does not open the browser.
@@ -49,10 +50,13 @@ def sign_in():
     pause()
 
 
-def build_city(shp):
+def build_city(path):
     import build_city as bc
-    print(f"Building the city data from {shp} (takes a few minutes)...")
-    bc.main(shp)
+    print(f"Installing building data from {path} (takes a few minutes)...")
+    try:
+        bc.build(path)
+    except bc.ImportError_ as e:
+        print("Not imported:", e)
     pause()
 
 
@@ -88,7 +92,7 @@ def selftest():
         f.write('GEOGCS["GCS_WGS_1984",DATUM["D_WGS_1984",SPHEROID["WGS_1984",6378137.0,298.257223563]],'
                 'PRIMEM["Greenwich",0.0],UNIT["Degree",0.0174532925199433]]')
     import build_city
-    build_city.main(os.path.join(tmp, "t.shp"))
+    build_city.build(os.path.join(tmp, "t.shp"))
     import city
     c = city.City()
     h, _ = c.strip_max([(-58.4101, -34.6099), (-58.3960, -34.6099)], 20)
@@ -119,7 +123,7 @@ def main():
         return selftest()
     if args[:1] == ["--sign-in"]:
         return sign_in()
-    if args and args[0].lower().endswith(".shp"):
+    if args and args[0].lower().endswith((".shp", ".zip", ".geojson", ".json", ".geojsonl", ".geojsonseq")):
         return build_city(args[0])
     browser = "--no-browser" not in args
     args = [a for a in args if a != "--no-browser"]
