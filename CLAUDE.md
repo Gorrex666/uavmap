@@ -1,0 +1,47 @@
+# uavmap: notes for Claude
+
+Local web app (Python standard-library HTTP server + plain JS/Leaflet page) for INAV
+aircraft: checks a `.mission` route against buildings and ground heights, and shows
+live CRSF telemetry straight from an EdgeTX/ELRS radio. Made for Buenos Aires.
+User docs: README.md (GitHub), README.txt (full manual), FIELD_INSTALL.txt.
+
+## Run and test
+
+- Setup: `python3 -m venv .venv && .venv/bin/pip install earthengine-api shapely pyshp pillow numpy`
+- No accounts, no radio: `.venv/bin/python app.py --fake-obstacles --demo`, then open http://127.0.0.1:8766
+- Real data: `./run_mid.sh` (also run_low / run_high). The Earth Engine project ID comes from
+  `UAVMAP_PROJECT` or `project_id.txt` (git-ignored; never commit it).
+- Fake radio over WiFi: start the app with source "Radio over WiFi (UDP)", load
+  `test/dummy_mission.mission`, then `python3 test/fake_flight.py`.
+- There is no automated test suite. At minimum: `python3 -m py_compile *.py test/*.py`,
+  `sh -n *.sh`, `node --check static/app.js`, then start the app in demo mode.
+
+## Layout
+
+- `app.py`: HTTP server and `/api/*` routes, start-up, Earth Engine init
+- `analysis.py`: mission parsing, route sampling, obstacle and line-of-sight checks; precision PRESETS (LOW/MID/HIGH)
+- `city.py` / `build_city.py`: Buenos Aires "Tejido Urbano" building index (`city_buildings.sqlite`) and map tiles
+- `mission_io.py`: lossless read/write of INAV/mwp `.mission` files; `mission_edit.py`: waypoint edits through it
+- `radio_feed.py`: CRSF reader (USB serial or UDP); also holds the default `config.ini` text (CONFIG_TEXT)
+- `feed.py`: shared live UAV state, `/latest` and `/stream` (SSE)
+- `trace_log.py`: optional freeze/bug tracing to `logs/` (`config.ini [debug] trace`)
+- `static/`: the page (`index.html`, `app.js`, telemetry panel `panel.*`); Leaflet is vendored, don't edit it
+- `test/`: hand-run tools (fake flight, GPS rate test, radio probe), not unit tests
+
+## Rules
+
+- Planning aid only, not collision avoidance. Keep the safety wording in the docs and UI.
+- Telemetry is listen-only: never send anything to the radio or the aircraft.
+- Keep the app working offline for missions already analyzed (cached in `missions/`).
+- `mission_io` must keep every part of a mission file it doesn't understand (load + save = same mission).
+- INAV reports pitch with the opposite sign: `config.ini [horizon] invert_pitch = yes` is correct.
+- Never commit generated or personal data: see `.gitignore` (sqlite, npz, city_tiles, missions,
+  recordings, logs, config.ini, telemetry_settings.json, project_id.txt, .venv).
+- FABDEM ground data is non-commercial (CC BY-NC-SA); `--ground copernicus` is the commercial option.
+- The user writes plain, short English; keep docs and messages in that style.
+
+## Known issue
+
+The WiFi telemetry UDP port is inconsistent: `config.ini` / `radio_feed.py` default to 14550
+(what the TX12 backpack actually uses), but the page's port box, README.txt and the test tools
+default to 14551.
