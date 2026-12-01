@@ -2,11 +2,15 @@
 """Earth Engine: which Google Cloud project to use, and a check that it works.
 
 Every user needs a Cloud project of their own, registered for Earth Engine
-(see README.md, "Earth Engine setup"). The project ID is taken from, in order:
-  1. --project on the command line (app.py)
-  2. the UAVMAP_PROJECT environment variable
-  3. config.ini, [earthengine] project      <- the normal place
-  4. project_id.txt, first line              (older installs; still read)
+(see docs/EARTH_ENGINE.md). The project ID goes in config.ini:
+
+  [earthengine]
+  project = my-project-123456
+
+Save the file: the running app uses the new ID for the next new mission (no restart).
+Only for special cases, these win over config.ini: --project (app.py), then the
+UAVMAP_PROJECT environment variable. Older installs kept it in project_id.txt: it is
+moved to config.ini by itself.
 
   python3 ee_setup.py                  show the project and check every dataset the app uses
   python3 ee_setup.py --at LAT LON     ...and test the data at your flying area
@@ -33,8 +37,8 @@ SECTION_TEXT = """# ============================================================
 # Your Google Cloud project ID, registered for Earth Engine. Needed to analyze NEW
 # missions (building and ground heights); saved missions work without it.
 # Use the project ID (like ee-yourname or my-project-123456), not its display name.
-# How to get one: README.md, "Earth Engine setup". Each user needs their own.
-# Read when the app starts: restart the app after changing it.
+# How to get one: docs/EARTH_ENGINE.md. Each user needs their own.
+# Save the file: the next new mission uses it, no restart needed.
 project = {project}
 """
 
@@ -76,7 +80,7 @@ def check_id(p):
     """Raise Problem if p can't be a Cloud project ID."""
     if is_placeholder(p):
         raise Problem(f"The project ID is still the example value '{p}'. Put your own project ID "
-                      "in config.ini, [earthengine] project (README.md, 'Earth Engine setup').", 2)
+                      "in config.ini, [earthengine] project (docs/EARTH_ENGINE.md).", 2)
     if not ID_RE.match(p):
         hint = (" It has capital letters or spaces: that looks like the project NAME. Use the "
                 "project ID (Cloud console, project picker, ID column).") if re.search(r"[A-Z ]", p) else ""
@@ -256,18 +260,27 @@ def has_section():
         return False
 
 
+def move_old_file():
+    """Older installs kept the ID in project_id.txt: put it in config.ini, the one place now.
+    The old file is renamed to project_id.txt.bak, so changing config.ini is all it takes."""
+    p = from_old_file()
+    if not p or from_config():
+        return
+    try:
+        save(p)
+        OLD_FILE.replace(OLD_FILE.with_name("project_id.txt.bak"))
+        print(f"Project ID {p} moved from project_id.txt to config.ini.")
+    except (Problem, OSError) as e:
+        print(e)
+
+
 def ask(first_time_only=False):
     """Ask for the project ID on the terminal (if none is set) and save it. Returns it or None.
     first_time_only: don't ask again once config.ini has an [earthengine] section
     (the user may have skipped on purpose)."""
+    move_old_file()
     p, where = project()
     if p and not is_placeholder(p):
-        if where == "project_id.txt" and not from_config():   # move it to the normal place
-            try:
-                save(p)
-                print(f"Project ID {p} moved from project_id.txt to config.ini.")
-            except Problem as e:
-                print(e)
         return p
     if first_time_only and has_section() and not p:
         return None
@@ -276,12 +289,12 @@ def ask(first_time_only=False):
     if not (sys.stdin and sys.stdin.isatty()):
         return None
     print("Earth Engine Cloud project ID, used to analyze new missions (buildings and ground).")
-    print("How to get one: README.md, 'Earth Engine setup'. Enter = skip (saved missions still work).")
+    print("How to get one: docs/EARTH_ENGINE.md. Enter = skip (saved missions still work).")
     while True:
         p = _clean(input("Project ID: "))
         if not p:
             save("")   # empty line in config.ini: set it there later
-            print(f"Skipped. Later: put it in {CONFIG_FILE}, [earthengine] project")
+            print(f"Skipped. Later: put it in {CONFIG_FILE}, [earthengine] project = YOUR-ID")
             return None
         try:
             f = save(p)
@@ -309,6 +322,7 @@ def main():
         ask()
     if a.no_check:
         return 0
+    move_old_file()
     p, where = project()
     if p and where:
         print(f"(project ID from {where})")

@@ -1,170 +1,64 @@
 # uavmap
 
-A mission editor and live telemetry map for INAV aircraft, made for
-Buenos Aires but usable anywhere.
+A mission checker and live telemetry map for INAV aircraft, made for Buenos Aires but
+usable anywhere.
 
-- **Mission check:** load an INAV / mwp `.mission` file and see, along the whole
-  route, how high the buildings and ground are compared with your planned altitudes.
-  Each leg is marked UNSAFE / CAUTION / OK, and you get line of sight and an
-  estimated radio link from your home point.
-- **Live telemetry straight from the radio** (EdgeTX / ELRS over USB or WiFi,
-  CRSF): the UAV on the map and on the route graph, plus a telemetry panel with
-  link, attitude, speed, altitude, vertical speed and battery. mwp is not needed.
-- **Mission editor:** move, add and delete waypoints on the map and save the file.
-- **Flight recordings:** every flight is saved and can be replayed.
-- **Works offline in the field** once missions are analyzed.
+- **Mission check:** load an INAV / mwp `.mission` file and see buildings and ground along
+  the route against your planned altitudes. Each leg is marked UNSAFE / CAUTION / OK, plus
+  line of sight and an estimated radio link from home.
+- **Live telemetry straight from the radio** (EdgeTX / ELRS, USB or WiFi): the UAV on the
+  map and a flight panel. mwp is not needed.
+- **Mission editor**, **flight recordings**, and **works offline** for missions already checked.
 
 > **Planning aid only. This is not collision avoidance.** The building data is
 > incomplete and partly out of date, and no dataset reliably includes wires,
 > masts, antennas, cranes or trees. Always check the route yourself.
 
-## Download
-
-Ready-made packages are on the [Releases](https://github.com/Gorrex666/uavmap/releases) page:
-
-- **Windows 10/11**: `uavmap-…-windows-setup.exe`. Run it (no administrator rights needed; the
-  installer is not signed, so Windows may ask: More info → Run anyway). Start menu: **uavmap**,
-  **uavmap - Earth Engine sign-in** and **uavmap data folder** (`%LOCALAPPDATA%\uavmap`, where
-  `config.ini`, city data and missions are kept). For the radio over USB, pick its COM port in the page.
-- **Linux**: `uavmap-…-linux.tar.gz`. `tar -xzf uavmap-*-linux.tar.gz -C ~` then
-  `sh ~/uavmap/1install.sh`.
-
-Or install from source as below.
-
-## Requirements
-
-- Linux (tested on Linux Mint) with Python 3, or Windows 10/11 (installer above).
-- A Google account with **your own** Google Cloud project registered for
-  [Earth Engine](https://earthengine.google.com/) (free for non-commercial use).
-  It's used to download building and ground heights. See
-  [Earth Engine setup](#earth-engine-setup). You can try the app without one
-  (see "Try it" below).
-- For live telemetry: an EdgeTX radio with ELRS, over USB (Serial VCP,
-  Telemetry Mirror) or WiFi (ELRS backpack, UDP).
-
 ## Install
 
-```sh
-git clone https://github.com/Gorrex666/uavmap.git
-cd uavmap
-sh 1install.sh      # libraries, desktop + menu icon, Earth Engine project and sign-in
-```
-
-The last step of `1install.sh` asks for **your** Earth Engine project ID and signs you in.
-Get the project first: see [Earth Engine setup](#earth-engine-setup) below.
-
-Start it with the **uavmap** icon on the desktop or in the menu: a terminal opens and the
-page (http://127.0.0.1:8766) opens by itself. From a terminal: `./run_mid.sh`.
-
-`1install.sh` asks for your password once (system packages) and can be run again at any
-time. Only the icons again: `sh install_launcher.sh`.
-
-## Earth Engine setup
-
-The app uses Google Earth Engine to download building and ground heights for **new**
-missions. Missions already analyzed work without it (also offline). Earth Engine needs a
-**Google Cloud project of your own**: the app doesn't come with one, and you can't use
-someone else's project unless its owner gives your Google account access.
-
-**1. Register a Cloud project for Earth Engine**
-
-1. Open <https://code.earthengine.google.com/register> and sign in with your Google account.
-2. Choose the type of use that applies to you (non-commercial use is free), then create a
-   new Cloud project or pick one you have. This also turns on the Earth Engine API for it.
-3. Copy the **project ID**. It's in the project picker at the top of
-   <https://console.cloud.google.com>, in the *ID* column (not the name). It looks like
-   `ee-yourname` or `my-project-123456`.
-
-**2. Put the project ID in `config.ini`**
-
-`1install.sh` asks for it and saves it. To set or change it later:
+**Linux (Mint / Ubuntu):** open a terminal and paste:
 
 ```sh
-.venv/bin/python ee_setup.py --set my-project-123456
+wget -qO- https://raw.githubusercontent.com/Gorrex666/uavmap/main/1install.sh | sh
 ```
 
-or edit `config.ini` by hand (restart the app after changing it):
+It puts the app in `~/uavmap`, asks for your password once, and adds a **uavmap** icon to
+the desktop and menu. It asks three things: download the Buenos Aires building data,
+your Earth Engine project ID (Enter = later), and the Earth Engine sign-in.
+**To update, paste the same line again.**
 
-```ini
-[earthengine]
-project = my-project-123456
-```
+**Windows 10/11:** `uavmap-…-windows-setup.exe` from
+[Releases](https://github.com/Gorrex666/uavmap/releases) (not signed: More info → Run anyway).
 
-`config.ini` is never uploaded to GitHub (`.gitignore`), so your project ID stays on
-your PC. `UAVMAP_PROJECT=...` or `app.py --project ...` override it. Older installs kept
-it in `project_id.txt`: that still works, and `1install.sh` moves it to `config.ini`.
+## Earth Engine project ID
 
-**3. Sign in and check**
+Needed only to check **new** missions (it downloads building and ground heights). Free for
+non-commercial use. Each user needs their own:
 
-`1install.sh` signs you in (a browser opens) and checks everything. To do it by hand:
+1. Open <https://code.earthengine.google.com/register>, sign in, choose non-commercial use,
+   create a project.
+2. Copy its **ID** (like `ee-yourname`), not its name.
+3. Put it in `config.ini` in the app folder (`~/uavmap/config.ini`) and save:
 
-```sh
-.venv/bin/earthengine authenticate     # once; saved in ~/.config/earthengine, not in the app folder
-.venv/bin/python ee_setup.py           # checks the project and every dataset the app uses
-.venv/bin/python ee_setup.py --at -32.95 -60.66   # ...also at your flying area (lat lon)
-```
+   ```ini
+   [earthengine]
+   project = ee-yourname
+   ```
 
-On Windows, use the Start menu item **uavmap - Earth Engine sign-in**: it signs you in,
-asks for the project ID if it's missing and runs the same check.
+No restart needed. If it doesn't work, the page and the terminal say what to fix. All the
+details: [docs/EARTH_ENGINE.md](docs/EARTH_ENGINE.md).
 
-`ee_setup.py` prints OK or FAILED for each dataset (Open Buildings 2.5D, Copernicus DEM,
-FABDEM) and for the query the app runs. Open Buildings only covers parts of the world
-(Africa, Latin America, South and Southeast Asia); elsewhere, import local building data
-(see "Building data" below).
+## Use
 
-**If something goes wrong**
+- Click the **uavmap** icon: a terminal opens, then the page (http://127.0.0.1:8766).
+- **Building data** box in the page: **Download Buenos Aires**, or **Import file…** for
+  another city. See [docs/BUILDING_DATA.md](docs/BUILDING_DATA.md).
+- Radio over USB: plug it in and pick it in the page. The first time, log out and in once
+  after installing.
+- Settings: `config.ini` (comments in the file explain each one).
+- Try it with no account and no radio: `cd ~/uavmap && .venv/bin/python app.py --fake-obstacles --demo`
 
-The app, the installer and `ee_setup.py` say what's wrong in plain words. The usual ones:
-
-| Message | What to do |
-|---|---|
-| The project ID is still the example value | Put your own project ID in `config.ini` (step 2). |
-| `... is not a valid Cloud project ID` | Use the project **ID**, not its display name (step 1.3). |
-| Your Google account can't use project ... (`Caller does not have required permission to use project`) | Wrong project ID, or you signed in with another Google account. Check the ID, then sign in again with the right account: `.venv/bin/earthengine authenticate --force`. If someone else owns the project, they must give your account the **Service Usage Consumer** role (Cloud console > IAM & Admin > IAM). |
-| ... is not registered for Earth Engine | Register the project (step 1). |
-| The Earth Engine API is off | Cloud console > APIs & Services > Library > *Google Earth Engine API* > Enable. |
-| Not signed in to Earth Engine | `.venv/bin/earthengine authenticate` |
-
-## Building data (much better inside a city)
-
-In the page, **Building data** box: **Download Buenos Aires** gets the city's Tejido Urbano
-data and uses it a few minutes later. **Import file…** takes building data for any other
-city (a .zip or .geojson in GPS coordinates): the app shows the height and floors fields it
-found, already chosen, and **Import** uses it. **Restore** brings the previous data back.
-Elsewhere, Google Open Buildings is used. Where to get data, and what the app does with it:
-[docs/BUILDING_DATA.md](docs/BUILDING_DATA.md).
-
-## Try it without an account or a radio
-
-```sh
-.venv/bin/python app.py --fake-obstacles --demo
-```
-
-Or, with the app running and "Radio over WiFi (UDP)" selected, load
-`test/dummy_mission.mission` and run `python3 test/fake_flight.py`. It pretends
-to be the radio and flies the mission.
-
-## Settings
-
-`config.ini` is created at the first start. Edit and save it; the app picks up
-changes within a few seconds. Among other things:
-
-```ini
-[earthengine]
-project = my-project-123456   # your Earth Engine Cloud project ID
-
-[horizon]
-invert_pitch = yes      # INAV sends pitch with the opposite sign
-invert_roll = no
-panel_style = pfd       # pfd = flight display (default), classic = round horizon
-
-[map]
-building_layers = city, openbuildings   # where both have buildings, only the first is drawn
-```
-
-All the details (precision levels, home position, telemetry setup, field
-notebook install, test tools) are in [README.txt](README.txt) and
-[FIELD_INSTALL.txt](FIELD_INSTALL.txt).
+Full manual: [README.txt](README.txt). Field notebook: [FIELD_INSTALL.txt](FIELD_INSTALL.txt).
 
 ## Data and credits
 

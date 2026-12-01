@@ -127,6 +127,8 @@ class Handler(mwp_feed.Handler):
             self.reply(city.building_at(analysis.CITY, lon, lat) if analysis.CITY
                        else {"h": None, "ground": None, "asl": None})
         elif self.path == "/api/info":
+            if not args.fake_obstacles and ee_changed():   # page reload after editing config.ini
+                ee_test()
             self.reply({"preset": args.preset, "presets": list(analysis.PRESETS), "ground": analysis.GROUND,
                         "city": analysis.CITY.source if analysis.CITY else None,
                         "ground_grid": bool(analysis.CITY and analysis.CITY.ground),
@@ -314,8 +316,9 @@ def compute(path, body):
     else:
         result = None
     if result is None:
-        if not args.fake_obstacles and EE["problem"]:
-            ee_test()   # try again: the internet may be back, or the sign-in done meanwhile
+        if not args.fake_obstacles and (EE["problem"] or ee_changed()):
+            # try again: the internet may be back, the sign-in done or config.ini changed meanwhile
+            ee_test()
             if EE["problem"]:
                 raise ee_setup.Problem(EE["problem"] + " (Saved missions still work.)")
         if path == "/api/analyze":
@@ -729,20 +732,34 @@ def load_ground(ee_ok):
 
 
 EE = {"project": None, "problem": None}   # Earth Engine state, shown in the page when it fails
+ee_lock = threading.Lock()
+
+
+def ee_changed():
+    """True if the project ID in config.ini is not the one in use (edited while running)."""
+    return ee_setup.project(args.project)[0] != EE["project"]
 
 
 def ee_test():
     """One small Earth Engine request at start, so a wrong project or sign-in shows at once
     (in the terminal and the page) instead of at the first new mission."""
-    EE["project"] = ee_setup.project(args.project)[0]   # config.ini may have been fixed meanwhile
-    try:
-        ee_setup.init(EE["project"])   # Initialize again (cheap) + one small request
-        if EE["problem"]:
-            print("Earth Engine: OK now")
-        EE["problem"] = None
-    except ee_setup.Problem as e:
-        EE["problem"] = str(e)
-        print("Earth Engine:", e)
+    global EE_OK
+    with ee_lock:
+        old = EE["project"]
+        EE["project"] = ee_setup.project(args.project)[0]   # config.ini may have been changed meanwhile
+        if EE["project"] != old and old is not None:
+            print(f"Earth Engine project changed in config.ini: {EE['project'] or 'none'}")
+        try:
+            ee_setup.init(EE["project"])   # Initialize again (cheap) + one small request
+            if EE["problem"]:
+                print("Earth Engine: OK now")
+                if not EE_OK and analysis.CITY and not analysis.CITY.ground:   # missed at start
+                    threading.Thread(target=load_ground, args=(True,), daemon=True).start()
+                EE_OK = True
+            EE["problem"] = None
+        except ee_setup.Problem as e:
+            EE["problem"] = str(e)
+            print("Earth Engine:", e)
 
 
 def main():
@@ -769,7 +786,8 @@ def main():
 
     global EE_OK
     if not args.fake_obstacles:
-        # project ID: --project, UAVMAP_PROJECT, config.ini [earthengine] project, project_id.txt
+        # project ID: config.ini [earthengine] project (--project, UAVMAP_PROJECT win over it)
+        ee_setup.move_old_file()
         project, where = ee_setup.project(args.project)
         EE["project"] = project
         try:

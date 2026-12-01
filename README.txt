@@ -6,7 +6,8 @@ radio over USB or WiFi: mwp is not needed. Runs on http://127.0.0.1:8766.
 FIELD NOTEBOOK: see FIELD_INSTALL.txt
 
 INSTALL (once, with internet, on the PC that analyzes missions)
-  sh 1install.sh
+  wget -qO- https://raw.githubusercontent.com/Gorrex666/uavmap/main/1install.sh | sh
+  (puts the app in ~/uavmap; the same line again updates it. Inside an app folder: sh 1install.sh)
   It installs the system packages (asks for your password), the Python libraries
   in .venv and the "uavmap" desktop and menu icon. Last it asks for your Earth
   Engine Cloud project ID (saved in config.ini, [earthengine] project), signs you
@@ -17,11 +18,11 @@ EARTH ENGINE (needed only to analyze NEW missions)
   https://code.earthengine.google.com/register  (non-commercial use is free).
   Use the project ID (Cloud console, project picker, ID column), not the name.
   Set or change it:  .venv/bin/python ee_setup.py --set my-project-123456
-                     (or edit config.ini [earthengine] project, then restart the app)
+                     (or edit config.ini [earthengine] project and save: no restart)
   Sign in (once):    .venv/bin/earthengine authenticate
   Check:             .venv/bin/python ee_setup.py   (add --at LAT LON for your area)
   The check prints OK / FAILED for each dataset and says what to do when
-  something fails. Full explanation: README.md, "Earth Engine setup".
+  something fails. Full explanation: docs/EARTH_ENGINE.md.
   UAVMAP_PROJECT or app.py --project override config.ini; an old project_id.txt
   is still read if config.ini has no project.
   Only the icons again: sh install_launcher.sh
