@@ -40,6 +40,13 @@ User docs: README.md (GitHub), README.txt (full manual), FIELD_INSTALL.txt.
 - FABDEM ground data is non-commercial (CC BY-NC-SA); `--ground copernicus` is the commercial option.
 - The user writes plain, short English; keep docs and messages in that style.
 
+## Workflow
+
+- Every change goes on its own branch with a pull request. Never push to `main` directly.
+- Merge your own pull requests yourself, right after the checks in "Run and test" pass
+  (the user chose this). Then tell the user to run `git pull` in `~/Downloads/uavmap`.
+- If a check fails or GitHub refuses the merge, leave the pull request open and say why.
+
 ## Known issue
 
 The WiFi telemetry UDP port is inconsistent: `config.ini` / `radio_feed.py` default to 14550
