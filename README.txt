@@ -30,8 +30,13 @@ RUN (all use http://127.0.0.1:8766, one at a time)
 SPEED
   City map tiles are drawn in separate processes and saved in city_tiles/,
   so each is drawn once and then loads instantly, also after a restart.
-  After the ground heights exist, the zoomed-out tiles (zoom 13-15) are
-  drawn once in the background (about a minute, low priority).
+  After the ground heights exist, the tiles for zoom 13-16 are drawn once in
+  the background (a few minutes, low priority); closer zooms are drawn when
+  you first look at them. Buildings keep their real outlines at every zoom.
+  The browser keeps the tiles too, so going back to a place does not ask
+  again. Open Buildings is not downloaded where the city data covers it.
+  After an update that changes the drawing, the old tiles are not used:
+  you can delete the old folders in city_tiles/ (for example fabdem-v1).
   The route check and line of sight run at the same time. A mission already
   analyzed with the same home and precision opens instantly from missions/
   (same data, so the same result). Delete missions/ to force a fresh run.

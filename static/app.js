@@ -1341,11 +1341,29 @@ const buildingLayers = {};   // name -> map layer, once it exists
 function coverOf(name) {     // where a layer has data: 'all', or a Set of "cx,cy" squares
   return name === 'openbuildings' ? 'all' : name === 'city' ? cityCells : null;
 }
-function masksFor(name) {    // data of the switched-on layers that win over this one
+function masksFor(name, z) {   // data of the switched-on layers that win over this one, drawn at zoom z
   if (buildingOrder[0] === 'all') return [];
   const i = buildingOrder.indexOf(name);
   const above = i < 0 ? buildingOrder : buildingOrder.slice(0, i);   // not listed: below all the listed ones
-  return above.filter(n => buildingLayers[n] && map.hasLayer(buildingLayers[n])).map(coverOf).filter(Boolean);
+  return above.filter(n => buildingLayers[n] && map.hasLayer(buildingLayers[n])
+                           && z >= (buildingLayers[n].options.minZoom || 0))   // city: nothing drawn below zoom 13
+    .map(coverOf).filter(Boolean);
+}
+function hiddenTile(coords, size, masks) {   // true: every part of the tile is cut out, so don't load it
+  if (!masks.length) return false;
+  if (masks.includes('all')) return true;
+  if (!cityBox) return false;
+  const z = coords.z, ox = coords.x * size.x, oy = coords.y * size.y;
+  const nw = map.unproject([ox, oy], z), se = map.unproject([ox + size.x, oy + size.y], z);
+  const x0 = Math.floor(nw.lng / cityCell), x1 = Math.floor(se.lng / cityCell);
+  const y0 = Math.floor(se.lat / cityCell), y1 = Math.floor(nw.lat / cityCell);
+  if ((x1 - x0 + 1) * (y1 - y0 + 1) > 4096) return false;   // zoomed far out: just draw it
+  for (let cx = x0; cx <= x1; cx++) {
+    for (let cy = y0; cy <= y1; cy++) {
+      if (!masks.some(cells => cells.has(cx + ',' + cy))) return false;
+    }
+  }
+  return true;
 }
 function cutOut(g, coords, size, masks) {
   if (!masks.length) return;
@@ -1371,11 +1389,13 @@ const BuildingTiles = L.GridLayer.extend({
   createTile(coords, done) {
     const size = this.getTileSize(), tile = document.createElement('canvas');
     tile.width = size.x; tile.height = size.y;
+    const masks = masksFor(this._name, coords.z);
+    if (hiddenTile(coords, size, masks)) { setTimeout(() => done(null, tile), 0); return tile; }   // nothing would show
     const img = new Image();   // drawing another site's image is allowed; the page never reads its pixels
     img.onload = () => {
       const g = tile.getContext('2d');
       g.drawImage(img, 0, 0, size.x, size.y);
-      cutOut(g, coords, size, masksFor(this._name));
+      cutOut(g, coords, size, masks);
       done(null, tile);
     };
     img.onerror = () => done(new Error('tile not available'), tile);
@@ -1406,17 +1426,27 @@ function setBuildingOrder(order) {   // from config.ini, via /api/telemetry; act
   appliedOrder = key; buildingOrder = order;
   showBuildingLayers();
 }
-function redrawBuildings() {
-  for (const layer of Object.values(buildingLayers)) if (map.hasLayer(layer)) layer.redraw();
+function redrawBuildings(changed) {   // changed: the layer switched on or off; only the ones below it change
+  const all = buildingOrder[0] === 'all';
+  for (const [name, layer] of Object.entries(buildingLayers)) {
+    if (!map.hasLayer(layer) || layer === changed) continue;
+    if (changed && (all || !wouldMask(changed, name))) continue;
+    layer.redraw();
+  }
 }
-map.on('layeradd layerremove', e => { if (Object.values(buildingLayers).includes(e.layer)) redrawBuildings(); });
-// v=asl: not the old (above ground) tiles still in the browser cache
-const cityLayer = new BuildingTiles('/city/{z}/{x}/{y}.png?v=asl', 'city', { minZoom: 13, maxZoom: MAP_MAX_ZOOM, opacity: .9,
+function wouldMask(upper, name) {   // is layer `upper` above layer `name` in building_layers?
+  const up = Object.keys(buildingLayers).find(n => buildingLayers[n] === upper);
+  const i = buildingOrder.indexOf(name), j = buildingOrder.indexOf(up);
+  return j >= 0 && (i < 0 || j < i);
+}
+map.on('layeradd layerremove', e => { if (Object.values(buildingLayers).includes(e.layer)) redrawBuildings(e.layer); });
+const cityLayer = new BuildingTiles('/city/{z}/{x}/{y}.png', 'city', { minZoom: 13, maxZoom: MAP_MAX_ZOOM, opacity: .9, keepBuffer: 4,
   zIndex: Z_CITY, attribution: '' });   // attribution: the data's own name (build_city.py --source)
 request('/api/info').then(i => {
   hasCity = !!i.city; groundGrid = !!i.ground_grid;
   if (hasCity) {
     cityLayer.options.attribution = String(i.city).replace(/[<>&]/g, '');
+    cityLayer._url = '/city/{z}/{x}/{y}.png?v=' + encodeURIComponent(i.tiles || '');   // new data or drawing: new address
     buildingLayers.city = cityLayer;
     layerControl.addOverlay(cityLayer, 'City buildings (m ASL)');
     showBuildingLayers();
@@ -1433,7 +1463,7 @@ request('/api/info').then(i => {
   return request('/api/overlay');
 }).then(o => {
   if (!o || !o.url) return;
-  const roofs = new BuildingTiles(o.url, 'openbuildings', { opacity: .85, maxZoom: MAP_MAX_ZOOM, maxNativeZoom: 20,
+  const roofs = new BuildingTiles(o.url, 'openbuildings', { opacity: .85, maxZoom: MAP_MAX_ZOOM, maxNativeZoom: 20, keepBuffer: 4,
     zIndex: Z_OPEN_BUILDINGS, attribution: 'Google Earth Engine' });   // under the city buildings
   buildingLayers.openbuildings = roofs;
   layerControl.addOverlay(roofs, 'Open Buildings roof height (m ASL)');
