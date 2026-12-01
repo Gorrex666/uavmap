@@ -28,6 +28,11 @@ User docs: README.md (GitHub), README.txt (full manual), FIELD_INSTALL.txt.
 - `trace_log.py`: optional freeze/bug tracing to `logs/` (`config.ini [debug] trace`)
 - `static/`: the page (`index.html`, `app.js`, telemetry panel `panel.*`); Leaflet is vendored, don't edit it
 - `test/`: hand-run tools (fake flight, GPS rate test, radio probe), not unit tests
+- `paths.py`: `APP` (code, static) and `DATA` (everything the app writes). Never use `__file__` for data:
+  the Windows build keeps data in `%LOCALAPPDATA%\uavmap`. `version.py`: the version number.
+- `packaging/windows/`: `uavmap_win.py` (entry of uavmap.exe: browser, project ID, `--sign-in`,
+  `--selftest`, `.shp` drop), PyInstaller spec, Inno Setup script, icon
+- `.github/workflows/release.yml`: builds and publishes releases (see Releases below)
 
 ## Rules
 
@@ -47,6 +52,14 @@ User docs: README.md (GitHub), README.txt (full manual), FIELD_INSTALL.txt.
 - Merge your own pull requests yourself, right after the checks in "Run and test" pass
   (the user chose this). Then tell the user to run `git pull` in `~/Downloads/uavmap`.
 - If a check fails or GitHub refuses the merge, leave the pull request open and say why.
+
+## Releases
+
+Bump `version.py`, merge, then push two tags on that commit: `vX.Y-linux` and `vX.Y-windows`
+(must match version.py). Each tag runs `.github/workflows/release.yml`, which tests the build
+(Linux demo mode; Windows self-test, demo mode, silent install) and creates the GitHub release with
+its package. Platform differences in code go through `paths.WINDOWS`; the USB radio uses pyserial
+on Windows only.
 
 ## Known issue
 
