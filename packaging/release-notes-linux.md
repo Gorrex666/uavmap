@@ -4,10 +4,12 @@ Mission check and live telemetry map for INAV aircraft, for Linux (tested on Lin
 
 ### New in VERSION
 
-- **Aircraft overlay (ADS-B), off by default.** `--demo --adsb-demo` shows three fictional aircraft. `--adsb-live LAT LON` shows real aircraft from adsb.fi around that point (default: within 10 km, below 3,000 m, ground traffic hidden). Old positions dim, then disappear. **Show live area** fits the area on the map. Settings in `config.ini [adsb]` (see `config.ini.example`). Information only: many aircraft and drones send no ADS-B. adsb.fi data is for personal, non-commercial use.
+- **Aircraft on the map (ADS-B):** real aircraft around an airport, from adsb.fi. Set the airport in `config.ini`, `[adsb] airport`: ICAO or IATA code (default `SABE`, Aeroparque; `SAEZ` for Ezeiza). The round ✈ button above the theme button turns them on and off (saved in `config.ini`; off = nothing asked from adsb.fi). Default: within 10 km, below 3,000 m, ground traffic hidden. Old positions dim, then disappear. **Show live area** fits the area on the map. Information only: many aircraft and drones send no ADS-B. adsb.fi data is for personal, non-commercial use.
+- `--demo --adsb-demo` shows three fictional aircraft; `--adsb-live LAT LON` watches a fixed point instead of the airport.
 - **Altitude tape:** a magenta marker shows the altitude of the waypoint ahead, also in the pop-out panel.
 - **Faster live updates:** the telemetry panel follows the flight data (10-30 a second); distance to the next waypoint and the approach scope up to 30 a second, the map up to 10. Upper limits for slow computers in `config.ini [telemetry]`.
 - **Battery colour by charge left**, corrected for the load (Molicel P42A curve). Pack in `config.ini [battery]` (default 6S2P).
+- Options panel: the Home and Margin boxes are narrower, so both fit on one line.
 - Fix: on missions that end back at home, the next-waypoint card no longer jumps to the wrong waypoint.
 - Test tools: a 2 km close-waypoints mission with a slow fake flight, and a map speed test (Leaflet vs MapLibre GL).
 
