@@ -81,13 +81,13 @@ _STATE = {
     "sample_time": None,
 }
 
-# Fictional positions around the map's initial view.
+# Fictional positions spaced so their labels are readable at the initial zoom.
 DEMO_AIRCRAFT = (
-    dict(id="demo01", type_code="R44", lat=-34.6017, lon=-58.3836,
+    dict(id="demo01", type_code="R44", lat=-34.5937, lon=-58.3986,
          altitude_m=1250, demo_bearing=320, track=160),
-    dict(id="demo02", type_code="C172", lat=-34.6057, lon=-58.3796,
+    dict(id="demo02", type_code="C172", lat=-34.6177, lon=-58.3816,
          altitude_m=840, demo_bearing=130, track=55),
-    dict(id="demo03", type_code="B738", lat=-34.6027, lon=-58.3786,
+    dict(id="demo03", type_code="B738", lat=-34.5937, lon=-58.3646,
          altitude_m=2350, demo_bearing=55, track=280),
 )
 
