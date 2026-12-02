@@ -113,7 +113,7 @@ LIVE TELEMETRY (panel "Telemetry from the radio", remembered between starts)
   the map, the distance to the next waypoint and the approach scope on each new
   GPS position. Faster telemetry (ELRS packet rate, telemetry ratio) = faster
   updates, nothing to set. Upper limits for slow computers: config.ini
-  [telemetry] hud_max_rate (30 a second) and map_max_rate (12.5 = every 80 ms).
+  [telemetry] hud_max_rate and map_max_rate (both 30 a second).
   Battery, link and vario go with the next update. Hover the horizon to see
   the current rate.
   Horizon direction: config.ini in this folder (created at the first start), section

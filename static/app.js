@@ -1690,7 +1690,7 @@ tpanel.update(null);
 // position, so they follow the link's speed by themselves, at most every LIVE_MS (about 4 ms
 // of work each time on a slow notebook). config.ini [telemetry] map_max_rate sets it.
 // The telemetry panel updates on every message.
-let LIVE_MS = 80;
+let LIVE_MS = 1000 / 30;
 let liveTimer = null, liveLast = 0, livePos = null;
 function liveSoon() {
   if (liveTimer) return;
