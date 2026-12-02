@@ -36,6 +36,15 @@ class AdsbLiveTest(unittest.TestCase):
         self.assertEqual(aircraft["icon_type"], "light")
         self.assertAlmostEqual(aircraft["bearing"], 90)
 
+    def test_newest_report_outside_display_filters_suppresses_older_report(self):
+        older = dict(self.row, seen_pos=4)
+        for changes in ({"alt_baro": "ground"}, {"alt_baro": 10000}, {"lat": 1}):
+            newest = dict(self.row, hex=self.row["hex"].upper(), seen_pos=0, **changes)
+            for rows in ([older, newest], [newest, older]):
+                with self.subTest(rows=rows):
+                    self.assertEqual(adsb_live.normalize(
+                        dict(now=self.now, ac=rows), self.center, self.settings, self.now), [])
+
     def test_fetch_uses_fixed_https_endpoint_and_nautical_miles(self):
         body = io.BytesIO(json.dumps(dict(now=self.now, ac=[self.row])).encode())
         with patch.object(adsb_live, "urlopen", return_value=body) as urlopen, \

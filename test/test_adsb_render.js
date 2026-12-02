@@ -50,14 +50,14 @@ function setup() {
             }
         }
     }
+    const map = { fitBounds(bounds) { this.fitted = bounds; } };
+    const context = vm.createContext({ window, L, map, ...clock });
     for (const file of ["adsb_icons.js", "adsb.js"]) {
-        vm.runInNewContext(fs.readFileSync(path.join(__dirname, "..", "static", file), "utf8"),
-                           { window, L, ...clock });
+        vm.runInContext(fs.readFileSync(path.join(__dirname, "..", "static", file), "utf8"), context);
     }
     const { ADSB } = window;
-    const map = { fitBounds(bounds) { this.fitted = bounds; } };
     ADSB.init(map);
-    return { ADSB, markers, calls, status, message, button, map, advance };
+    return { ADSB, markers, calls, status, message, button, map, advance, context };
 }
 
 test("demo markers update only on change, dim when stale and disappear on expiry", () => {
@@ -99,6 +99,33 @@ test("demo markers update only on change, dim when stale and disappear on expiry
     assert.equal(button.hidden, false);
     button.onclick();
     assert.deepEqual(map.fitted, {center: [60, 25], meters: 20000});
+});
+
+test("a delayed snapshot cannot display an already expired marker", async () => {
+    const { ADSB, markers, calls, message, advance, context } = setup();
+    Object.assign(context, {
+        ADSB,
+        AbortSignal,
+        fetch: async () => ({
+            ok: true,
+            async json() {
+                advance(500);
+                return {
+                    source: "adsb.fi", active: true, status: "connected",
+                    settings: {refresh_ms: "60000"},
+                    aircraft: [{id: "old", lat: 1, lon: 2, altitude_m: 300,
+                                quality: "stale", stale_in_ms: 0, expire_in_ms: 100}]
+                };
+            }
+        })
+    });
+    const app = fs.readFileSync(path.join(__dirname, "..", "static", "app.js"), "utf8");
+    const loop = app.slice(app.indexOf("async function adsbOverlayLoop()"),
+                           app.indexOf("if (window.ADSB) adsbOverlayLoop();"));
+    await vm.runInContext(loop + "\nadsbOverlayLoop()", context);
+    assert.equal(calls.icon, 0);
+    assert.equal(markers.size, 0);
+    assert.match(message.innerHTML, /0 aircraft/);
 });
 
 test("live markers age independently between 60-second polls", () => {

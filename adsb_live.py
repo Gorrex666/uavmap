@@ -50,7 +50,7 @@ def normalize(payload, center, settings, received_at):
     max_altitude = config_number(settings["max_altitude_m"], 3000, 0)
     radius = config_number(settings["display_radius_km"], 10, 0)
     hide_ground = settings["hide_ground_aircraft"].lower() in ("yes", "true", "on", "1")
-    aircraft = {}
+    reports = {}
     for row in payload["ac"]:
         if not isinstance(row, dict):
             continue
@@ -61,27 +61,31 @@ def normalize(payload, center, settings, received_at):
                 or not -180 <= lon <= 180 or age < 0):
             continue
         altitude = row.get("alt_baro")
-        if altitude == "ground":
-            if hide_ground:
-                continue
-            altitude = 0
-        altitude = numeric(altitude)
-        if altitude is None or altitude * 0.3048 > max_altitude:
+        on_ground = altitude == "ground"
+        altitude = 0 if on_ground else numeric(altitude)
+        if altitude is None:
+            continue
+        ident = ident.lower()
+        if ident in reports and reports[ident][0] <= age:
+            continue
+        reports[ident] = (age, lat, lon, altitude, on_ground, row)
+
+    aircraft = []
+    for ident, (age, lat, lon, altitude, on_ground, row) in reports.items():
+        altitude_m = altitude * 0.3048
+        if (on_ground and hide_ground) or altitude_m > max_altitude:
             continue
         distance, bearing = geometry(center, (lat, lon))
         position_age = (response_age + age) * 1000
         if distance > radius or adsb_feed.data_quality(position_age, settings) == "expired":
             continue
-        ident = ident.lower()
-        if ident in aircraft and aircraft[ident]["initial_age_ms"] <= position_age:
-            continue
         track = numeric(row.get("track"))
-        aircraft[ident] = {
-            "id": ident, "lat": lat, "lon": lon, "altitude_m": altitude * 0.3048,
+        aircraft.append({
+            "id": ident, "lat": lat, "lon": lon, "altitude_m": altitude_m,
             "bearing": bearing, "track": track % 360 if track is not None else None,
             "initial_age_ms": position_age, "icon_type": adsb_feed.classify_aircraft(row.get("t")),
-        }
-    return list(aircraft.values())
+        })
+    return aircraft
 
 
 def fetch(center, settings):

@@ -2152,6 +2152,7 @@ $('savemission').onclick = async () => {
 // Poll the locally enabled overlay. Provider requests are scheduled by the server.
 async function adsbOverlayLoop() {
     let delay = 1000;
+    const requestedAt = performance.now();
     try {
         const response = await fetch("/api/adsb", {
             cache: "no-store",
@@ -2165,7 +2166,8 @@ async function adsbOverlayLoop() {
             return;
         }
         ADSB.init(map);
-        ADSB.render(data);
+        // Local request time bounds when the server measured the remaining lifetime.
+        ADSB.render(data, requestedAt);
         const refresh = Number(data.settings.refresh_ms);
         if (Number.isFinite(refresh) && refresh > 0) {
             delay = Math.max(250, Math.min(refresh, 60000));

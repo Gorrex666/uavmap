@@ -237,7 +237,7 @@ window.ADSB = (() => {
         };
     }
 
-    function render(data, receivedAt = performance.now()) {
+    function render(data, measuredSince = performance.now()) {
         clearTimeout(freshnessTimer);
         if (!layer) return;
         const demo = data.source === "simulation" && data.demo;
@@ -251,7 +251,7 @@ window.ADSB = (() => {
         const aircraft = live || ["fresh", "stale"].includes(data.status)
             ? data.aircraft : [];
         const seen = new Set();
-        const elapsed = performance.now() - receivedAt;
+        const elapsed = performance.now() - measuredSince;
         let nextTransition = Infinity;
         const baseOpacity = Math.max(0, Math.min(1, number(settings.icon_opacity, 1)));
         const staleOpacity = Math.max(0, Math.min(1, number(settings.stale_icon_opacity, 0.35)));
@@ -341,8 +341,8 @@ window.ADSB = (() => {
                 : `<span class="adsb-status-dot"></span> ADS-B DEMO · ${message}`;
         }
         if (Number.isFinite(nextTransition)) {
-            const delay = Math.ceil(receivedAt + nextTransition - performance.now());
-            freshnessTimer = setTimeout(() => render(data, receivedAt),
+            const delay = Math.ceil(measuredSince + nextTransition - performance.now());
+            freshnessTimer = setTimeout(() => render(data, measuredSince),
                                         Math.max(0, Math.min(delay, 2147483647)));
         }
     }
