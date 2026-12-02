@@ -131,6 +131,9 @@ LIVE TELEMETRY (panel "Telemetry from the radio", remembered between starts)
   default because INAV sends it with the opposite sign (checked on the real UAV).
   Edit and save: the app uses the change within a few seconds, no restart.
   Updates never replace config.ini (it is not in the zip).
+  Edit it in the page: the config.ini box at the bottom of the left panel.
+  Save writes it (refused if the text has a mistake, or if the file changed
+  meanwhile: press Reload, then edit again); most settings are used at once.
   Map buildings: config.ini [map] building_layers = city, openbuildings (default).
   Where both have buildings only the first one is drawn: city data inside the city,
   Open Buildings outside. "openbuildings" or "city" alone = only that one,
