@@ -4,10 +4,12 @@ const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
 
-test("demo markers update only on change, dim when stale and disappear on expiry", () => {
+function setup() {
     const markers = new Set();
     const calls = { icon: 0, move: 0, opacity: 0 };
     const status = { style: {}, classList: { toggle() {} } };
+    const message = {};
+    const button = {};
     const layer = {
         addTo() { return this; },
         removeLayer(marker) { markers.delete(marker); },
@@ -16,7 +18,9 @@ test("demo markers update only on change, dim when stale and disappear on expiry
     const L = {
         layerGroup: () => layer,
         control: () => ({ addTo() { this.onAdd(); } }),
-        DomUtil: { create: () => status },
+        DomUtil: { create: tag => ({ div: status, span: message, button })[tag] },
+        DomEvent: { disableClickPropagation() {} },
+        latLng: center => ({ toBounds: meters => ({ center, meters }) }),
         divIcon(options) { calls.icon++; return { options }; },
         marker([lat, lng], options) {
             return {
@@ -30,12 +34,34 @@ test("demo markers update only on change, dim when stale and disappear on expiry
         }
     };
     const window = {};
+    let now = 0;
+    const timers = new Map();
+    const clock = {
+        performance: { now: () => now },
+        setTimeout(fn, delay) { timers.set(fn, now + delay); return fn; },
+        clearTimeout(fn) { timers.delete(fn); }
+    };
+    function advance(ms) {
+        now += ms;
+        for (const [fn, due] of [...timers]) {
+            if (due <= now) {
+                timers.delete(fn);
+                fn();
+            }
+        }
+    }
+    const map = { fitBounds(bounds) { this.fitted = bounds; } };
+    const context = vm.createContext({ window, L, map, ...clock });
     for (const file of ["adsb_icons.js", "adsb.js"]) {
-        vm.runInNewContext(fs.readFileSync(path.join(__dirname, "..", "static", file), "utf8"),
-                           { window, L });
+        vm.runInContext(fs.readFileSync(path.join(__dirname, "..", "static", file), "utf8"), context);
     }
     const { ADSB } = window;
-    ADSB.init({});
+    ADSB.init(map);
+    return { ADSB, markers, calls, status, message, button, map, advance, context };
+}
+
+test("demo markers update only on change, dim when stale and disappear on expiry", () => {
+    const { ADSB, markers, calls, status, message, button, map } = setup();
     const aircraft = { id: "demo01", lat: 1, lon: 2, altitude_m: 1250, icon_type: "light" };
     const data = {
         source: "simulation", demo: true, active: true, status: "fresh",
@@ -43,21 +69,95 @@ test("demo markers update only on change, dim when stale and disappear on expiry
                     icon_opacity: "0.8", stale_icon_opacity: "0.5" },
         aircraft: [aircraft, { ...aircraft, id: "high", altitude_m: 4500 }]
     };
-    ADSB.renderDemo(data);
-    ADSB.renderDemo(data);
+    ADSB.render(data);
+    ADSB.render(data);
     assert.equal(markers.size, 1);
     assert.deepEqual(calls, { icon: 1, move: 0, opacity: 0 });
     aircraft.lat++;
     aircraft.altitude_m++;
-    ADSB.renderDemo({ ...data, status: "stale" });
+    ADSB.render({ ...data, status: "stale" });
     assert.deepEqual(calls, { icon: 2, move: 1, opacity: 1 });
     assert.equal([...markers][0].options.opacity, 0.4);
-    assert.match(status.innerHTML, /Stale/);
-    ADSB.renderDemo({ ...data, status: "expired" });
+    assert.match(message.innerHTML, /Stale/);
+    ADSB.render({ ...data, status: "expired" });
     assert.equal(markers.size, 0);
-    assert.match(status.innerHTML, /Expired/);
-    ADSB.renderDemo(data);
-    ADSB.renderDemo({ ...data, source: "external" });
+    assert.match(message.innerHTML, /Expired/);
+    ADSB.render(data);
+    ADSB.render({ ...data, source: "external" });
     assert.equal(markers.size, 0);
     assert.equal(status.style.display, "none");
+
+    ADSB.render({
+        ...data, source: "adsb.fi", demo: false, status: "rate_limited", center: [60, 25],
+        aircraft: [{ ...aircraft, bearing: 270, quality: "stale" }]
+    });
+    assert.equal(markers.size, 1);
+    assert.equal([...markers][0].options.opacity, 0.4);
+    assert.match(message.innerHTML, /ADS-B LIVE · Provider rate limit/);
+    assert.match(message.innerHTML, /href="https:\/\/adsb\.fi\//);
+    assert.equal(map.fitted, undefined);
+    assert.equal(button.hidden, false);
+    button.onclick();
+    assert.deepEqual(map.fitted, {center: [60, 25], meters: 20000});
+});
+
+test("a delayed snapshot cannot display an already expired marker", async () => {
+    const { ADSB, markers, calls, message, advance, context } = setup();
+    Object.assign(context, {
+        ADSB,
+        AbortSignal,
+        fetch: async () => ({
+            ok: true,
+            async json() {
+                advance(500);
+                return {
+                    source: "adsb.fi", active: true, status: "connected",
+                    settings: {refresh_ms: "60000"},
+                    aircraft: [{id: "old", lat: 1, lon: 2, altitude_m: 300,
+                                quality: "stale", stale_in_ms: 0, expire_in_ms: 100}]
+                };
+            }
+        })
+    });
+    const app = fs.readFileSync(path.join(__dirname, "..", "static", "app.js"), "utf8");
+    const loop = app.slice(app.indexOf("async function adsbOverlayLoop()"),
+                           app.indexOf("if (window.ADSB) adsbOverlayLoop();"));
+    await vm.runInContext(loop + "\nadsbOverlayLoop()", context);
+    assert.equal(calls.icon, 0);
+    assert.equal(markers.size, 0);
+    assert.match(message.innerHTML, /0 aircraft/);
+});
+
+test("live markers age independently between 60-second polls", () => {
+    const { ADSB, markers, message, advance } = setup();
+    const sample = {lat: 1, lon: 2, altitude_m: 300, quality: "fresh"};
+    const data = {
+        source: "adsb.fi", active: true, status: "connected", settings: {refresh_ms: "60000"},
+        aircraft: [
+            {...sample, id: "older", stale_in_ms: 3000, expire_in_ms: 13000},
+            {...sample, id: "newer", stale_in_ms: 5000, expire_in_ms: 15000}
+        ]
+    };
+    const opacity = () => [...markers].map(marker => marker.options.opacity);
+    ADSB.render(data);
+    advance(2999);
+    assert.deepEqual(opacity(), [1, 1]);
+    advance(1);
+    assert.deepEqual(opacity(), [0.35, 1]);
+    advance(2000);
+    assert.deepEqual(opacity(), [0.35, 0.35]);
+    advance(8000);
+    assert.deepEqual(opacity(), [0.35]);
+    advance(2000);
+    assert.equal(markers.size, 0);
+    assert.match(message.innerHTML, /0 aircraft/);
+
+    ADSB.render(data);
+    advance(2000);
+    ADSB.render({...data, aircraft: [data.aircraft[1]]});
+    advance(1000);
+    assert.deepEqual(opacity(), [1]);
+    ADSB.clear();
+    advance(5000);
+    assert.equal(markers.size, 0);
 });

@@ -4,6 +4,10 @@ window.ADSB = (() => {
 
     let layer = null;
     let status = null;
+    let statusMessage = null;
+    let areaButton = null;
+    let liveBounds = null;
+    let freshnessTimer = null;
 
     const markers = new Map();
 
@@ -93,10 +97,15 @@ window.ADSB = (() => {
                 "div", "adsb-status demo"
             );
 
-            status.innerHTML = `
-                <span class="adsb-status-dot"></span>
-                ADS-B · Simulation
-            `;
+            statusMessage = L.DomUtil.create("span", "", status);
+            areaButton = L.DomUtil.create("button", "", status);
+            areaButton.type = "button";
+            areaButton.textContent = "Show live area";
+            areaButton.hidden = true;
+            L.DomEvent.disableClickPropagation(status);
+            areaButton.onclick = () => {
+                if (liveBounds) map.fitBounds(liveBounds, { padding: [24, 24], maxZoom: 16 });
+            };
 
             return status;
         };
@@ -151,7 +160,7 @@ window.ADSB = (() => {
             : 0;
 
         const bearing = Math.round(
-            number(aircraft.demo_bearing, 0)
+            number(aircraft.bearing ?? aircraft.demo_bearing, 0)
         );
 
         const altitude = Math.round(
@@ -228,22 +237,35 @@ window.ADSB = (() => {
         };
     }
 
-    function renderDemo(data) {
+    function render(data, measuredSince = performance.now()) {
+        clearTimeout(freshnessTimer);
         if (!layer) return;
-        if (data.source !== "simulation" || !data.demo || !data.active) {
+        const demo = data.source === "simulation" && data.demo;
+        const live = data.source === "adsb.fi";
+        if ((!demo && !live) || !data.active) {
             clear();
             return;
         }
 
         const settings = data.settings || {};
-        const aircraft = ["fresh", "stale"].includes(data.status)
+        const aircraft = live || ["fresh", "stale"].includes(data.status)
             ? data.aircraft : [];
         const seen = new Set();
+        const elapsed = performance.now() - measuredSince;
+        let nextTransition = Infinity;
         const baseOpacity = Math.max(0, Math.min(1, number(settings.icon_opacity, 1)));
         const staleOpacity = Math.max(0, Math.min(1, number(settings.stale_icon_opacity, 0.35)));
-        const opacity = data.status === "stale" ? baseOpacity * staleOpacity : baseOpacity;
 
         for (const a of aircraft) {
+            let quality = live ? a.quality : data.status;
+            if (live) {
+                if (elapsed >= a.expire_in_ms) continue;
+                if (elapsed >= a.stale_in_ms) quality = "stale";
+                const deadline = quality === "fresh" ? a.stale_in_ms : a.expire_in_ms;
+                if (Number.isFinite(deadline)) nextTransition = Math.min(nextTransition, deadline);
+            }
+            if (quality !== "fresh" && quality !== "stale") continue;
+            const opacity = quality === "stale" ? baseOpacity * staleOpacity : baseOpacity;
             if (!Number.isFinite(a.lat) ||
                 !Number.isFinite(a.lon)) {
                 continue;
@@ -292,25 +314,42 @@ window.ADSB = (() => {
         }
 
         if (status) {
+            liveBounds = live && Array.isArray(data.center)
+                ? L.latLng(data.center).toBounds(Math.max(1, number(settings.display_radius_km, 10) * 2000))
+                : null;
+            areaButton.hidden = !liveBounds;
             status.style.display =
-                bool(settings.show_connection_status)
+                live || bool(settings.show_connection_status)
                 ? "" : "none";
 
-            status.classList.toggle("demo", data.status === "fresh");
+            status.classList.toggle("demo", data.status === "fresh" || data.status === "connected");
             const message = {
                 fresh: `${markers.size} aircraft`,
                 stale: `${markers.size} aircraft · Stale`,
                 expired: "Expired",
                 offline: "Waiting for simulation"
             }[data.status] || "Waiting for simulation";
-            status.innerHTML = `
-                <span class="adsb-status-dot"></span>
-                ADS-B DEMO · ${message}
-            `;
+            const liveMessage = {
+                connected: `${markers.size} aircraft`,
+                waiting: "Waiting for data",
+                unavailable: "Feed unavailable",
+                rate_limited: "Provider rate limit"
+            }[data.status] || "Waiting for data";
+            statusMessage.innerHTML = live
+                ? `<span class="adsb-status-dot"></span>
+                   ADS-B LIVE · ${liveMessage} · Informational · <a href="https://adsb.fi/" target="_blank" rel="noopener">adsb.fi</a>`
+                : `<span class="adsb-status-dot"></span> ADS-B DEMO · ${message}`;
+        }
+        if (Number.isFinite(nextTransition)) {
+            const delay = Math.ceil(measuredSince + nextTransition - performance.now());
+            freshnessTimer = setTimeout(() => render(data, measuredSince),
+                                        Math.max(0, Math.min(delay, 2147483647)));
         }
     }
 
     function clear() {
+        clearTimeout(freshnessTimer);
+        liveBounds = null;
         if (layer) layer.clearLayers();
         markers.clear();
 
@@ -321,7 +360,7 @@ window.ADSB = (() => {
 
     return {
         init,
-        renderDemo,
+        render,
         clear
     };
 })();
