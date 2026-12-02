@@ -735,7 +735,7 @@ def line_of_sight(text, fake=False, home=None, progress=None, alt_mode="auto", h
                 ray_km=round(ray_km, 2), bin_m=P["bin_m"], full_km=P["full_km"],
                 below_5m=bool(info.get("step_m", 5) > 5.0 + 1e-6 or P["bin_m"] > 5 + 1e-6),
                 alt_margin=P["adaptive_alt_margin_m"] if info.get("adaptive") else None,
-                warnings=warnings,
+                alt={"alt_mode": alt_mode, "home_alt": home_alt}, warnings=warnings,
                 seconds={"choose": round(t_choose, 2), "ee": round(t_ee, 2), "rays": round(t_rays, 2),
                          "profiles": round(t_prof, 2), "total": round(time.time() - t0, 2)})
     record_timing(info, len(ee_items))
