@@ -1,0 +1,99 @@
+import configparser
+import csv
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import adsb_diagnostics
+import adsb_feed
+
+
+class AdsbTest(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.data = Path(directory.name)
+        self.config = self.data / "config.ini"
+        for override in (patch.object(adsb_feed, "CONFIG_FILE", self.config),
+                         patch.object(adsb_diagnostics, "DATA", self.data)):
+            override.start()
+            self.addCleanup(override.stop)
+        adsb_feed.clear()
+        self.addCleanup(adsb_feed.clear)
+        self.addCleanup(adsb_diagnostics.diagnostics.close)
+
+    def test_config_template_matches_defaults(self):
+        template = Path(__file__).resolve().parents[1] / "config.ini.example"
+        parser = configparser.ConfigParser(interpolation=None)
+        parser.read(template, encoding="utf-8")
+        self.assertEqual(dict(parser["adsb"]), adsb_feed.DEFAULTS)
+        self.assertFalse(self.config.exists())
+
+    def test_config_reload_and_disable(self):
+        self.config.write_text("[adsb]\nicon_scale = 1.5\nicon_color = #ffffff\n", encoding="utf-8")
+        snapshot = adsb_feed.snapshot(demo=True)
+        self.assertTrue(snapshot["active"])
+        self.assertEqual(snapshot["settings"]["icon_color"], "#ffffff")
+        self.assertEqual(snapshot["settings"]["icon_scale"], "1.5")
+        self.config.write_text("[adsb]\nenabled = off\n", encoding="utf-8")
+        self.assertFalse(adsb_feed.snapshot(demo=True)["active"])
+        self.config.write_text("[adsb\n", encoding="utf-8")
+        self.assertFalse(adsb_feed.snapshot(demo=True)["active"])
+
+    def test_demo_isolation_and_classification(self):
+        adsb_feed.publish_demo()
+        offline = adsb_feed.snapshot()
+        self.assertFalse(offline["demo"])
+        self.assertFalse(offline["active"])
+        self.assertEqual(offline["aircraft"], [])
+        demo = adsb_feed.snapshot(demo=True)
+        self.assertEqual(demo["source"], "simulation")
+        self.assertEqual(demo["status"], "fresh")
+        self.assertEqual([a["icon_type"] for a in demo["aircraft"]],
+                         ["helicopter", "light", "airliner"])
+        self.assertEqual(adsb_feed.classify_aircraft(" c172 "), "light")
+        self.assertEqual(adsb_feed.classify_aircraft(None), "unknown")
+        self.assertEqual(adsb_feed.classify_aircraft("ZZZZ"), "unknown")
+
+    def test_simulated_sample_ages_without_polling_refreshing_it(self):
+        with patch.object(adsb_feed.time, "monotonic", return_value=100) as clock:
+            adsb_feed.publish_demo()
+            for age, status in [(4, "fresh"), (5, "stale"), (15, "expired")]:
+                with self.subTest(age=age):
+                    clock.return_value = 100 + age
+                    snapshot = adsb_feed.snapshot(demo=True)
+                    self.assertEqual(snapshot["status"], status)
+                    self.assertEqual(bool(snapshot["aircraft"]), status != "expired")
+        self.assertEqual(adsb_feed.data_quality(5000, {
+            "stale_after_ms": "nan", "expire_after_ms": "-1",
+        }), "expired")
+
+    def test_diagnostics_are_opt_in_and_record_snapshot_timing(self):
+        adsb_feed.publish_demo()
+        adsb_feed.snapshot(demo=True)
+        self.assertFalse((self.data / "logs").exists())
+        self.config.write_text(
+            "[adsb]\ndiagnostic_logging = on\ndiagnostic_flush_ms = 0\n", encoding="utf-8")
+        adsb_feed.snapshot()
+        self.assertFalse((self.data / "logs").exists())
+        snapshot = adsb_feed.snapshot(demo=True)
+        self.assertNotIn("diagnostic_directory", snapshot["settings"])
+        self.config.unlink()
+        adsb_feed.snapshot(demo=True)
+        self.assertIsNone(adsb_diagnostics.diagnostics.file)
+        path, = (self.data / "logs" / "adsb").glob("*.csv")
+        with path.open(newline="", encoding="utf-8") as file:
+            row, = csv.DictReader(file)
+        self.assertEqual((row["event"], row["source"], row["status"]),
+                         ("snapshot", "simulation", "fresh"))
+        self.assertGreaterEqual(float(row["position_age_ms"]), 0)
+        self.assertGreaterEqual(float(row["duration_ms"]), 0)
+
+    def test_diagnostic_failure_does_not_interrupt_the_demo(self):
+        (self.data / "blocked").touch()
+        self.config.write_text(
+            "[adsb]\ndiagnostic_logging = on\ndiagnostic_directory = blocked\n", encoding="utf-8")
+        adsb_feed.publish_demo()
+        with self.assertLogs("adsb_diagnostics", "WARNING"):
+            self.assertEqual(adsb_feed.snapshot(demo=True)["status"], "fresh")

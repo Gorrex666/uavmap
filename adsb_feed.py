@@ -3,6 +3,7 @@ import configparser
 import threading
 import time
 
+from adsb_diagnostics import DEFAULTS as DIAGNOSTIC_DEFAULTS, config_number, diagnostics
 from paths import DATA
 
 DEFAULTS = {
@@ -47,6 +48,7 @@ DEFAULTS = {
     "log_position_age": "no",
     "log_api_errors": "yes",
     "debug": "no",
+    **DIAGNOSTIC_DEFAULTS,
 }
 
 
@@ -74,11 +76,30 @@ CONFIG_FILE = DATA / "config.ini"
 _LOCK = threading.Lock()
 
 _STATE = {
-    "source": "simulation",
-    "status": "offline",
     "aircraft": [],
     "updated": None,
+    "sample_time": None,
 }
+
+# Fictional positions around the map's initial view.
+DEMO_AIRCRAFT = (
+    dict(id="demo01", type_code="R44", lat=-34.6017, lon=-58.3836,
+         altitude_m=1250, demo_bearing=320, track=160),
+    dict(id="demo02", type_code="C172", lat=-34.6057, lon=-58.3796,
+         altitude_m=840, demo_bearing=130, track=55),
+    dict(id="demo03", type_code="B738", lat=-34.6027, lon=-58.3786,
+         altitude_m=2350, demo_bearing=55, track=280),
+)
+
+# Designators used in the synthetic fixture and offline icon tests.
+ICON_TYPES = {
+    "R44": "helicopter", "C172": "light", "BE20": "twin_prop",
+    "C560": "small_jet", "B738": "airliner", "B77W": "heavy",
+}
+
+
+def classify_aircraft(type_code):
+    return ICON_TYPES.get(str(type_code or "").strip().upper(), "unknown")
 
 
 def config():
@@ -86,9 +107,12 @@ def config():
         interpolation=None
     )
 
-    parser.read(CONFIG_FILE, encoding="utf-8")
-
     settings = DEFAULTS.copy()
+    try:
+        parser.read(CONFIG_FILE, encoding="utf-8")
+    except (configparser.Error, UnicodeError):
+        settings["enabled"] = "off"
+        return settings
 
     if parser.has_section("adsb"):
         for key in DEFAULTS:
@@ -98,38 +122,84 @@ def config():
     return settings
 
 
-def enabled():
-    return config()["enabled"].lower() in (
+def enabled(settings=None):
+    return (config() if settings is None else settings)["enabled"].lower() in (
         "yes", "true", "on", "1"
     )
+
+
+def data_quality(age_ms, settings=None):
+    settings = config() if settings is None else settings
+    stale = config_number(settings.get("stale_after_ms"), DEFAULTS["stale_after_ms"], 0)
+    expire = config_number(settings.get("expire_after_ms"), DEFAULTS["expire_after_ms"], stale)
+    if age_ms >= expire:
+        return "expired"
+    if age_ms >= stale:
+        return "stale"
+    return "fresh"
 
 
 def publish_simulated(aircraft):
     with _LOCK:
         _STATE.update({
-            "source": "simulation",
-            "status": "demo",
-            "aircraft": list(aircraft),
+            "aircraft": [dict(a) for a in aircraft],
             "updated": time.time(),
+            "sample_time": time.monotonic(),
         })
 
 
 def clear():
     with _LOCK:
         _STATE.update({
-            "status": "offline",
             "aircraft": [],
             "updated": None,
+            "sample_time": None,
         })
 
 
-def snapshot():
-    with _LOCK:
-        state = dict(_STATE)
-        state["aircraft"] = [
-            dict(a) for a in _STATE["aircraft"]
-        ]
+def run_demo(stop):
+    while not stop.is_set():
+        if enabled():
+            publish_demo()
+        else:
+            clear()
+        stop.wait(1)
 
-    state["settings"] = config()
 
+def publish_demo():
+    publish_simulated(
+        dict(aircraft, icon_type=classify_aircraft(aircraft["type_code"]))
+        for aircraft in DEMO_AIRCRAFT
+    )
+
+
+def snapshot(demo=False):
+    started = time.monotonic()
+    settings = config()
+    active = demo and enabled(settings)
+    state = {
+        "source": "simulation",
+        "status": "offline",
+        "aircraft": [],
+        "updated": None,
+        "demo": demo,
+        "active": active,
+        "settings": {key: value for key, value in settings.items()
+                     if not key.startswith("diagnostic_")},
+    }
+    if demo:
+        age_ms = None
+        if active:
+            with _LOCK:
+                if _STATE["sample_time"] is not None:
+                    age_ms = (time.monotonic() - _STATE["sample_time"]) * 1000
+                    quality = data_quality(age_ms, settings)
+                    state["status"] = quality
+                    state["updated"] = _STATE["updated"]
+                    if quality != "expired":
+                        state["aircraft"] = [dict(a) for a in _STATE["aircraft"]]
+        diagnostics.record(
+            settings, "snapshot", duration_ms=(time.monotonic() - started) * 1000,
+            position_age_ms=age_ms, status=state["status"], active=active,
+        )
     return state

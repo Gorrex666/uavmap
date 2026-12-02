@@ -2149,77 +2149,33 @@ $('savemission').onclick = async () => {
   }
 };
 
-// ADS-B overlay
-if (window.ADSB) {
-    ADSB.init(map);
-}
-
-// ADS-B offline prototype refresh
-async function refreshAdsbDemo() {
+// Poll only an explicitly started simulation. A disabled demo still polls so
+// changes to its configuration can take effect without reloading the map.
+async function adsbDemoLoop(started = false) {
+    let delay = 1000;
     try {
         const response = await fetch("/api/adsb", {
-            cache: "no-store"
+            cache: "no-store",
+            signal: AbortSignal.timeout(3000)
         });
-
-        if (!response.ok) {
-            throw new Error(`HTTP ${response.status}`);
-        }
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
 
         const data = await response.json();
+        if (data.source !== "simulation" || !data.demo) {
+            ADSB.clear();
+            return;
+        }
+        started = true;
+        ADSB.init(map);
         ADSB.renderDemo(data);
-
+        const refresh = Number(data.settings.refresh_ms);
+        if (Number.isFinite(refresh) && refresh > 0) {
+            delay = Math.max(250, Math.min(refresh, 60000));
+        }
     } catch (error) {
         ADSB.clear();
     }
+    if (started) setTimeout(() => adsbDemoLoop(started), delay);
 }
 
-async function adsbDemoLoop() {
-    await refreshAdsbDemo();
-    setTimeout(adsbDemoLoop, 1000);
-}
-
-if (window.ADSB) {
-    // adsbDemoLoop();
-}
-
-// Temporary ADS-B visual test (fictional aircraft)
-map.whenReady(async () => {
-    const response = await fetch("/api/adsb");
-    const config = await response.json();
-    const center = map.getCenter();
-
-    ADSB.renderDemo({
-        source: "simulation",
-        status: "demo",
-        settings: config.settings,
-        aircraft: [
-            {
-                id: "demo01",
-                icon_type: "helicopter",
-                lat: center.lat + 0.002,
-                lon: center.lng - 0.002,
-                altitude_m: 1250,
-                demo_bearing: 320,
-                track: 160
-            },
-            {
-                id: "demo02",
-                icon_type: "light",
-                lat: center.lat - 0.002,
-                lon: center.lng + 0.002,
-                altitude_m: 840,
-                demo_bearing: 130,
-                track: 55
-            },
-            {
-                id: "demo03",
-                icon_type: "airliner",
-                lat: center.lat + 0.001,
-                lon: center.lng + 0.003,
-                altitude_m: 2350,
-                demo_bearing: 55,
-                track: 280
-            }
-        ]
-    });
-});
+if (window.ADSB) adsbDemoLoop();

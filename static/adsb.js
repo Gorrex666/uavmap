@@ -220,27 +220,28 @@ window.ADSB = (() => {
             </div>
         `;
 
-        return L.divIcon({
+        return {
             className: "adsb-marker",
             html: html,
             iconSize: [size, size],
             iconAnchor: [size / 2, size / 2]
-        });
+        };
     }
 
     function renderDemo(data) {
-        if (!layer || data.source !== "simulation") {
+        if (!layer) return;
+        if (data.source !== "simulation" || !data.demo || !data.active) {
+            clear();
             return;
         }
 
         const settings = data.settings || {};
-        const aircraft = data.aircraft || [];
+        const aircraft = ["fresh", "stale"].includes(data.status)
+            ? data.aircraft : [];
         const seen = new Set();
-
-        if (!bool(settings.enabled)) {
-            clear();
-            return;
-        }
+        const baseOpacity = Math.max(0, Math.min(1, number(settings.icon_opacity, 1)));
+        const staleOpacity = Math.max(0, Math.min(1, number(settings.stale_icon_opacity, 0.35)));
+        const opacity = data.status === "stale" ? baseOpacity * staleOpacity : baseOpacity;
 
         for (const a of aircraft) {
             if (!Number.isFinite(a.lat) ||
@@ -255,14 +256,15 @@ window.ADSB = (() => {
 
             seen.add(a.id);
 
-            const newIcon = icon(a, settings);
+            const appearance = icon(a, settings);
             let marker = markers.get(a.id);
 
             if (!marker) {
                 marker = L.marker(
                     [a.lat, a.lon],
                     {
-                        icon: newIcon,
+                        icon: L.divIcon(appearance),
+                        opacity,
                         interactive: false,
                         keyboard: false,
                         zIndexOffset: 500
@@ -271,15 +273,15 @@ window.ADSB = (() => {
 
                 markers.set(a.id, marker);
             } else {
-                marker.setLatLng([a.lat, a.lon]);
-                marker.setIcon(newIcon);
+                const previous = marker.getLatLng();
+                if (previous.lat !== a.lat || previous.lng !== a.lon) {
+                    marker.setLatLng([a.lat, a.lon]);
+                }
+                if (marker.options.icon.options.html !== appearance.html) {
+                    marker.setIcon(L.divIcon(appearance));
+                }
+                if (marker.options.opacity !== opacity) marker.setOpacity(opacity);
             }
-
-            marker.setOpacity(
-                Math.max(0, Math.min(
-                    1, number(settings.icon_opacity, 1)
-                ))
-            );
         }
 
         for (const [id, marker] of markers) {
@@ -294,9 +296,16 @@ window.ADSB = (() => {
                 bool(settings.show_connection_status)
                 ? "" : "none";
 
+            status.classList.toggle("demo", data.status === "fresh");
+            const message = {
+                fresh: `${markers.size} aircraft`,
+                stale: `${markers.size} aircraft · Stale`,
+                expired: "Expired",
+                offline: "Waiting for simulation"
+            }[data.status] || "Waiting for simulation";
             status.innerHTML = `
                 <span class="adsb-status-dot"></span>
-                ADS-B DEMO · ${markers.size} aircraft
+                ADS-B DEMO · ${message}
             `;
         }
     }
@@ -306,7 +315,7 @@ window.ADSB = (() => {
         markers.clear();
 
         if (status) {
-            status.textContent = "ADS-B · Offline";
+            status.style.display = "none";
         }
     }
 

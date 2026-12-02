@@ -29,6 +29,7 @@ import ee_setup
 import feed as mwp_feed   # shared live state + /latest and /stream
 import radio_feed
 import adsb_feed
+from adsb_diagnostics import diagnostics
 import trace_log
 
 from paths import APP, DATA
@@ -94,7 +95,7 @@ class Handler(mwp_feed.Handler):
             self.start(kind)
             self.wfile.write((APP / "static" / name).read_bytes())
         elif self.path == "/api/adsb":
-            self.reply(adsb_feed.snapshot())
+            self.reply(adsb_feed.snapshot(demo=args.adsb_demo))
         elif self.path == "/api/overlay":
             try:
                 if args.fake_obstacles:
@@ -817,6 +818,7 @@ def main():
     p.add_argument("--project", help="Google Cloud project registered for Earth Engine "
                    "(default: config.ini [earthengine] project)")
     p.add_argument("--demo", action="store_true", help="simulated UAV instead of the radio")
+    p.add_argument("--adsb-demo", action="store_true", help="show fictional ADS-B aircraft with --demo")
     p.add_argument("--fake-obstacles", action="store_true", help="made-up heights, no Earth Engine")
     p.add_argument("--demo-home", type=float, nargs=2, metavar=("LAT", "LON"),
                    help="with --demo: arm point the simulated UAV reports")
@@ -828,6 +830,8 @@ def main():
     p.add_argument("--ground", choices=["fabdem", "copernicus"], default="fabdem",
                    help="ground height under city buildings (fabdem = bare earth, non-commercial licence)")
     args = p.parse_args()
+    if args.adsb_demo and not args.demo:
+        p.error("--adsb-demo requires --demo")
     analysis.configure(args.preset, args.ground)
     print(f"uavmap {VERSION}, data in {DATA}")
     print(f"preset {args.preset}, ground {args.ground}, city data: "
@@ -852,6 +856,10 @@ def main():
     start_city()
 
     server = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
+    adsb_stop = threading.Event()
+    if args.adsb_demo:
+        adsb_worker = threading.Thread(target=adsb_feed.run_demo, args=(adsb_stop,), daemon=True)
+        adsb_worker.start()
     server.daemon_threads = True
     threading.Thread(target=server.serve_forever, daemon=True).start()
     print(f"open http://127.0.0.1:{args.port}")
@@ -870,6 +878,11 @@ def main():
     except KeyboardInterrupt:
         pass
     finally:   # stop the tile workers with the app
+        server.shutdown()
+        adsb_stop.set()
+        if args.adsb_demo:
+            adsb_worker.join()
+            diagnostics.close()
         stop_pools()
         # files are written atomically, so nothing is lost by not waiting on the pools
         sys.stdout.flush()
