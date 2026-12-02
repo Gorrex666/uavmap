@@ -38,7 +38,9 @@ def geometry(center, position):
     return 12742 * math.asin(math.sqrt(min(1, a))), math.degrees(math.atan2(y, x)) % 360
 
 
-def normalize(payload, center, settings, received_at):
+def normalize(payload, center, settings, received_at, hidden=None):
+    """Aircraft to show. hidden (a dict), if given, gets how many were left out and why."""
+    hidden = {} if hidden is None else hidden
     if not isinstance(payload, dict) or not isinstance(payload.get("ac"), list):
         raise ValueError("missing aircraft array")
     timestamp = numeric(payload.get("now"))
@@ -73,11 +75,13 @@ def normalize(payload, center, settings, received_at):
     aircraft = []
     for ident, (age, lat, lon, altitude, on_ground, row) in reports.items():
         altitude_m = altitude * 0.3048
-        if (on_ground and hide_ground) or altitude_m > max_altitude:
-            continue
         distance, bearing = geometry(center, (lat, lon))
         position_age = (response_age + age) * 1000
-        if distance > radius or adsb_feed.data_quality(position_age, settings) == "expired":
+        reason = ("ground" if on_ground and hide_ground else "altitude" if altitude_m > max_altitude
+                  else "distance" if distance > radius
+                  else "old" if adsb_feed.data_quality(position_age, settings) == "expired" else None)
+        if reason:
+            hidden[reason] = hidden.get(reason, 0) + 1
             continue
         track = numeric(row.get("track"))
         speed = numeric(row.get("gs"))   # ground speed, knots
@@ -90,7 +94,7 @@ def normalize(payload, center, settings, received_at):
     return aircraft
 
 
-def fetch(center, settings):
+def fetch(center, settings, hidden=None):
     lat, lon = center
     radius_km = config_number(settings["fetch_radius_km"], 10, 0.1)
     radius_nm = min(250, math.ceil(radius_km / 1.852))
@@ -104,7 +108,7 @@ def fetch(center, settings):
     if len(body) > MAX_BYTES:
         raise ValueError("ADS-B response too large")
     received = time.monotonic()
-    return normalize(json.loads(body), center, settings, time.time()), received
+    return normalize(json.loads(body), center, settings, time.time(), hidden), received
 
 
 def retry_after(value):
@@ -128,6 +132,7 @@ class LiveFeed:
         self.aircraft = []
         self.received = None
         self.fetched_center = None
+        self.hidden = {}
         self.status = "waiting"
 
     def place(self, settings):
@@ -163,7 +168,8 @@ class LiveFeed:
             retry = min(3600, config_number(settings["retry_delay_ms"], 5000, 0) / 1000)
             started = time.monotonic()
             try:
-                aircraft, received = fetch(center, settings)
+                hidden = {}
+                aircraft, received = fetch(center, settings, hidden)
             except HTTPError as error:
                 error.close()
                 status = "rate_limited" if error.code == 429 else "unavailable"
@@ -177,7 +183,7 @@ class LiveFeed:
                 status = "connected"
                 with self.lock:
                     self.aircraft, self.received, self.status = aircraft, received, status
-                    self.fetched_center = center
+                    self.fetched_center, self.hidden = center, hidden
             if status != "connected":
                 with self.lock:
                     self.status = status
@@ -196,8 +202,9 @@ class LiveFeed:
             state["center"] = center
             with self.lock:
                 aircraft, received, state["status"] = self.aircraft, self.received, self.status
+                state["hidden"] = dict(self.hidden)
                 if self.fetched_center != center:
-                    aircraft, received = [], None
+                    aircraft, received, state["hidden"] = [], None, {}
             if center is None:
                 state["status"] = "unknown_airport"
             elif state["status"] == "unknown_airport":

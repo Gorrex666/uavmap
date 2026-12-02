@@ -162,3 +162,34 @@ class AirportModeTest(unittest.TestCase):
         self.settings["airport"] = "SAEZ"
         with patch.object(adsb_feed, "config", return_value=self.settings):
             self.assertEqual(feed.snapshot()["aircraft"], [])
+
+
+class HiddenCountTest(unittest.TestCase):
+    def test_counts_why_aircraft_were_left_out(self):
+        # shaped like a real adsb.fi answer around SABE (2 Dec 2026)
+        now = 1_796_213_060
+        rows = [
+            dict(hex="e80337", alt_baro="ground", gs=15.5, lat=-34.556488, lon=-58.419071, seen_pos=1.8),
+            dict(hex="e80415", alt_baro="ground", gs=0.0, lat=-34.556506, lon=-58.415308, seen_pos=0.1),
+            dict(hex="e0664b", alt_baro=13125, gs=365.6, track=314.89, lat=-34.48, lon=-58.42, seen_pos=0.4),
+            dict(hex="e49524", alt_baro=2400, gs=155.9, track=124.81, lat=-34.479567, lon=-58.558159, seen_pos=0.3),
+            dict(hex="e0240a", alt_baro=1000, lat=-34.56, lon=-58.42, seen_pos=47.3),
+            dict(hex="abc012", alt_baro=1500, gs=120, track=90, lat=-34.55, lon=-58.40, seen_pos=0.2),
+        ]
+        hidden = {}
+        shown = adsb_live.normalize(dict(now=now, ac=rows), adsb_feed.airport("SABE")[:2],
+                                    adsb_feed.DEFAULTS.copy(), now, hidden)
+        self.assertEqual([a["id"] for a in shown], ["abc012"])
+        self.assertEqual(hidden, {"ground": 2, "altitude": 1, "distance": 1, "old": 1})
+
+    def test_snapshot_reports_hidden_counts(self):
+        feed = adsb_live.LiveFeed((0, 0))
+        stop = Mock()
+        stop.is_set.side_effect = [False, True]
+        def fake_fetch(center, settings, hidden):
+            hidden["ground"] = 3
+            return [], 1
+        with patch.object(adsb_feed, "config", return_value=adsb_feed.DEFAULTS.copy()), \
+             patch.object(adsb_live, "fetch", side_effect=fake_fetch):
+            feed.run(stop)
+            self.assertEqual(feed.snapshot()["hidden"], {"ground": 3})
