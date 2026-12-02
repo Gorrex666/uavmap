@@ -110,10 +110,11 @@ LIVE TELEMETRY (panel "Telemetry from the radio", remembered between starts)
   Set the pack in config.ini [battery] (default 6S2P). No airspeed: there is no sensor.
   Everything follows the link by itself: the panel updates the moment GPS or
   attitude arrives (GPS every 100 ms with attitude in between = every 50 ms),
-  the map, the distance to the next waypoint and the approach scope on each new
+  the distance to the next waypoint, the approach scope and the map on each new
   GPS position. Faster telemetry (ELRS packet rate, telemetry ratio) = faster
-  updates, nothing to set. Upper limits for slow computers: config.ini
-  [telemetry] hud_max_rate and map_max_rate (both 30 a second).
+  updates, nothing to set. Upper limits (times a second), config.ini
+  [telemetry]: hud_max_rate 30, waypoint_max_rate 30 (distance and scope),
+  map_max_rate 10 (aircraft on the map, clearance, graph: the heaviest part).
   Battery, link and vario go with the next update. Hover the horizon to see
   the current rate.
   Horizon direction: config.ini in this folder (created at the first start), section

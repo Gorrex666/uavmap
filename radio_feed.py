@@ -616,12 +616,15 @@ RATE_TEXT = """
 # so it adapts by itself to your link (ELRS packet rate, telemetry ratio): faster
 # telemetry = faster updates. These are only upper limits, in times per second;
 # lower them if a slow computer struggles.
-#   hud_max_rate: telemetry panel (horizon, heading, speed, altitude, position),
-#                 on each GPS or attitude message
-#   map_max_rate: aircraft on the map, clearance, distance to the next waypoint and
-#                 the approach scope, on each new GPS position
+#   hud_max_rate:      telemetry panel (horizon, heading, speed, altitude, position),
+#                      on each GPS or attitude message
+#   waypoint_max_rate: distance to the next waypoint and the approach scope (zoomed
+#                      map near a waypoint), on each new GPS position
+#   map_max_rate:      aircraft on the map, clearance box and graph, on each new GPS
+#                      position (the heaviest part: lower = less work)
 hud_max_rate = 30
-map_max_rate = 30
+waypoint_max_rate = 30
+map_max_rate = 10
 """
 
 BATTERY_TEXT = """
@@ -735,7 +738,7 @@ _config = {"mtime": None, "values": {"invert_pitch": True, "invert_roll": False,
                                      "trace": True, "panel_style": "pfd",
                                      "building_layers": ["city", "openbuildings"],
                                      "cells_series": 6, "cells_parallel": 2, "cell_mohm": 16.0,
-                                     "hud_max_rate": 30.0, "map_max_rate": 30.0},
+                                     "hud_max_rate": 30.0, "waypoint_max_rate": 30.0, "map_max_rate": 10.0},
            "error": None}
 
 
@@ -783,6 +786,21 @@ def config():
                 cp = configparser.ConfigParser()
                 cp.read_string(text)
                 mtime = CONFIG_FILE.stat().st_mtime
+            if cp.has_option("telemetry", "map_max_rate") and not cp.has_option("telemetry", "waypoint_max_rate"):
+                # written by the version before the split: add the waypoint limit; a map limit still at
+                # that version's 30 becomes the new 10 (the waypoint part keeps 30)
+                text = CONFIG_FILE.read_text()
+                text = re.sub(r"(?m)^#   map_max_rate: aircraft on the map, clearance, distance to the next waypoint and\n"
+                              r"#\s+the approach scope, on each new GPS position.*\n", "", text, count=1)
+                text = re.sub(r"(?m)^map_max_rate\s*=\s*(\S+).*$",
+                              lambda m: ("# waypoint_max_rate: distance to the next waypoint and the approach scope\n"
+                                         "waypoint_max_rate = 30\n# map_max_rate: aircraft on the map, clearance, graph\n"
+                                         "map_max_rate = " + ("10" if m.group(1) in ("30", "30.0") else m.group(1))),
+                              text, count=1)
+                CONFIG_FILE.write_text(text)
+                cp = configparser.ConfigParser()
+                cp.read_string(text)
+                mtime = CONFIG_FILE.stat().st_mtime
             if not cp.has_section("battery"):   # config.ini from before [battery]: add it once
                 with CONFIG_FILE.open("a") as f:
                     f.write("\n" + BATTERY_TEXT)
@@ -804,7 +822,8 @@ def config():
                 "cells_parallel": cp.getint("battery", "cells_parallel", fallback=2),
                 "cell_mohm": cp.getfloat("battery", "cell_mohm", fallback=16.0),
                 "hud_max_rate": cp.getfloat("telemetry", "hud_max_rate", fallback=30.0),
-                "map_max_rate": cp.getfloat("telemetry", "map_max_rate", fallback=30.0)}
+                "waypoint_max_rate": cp.getfloat("telemetry", "waypoint_max_rate", fallback=30.0),
+                "map_max_rate": cp.getfloat("telemetry", "map_max_rate", fallback=10.0)}
             # check everything first: a wrong value keeps the last good settings
             if not 0 <= vals["recheck_delay_s"] <= 600:
                 raise ValueError(f"recheck_delay_s = {vals['recheck_delay_s']:g} must be 0-600 seconds")
@@ -822,7 +841,7 @@ def config():
                 raise ValueError(f"cells_parallel = {vals['cells_parallel']} must be 1-20")
             if not 0 <= vals["cell_mohm"] <= 500:
                 raise ValueError(f"cell_mohm = {vals['cell_mohm']:g} must be 0-500")
-            for k in ("hud_max_rate", "map_max_rate"):
+            for k in ("hud_max_rate", "waypoint_max_rate", "map_max_rate"):
                 if not 1 <= vals[k] <= 60:
                     raise ValueError(f"{k} = {vals[k]:g} must be 1-60 times a second")
             if vals["panel_style"] not in ("classic", "pfd"):
