@@ -5,6 +5,7 @@ import re
 import threading
 import time
 from email.utils import parsedate_to_datetime
+from http.client import HTTPException
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
@@ -141,7 +142,7 @@ class LiveFeed:
                 delay = max(delay, 30 if error.code in (400, 401, 403, 404, 429) else 0,
                             retry_after(error.headers.get("Retry-After")) if error.headers else 0,
                             retry)
-            except (OSError, ValueError):
+            except (OSError, ValueError, HTTPException):
                 status = "unavailable"
                 delay = max(delay, retry)
             else:
@@ -160,6 +161,7 @@ class LiveFeed:
         active = adsb_feed.enabled(settings)
         state = adsb_feed.overlay_state(settings, "adsb.fi", active=active)
         if active:
+            state["center"] = self.center
             with self.lock:
                 aircraft, received, state["status"] = self.aircraft, self.received, self.status
             if received is not None:

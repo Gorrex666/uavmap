@@ -2150,7 +2150,7 @@ $('savemission').onclick = async () => {
 };
 
 // Poll the locally enabled overlay. Provider requests are scheduled by the server.
-async function adsbOverlayLoop(started = false) {
+async function adsbOverlayLoop() {
     let delay = 1000;
     try {
         const response = await fetch("/api/adsb", {
@@ -2164,7 +2164,6 @@ async function adsbOverlayLoop(started = false) {
             ADSB.clear();
             return;
         }
-        started = true;
         ADSB.init(map);
         ADSB.render(data);
         const refresh = Number(data.settings.refresh_ms);
@@ -2174,7 +2173,7 @@ async function adsbOverlayLoop(started = false) {
     } catch (error) {
         ADSB.clear();
     }
-    if (started) setTimeout(() => adsbOverlayLoop(started), delay);
+    setTimeout(adsbOverlayLoop, delay);
 }
 
 if (window.ADSB) adsbOverlayLoop();

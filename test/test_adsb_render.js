@@ -8,6 +8,8 @@ test("demo markers update only on change, dim when stale and disappear on expiry
     const markers = new Set();
     const calls = { icon: 0, move: 0, opacity: 0 };
     const status = { style: {}, classList: { toggle() {} } };
+    const message = {};
+    const button = {};
     const layer = {
         addTo() { return this; },
         removeLayer(marker) { markers.delete(marker); },
@@ -16,7 +18,9 @@ test("demo markers update only on change, dim when stale and disappear on expiry
     const L = {
         layerGroup: () => layer,
         control: () => ({ addTo() { this.onAdd(); } }),
-        DomUtil: { create: () => status },
+        DomUtil: { create: tag => ({ div: status, span: message, button })[tag] },
+        DomEvent: { disableClickPropagation() {} },
+        latLng: center => ({ toBounds: meters => ({ center, meters }) }),
         divIcon(options) { calls.icon++; return { options }; },
         marker([lat, lng], options) {
             return {
@@ -35,7 +39,8 @@ test("demo markers update only on change, dim when stale and disappear on expiry
                            { window, L });
     }
     const { ADSB } = window;
-    ADSB.init({});
+    let fitted;
+    ADSB.init({ fitBounds(bounds) { fitted = bounds; } });
     const aircraft = { id: "demo01", lat: 1, lon: 2, altitude_m: 1250, icon_type: "light" };
     const data = {
         source: "simulation", demo: true, active: true, status: "fresh",
@@ -52,21 +57,25 @@ test("demo markers update only on change, dim when stale and disappear on expiry
     ADSB.render({ ...data, status: "stale" });
     assert.deepEqual(calls, { icon: 2, move: 1, opacity: 1 });
     assert.equal([...markers][0].options.opacity, 0.4);
-    assert.match(status.innerHTML, /Stale/);
+    assert.match(message.innerHTML, /Stale/);
     ADSB.render({ ...data, status: "expired" });
     assert.equal(markers.size, 0);
-    assert.match(status.innerHTML, /Expired/);
+    assert.match(message.innerHTML, /Expired/);
     ADSB.render(data);
     ADSB.render({ ...data, source: "external" });
     assert.equal(markers.size, 0);
     assert.equal(status.style.display, "none");
 
     ADSB.render({
-        ...data, source: "adsb.fi", demo: false, status: "rate_limited",
+        ...data, source: "adsb.fi", demo: false, status: "rate_limited", center: [60, 25],
         aircraft: [{ ...aircraft, bearing: 270, quality: "stale" }]
     });
     assert.equal(markers.size, 1);
     assert.equal([...markers][0].options.opacity, 0.4);
-    assert.match(status.innerHTML, /ADS-B LIVE · Provider rate limit/);
-    assert.match(status.innerHTML, /href="https:\/\/adsb\.fi\//);
+    assert.match(message.innerHTML, /ADS-B LIVE · Provider rate limit/);
+    assert.match(message.innerHTML, /href="https:\/\/adsb\.fi\//);
+    assert.equal(fitted, undefined);
+    assert.equal(button.hidden, false);
+    button.onclick();
+    assert.deepEqual(fitted, {center: [60, 25], meters: 20000});
 });

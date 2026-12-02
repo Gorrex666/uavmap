@@ -4,6 +4,9 @@ window.ADSB = (() => {
 
     let layer = null;
     let status = null;
+    let statusMessage = null;
+    let areaButton = null;
+    let liveBounds = null;
 
     const markers = new Map();
 
@@ -93,10 +96,15 @@ window.ADSB = (() => {
                 "div", "adsb-status demo"
             );
 
-            status.innerHTML = `
-                <span class="adsb-status-dot"></span>
-                ADS-B · Simulation
-            `;
+            statusMessage = L.DomUtil.create("span", "", status);
+            areaButton = L.DomUtil.create("button", "", status);
+            areaButton.type = "button";
+            areaButton.textContent = "Show live area";
+            areaButton.hidden = true;
+            L.DomEvent.disableClickPropagation(status);
+            areaButton.onclick = () => {
+                if (liveBounds) map.fitBounds(liveBounds, { padding: [24, 24], maxZoom: 16 });
+            };
 
             return status;
         };
@@ -296,6 +304,10 @@ window.ADSB = (() => {
         }
 
         if (status) {
+            liveBounds = live && Array.isArray(data.center)
+                ? L.latLng(data.center).toBounds(Math.max(1, number(settings.display_radius_km, 10) * 2000))
+                : null;
+            areaButton.hidden = !liveBounds;
             status.style.display =
                 live || bool(settings.show_connection_status)
                 ? "" : "none";
@@ -313,7 +325,7 @@ window.ADSB = (() => {
                 unavailable: "Feed unavailable",
                 rate_limited: "Provider rate limit"
             }[data.status] || "Waiting for data";
-            status.innerHTML = live
+            statusMessage.innerHTML = live
                 ? `<span class="adsb-status-dot"></span>
                    ADS-B LIVE · ${liveMessage} · Informational · <a href="https://adsb.fi/" target="_blank" rel="noopener">adsb.fi</a>`
                 : `<span class="adsb-status-dot"></span> ADS-B DEMO · ${message}`;
@@ -321,6 +333,7 @@ window.ADSB = (() => {
     }
 
     function clear() {
+        liveBounds = null;
         if (layer) layer.clearLayers();
         markers.clear();
 

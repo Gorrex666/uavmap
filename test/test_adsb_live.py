@@ -1,6 +1,7 @@
 import io
 import json
 import unittest
+from http.client import IncompleteRead
 from urllib.error import HTTPError
 from unittest.mock import Mock, patch
 
@@ -64,6 +65,18 @@ class AdsbLiveTest(unittest.TestCase):
             self.assertEqual(snapshot["aircraft"][0]["quality"], "stale")
             clock.return_value = 24
             self.assertEqual(feed.snapshot()["aircraft"], [])
+
+    def test_truncated_response_recovers_on_next_poll(self):
+        feed = adsb_live.LiveFeed(self.center)
+        stop = Mock()
+        stop.is_set.side_effect = [False, False, True]
+        states = []
+        stop.wait.side_effect = lambda delay: states.append(feed.snapshot()["status"])
+        with patch.object(adsb_feed, "config", return_value=self.settings), \
+             patch.object(adsb_live, "fetch", side_effect=[IncompleteRead(b""), ([], 1)]):
+            feed.run(stop)
+            self.assertEqual(states, ["unavailable", "connected"])
+            self.assertEqual(feed.snapshot()["center"], self.center)
 
     def test_disabled_live_feed_sends_no_requests(self):
         self.settings["enabled"] = "off"
