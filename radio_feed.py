@@ -611,6 +611,19 @@ def apply(new, save=True):
 
 # ---- config.ini: settings you edit by hand (created on the first start) ----------
 CONFIG_FILE = DATA / "config.ini"
+RATE_TEXT = """
+# How fast the page follows the aircraft. It updates the moment new data arrives,
+# so it adapts by itself to your link (ELRS packet rate, telemetry ratio): faster
+# telemetry = faster updates. These are only upper limits, in times per second;
+# lower them if a slow computer struggles.
+#   hud_max_rate: telemetry panel (horizon, heading, speed, altitude, position),
+#                 on each GPS or attitude message
+#   map_max_rate: aircraft on the map, clearance, distance to the next waypoint and
+#                 the approach scope, on each new GPS position (12.5 = every 80 ms)
+hud_max_rate = 30
+map_max_rate = 12.5
+"""
+
 BATTERY_TEXT = """
 [battery]
 # The pack, for the battery box in the telemetry panel. Its colour shows the charge
@@ -650,7 +663,7 @@ CONFIG_TEXT = """# uavmap: settings you can edit by hand.
 # Used when the app starts and whenever you save this file with a new value;
 # the port box on the page can still change it until then.
 udp_port = 14550
-
+""" + RATE_TEXT + """
 [horizon]
 # Telemetry panel horizon. yes = flip that axis.
 # INAV sends pitch with the opposite sign (checked on the real UAV: nose up showed
@@ -721,7 +734,8 @@ _config = {"mtime": None, "values": {"invert_pitch": True, "invert_roll": False,
                                      "altitude_mode": "asl", "udp_port": None, "recheck_delay_s": 3.0,
                                      "trace": True, "panel_style": "pfd",
                                      "building_layers": ["city", "openbuildings"],
-                                     "cells_series": 6, "cells_parallel": 2, "cell_mohm": 16.0},
+                                     "cells_series": 6, "cells_parallel": 2, "cell_mohm": 16.0,
+                                     "hud_max_rate": 30.0, "map_max_rate": 12.5},
            "error": None}
 
 
@@ -757,6 +771,18 @@ def config():
         if mtime != _config["mtime"]:
             cp = configparser.ConfigParser()
             cp.read_string(CONFIG_FILE.read_text())
+            if not cp.has_option("telemetry", "hud_max_rate"):   # from before the rate limits: add them once
+                text = CONFIG_FILE.read_text()
+                if cp.has_section("telemetry"):
+                    text = re.sub(r"(?m)^(udp_port\s*=.*)$", lambda m: m.group(1) + "\n" + RATE_TEXT, text, count=1) \
+                        if re.search(r"(?m)^udp_port\s*=", text) else \
+                        re.sub(r"(?m)^\[telemetry\]\s*$", lambda m: "[telemetry]\n" + RATE_TEXT, text, count=1)
+                else:
+                    text += "\n[telemetry]\n" + RATE_TEXT
+                CONFIG_FILE.write_text(text)
+                cp = configparser.ConfigParser()
+                cp.read_string(text)
+                mtime = CONFIG_FILE.stat().st_mtime
             if not cp.has_section("battery"):   # config.ini from before [battery]: add it once
                 with CONFIG_FILE.open("a") as f:
                     f.write("\n" + BATTERY_TEXT)
@@ -776,7 +802,9 @@ def config():
                     "map", "building_layers", fallback="city, openbuildings").split(",") if v.strip()],
                 "cells_series": cp.getint("battery", "cells_series", fallback=6),
                 "cells_parallel": cp.getint("battery", "cells_parallel", fallback=2),
-                "cell_mohm": cp.getfloat("battery", "cell_mohm", fallback=16.0)}
+                "cell_mohm": cp.getfloat("battery", "cell_mohm", fallback=16.0),
+                "hud_max_rate": cp.getfloat("telemetry", "hud_max_rate", fallback=30.0),
+                "map_max_rate": cp.getfloat("telemetry", "map_max_rate", fallback=12.5)}
             # check everything first: a wrong value keeps the last good settings
             if not 0 <= vals["recheck_delay_s"] <= 600:
                 raise ValueError(f"recheck_delay_s = {vals['recheck_delay_s']:g} must be 0-600 seconds")
@@ -794,9 +822,13 @@ def config():
                 raise ValueError(f"cells_parallel = {vals['cells_parallel']} must be 1-20")
             if not 0 <= vals["cell_mohm"] <= 500:
                 raise ValueError(f"cell_mohm = {vals['cell_mohm']:g} must be 0-500")
+            for k in ("hud_max_rate", "map_max_rate"):
+                if not 1 <= vals[k] <= 60:
+                    raise ValueError(f"{k} = {vals[k]:g} must be 1-60 times a second")
             if vals["panel_style"] not in ("classic", "pfd"):
                 raise ValueError(f"panel_style = {vals['panel_style']} unknown (use classic or pfd)")
             _config["values"] = vals
+            feed.STREAM_MAX_HZ = vals["hud_max_rate"]
             if vals["altitude_mode"] not in ALTITUDE_MODES:
                 bad = vals["altitude_mode"]
                 vals["altitude_mode"] = "asl"

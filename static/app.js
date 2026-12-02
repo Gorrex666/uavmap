@@ -683,7 +683,7 @@ $('scopeon').onchange = () => {
   try { localStorage.setItem('uavmap-scope', scopeOn ? 'on' : 'off'); } catch (e) { /* no storage */ }
   live();
 };
-// on press, not click: the card is rebuilt up to 12 times a second, a click could land on a new one
+// on press, not click: the card is rebuilt many times a second, a click could land on a new one
 $('nextwp').onpointerdown = e => {
   if (e.button !== 0) return;
   if (e.target.closest('.nfold') || !nextOpen) { e.preventDefault(); nextOpen = !nextOpen; live(); }
@@ -1686,10 +1686,12 @@ window.addEventListener('resize', tpPlace);
 tpPlace();
 tpanel.update(null);
 
-// live position, clearance, graph, next-waypoint distance and approach scope: at most every
-// LIVE_MS (about 4 ms of work each time on a slow notebook); the telemetry panel updates on every message
-const LIVE_MS = 80;
-let liveTimer = null, liveLast = 0;
+// live position, clearance, graph, next-waypoint distance and approach scope: on each new GPS
+// position, so they follow the link's speed by themselves, at most every LIVE_MS (about 4 ms
+// of work each time on a slow notebook). config.ini [telemetry] map_max_rate sets it.
+// The telemetry panel updates on every message.
+let LIVE_MS = 80;
+let liveTimer = null, liveLast = 0, livePos = null;
 function liveSoon() {
   if (liveTimer) return;
   const wait = Math.max(0, LIVE_MS - (Date.now() - liveLast));
@@ -1697,9 +1699,11 @@ function liveSoon() {
 }
 const feed = new EventSource('/stream');
 feed.onmessage = e => {
+  const was = uav;
   uav = JSON.parse(e.data);
   tpanel.update(uav);
-  liveSoon();
+  // the map only needs a new GPS position (or the link coming and going): not battery or link numbers
+  if (!was || uav.pos_time !== was.pos_time || uav.connected !== was.connected || uav.source !== was.source) liveSoon();
   followUavHome();
 };
 feed.onerror = () => { uav = null; tpanel.update(uav); live(); };
@@ -1716,6 +1720,7 @@ function telShow(t) {
   put('homerule', 'value', s.home_rule);
   tpanel.setInvert(t.config);
   if (t.config && isFinite(t.config.recheck_delay_s)) recheckDelayMs = 1000 * t.config.recheck_delay_s;
+  if (t.config && t.config.map_max_rate >= 1) LIVE_MS = 1000 / t.config.map_max_rate;
   if (t.config && typeof t.config.trace === 'boolean') TRACE.on = t.config.trace;
   if (t.config) setBuildingOrder(t.config.building_layers);
   if (t.config && t.config.building_layers && document.activeElement !== $('maplayers')) {
