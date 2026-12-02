@@ -371,23 +371,23 @@ def demo_flight():
         home = m["home"] or 0   # ground height at home
         asl = [w["alt"] if w["p3"] & 1 else home + w["alt"] for w in (a, b)]
         alt = asl[0] + (asl[1] - asl[0]) * q["t"]
-        mwp_feed.position(p["lat"] + (q["lat"] - p["lat"]) * t,
-                          p["lon"] + (q["lon"] - p["lon"]) * t, round(alt))
+        lat, lon = p["lat"] + (q["lat"] - p["lat"]) * t, p["lon"] + (q["lon"] - p["lon"]) * t
         course = math.degrees(math.atan2(b["lon"] - a["lon"], b["lat"] - a["lat"])) % 360
         hp = m.get("home_pt") or wps[0]
         demo_t = time.time()
-        mwp_feed.publish(speed_ms=200, course_deg=int(course), sats=14, fix=3,
-                         home_lat=args.demo_home[0] if args.demo_home else hp["lat"],
-                         home_lon=args.demo_home[1] if args.demo_home else hp["lon"],
-                         # made-up values so the telemetry panel can be tried
-                         armed=True, flight_mode="WP", home_note="simulated",
-                         pitch_deg=round(5 * math.sin(demo_t / 3), 1),
-                         roll_deg=round(20 * math.sin(demo_t / 5), 1),
-                         heading_deg=int(course), vario_ms=round(2 * math.sin(demo_t / 4), 1),
-                         volt_v=round(22.4 - (demo_t % 600) / 300, 1), amp_a=8.5, mah=int(demo_t % 600 * 3),
-                         batt_pct=None, lq_up=100 - int(demo_t) % 7, lq_down=98,
-                         rssi_up_dbm=-62, snr_up=9, rssi_down_dbm=-65, snr_down=7, tx_mw=100,
-                         rf_mode=None, link_time=demo_t)
+        mwp_feed.position(lat, lon, round(alt),   # one update, like one radio message
+                          speed_ms=200, course_deg=int(course), sats=14, fix=3,
+                          home_lat=args.demo_home[0] if args.demo_home else hp["lat"],
+                          home_lon=args.demo_home[1] if args.demo_home else hp["lon"],
+                          # made-up values so the telemetry panel can be tried
+                          armed=True, flight_mode="WP", home_note="simulated",
+                          pitch_deg=round(5 * math.sin(demo_t / 3), 1),
+                          roll_deg=round(20 * math.sin(demo_t / 5), 1),
+                          heading_deg=int(course), vario_ms=round(2 * math.sin(demo_t / 4), 1),
+                          volt_v=round(22.4 - (demo_t % 600) / 300, 1), amp_a=8.5, mah=int(demo_t % 600 * 3),
+                          batt_pct=None, lq_up=100 - int(demo_t) % 7, lq_down=98,
+                          rssi_up_dbm=-62, snr_up=9, rssi_down_dbm=-65, snr_down=7, tx_mw=100,
+                          rf_mode=None, link_time=demo_t)
 
 
 def tile_key():
