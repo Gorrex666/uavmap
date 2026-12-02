@@ -131,31 +131,18 @@ class AdsbTest(unittest.TestCase):
         self.assertEqual(self.config.read_text(encoding="utf-8"), "[adsb\n")
 
 
-class OldPrototypeConfigTest(unittest.TestCase):
-    def setUp(self):
-        import radio_feed
-        self.radio_feed = radio_feed
+class SeparateSettingsTest(unittest.TestCase):
+    def test_prediction_settings_are_kept_and_separate_from_the_animation(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
-        self.config = Path(directory.name) / "config.ini"
-        for override in (patch.object(radio_feed, "CONFIG_FILE", self.config),
-                         patch.object(adsb_feed, "CONFIG_FILE", self.config)):
-            override.start()
-            self.addCleanup(override.stop)
-        radio_feed._config["mtime"] = None
-
-    def test_prototype_prediction_off_is_switched_on_once(self):
-        self.config.write_text(self.radio_feed.CONFIG_TEXT.replace(
-            "[adsb]\n", "[adsb]\nprediction_enabled = off\nprediction_delay_ms = 1500\n"))
-        self.radio_feed.config()
-        settings = adsb_feed.config()
-        self.assertEqual(settings["prediction_enabled"], "on")
-        self.assertEqual(settings["prediction_fps"], "0")
-        self.assertNotIn("prediction_delay_ms", self.config.read_text())
-        self.assertIn("airport = SABE", self.config.read_text())
-
-    def test_a_chosen_off_stays_off(self):
-        self.config.write_text(self.radio_feed.CONFIG_TEXT.replace(
-            "[adsb]\n", "[adsb]\nprediction_enabled = off\n"))
-        self.radio_feed.config()
-        self.assertEqual(adsb_feed.config()["prediction_enabled"], "off")
+        config = Path(directory.name) / "config.ini"
+        text = "[adsb]\nprediction_enabled = off\nprediction_delay_ms = 1500\n"
+        config.write_text(text, encoding="utf-8")
+        import radio_feed
+        with patch.object(radio_feed, "CONFIG_FILE", config), patch.object(adsb_feed, "CONFIG_FILE", config):
+            radio_feed._config["mtime"] = None
+            radio_feed.config()
+            settings = adsb_feed.config()
+        self.assertIn(text, config.read_text(encoding="utf-8"))
+        self.assertEqual((settings["prediction_enabled"], settings["prediction_delay_ms"]), ("off", "1500"))
+        self.assertEqual((settings["animate_aircraft"], settings["animation_fps"]), ("yes", "0"))

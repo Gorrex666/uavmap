@@ -182,7 +182,7 @@ test("live status names the airport and explains an unknown code", () => {
 
 test("live aircraft move along their track between updates (dead reckoning)", () => {
     const { ADSB, markers, advance } = setup();
-    const settings = { refresh_ms: "60000", prediction_enabled: "on", prediction_fps: "30", show_bearing: "yes" };
+    const settings = { refresh_ms: "60000", animate_aircraft: "yes", animation_fps: "30", show_bearing: "yes" };
     const plane = { id: "a1", lat: 0, lon: 0, altitude_m: 300, track: 90, speed_mps: 100,
                     bearing: 90, age_ms: 1000, quality: "fresh", stale_in_ms: 4000, expire_in_ms: 14000 };
     const data = { source: "adsb.fi", active: true, status: "connected", center: [0, -0.01],
@@ -196,7 +196,7 @@ test("live aircraft move along their track between updates (dead reckoning)", ()
     assert.ok(Math.abs(metresEast() - 300) < 5, metresEast());
     assert.match(marker.options.icon.options.html, /090°/);
 
-    ADSB.render({ ...data, settings: { ...settings, prediction_enabled: "off" } }, 2000);
+    ADSB.render({ ...data, settings: { ...settings, animate_aircraft: "no" } }, 2000);
     assert.equal(marker.getLatLng().lng, 0);
     advance(1000);
     assert.equal(marker.getLatLng().lng, 0);
@@ -236,7 +236,7 @@ test("by default aircraft move on every frame (no rate cap)", () => {
     const plane = { id: "a1", lat: 0, lon: 0, altitude_m: 300, track: 90, speed_mps: 100, age_ms: 0,
                     quality: "fresh", stale_in_ms: 8000, expire_in_ms: 15000 };
     ADSB.render({ source: "adsb.fi", active: true, status: "connected", center: [0, 0],
-                  settings: { prediction_enabled: "on" }, aircraft: [plane] }, 0);
+                  settings: { prediction_enabled: "off" }, aircraft: [plane] }, 0);   // the other setting: no effect
     const [marker] = markers, seen = new Set();
     for (let i = 0; i < 30; i++) { advance(16); seen.add(marker.getLatLng().lng); }
     assert.ok(seen.size >= 29, seen.size);   // a new position each frame

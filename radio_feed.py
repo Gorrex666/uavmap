@@ -853,16 +853,6 @@ def config():
                     f.write("\n" + BATTERY_TEXT)
                 cp.read_string(BATTERY_TEXT)
                 mtime = CONFIG_FILE.stat().st_mtime
-            if cp.has_option("adsb", "prediction_delay_ms"):
-                # from the ADS-B prototype: its prediction_enabled = off was a default nobody chose,
-                # and it stopped aircraft moving between updates. Switch to the current settings once.
-                text = CONFIG_FILE.read_text()
-                text = re.sub(r"(?m)^prediction_enabled\s*=\s*off\s*$", "prediction_enabled = on", text, count=1)
-                text = re.sub(r"(?m)^prediction_delay_ms\s*=.*$", "prediction_fps = 0", text, count=1)
-                CONFIG_FILE.write_text(text)
-                cp = configparser.ConfigParser()
-                cp.read_string(text)
-                mtime = CONFIG_FILE.stat().st_mtime
             if not cp.has_section("adsb"):   # config.ini from before [adsb]: add it once
                 with CONFIG_FILE.open("a") as f:
                     f.write("\n" + ADSB_TEXT)
