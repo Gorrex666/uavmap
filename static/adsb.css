@@ -81,6 +81,10 @@
     background: #ffcf68;
 }
 
+.adsb-status a {
+    color: #ffcf68;
+}
+
 /* Aircraft visibility fix */
 .adsb-marker {
     overflow: visible !important;

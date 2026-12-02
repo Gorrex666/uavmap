@@ -29,6 +29,7 @@ import ee_setup
 import feed as mwp_feed   # shared live state + /latest and /stream
 import radio_feed
 import adsb_feed
+from adsb_live import LiveFeed
 from adsb_diagnostics import diagnostics
 import trace_log
 
@@ -52,6 +53,7 @@ FILES = {"/": ("index.html", "text/html; charset=utf-8"),
 FILES.update(ADSB_FILES)
 FILES["/adsb_icons.js"] = ("adsb_icons.js", "text/javascript")
 args = None
+live_adsb = None
 TILES = None      # process pool drawing map tiles (keeps the server responsive)
 PRE = None        # one low-priority process pre-drawing zoomed-out tiles
 GROUND_FILE = None
@@ -95,7 +97,7 @@ class Handler(mwp_feed.Handler):
             self.start(kind)
             self.wfile.write((APP / "static" / name).read_bytes())
         elif self.path == "/api/adsb":
-            self.reply(adsb_feed.snapshot(demo=args.adsb_demo))
+            self.reply(live_adsb.snapshot() if live_adsb else adsb_feed.snapshot(demo=args.adsb_demo))
         elif self.path == "/api/overlay":
             try:
                 if args.fake_obstacles:
@@ -813,12 +815,15 @@ def ee_test():
 
 
 def main():
-    global args
+    global args, live_adsb
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--project", help="Google Cloud project registered for Earth Engine "
                    "(default: config.ini [earthengine] project)")
     p.add_argument("--demo", action="store_true", help="simulated UAV instead of the radio")
-    p.add_argument("--adsb-demo", action="store_true", help="show fictional ADS-B aircraft with --demo")
+    adsb_mode = p.add_mutually_exclusive_group()
+    adsb_mode.add_argument("--adsb-demo", action="store_true", help="show fictional ADS-B aircraft with --demo")
+    adsb_mode.add_argument("--adsb-live", type=float, nargs=2, metavar=("LAT", "LON"),
+                           help="query adsb.fi around this point for personal, non-commercial use")
     p.add_argument("--fake-obstacles", action="store_true", help="made-up heights, no Earth Engine")
     p.add_argument("--demo-home", type=float, nargs=2, metavar=("LAT", "LON"),
                    help="with --demo: arm point the simulated UAV reports")
@@ -832,6 +837,13 @@ def main():
     args = p.parse_args()
     if args.adsb_demo and not args.demo:
         p.error("--adsb-demo requires --demo")
+    if args.adsb_live:
+        if args.demo:
+            p.error("--adsb-live cannot be used with --demo")
+        lat, lon = args.adsb_live
+        if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+            p.error("--adsb-live requires valid latitude and longitude")
+        live_adsb = LiveFeed((lat, lon))
     analysis.configure(args.preset, args.ground)
     print(f"uavmap {VERSION}, data in {DATA}")
     print(f"preset {args.preset}, ground {args.ground}, city data: "
@@ -857,8 +869,10 @@ def main():
 
     server = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
     adsb_stop = threading.Event()
-    if args.adsb_demo:
-        adsb_worker = threading.Thread(target=adsb_feed.run_demo, args=(adsb_stop,), daemon=True)
+    adsb_worker = None
+    if args.adsb_demo or live_adsb:
+        target = live_adsb.run if live_adsb else adsb_feed.run_demo
+        adsb_worker = threading.Thread(target=target, args=(adsb_stop,), daemon=True)
         adsb_worker.start()
     server.daemon_threads = True
     threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -880,7 +894,7 @@ def main():
     finally:   # stop the tile workers with the app
         server.shutdown()
         adsb_stop.set()
-        if args.adsb_demo:
+        if adsb_worker:
             adsb_worker.join()
             diagnostics.close()
         stop_pools()

@@ -1,0 +1,171 @@
+"""Opt-in adsb.fi point queries for the informational map overlay."""
+import json
+import math
+import re
+import threading
+import time
+from email.utils import parsedate_to_datetime
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+import adsb_feed
+from adsb_diagnostics import config_number, diagnostics
+
+API = "https://opendata.adsb.fi/api/v3"
+MAX_BYTES = 2 * 1024 * 1024
+
+
+def numeric(value):
+    if type(value) in (int, float):
+        try:
+            if math.isfinite(value):
+                return value
+        except OverflowError:
+            pass
+    return None
+
+
+def geometry(center, position):
+    """Return surface distance in kilometres and initial bearing in degrees."""
+    lat, lon = map(math.radians, center)
+    target_lat, target_lon = map(math.radians, position)
+    delta_lon = target_lon - lon
+    a = (math.sin((target_lat - lat) / 2) ** 2
+         + math.cos(lat) * math.cos(target_lat) * math.sin(delta_lon / 2) ** 2)
+    y = math.sin(delta_lon) * math.cos(target_lat)
+    x = math.cos(lat) * math.sin(target_lat) - math.sin(lat) * math.cos(target_lat) * math.cos(delta_lon)
+    return 12742 * math.asin(math.sqrt(min(1, a))), math.degrees(math.atan2(y, x)) % 360
+
+
+def normalize(payload, center, settings, received_at):
+    if not isinstance(payload, dict) or not isinstance(payload.get("ac"), list):
+        raise ValueError("missing aircraft array")
+    timestamp = numeric(payload.get("now"))
+    if timestamp is None or timestamp <= 0:
+        raise ValueError("missing response timestamp")
+    if timestamp >= 100_000_000_000:
+        timestamp /= 1000
+    response_age = max(0, received_at - timestamp)
+    max_altitude = config_number(settings["max_altitude_m"], 3000, 0)
+    radius = config_number(settings["display_radius_km"], 10, 0)
+    hide_ground = settings["hide_ground_aircraft"].lower() in ("yes", "true", "on", "1")
+    aircraft = {}
+    for row in payload["ac"]:
+        if not isinstance(row, dict):
+            continue
+        ident = row.get("hex")
+        lat, lon, age = (numeric(row.get(key)) for key in ("lat", "lon", "seen_pos"))
+        if (not isinstance(ident, str) or not re.fullmatch(r"[0-9a-fA-F]{6}", ident)
+                or None in (lat, lon, age) or not -90 <= lat <= 90
+                or not -180 <= lon <= 180 or age < 0):
+            continue
+        altitude = row.get("alt_baro")
+        if altitude == "ground":
+            if hide_ground:
+                continue
+            altitude = 0
+        altitude = numeric(altitude)
+        if altitude is None or altitude * 0.3048 > max_altitude:
+            continue
+        distance, bearing = geometry(center, (lat, lon))
+        position_age = (response_age + age) * 1000
+        if distance > radius or adsb_feed.data_quality(position_age, settings) == "expired":
+            continue
+        ident = ident.lower()
+        if ident in aircraft and aircraft[ident]["initial_age_ms"] <= position_age:
+            continue
+        track = numeric(row.get("track"))
+        aircraft[ident] = {
+            "id": ident, "lat": lat, "lon": lon, "altitude_m": altitude * 0.3048,
+            "bearing": bearing, "track": track % 360 if track is not None else None,
+            "initial_age_ms": position_age, "icon_type": adsb_feed.classify_aircraft(row.get("t")),
+        }
+    return list(aircraft.values())
+
+
+def fetch(center, settings):
+    lat, lon = center
+    radius_km = config_number(settings["fetch_radius_km"], 10, 0.1)
+    radius_nm = min(250, math.ceil(radius_km / 1.852))
+    timeout = min(10, config_number(settings["timeout_ms"], 3000, 500) / 1000)
+    req = Request(
+        f"{API}/lat/{lat:.6f}/lon/{lon:.6f}/dist/{radius_nm}",
+        headers={"Accept": "application/json", "User-Agent": "UAVMap/ADS-B"},
+    )
+    with urlopen(req, timeout=timeout) as response:
+        body = response.read(MAX_BYTES + 1)
+    if len(body) > MAX_BYTES:
+        raise ValueError("ADS-B response too large")
+    received = time.monotonic()
+    return normalize(json.loads(body), center, settings, time.time()), received
+
+
+def retry_after(value):
+    if value:
+        try:
+            return max(0, int(value))
+        except ValueError:
+            try:
+                return max(0, parsedate_to_datetime(value).timestamp() - time.time())
+            except (TypeError, ValueError, OverflowError, OSError):
+                pass
+    return 0
+
+
+class LiveFeed:
+    def __init__(self, center):
+        self.center = center
+        self.lock = threading.Lock()
+        self.aircraft = []
+        self.received = None
+        self.status = "waiting"
+
+    def run(self, stop):
+        while not stop.is_set():
+            settings = adsb_feed.config()
+            if not adsb_feed.enabled(settings):
+                with self.lock:
+                    self.aircraft, self.received, self.status = [], None, "waiting"
+                diagnostics.close()
+                stop.wait(1)
+                continue
+            # Provider limit is one request per second. Poll independently of browser tabs.
+            delay = min(3600, config_number(settings["live_refresh_ms"], 5000, 2000) / 1000)
+            retry = min(3600, config_number(settings["retry_delay_ms"], 5000, 0) / 1000)
+            started = time.monotonic()
+            try:
+                aircraft, received = fetch(self.center, settings)
+            except HTTPError as error:
+                error.close()
+                status = "rate_limited" if error.code == 429 else "unavailable"
+                delay = max(delay, 30 if error.code in (400, 401, 403, 404, 429) else 0,
+                            retry_after(error.headers.get("Retry-After")) if error.headers else 0,
+                            retry)
+            except (OSError, ValueError):
+                status = "unavailable"
+                delay = max(delay, retry)
+            else:
+                status = "connected"
+                with self.lock:
+                    self.aircraft, self.received, self.status = aircraft, received, status
+            if status != "connected":
+                with self.lock:
+                    self.status = status
+            diagnostics.record(settings, "provider_poll", source="adsb.fi",
+                               duration_ms=(time.monotonic() - started) * 1000, status=status)
+            stop.wait(min(delay, threading.TIMEOUT_MAX / 2))
+
+    def snapshot(self):
+        settings = adsb_feed.config()
+        active = adsb_feed.enabled(settings)
+        state = adsb_feed.overlay_state(settings, "adsb.fi", active=active)
+        if active:
+            with self.lock:
+                aircraft, received, state["status"] = self.aircraft, self.received, self.status
+            if received is not None:
+                elapsed = (time.monotonic() - received) * 1000
+                for item in aircraft:
+                    quality = adsb_feed.data_quality(item["initial_age_ms"] + elapsed, settings)
+                    if quality != "expired":
+                        state["aircraft"].append(dict(item, quality=quality))
+        return state

@@ -151,7 +151,7 @@ window.ADSB = (() => {
             : 0;
 
         const bearing = Math.round(
-            number(aircraft.demo_bearing, 0)
+            number(aircraft.bearing ?? aircraft.demo_bearing, 0)
         );
 
         const altitude = Math.round(
@@ -228,22 +228,26 @@ window.ADSB = (() => {
         };
     }
 
-    function renderDemo(data) {
+    function render(data) {
         if (!layer) return;
-        if (data.source !== "simulation" || !data.demo || !data.active) {
+        const demo = data.source === "simulation" && data.demo;
+        const live = data.source === "adsb.fi";
+        if ((!demo && !live) || !data.active) {
             clear();
             return;
         }
 
         const settings = data.settings || {};
-        const aircraft = ["fresh", "stale"].includes(data.status)
+        const aircraft = live || ["fresh", "stale"].includes(data.status)
             ? data.aircraft : [];
         const seen = new Set();
         const baseOpacity = Math.max(0, Math.min(1, number(settings.icon_opacity, 1)));
         const staleOpacity = Math.max(0, Math.min(1, number(settings.stale_icon_opacity, 0.35)));
-        const opacity = data.status === "stale" ? baseOpacity * staleOpacity : baseOpacity;
 
         for (const a of aircraft) {
+            const quality = live ? a.quality : data.status;
+            if (quality !== "fresh" && quality !== "stale") continue;
+            const opacity = quality === "stale" ? baseOpacity * staleOpacity : baseOpacity;
             if (!Number.isFinite(a.lat) ||
                 !Number.isFinite(a.lon)) {
                 continue;
@@ -293,20 +297,26 @@ window.ADSB = (() => {
 
         if (status) {
             status.style.display =
-                bool(settings.show_connection_status)
+                live || bool(settings.show_connection_status)
                 ? "" : "none";
 
-            status.classList.toggle("demo", data.status === "fresh");
+            status.classList.toggle("demo", data.status === "fresh" || data.status === "connected");
             const message = {
                 fresh: `${markers.size} aircraft`,
                 stale: `${markers.size} aircraft · Stale`,
                 expired: "Expired",
                 offline: "Waiting for simulation"
             }[data.status] || "Waiting for simulation";
-            status.innerHTML = `
-                <span class="adsb-status-dot"></span>
-                ADS-B DEMO · ${message}
-            `;
+            const liveMessage = {
+                connected: `${markers.size} aircraft`,
+                waiting: "Waiting for data",
+                unavailable: "Feed unavailable",
+                rate_limited: "Provider rate limit"
+            }[data.status] || "Waiting for data";
+            status.innerHTML = live
+                ? `<span class="adsb-status-dot"></span>
+                   ADS-B LIVE · ${liveMessage} · Informational · <a href="https://adsb.fi/" target="_blank" rel="noopener">adsb.fi</a>`
+                : `<span class="adsb-status-dot"></span> ADS-B DEMO · ${message}`;
         }
     }
 
@@ -321,7 +331,7 @@ window.ADSB = (() => {
 
     return {
         init,
-        renderDemo,
+        render,
         clear
     };
 })();

@@ -1,0 +1,77 @@
+import io
+import json
+import unittest
+from urllib.error import HTTPError
+from unittest.mock import Mock, patch
+
+import adsb_feed
+import adsb_live
+
+
+class AdsbLiveTest(unittest.TestCase):
+    def setUp(self):
+        self.settings = adsb_feed.DEFAULTS.copy()
+        self.center = (0, 0)
+        self.now = 1_800_000_000
+        self.row = dict(hex="abc012", lat=0, lon=0.01, seen_pos=1,
+                        alt_baro=1000, track=90, t="C172")
+
+    def test_normalize_selects_newest_valid_in_range(self):
+        rows = [
+            dict(self.row, seen_pos=2, alt_baro=2000),
+            dict(self.row, hex="ABC012"),
+            dict(self.row, hex="000001", lat=1),
+            dict(self.row, hex="000002", alt_baro=10000),
+            dict(self.row, hex="000003", alt_baro="ground"),
+            dict(self.row, hex="000004", seen_pos=20),
+            dict(self.row, hex="000005", seen_pos=None),
+            dict(self.row, hex="000006", lat=True),
+        ]
+        aircraft, = adsb_live.normalize(dict(now=self.now * 1000, ac=rows),
+                                       self.center, self.settings, self.now + 1)
+        self.assertEqual(aircraft["id"], "abc012")
+        self.assertAlmostEqual(aircraft["altitude_m"], 304.8)
+        self.assertEqual(aircraft["initial_age_ms"], 2000)
+        self.assertEqual(aircraft["icon_type"], "light")
+        self.assertAlmostEqual(aircraft["bearing"], 90)
+
+    def test_fetch_uses_fixed_https_endpoint_and_nautical_miles(self):
+        body = io.BytesIO(json.dumps(dict(now=self.now, ac=[self.row])).encode())
+        with patch.object(adsb_live, "urlopen", return_value=body) as urlopen, \
+             patch.object(adsb_live.time, "time", return_value=self.now):
+            aircraft, _ = adsb_live.fetch(self.center, self.settings)
+        self.assertEqual(len(aircraft), 1)
+        request, = urlopen.call_args.args
+        self.assertEqual(request.full_url,
+                         "https://opendata.adsb.fi/api/v3/lat/0.000000/lon/0.000000/dist/6")
+        self.assertEqual(urlopen.call_args.kwargs["timeout"], 3)
+
+    def test_rate_limit_preserves_cache_until_position_expires(self):
+        error = HTTPError(adsb_live.API, 429, "rate limit", {"Retry-After": "120"}, None)
+        feed = adsb_live.LiveFeed(self.center)
+        feed.aircraft = adsb_live.normalize(dict(now=self.now, ac=[self.row]),
+                                          self.center, self.settings, self.now)
+        feed.received = 10
+        stop = Mock()
+        stop.is_set.side_effect = [False, True]
+        with patch.object(adsb_feed, "config", return_value=self.settings), \
+             patch.object(adsb_live, "fetch", side_effect=error), \
+             patch.object(adsb_live.time, "monotonic", return_value=15) as clock:
+            feed.run(stop)
+            stop.wait.assert_called_once_with(120)
+            snapshot = feed.snapshot()
+            self.assertEqual(snapshot["status"], "rate_limited")
+            self.assertEqual(snapshot["aircraft"][0]["quality"], "stale")
+            clock.return_value = 24
+            self.assertEqual(feed.snapshot()["aircraft"], [])
+
+    def test_disabled_live_feed_sends_no_requests(self):
+        self.settings["enabled"] = "off"
+        feed = adsb_live.LiveFeed(self.center)
+        stop = Mock()
+        stop.is_set.side_effect = [False, True]
+        with patch.object(adsb_feed, "config", return_value=self.settings), \
+             patch.object(adsb_live, "fetch") as fetch:
+            feed.run(stop)
+            fetch.assert_not_called()
+            self.assertFalse(feed.snapshot()["active"])

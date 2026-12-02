@@ -43,21 +43,30 @@ test("demo markers update only on change, dim when stale and disappear on expiry
                     icon_opacity: "0.8", stale_icon_opacity: "0.5" },
         aircraft: [aircraft, { ...aircraft, id: "high", altitude_m: 4500 }]
     };
-    ADSB.renderDemo(data);
-    ADSB.renderDemo(data);
+    ADSB.render(data);
+    ADSB.render(data);
     assert.equal(markers.size, 1);
     assert.deepEqual(calls, { icon: 1, move: 0, opacity: 0 });
     aircraft.lat++;
     aircraft.altitude_m++;
-    ADSB.renderDemo({ ...data, status: "stale" });
+    ADSB.render({ ...data, status: "stale" });
     assert.deepEqual(calls, { icon: 2, move: 1, opacity: 1 });
     assert.equal([...markers][0].options.opacity, 0.4);
     assert.match(status.innerHTML, /Stale/);
-    ADSB.renderDemo({ ...data, status: "expired" });
+    ADSB.render({ ...data, status: "expired" });
     assert.equal(markers.size, 0);
     assert.match(status.innerHTML, /Expired/);
-    ADSB.renderDemo(data);
-    ADSB.renderDemo({ ...data, source: "external" });
+    ADSB.render(data);
+    ADSB.render({ ...data, source: "external" });
     assert.equal(markers.size, 0);
     assert.equal(status.style.display, "none");
+
+    ADSB.render({
+        ...data, source: "adsb.fi", demo: false, status: "rate_limited",
+        aircraft: [{ ...aircraft, bearing: 270, quality: "stale" }]
+    });
+    assert.equal(markers.size, 1);
+    assert.equal([...markers][0].options.opacity, 0.4);
+    assert.match(status.innerHTML, /ADS-B LIVE · Provider rate limit/);
+    assert.match(status.innerHTML, /href="https:\/\/adsb\.fi\//);
 });

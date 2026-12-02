@@ -3,6 +3,8 @@
 [adsb]
 enabled = yes
 refresh_ms = 1000
+# Interval between adsb.fi polls in live mode.
+live_refresh_ms = 5000
 timeout_ms = 3000
 retry_delay_ms = 5000
 fetch_radius_km = 10
