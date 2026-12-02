@@ -125,10 +125,10 @@ class Decoder:
         lat, lon, spd, hdg, alt, sats = struct.unpack(">iiHHHB", p[:15])
         lat, lon, alt = lat / 1e7, lon / 1e7, alt - 1000   # alt: metres ASL
         good = not (lat == 0 and lon == 0)
-        feed.position(lat, lon, alt)   # 0,0 (no fix) is not plotted
+        # one update for the whole message (the page gets it at once); 0,0 (no fix) is not plotted.
         # CRSF has no fix type: count a position with 4+ satellites as 3D
-        feed.publish(speed_ms=round(spd / 36, 2), course_deg=hdg / 100, sats=sats,
-                     fix=3 if good and sats >= 4 else 0)
+        feed.position(lat, lon, alt, speed_ms=round(spd / 36, 2), course_deg=hdg / 100, sats=sats,
+                      fix=3 if good and sats >= 4 else 0)
         if not good:
             return
         self.gps = (now, lat, lon, alt)

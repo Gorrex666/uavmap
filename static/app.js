@@ -668,11 +668,12 @@ function showNext(u, best, stale) {
   const txt = dist >= 1000 ? `${(dist / 1000).toFixed(2)} km` : `${Math.round(dist)} m`;
   box.classList.toggle('folded', !nextOpen);
   box.classList.toggle('wide', nextOpen && si !== null);
-  box.innerHTML = nextOpen
+  const html = nextOpen
     ? `<button class="nfold" title="Hide">–</button><div class="row"><span class="wp">→ ${name}</span><span class="dist">${txt}</span></div>`
       + (direct ? '<small>direct (off the route)</small>' : '')
       + (si !== null ? scopeSvg(u, M.wps[si]) : '')
     : `<span class="wp">→</span><button class="nfold" title="Show the distance to the next waypoint">+</button>`;
+  if (html !== box._html) { box._html = html; box.innerHTML = html; }   // unchanged: no work
   box.classList.toggle('stale', !!stale);
   box.style.display = nextOpen ? 'block' : 'flex';
 }
@@ -682,8 +683,10 @@ $('scopeon').onchange = () => {
   try { localStorage.setItem('uavmap-scope', scopeOn ? 'on' : 'off'); } catch (e) { /* no storage */ }
   live();
 };
-$('nextwp').onclick = e => {
-  if (e.target.closest('.nfold') || !nextOpen) { nextOpen = !nextOpen; live(); }
+// on press, not click: the card is rebuilt up to 12 times a second, a click could land on a new one
+$('nextwp').onpointerdown = e => {
+  if (e.button !== 0) return;
+  if (e.target.closest('.nfold') || !nextOpen) { e.preventDefault(); nextOpen = !nextOpen; live(); }
 };
 function live() {
   onRoute = null; onGraph = null;
@@ -1683,11 +1686,13 @@ window.addEventListener('resize', tpPlace);
 tpPlace();
 tpanel.update(null);
 
-// live position and graph: at most 5 times a second (the telemetry panel updates on every message)
+// live position, clearance, graph, next-waypoint distance and approach scope: at most every
+// LIVE_MS (about 4 ms of work each time on a slow notebook); the telemetry panel updates on every message
+const LIVE_MS = 80;
 let liveTimer = null, liveLast = 0;
 function liveSoon() {
   if (liveTimer) return;
-  const wait = Math.max(0, 200 - (Date.now() - liveLast));
+  const wait = Math.max(0, LIVE_MS - (Date.now() - liveLast));
   liveTimer = setTimeout(() => { liveTimer = null; liveLast = Date.now(); live(); }, wait);
 }
 const feed = new EventSource('/stream');
