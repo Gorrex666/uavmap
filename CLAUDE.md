@@ -36,10 +36,10 @@ User docs: README.md (GitHub), README.txt (full manual), FIELD_INSTALL.txt.
 - `mission_io.py`: lossless read/write of INAV/mwp `.mission` files; `mission_edit.py`: waypoint edits through it
 - `radio_feed.py`: CRSF reader (USB serial or UDP); also holds the default `config.ini` text (CONFIG_TEXT)
 - `feed.py`: shared live UAV state, `/latest` and `/stream` (SSE)
-- `adsb_feed.py` (settings, fictional aircraft for `--adsb-demo`, IATA lookup in `airports_iata.csv`),
+- `adsb_feed.py` (settings, fictional aircraft for `--adsb-demo`, airport lookup in `airports.csv`),
   `adsb_live.py` (adsb.fi), `adsb_diagnostics.py` (optional CSV logs): served at `/api/adsb`; page side
-  `static/adsb*.js`. Without `--demo` the default is live around `config.ini [adsb] airport` (IATA,
-  default AEP); `--adsb-live LAT LON` is a fixed point; plain `--demo` has no aircraft. The map's
+  `static/adsb*.js`. Without `--demo` the default is live around `config.ini [adsb] airport` (ICAO
+  or IATA, default SABE); `--adsb-live LAT LON` is a fixed point; plain `--demo` has no aircraft. The map's
   aircraft button POSTs `/api/adsb` and saves `[adsb] enabled`; off = no requests to adsb.fi.
 - `trace_log.py`: optional freeze/bug tracing to `logs/` (`config.ini [debug] trace`)
 - `static/`: the page (`index.html`, `app.js`, telemetry panel `panel.*`); Leaflet is vendored, don't edit it

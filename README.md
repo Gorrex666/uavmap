@@ -63,7 +63,7 @@ details: [docs/EARTH_ENGINE.md](docs/EARTH_ENGINE.md).
   after installing.
 - Settings: `config.ini` (comments in the file explain each one).
 - Try it with no account and no radio: `cd ~/uavmap && .venv/bin/python app.py --fake-obstacles --demo`
-- **Aircraft (ADS-B):** real aircraft around an airport, from [adsb.fi](https://adsb.fi/), on by default. Set the airport's IATA code in `config.ini`, `[adsb] airport` (default `AEP`, Aeroparque; `EZE` for Ezeiza); a change is picked up without restart. The round **✈** button above the theme button (bottom right) turns the aircraft on and off and saves it in `config.ini` (`enabled`); while off, nothing is asked from adsb.fi. **Show live area** fits the area on the map.
+- **Aircraft (ADS-B):** real aircraft around an airport, from [adsb.fi](https://adsb.fi/), on by default. Set the airport in `config.ini`, `[adsb] airport`: ICAO or IATA code (default `SABE`, Aeroparque; `SAEZ` or `EZE` for Ezeiza); a change is picked up without restart. The round **✈** button above the theme button (bottom right) turns the aircraft on and off and saves it in `config.ini` (`enabled`); while off, nothing is asked from adsb.fi. **Show live area** fits the area on the map.
 - Defaults: within 10 km of the airport, below 3,000 m, ground traffic hidden, a new query every five seconds. Labels: bearing from the airport and barometric altitude in metres. Old positions dim, then disappear. More settings: `config.ini.example`.
 - Information only, not for avoiding traffic: many aircraft and drones send no ADS-B, and coverage depends on reception. Use it for personal, non-commercial use under the [adsb.fi terms](https://github.com/adsbfi/opendata#terms). Use independent flight information for operational decisions.
 - `--adsb-live LAT LON` uses a fixed point instead of the airport. `--demo` shows no aircraft; `--demo --adsb-demo` shows three fictional ones.
@@ -83,7 +83,7 @@ this repository, and each keeps its own licence:
 | Tejido Urbano © Gobierno de la Ciudad de Buenos Aires | CC BY 2.5 AR |
 | Background map | © OpenStreetMap contributors |
 | Aircraft positions (ADS-B) | [adsb.fi](https://adsb.fi/) open data, personal non-commercial use |
-| Airport list (`airports_iata.csv`) | [OurAirports](https://ourairports.com/data/), public domain |
+| Airport list (`airports.csv`) | [OurAirports](https://ourairports.com/data/), public domain |
 
 [Leaflet](https://leafletjs.com/) is included in `static/` under its own licence
 (`static/LEAFLET_LICENSE`).

@@ -225,8 +225,8 @@ MAP AND GRAPH
   Aircraft (ADS-B): the round aircraft button above the theme button shows or
   hides real aircraft around an airport, from adsb.fi (on by default; saved in
   config.ini [adsb] enabled; while off nothing is asked from adsb.fi). Airport:
-  config.ini [adsb] airport, an IATA code (default AEP, Aeroparque; EZE for
-  Ezeiza; list in airports_iata.csv), picked up without restart. Shown: within
+  config.ini [adsb] airport, an ICAO or IATA code (default SABE, Aeroparque;
+  SAEZ or EZE for Ezeiza; list in airports.csv), picked up without restart. Shown: within
   10 km, below 3000 m, not on the ground; old positions dim, then disappear.
   Information only: many aircraft and drones send no ADS-B. adsb.fi data is for
   personal, non-commercial use. Other settings: config.ini.example.

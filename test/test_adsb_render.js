@@ -169,8 +169,8 @@ test("live markers age independently between 60-second polls", () => {
 test("live status names the airport and explains an unknown code", () => {
     const { ADSB, message, status } = setup();
     const base = { source: "adsb.fi", active: true, aircraft: [], settings: {} };
-    ADSB.render({ ...base, status: "connected", airport: { code: "AEP" }, center: [-34.56, -58.42] });
-    assert.match(message.innerHTML, /ADS-B LIVE · AEP · 0 aircraft/);
+    ADSB.render({ ...base, status: "connected", airport: { code: "SABE" }, center: [-34.56, -58.42] });
+    assert.match(message.innerHTML, /ADS-B LIVE · SABE · 0 aircraft/);
     assert.equal(status.style.display, "");
     ADSB.render({ ...base, status: "unknown_airport", airport: { code: "ZZZ" }, center: null });
     assert.match(message.innerHTML, /Unknown airport code ZZZ: set config.ini \[adsb\] airport/);

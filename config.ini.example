@@ -5,8 +5,8 @@
 [adsb]
 # yes/no. The aircraft button on the map (above the theme button) changes this.
 enabled = yes
-# IATA airport code (3 letters), looked up in airports_iata.csv.
-airport = AEP
+# Airport: ICAO (4 letters, SABE) or IATA (3 letters, AEP) code, looked up in airports.csv.
+airport = SABE
 refresh_ms = 1000
 # Interval between adsb.fi polls in live mode.
 live_refresh_ms = 5000

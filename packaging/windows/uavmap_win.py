@@ -111,7 +111,7 @@ def selftest():
     from paths import APP
     assert (APP / "static" / "index.html").is_file(), "static files missing"
     import adsb_feed
-    assert adsb_feed.airport("AEP"), "airports_iata.csv missing"
+    assert adsb_feed.airport("SABE"), "airports.csv missing"
     print("airport list OK")
     print("selftest OK")
 
