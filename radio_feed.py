@@ -800,6 +800,32 @@ def set_building_layers(value):
     return {"ok": True, "building_layers": layers}
 
 
+def config_text():
+    """config.ini as text for the page's editor, with a version stamp (its mtime in ns, as a
+    string: too big for a JavaScript number)."""
+    config()   # creates it if missing, adds settings from newer versions
+    return {"text": CONFIG_FILE.read_text(encoding="utf-8", errors="replace"),
+            "mtime": str(CONFIG_FILE.stat().st_mtime_ns)}
+
+
+def save_config_text(text, mtime=None):
+    """Write config.ini from the page's editor. Refused if it is not a valid ini file, or if the
+    file changed on disk since the page loaded it (mtime), so no edit is lost silently."""
+    import configparser
+    if not isinstance(text, str) or len(text) > 200_000:
+        raise ValueError("send the config.ini text (at most 200 kB)")
+    try:
+        configparser.ConfigParser(interpolation=None).read_string(text)
+    except configparser.Error as e:
+        raise ValueError("config.ini would have an error: " + str(e).splitlines()[0][:200]) from None
+    if mtime is not None and CONFIG_FILE.exists() and str(CONFIG_FILE.stat().st_mtime_ns) != str(mtime):
+        raise ValueError("config.ini changed on disk since it was loaded: press Reload, then edit again")
+    tmp = CONFIG_FILE.with_name(CONFIG_FILE.name + ".tmp")
+    tmp.write_text(text if text.endswith("\n") else text + "\n", encoding="utf-8")
+    tmp.replace(CONFIG_FILE)
+    return config_text()
+
+
 def config():
     """Values from config.ini, re-read whenever the file changes."""
     import configparser

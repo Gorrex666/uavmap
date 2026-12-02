@@ -195,7 +195,7 @@ function show(m, fit = true) {
   render();
 }
 function homeInfo() {
-  if (!M) { $('homeinfo').textContent = homeOverride ? `Home: ${homeOverride.src} (used at next Analyze)` : 'Home: from mission file, else WP1'; return; }
+  if (!M) { $('homeinfo').textContent = homeOverride ? `Home: ${homeOverride.src} (used when a mission is checked)` : 'Home: from mission file, else WP1'; return; }
   const h = M.homePt, d = map.distance([h.lat, h.lon], [M.wps[0].lat, M.wps[0].lon]);
   $('homeinfo').textContent = `Home: ${h.src}` + (h.src === 'WP1' ? '' : `, ${Math.round(d)} m from WP1`);
 }
@@ -1054,7 +1054,7 @@ $('file').onchange = async () => {
   if (!$('file').files[0]) return;
   $('text').value = await $('file').files[0].text();
   missionName = $('file').files[0].name;
-  $('check').click();
+  analyze(false);
 };
 // home: null = mission file (mwp planned home) or WP1; else {lat, lon, src}
 let homeOverride = null, picking = false, busy = false;
@@ -1108,7 +1108,6 @@ async function analyze(keep = false, why = 'home') {
     else say('banner', e.message, '#b71c1c');
   } finally { busy = false; }
 }
-$('check').onclick = () => analyze(false);
 // line of sight progress at the top left of the map ("LOS 62%" and a thin line):
 // waiting for Earth Engine = moving line, rays = percent, done = "✓ 23 s" for LOS_PILL_DONE_MS,
 // failed = red until the next calculation. Hidden when nothing is being calculated.
@@ -1211,14 +1210,12 @@ $('saved').onchange = async () => {
   if (!$('saved').value) return;
   reset('Loading…');
   const m = await request('/api/mission/' + $('saved').value);
-  LOS = m.los || null; losMsg = 'No saved line of sight: press Analyze with internet';
+  LOS = m.los || null; losMsg = 'No saved line of sight: load the mission file again with internet';
   $('text').value = m.text || '';
   const OLD = { LITE: 'LOW', BALANCED: 'MID', PRECISE: 'HIGH' };   // saved before the rename
   if (m.preset) $('presetSel').value = OLD[m.preset] || m.preset;
   show(m);
 };
-$('fit').onclick = () => { if (M) map.fitBounds(M.wps.map(w => [w.lat, w.lon]), { padding: [30, 30] }); };
-$('clear').onclick = () => { reset('Cleared'); $('saved').value = ''; };
 $('chart').onclick = e => {
   if (!M) return;
   const W = $('chart').clientWidth;
@@ -1374,7 +1371,7 @@ $('compare').onchange = () => {
   draw();
 };
 // a new preset means a new analysis (saved missions keep the preset they were made with)
-$('presetSel').onchange = () => { if ($('text').value.trim()) $('check').click(); };
+$('presetSel').onchange = () => { if ($('text').value.trim()) analyze(false); };
 // legend for the building colours
 function buildLegend() {
   const P = PALETTE, title = $('legend').firstChild;
@@ -1863,7 +1860,7 @@ function replayShow(t) {
       return `<i class="${k}" style="left:${x}%"></i><span style="left:${x}%;color:${k === 'arm' ? '#ff8a80' : '#c5e1a5'}">${k}</span>`;
     }).join('');
     if (r.mission) fetch('/api/recording_mission?name=' + encodeURIComponent(r.file)).then(x => x.json()).then(m => {
-      if (m.mission && m.mission !== $('text').value) { $('file').value = ''; $('text').value = m.mission; $('check').click(); }
+      if (m.mission && m.mission !== $('text').value) { $('file').value = ''; $('text').value = m.mission; analyze(false); }
     }).catch(() => {});
   }
 }
@@ -2263,3 +2260,23 @@ $('adsbbtn').onclick = async () => {
 };
 
 if (window.ADSB) adsbOverlayLoop();
+
+// config.ini at the bottom of the panel: see and edit the settings; most are used at once
+let cfgMtime = null;
+async function cfgLoad() {
+  try {
+    const r = await request('/api/config');
+    $('cfgtext').value = r.text; cfgMtime = r.mtime;
+    $('cfgstat').textContent = '';
+  } catch (e) { $('cfgstat').textContent = 'not loaded: ' + e.message; }
+}
+$('cfgreload').onclick = cfgLoad;
+$('cfgsave').onclick = async () => {
+  $('cfgstat').textContent = 'saving…';
+  try {
+    const r = await postJson('/api/config', { text: $('cfgtext').value, mtime: cfgMtime });
+    cfgMtime = r.mtime;
+    $('cfgstat').textContent = 'saved';
+  } catch (e) { $('cfgstat').textContent = 'not saved: ' + e.message; }
+};
+cfgLoad();

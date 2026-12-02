@@ -2,7 +2,8 @@ UAVMAP: FIELD NOTEBOOK INSTALLATION (Linux Mint)
 
 ON THIS PC (where the app already works), with internet
   1. Start the app once (icon or ./run_mid.sh), wait for "City map tiles ready"
-     in the terminal, and Analyze the missions you will fly. Stop it (Ctrl+C).
+     in the terminal, and load the missions you will fly
+     (each one is checked as soon as you choose the file). Stop it (Ctrl+C).
   2. Pack everything:
        sh 1pack.sh
      -> creates ~/uavmap_field.tar.gz (about 150 MB). Copy it to a USB stick.

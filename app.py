@@ -96,6 +96,8 @@ class Handler(mwp_feed.Handler):
             name, kind = FILES[self.path]
             self.start(kind)
             self.wfile.write((APP / "static" / name).read_bytes())
+        elif self.path == "/api/config":   # config.ini, for the editor at the bottom of the panel
+            self.reply(radio_feed.config_text())
         elif self.path == "/api/adsb":
             self.reply(live_adsb.snapshot() if live_adsb else adsb_feed.snapshot(demo=args.adsb_demo))
         elif self.path == "/api/overlay":
@@ -200,7 +202,7 @@ class Handler(mwp_feed.Handler):
         if (self.path not in ("/api/analyze", "/api/los", "/api/telemetry", "/api/replay",
                               "/api/mission_edit", "/api/mission_export", "/api/trace",
                               "/api/buildings/download", "/api/buildings/remove", "/api/buildings/restore",
-                              "/api/buildings/build", "/api/buildings/cancel", "/api/map_layers", "/api/adsb")
+                              "/api/buildings/build", "/api/buildings/cancel", "/api/map_layers", "/api/adsb", "/api/config")
                 or self.headers.get("Content-Type") != "application/json"):
             return self.send_error(404)
         if self.path == "/api/buildings/download":
@@ -234,6 +236,18 @@ class Handler(mwp_feed.Handler):
                 return self.reply(live_adsb.snapshot() if live_adsb else adsb_feed.snapshot(demo=True))
             except (ValueError, TypeError) as e:
                 return self.reply({"error": str(e)[:200]}, 400)
+        if self.path == "/api/config":
+            # the config.ini editor at the bottom of the panel
+            try:
+                size = int(self.headers.get("Content-Length", 0))
+                if size > 400_000:
+                    raise ValueError("config.ini text too large")
+                body = json.loads(self.rfile.read(size))
+                if not isinstance(body, dict):
+                    raise ValueError("send {\"text\": ..., \"mtime\": ...}")
+                return self.reply(radio_feed.save_config_text(body.get("text"), body.get("mtime")))
+            except (ValueError, TypeError, OSError) as e:
+                return self.reply({"error": str(e)[:300]}, 400)
         if self.path == "/api/map_layers":
             try:
                 size = int(self.headers.get("Content-Length", 0))

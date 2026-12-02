@@ -161,3 +161,39 @@ class AnimateButtonTest(unittest.TestCase):
             self.assertEqual((settings["enabled"], settings["prediction_enabled"]), ("yes", "off"))
             adsb_feed.set_option("animate_aircraft", True)
             self.assertEqual(adsb_feed.config()["animate_aircraft"], "yes")
+
+
+class ConfigEditorTest(unittest.TestCase):
+    """The config.ini editor at the bottom of the panel."""
+    def setUp(self):
+        import radio_feed
+        self.rf = radio_feed
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.config = Path(directory.name) / "config.ini"
+        override = patch.object(radio_feed, "CONFIG_FILE", self.config)
+        override.start()
+        self.addCleanup(override.stop)
+        radio_feed._config["mtime"] = None
+
+    def test_load_edit_save(self):
+        loaded = self.rf.config_text()
+        self.assertIn("[adsb]", loaded["text"])
+        self.assertIsInstance(loaded["mtime"], str)   # too big for a JavaScript number
+        saved = self.rf.save_config_text(loaded["text"].replace("airport = SABE", "airport = SAEZ"), loaded["mtime"])
+        self.assertIn("airport = SAEZ", self.config.read_text(encoding="utf-8"))
+        self.assertNotEqual(saved["mtime"], loaded["mtime"])
+
+    def test_broken_text_is_refused_and_the_file_kept(self):
+        loaded = self.rf.config_text()
+        with self.assertRaisesRegex(ValueError, "error"):
+            self.rf.save_config_text("[adsb\nairport = X\n", loaded["mtime"])
+        self.assertEqual(self.config.read_text(encoding="utf-8"), loaded["text"])
+
+    def test_a_file_changed_meanwhile_is_not_overwritten(self):
+        loaded = self.rf.config_text()
+        import os, time
+        os.utime(self.config, ns=(time.time_ns(), self.config.stat().st_mtime_ns + 5_000_000_000))
+        with self.assertRaisesRegex(ValueError, "Reload"):
+            self.rf.save_config_text(loaded["text"] + "\n# mine\n", loaded["mtime"])
+        self.assertNotIn("# mine", self.config.read_text(encoding="utf-8"))
