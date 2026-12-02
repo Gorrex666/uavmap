@@ -1,8 +1,11 @@
 # Copy this section into your local config.ini or use it as a new file.
-# ADS-B is only active with --demo --adsb-demo.
+# ADS-B is off unless the app starts with --demo --adsb-demo (fictional aircraft)
+# or --adsb-live LAT LON (real aircraft from adsb.fi around that point).
 [adsb]
 enabled = yes
 refresh_ms = 1000
+# Interval between adsb.fi polls in live mode.
+live_refresh_ms = 5000
 timeout_ms = 3000
 retry_delay_ms = 5000
 fetch_radius_km = 10

@@ -9,6 +9,7 @@ from paths import DATA
 DEFAULTS = {
     "enabled": "yes",
     "refresh_ms": "1000",
+    "live_refresh_ms": "5000",
     "timeout_ms": "3000",
     "retry_delay_ms": "5000",
     "fetch_radius_km": "10",
@@ -128,10 +129,14 @@ def enabled(settings=None):
     )
 
 
-def data_quality(age_ms, settings=None):
-    settings = config() if settings is None else settings
+def freshness_thresholds(settings):
     stale = config_number(settings.get("stale_after_ms"), DEFAULTS["stale_after_ms"], 0)
     expire = config_number(settings.get("expire_after_ms"), DEFAULTS["expire_after_ms"], stale)
+    return stale, expire
+
+
+def data_quality(age_ms, settings=None):
+    stale, expire = freshness_thresholds(config() if settings is None else settings)
     if age_ms >= expire:
         return "expired"
     if age_ms >= stale:
@@ -173,12 +178,9 @@ def publish_demo():
     )
 
 
-def snapshot(demo=False):
-    started = time.monotonic()
-    settings = config()
-    active = demo and enabled(settings)
-    state = {
-        "source": "simulation",
+def overlay_state(settings, source, *, active, demo=False):
+    return {
+        "source": source,
         "status": "offline",
         "aircraft": [],
         "updated": None,
@@ -187,6 +189,13 @@ def snapshot(demo=False):
         "settings": {key: value for key, value in settings.items()
                      if not key.startswith("diagnostic_")},
     }
+
+
+def snapshot(demo=False):
+    started = time.monotonic()
+    settings = config()
+    active = demo and enabled(settings)
+    state = overlay_state(settings, "simulation", active=active, demo=demo)
     if demo:
         age_ms = None
         if active:

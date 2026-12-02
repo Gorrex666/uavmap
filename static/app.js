@@ -2195,10 +2195,10 @@ $('savemission').onclick = async () => {
   }
 };
 
-// Poll only an explicitly started simulation. A disabled demo still polls so
-// changes to its configuration can take effect without reloading the map.
-async function adsbDemoLoop(started = false) {
+// Poll the locally enabled overlay. Provider requests are scheduled by the server.
+async function adsbOverlayLoop() {
     let delay = 1000;
+    const requestedAt = performance.now();
     try {
         const response = await fetch("/api/adsb", {
             cache: "no-store",
@@ -2207,13 +2207,13 @@ async function adsbDemoLoop(started = false) {
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
 
         const data = await response.json();
-        if (data.source !== "simulation" || !data.demo) {
+        if (data.source !== "adsb.fi" && !(data.source === "simulation" && data.demo)) {
             ADSB.clear();
             return;
         }
-        started = true;
         ADSB.init(map);
-        ADSB.renderDemo(data);
+        // Local request time bounds when the server measured the remaining lifetime.
+        ADSB.render(data, requestedAt);
         const refresh = Number(data.settings.refresh_ms);
         if (Number.isFinite(refresh) && refresh > 0) {
             delay = Math.max(250, Math.min(refresh, 60000));
@@ -2221,7 +2221,7 @@ async function adsbDemoLoop(started = false) {
     } catch (error) {
         ADSB.clear();
     }
-    if (started) setTimeout(() => adsbDemoLoop(started), delay);
+    setTimeout(adsbOverlayLoop, delay);
 }
 
-if (window.ADSB) adsbDemoLoop();
+if (window.ADSB) adsbOverlayLoop();

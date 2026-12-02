@@ -66,6 +66,8 @@ details: [docs/EARTH_ENGINE.md](docs/EARTH_ENGINE.md).
 - To show the informational aircraft simulation, add `--adsb-demo` to that command. The fictional aircraft appear near the map's initial view.
 - Copy the `[adsb]` section from `config.ini.example` into your local `config.ini` to override the defaults. Set `enabled = off` to hide the overlay. Stale samples dim and expired samples disappear.
 - Set `diagnostic_logging = on` in `[adsb]` to record demo snapshot processing time and synthetic sample age in CSV files under `logs/adsb` in the data directory. The CSV measures activity inside the simulation.
+- For an informational live overlay, add `--adsb-live LAT LON` when starting UAVMap without `--demo`. The coordinates are the fixed query center sent to [adsb.fi](https://adsb.fi/). Use live mode only for personal, non-commercial use under the [adsb.fi terms](https://github.com/adsbfi/opendata#terms). Coverage depends on reception and the API.
+- Live mode defaults to five seconds between provider queries, a 10 km display radius, and a maximum barometric altitude of 3,000 m. The labels show initial bearing from the query center and barometric altitude converted to metres. Use independent flight information for operational decisions.
 
 Full manual: [README.txt](README.txt). Field notebook: [FIELD_INSTALL.txt](FIELD_INSTALL.txt).
 

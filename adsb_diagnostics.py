@@ -1,4 +1,4 @@
-"""Optional CSV timing for the synthetic ADS-B demo."""
+"""Optional CSV timing for the ADS-B overlay."""
 import csv
 import logging
 import math
@@ -54,7 +54,7 @@ class Diagnostics:
         for old in sorted(directory.glob("adsb_diagnostics_*.csv"), reverse=True)[keep:]:
             old.unlink(missing_ok=True)
 
-    def record(self, settings, event, *, duration_ms=None, position_age_ms=None,
+    def record(self, settings, event, *, source="simulation", duration_ms=None, position_age_ms=None,
                status="", active=True):
         def limit(key, minimum):
             return config_number(settings.get(key), DEFAULTS[key], minimum)
@@ -74,7 +74,7 @@ class Diagnostics:
                 now = time.monotonic()
                 self.writer.writerow((
                     datetime.now(timezone.utc).isoformat(), time.time_ns() // 1_000_000,
-                    round(now * 1000, 3), event, "simulation", duration_ms,
+                    round(now * 1000, 3), event, source, duration_ms,
                     position_age_ms, status,
                 ))
                 if (now - self.last_flush) * 1000 >= limit("diagnostic_flush_ms", 0):
