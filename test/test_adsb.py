@@ -129,3 +129,33 @@ class AdsbTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             adsb_feed.set_enabled(True)
         self.assertEqual(self.config.read_text(encoding="utf-8"), "[adsb\n")
+
+
+class OldPrototypeConfigTest(unittest.TestCase):
+    def setUp(self):
+        import radio_feed
+        self.radio_feed = radio_feed
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.config = Path(directory.name) / "config.ini"
+        for override in (patch.object(radio_feed, "CONFIG_FILE", self.config),
+                         patch.object(adsb_feed, "CONFIG_FILE", self.config)):
+            override.start()
+            self.addCleanup(override.stop)
+        radio_feed._config["mtime"] = None
+
+    def test_prototype_prediction_off_is_switched_on_once(self):
+        self.config.write_text(self.radio_feed.CONFIG_TEXT.replace(
+            "[adsb]\n", "[adsb]\nprediction_enabled = off\nprediction_delay_ms = 1500\n"))
+        self.radio_feed.config()
+        settings = adsb_feed.config()
+        self.assertEqual(settings["prediction_enabled"], "on")
+        self.assertEqual(settings["prediction_fps"], "0")
+        self.assertNotIn("prediction_delay_ms", self.config.read_text())
+        self.assertIn("airport = SABE", self.config.read_text())
+
+    def test_a_chosen_off_stays_off(self):
+        self.config.write_text(self.radio_feed.CONFIG_TEXT.replace(
+            "[adsb]\n", "[adsb]\nprediction_enabled = off\n"))
+        self.radio_feed.config()
+        self.assertEqual(adsb_feed.config()["prediction_enabled"], "off")
