@@ -27,7 +27,11 @@ class AdsbTest(unittest.TestCase):
         template = Path(__file__).resolve().parents[1] / "config.ini.example"
         parser = configparser.ConfigParser(interpolation=None)
         parser.read(template, encoding="utf-8")
-        self.assertEqual(dict(parser["adsb"]), adsb_feed.DEFAULTS)
+        import config_layout
+        # config.ini.example is the file the app writes; its [adsb] values are the code's defaults
+        self.assertEqual(template.read_text(encoding="utf-8"), config_layout.render())
+        self.assertEqual(dict(parser["adsb"]),
+                         {k: v for k, v in adsb_feed.DEFAULTS.items() if k in parser["adsb"]})
         self.assertFalse(self.config.exists())
 
     def test_config_reload_and_disable(self):
@@ -143,7 +147,8 @@ class SeparateSettingsTest(unittest.TestCase):
             radio_feed._config["mtime"] = None
             radio_feed.config()
             settings = adsb_feed.config()
-        self.assertIn(text, config.read_text(encoding="utf-8"))
+        written = config.read_text(encoding="utf-8")   # now in the new layout: kept, same values
+        self.assertIn("prediction_enabled = off\nprediction_delay_ms = 1500\n", written)
         self.assertEqual((settings["prediction_enabled"], settings["prediction_delay_ms"]), ("off", "1500"))
         self.assertEqual((settings["animate_aircraft"], settings["animation_fps"]), ("yes", "0"))
 
@@ -197,3 +202,84 @@ class ConfigEditorTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Reload"):
             self.rf.save_config_text(loaded["text"] + "\n# mine\n", loaded["mtime"])
         self.assertNotIn("# mine", self.config.read_text(encoding="utf-8"))
+
+
+class ConfigLayoutTest(unittest.TestCase):
+    """config.ini: every setting in order, README at the end; older files converted once."""
+    OLD = """# my notes
+[telemetry]
+# my port
+udp_port = 14551
+hud_max_rate = 20
+
+[adsb]
+airport = SAEZ
+prediction_enabled = off
+prediction_delay_ms = 1500
+display_radius_km = 25
+Show_Radius_Circle = on
+
+[mine]
+colour = blue
+"""
+
+    def setUp(self):
+        import radio_feed
+        self.rf = radio_feed
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.dir = Path(directory.name)
+        self.config = self.dir / "config.ini"
+        for override in (patch.object(radio_feed, "CONFIG_FILE", self.config),
+                         patch.object(adsb_feed, "CONFIG_FILE", self.config)):
+            override.start()
+            self.addCleanup(override.stop)
+        radio_feed._config["mtime"] = None
+
+    def test_new_file_lists_every_setting_then_the_readme(self):
+        import config_layout
+        self.rf.config()
+        text = self.config.read_text(encoding="utf-8")
+        self.assertTrue(config_layout.is_current(text))
+        settings, readme = text.split("# ====", 1)
+        parser = configparser.ConfigParser(interpolation=None)
+        parser.read_string(text)
+        for section, keys in config_layout.KNOWN.items():
+            self.assertEqual(list(parser[section]), keys)
+            for key in keys:
+                self.assertIn(f"# {key} =", readme)      # a note for every setting
+        self.assertNotIn("\n#", settings.split("[earthengine]", 1)[1])   # no comments between settings
+
+    def test_old_file_is_converted_once_keeping_every_value(self):
+        self.config.write_text(self.OLD, encoding="utf-8")
+        values = self.rf.config()
+        text = self.config.read_text(encoding="utf-8")
+        self.assertEqual((self.dir / "config.ini.bak").read_text(encoding="utf-8"), self.OLD)
+        parser = configparser.ConfigParser(interpolation=None)
+        parser.optionxform = str
+        parser.read_string(text)
+        self.assertEqual(parser["telemetry"]["udp_port"], "14551")
+        self.assertEqual(parser["telemetry"]["hud_max_rate"], "20")
+        self.assertEqual(parser["telemetry"]["map_max_rate"], "10")          # missing: default added
+        self.assertEqual(parser["adsb"]["airport"], "SAEZ")
+        self.assertEqual(parser["adsb"]["display_radius_km"], "25")
+        self.assertEqual(parser["adsb"]["prediction_enabled"], "off")        # the user's own lines,
+        self.assertEqual(parser["adsb"]["prediction_delay_ms"], "1500")      # kept as they were
+        self.assertEqual(parser["adsb"]["Show_Radius_Circle"], "on")
+        self.assertEqual(parser["mine"]["colour"], "blue")
+        self.assertEqual(values["udp_port"], 14551)
+        self.assertEqual(values["hud_max_rate"], 20)
+        self.assertEqual(adsb_feed.config()["airport"], "SAEZ")
+        # a second start changes nothing and makes no second backup
+        self.rf._config["mtime"] = None
+        self.rf.config()
+        self.assertEqual(self.config.read_text(encoding="utf-8"), text)
+        self.assertFalse((self.dir / "config.ini.bak2").exists())
+
+    def test_buttons_still_write_their_line(self):
+        self.rf.config()
+        adsb_feed.set_option("animate_aircraft", False)
+        adsb_feed.set_enabled(False)
+        settings = adsb_feed.config()
+        self.assertEqual((settings["animate_aircraft"], settings["enabled"]), ("no", "no"))
+        self.assertEqual(self.config.read_text(encoding="utf-8").count("animate_aircraft = "), 2)  # line + note
