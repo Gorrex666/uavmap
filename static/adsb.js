@@ -433,8 +433,17 @@ window.ADSB = (() => {
             }[data.status] || "Waiting for simulation";
             const code = data.airport && /^[A-Z0-9]{3,4}$/.test(data.airport.code || "")
                 ? data.airport.code : "";
+            // say what the filters left out, so a quiet map is not a mystery (config.ini [adsb])
+            const radius = number(settings.display_radius_km, 10);
+            const h = data.hidden || {};
+            const hiddenText = [
+                h.ground && `${h.ground} on the ground`,
+                h.altitude && `${h.altitude} above ${number(settings.max_altitude_m, 3000)} m`,
+                h.distance && `${h.distance} outside ${radius} km`,
+                h.old && `${h.old} with an old position`
+            ].filter(Boolean).join(", ");
             const liveMessage = {
-                connected: `${markers.size} aircraft`,
+                connected: `${markers.size} aircraft within ${radius} km` + (hiddenText ? ` · hidden: ${hiddenText}` : ""),
                 waiting: "Waiting for data",
                 unavailable: "Feed unavailable",
                 rate_limited: "Provider rate limit",

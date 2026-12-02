@@ -228,6 +228,9 @@ MAP AND GRAPH
   config.ini [adsb] airport, an ICAO or IATA code (default SABE, Aeroparque;
   SAEZ or EZE for Ezeiza; list in airports.csv), picked up without restart. Shown: within
   10 km, below 3000 m, not on the ground; old positions dim, then disappear.
+  The status box at the top left says how many aircraft were hidden and why.
+  For more: config.ini [adsb] fetch_radius_km and display_radius_km (keep them
+  equal), max_altitude_m, hide_ground_aircraft = no.
   Between updates (every 5 s) each aircraft moves along its track at its
   reported ground speed, redrawn 30 times a second. That is a prediction: a
   turning aircraft is put right at the next update. config.ini [adsb]

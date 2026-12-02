@@ -204,3 +204,15 @@ test("live aircraft move along their track between updates (dead reckoning)", ()
     ADSB.render({ ...data, aircraft: [{ ...plane, speed_mps: null }] }, 3000);
     assert.equal(marker.getLatLng().lng, 0);
 });
+
+test("live status says how many aircraft the filters hid, and why", () => {
+    const { ADSB, message } = setup();
+    ADSB.render({ source: "adsb.fi", active: true, status: "connected", aircraft: [], center: [0, 0],
+                  airport: { code: "SABE" }, settings: { display_radius_km: "10", max_altitude_m: "3000" },
+                  hidden: { ground: 3, altitude: 1, old: 1 } });
+    assert.match(message.innerHTML,
+        /SABE · 0 aircraft within 10 km · hidden: 3 on the ground, 1 above 3000 m, 1 with an old position/);
+    ADSB.render({ source: "adsb.fi", active: true, status: "connected", aircraft: [], center: [0, 0],
+                  settings: {}, hidden: {} });
+    assert.doesNotMatch(message.innerHTML, /hidden/);
+});
