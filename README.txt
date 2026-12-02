@@ -108,6 +108,15 @@ LIVE TELEMETRY (panel "Telemetry from the radio", remembered between starts)
   throttle (within about 4 % up to 20 A per cell). At rest: 66 % = 3.85 V,
   50 % = 3.71 V, 33 % = 3.57 V per cell. Hover the box to see the estimate.
   Set the pack in config.ini [battery] (default 6S2P). No airspeed: there is no sensor.
+  Waypoint altitude marker (flight display style, mission loaded): a magenta copy of
+  the altitude box on the altitude tape, at the altitude of one waypoint. On that
+  altitude it sits behind the altitude box; more than ~86 m above or below, it stops
+  at the top or bottom of the tape. It starts on the closest waypoint (WP1 if the
+  mission ends at home and the UAV is still there), stays while you get closer, then
+  moves to the next one in order: 150 m after the closest point, or as soon as you
+  move away and the next waypoint is closer. After the last waypoint it goes away.
+  config.ini [horizon]: altitude_marker, marker_switch_after_m (150),
+  marker_switch_early (yes), marker_gps_jitter_m (5).
   Everything follows the link by itself: the panel updates the moment GPS or
   attitude arrives (GPS every 100 ms with attitude in between = every 50 ms),
   the distance to the next waypoint, the approach scope and the map on each new
