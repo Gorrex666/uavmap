@@ -11,6 +11,11 @@ the telemetry the way the radio does over WiFi (CRSF frames over UDP).
 
 Missions: test/dummy_mission.mission (short, 1.5 km) or, with
   --mission test/dummy_mission_south.mission, a 14 km loop over the south of the city.
+  test/close_waypoints.mission: 20 waypoints 100 m apart, a turn at each, 2 km loop
+  back to home. Fly it slowly, slowing for every waypoint (approach scope, distance):
+    python3 test/fake_flight.py --mission test/close_waypoints.mission \
+        --cruise 30 --turn-speed 10 --slow-dist 20 --arm-away 0
+  = 30 km/h, down to 10 km/h from 20 m before each waypoint, about 6 minutes.
 
 What it does (--fast 4 makes it 4 times quicker):
   waits for GPS (WAIT), ready (OK), ARMS 40 m from the planned home (so the app moves
@@ -19,8 +24,11 @@ What it does (--fast 4 makes it 4 times quicker):
 It only sends to this PC (127.0.0.1). Nothing goes to a radio or aircraft.
 
 Speed: cruises at 60 km/h; on legs of 2 km or more it speeds up to 120 km/h and slows
-  again before the waypoint (speeds up and slows at 2.5 m/s per second).
+  again before the waypoint (speeds up and slows at 2.5 m/s per second). It brakes in
+  time to be at --turn-speed (36 km/h) from --slow-dist (5 m) before each waypoint, and
+  speeds up again after it.
 Options: --port 14551  --cruise 60  --max 120 (km/h)  --sprint-leg 2000 (m)  --fast 1
+         --turn-speed 36 (km/h)  --slow-dist 5 (m)
          --arm-away 40 (m, 0 = at planned home)
          --vario (also send a vario frame; your UAV does not, so off by default)
 """
@@ -39,7 +47,6 @@ CLIMB_MS, SINK_MS = 3.0, 2.0
 HZ = 10
 TURN_DEG_S = 45           # how fast it can turn (a small quad turns quickly)
 ACCEL = 2.5               # m/s per second, speeding up and slowing down
-TURN_SPEED = 10           # m/s it slows to for a waypoint turn
 
 
 def crc8(data):
@@ -152,6 +159,9 @@ def main():
     ap.add_argument("--cruise", "--speed", type=float, default=60, help="cruise ground speed in km/h")
     ap.add_argument("--max", type=float, default=120, help="top speed in km/h, used on long legs")
     ap.add_argument("--sprint-leg", type=float, default=2000, help="legs at least this long (m) are flown at --max")
+    ap.add_argument("--turn-speed", type=float, default=36, help="speed at the waypoints, km/h")
+    ap.add_argument("--slow-dist", type=float, default=5,
+                    help="be at --turn-speed from this many metres before each waypoint")
     ap.add_argument("--fast", type=float, default=1, help="run this many times quicker than real time")
     ap.add_argument("--arm-away", type=float, default=40,
                     help="arm this many metres east of the planned home (0 = at it)")
@@ -165,6 +175,7 @@ def main():
     ref = planned
     tx = Sender(args.host, args.port, args.fast, args.vario)
     cruise, top = args.cruise / 3.6, max(args.cruise, args.max) / 3.6
+    turn_v = min(args.turn_speed, args.cruise) / 3.6
     ax, ay = args.arm_away, 0.0                       # arm point, metres from the planned home
     x, y, alt = ax, ay, GROUND_ASL
     course = 0.0
@@ -176,7 +187,8 @@ def main():
         state.update(lat=la, lon=lo, alt=alt)
         tx.tick(state)
 
-    print(f"Sending to UDP {args.host}:{args.port}, cruise {args.cruise:.0f} km/h, top {args.max:.0f} km/h  (Ctrl+C to stop)")
+    print(f"Sending to UDP {args.host}:{args.port}, cruise {args.cruise:.0f} km/h, top {args.max:.0f} km/h, "
+          f"{turn_v * 3.6:.0f} km/h from {args.slow_dist:.0f} m before each waypoint  (Ctrl+C to stop)")
     print("Waiting for GPS (WAIT)...")
     for i in range(HZ * 6):
         send(sats=5 + i // (HZ // 2) if i < HZ * 5 else 14, mode="WAIT")
@@ -212,11 +224,11 @@ def main():
         while True:
             dx, dy = tx_ - x, ty_ - y
             d = math.hypot(dx, dy)
-            # target speed, braking in time to reach the turn speed at the waypoint
-            limit = math.sqrt(TURN_SPEED ** 2 + 2 * ACCEL * max(0, d - 5))
+            # target speed, braking in time to be at the turn speed --slow-dist before the waypoint
+            limit = math.sqrt(turn_v ** 2 + 2 * ACCEL * max(0, d - args.slow_dist))
             goal = min(want_v, limit)
             v += max(-ACCEL / HZ, min(ACCEL / HZ, goal - v))
-            v = max(3, v)
+            v = max(min(3, turn_v), v)
             if d < max(3, v * 0.5):           # waypoint reached (INAV also switches a little early)
                 break
             want = math.degrees(math.atan2(dx, dy)) % 360
