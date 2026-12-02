@@ -35,6 +35,14 @@ class AdsbLiveTest(unittest.TestCase):
         self.assertEqual(aircraft["initial_age_ms"], 2000)
         self.assertEqual(aircraft["icon_type"], "light")
         self.assertAlmostEqual(aircraft["bearing"], 90)
+        self.assertIsNone(aircraft["speed_mps"])
+        fast, = adsb_live.normalize(dict(now=self.now, ac=[dict(self.row, gs=100)]),
+                                    self.center, self.settings, self.now)
+        self.assertAlmostEqual(fast["speed_mps"], 51.4444)
+        for bad in (-5, "fast", True, 5000):
+            slow, = adsb_live.normalize(dict(now=self.now, ac=[dict(self.row, gs=bad)]),
+                                        self.center, self.settings, self.now)
+            self.assertIsNone(slow["speed_mps"])
 
     def test_newest_report_outside_display_filters_suppresses_older_report(self):
         older = dict(self.row, seen_pos=4)
@@ -74,6 +82,7 @@ class AdsbLiveTest(unittest.TestCase):
             self.assertEqual(snapshot["aircraft"][0]["quality"], "stale")
             self.assertEqual(snapshot["aircraft"][0]["stale_in_ms"], 0)
             self.assertEqual(snapshot["aircraft"][0]["expire_in_ms"], 9000)
+            self.assertEqual(snapshot["aircraft"][0]["age_ms"], 6000)
             clock.return_value = 24
             self.assertEqual(feed.snapshot()["aircraft"], [])
 

@@ -80,9 +80,11 @@ def normalize(payload, center, settings, received_at):
         if distance > radius or adsb_feed.data_quality(position_age, settings) == "expired":
             continue
         track = numeric(row.get("track"))
+        speed = numeric(row.get("gs"))   # ground speed, knots
         aircraft.append({
             "id": ident, "lat": lat, "lon": lon, "altitude_m": altitude_m,
             "bearing": bearing, "track": track % 360 if track is not None else None,
+            "speed_mps": speed * 0.514444 if speed is not None and 0 <= speed < 2000 else None,
             "initial_age_ms": position_age, "icon_type": adsb_feed.classify_aircraft(row.get("t")),
         })
     return aircraft
@@ -208,6 +210,6 @@ class LiveFeed:
                     if age < expire:
                         state["aircraft"].append(dict(
                             item, quality="fresh" if age < stale else "stale",
-                            stale_in_ms=max(0, stale - age), expire_in_ms=expire - age,
+                            stale_in_ms=max(0, stale - age), expire_in_ms=expire - age, age_ms=age,
                         ))
         return state

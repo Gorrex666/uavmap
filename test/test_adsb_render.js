@@ -179,3 +179,28 @@ test("live status names the airport and explains an unknown code", () => {
     ADSB.render({ ...base, active: false, status: "waiting" });
     assert.equal(status.style.display, "none");
 });
+
+test("live aircraft move along their track between updates (dead reckoning)", () => {
+    const { ADSB, markers, advance } = setup();
+    const settings = { refresh_ms: "60000", prediction_enabled: "on", prediction_fps: "30", show_bearing: "yes" };
+    const plane = { id: "a1", lat: 0, lon: 0, altitude_m: 300, track: 90, speed_mps: 100,
+                    bearing: 90, age_ms: 1000, quality: "fresh", stale_in_ms: 4000, expire_in_ms: 14000 };
+    const data = { source: "adsb.fi", active: true, status: "connected", center: [0, -0.01],
+                   settings, aircraft: [plane] };
+    ADSB.render(data, 0);
+    const [marker] = markers;
+    const metresEast = () => marker.getLatLng().lng * 111195;
+    assert.ok(Math.abs(metresEast() - 100) < 0.5, metresEast());   // 1 s old at 100 m/s
+    assert.ok(Math.abs(marker.getLatLng().lat) < 1e-9);
+    for (let i = 0; i < 60; i++) advance(1000 / 30);                // two seconds of frames
+    assert.ok(Math.abs(metresEast() - 300) < 5, metresEast());
+    assert.match(marker.options.icon.options.html, /090°/);
+
+    ADSB.render({ ...data, settings: { ...settings, prediction_enabled: "off" } }, 2000);
+    assert.equal(marker.getLatLng().lng, 0);
+    advance(1000);
+    assert.equal(marker.getLatLng().lng, 0);
+
+    ADSB.render({ ...data, aircraft: [{ ...plane, speed_mps: null }] }, 3000);
+    assert.equal(marker.getLatLng().lng, 0);
+});
