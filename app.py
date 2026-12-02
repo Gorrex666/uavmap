@@ -28,12 +28,14 @@ import analysis
 import ee_setup
 import feed as mwp_feed   # shared live state + /latest and /stream
 import radio_feed
+import adsb_feed
 import trace_log
 
 from paths import APP, DATA
 from version import VERSION
 
 CACHE = DATA / "missions"
+ADSB_FILES = {"/adsb.js": ("adsb.js", "application/javascript"), "/adsb.css": ("adsb.css", "text/css")}
 FILES = {"/": ("index.html", "text/html; charset=utf-8"),
          "/app.js": ("app.js", "text/javascript"),
          "/leaflet.js": ("leaflet.js", "text/javascript"),
@@ -46,6 +48,8 @@ FILES = {"/": ("index.html", "text/html; charset=utf-8"),
          "/panel.css": ("panel.css", "text/css"),
          "/images/layers.png": ("images/layers.png", "image/png"),
          "/images/layers-2x.png": ("images/layers-2x.png", "image/png")}
+FILES.update(ADSB_FILES)
+FILES["/adsb_icons.js"] = ("adsb_icons.js", "text/javascript")
 args = None
 TILES = None      # process pool drawing map tiles (keeps the server responsive)
 PRE = None        # one low-priority process pre-drawing zoomed-out tiles
@@ -89,6 +93,8 @@ class Handler(mwp_feed.Handler):
             name, kind = FILES[self.path]
             self.start(kind)
             self.wfile.write((APP / "static" / name).read_bytes())
+        elif self.path == "/api/adsb":
+            self.reply(adsb_feed.snapshot())
         elif self.path == "/api/overlay":
             try:
                 if args.fake_obstacles:

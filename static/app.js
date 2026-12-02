@@ -2148,3 +2148,78 @@ $('savemission').onclick = async () => {
     say('banner', 'Not saved: ' + e.message, '#b71c1c');
   }
 };
+
+// ADS-B overlay
+if (window.ADSB) {
+    ADSB.init(map);
+}
+
+// ADS-B offline prototype refresh
+async function refreshAdsbDemo() {
+    try {
+        const response = await fetch("/api/adsb", {
+            cache: "no-store"
+        });
+
+        if (!response.ok) {
+            throw new Error(`HTTP ${response.status}`);
+        }
+
+        const data = await response.json();
+        ADSB.renderDemo(data);
+
+    } catch (error) {
+        ADSB.clear();
+    }
+}
+
+async function adsbDemoLoop() {
+    await refreshAdsbDemo();
+    setTimeout(adsbDemoLoop, 1000);
+}
+
+if (window.ADSB) {
+    // adsbDemoLoop();
+}
+
+// Temporary ADS-B visual test (fictional aircraft)
+map.whenReady(async () => {
+    const response = await fetch("/api/adsb");
+    const config = await response.json();
+    const center = map.getCenter();
+
+    ADSB.renderDemo({
+        source: "simulation",
+        status: "demo",
+        settings: config.settings,
+        aircraft: [
+            {
+                id: "demo01",
+                icon_type: "helicopter",
+                lat: center.lat + 0.002,
+                lon: center.lng - 0.002,
+                altitude_m: 1250,
+                demo_bearing: 320,
+                track: 160
+            },
+            {
+                id: "demo02",
+                icon_type: "light",
+                lat: center.lat - 0.002,
+                lon: center.lng + 0.002,
+                altitude_m: 840,
+                demo_bearing: 130,
+                track: 55
+            },
+            {
+                id: "demo03",
+                icon_type: "airliner",
+                lat: center.lat + 0.001,
+                lon: center.lng + 0.003,
+                altitude_m: 2350,
+                demo_bearing: 55,
+                track: 280
+            }
+        ]
+    });
+});
