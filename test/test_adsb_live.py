@@ -63,6 +63,8 @@ class AdsbLiveTest(unittest.TestCase):
             snapshot = feed.snapshot()
             self.assertEqual(snapshot["status"], "rate_limited")
             self.assertEqual(snapshot["aircraft"][0]["quality"], "stale")
+            self.assertEqual(snapshot["aircraft"][0]["stale_in_ms"], 0)
+            self.assertEqual(snapshot["aircraft"][0]["expire_in_ms"], 9000)
             clock.return_value = 24
             self.assertEqual(feed.snapshot()["aircraft"], [])
 

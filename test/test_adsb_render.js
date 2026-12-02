@@ -4,7 +4,7 @@ const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
 
-test("demo markers update only on change, dim when stale and disappear on expiry", () => {
+function setup() {
     const markers = new Set();
     const calls = { icon: 0, move: 0, opacity: 0 };
     const status = { style: {}, classList: { toggle() {} } };
@@ -34,13 +34,34 @@ test("demo markers update only on change, dim when stale and disappear on expiry
         }
     };
     const window = {};
+    let now = 0;
+    const timers = new Map();
+    const clock = {
+        performance: { now: () => now },
+        setTimeout(fn, delay) { timers.set(fn, now + delay); return fn; },
+        clearTimeout(fn) { timers.delete(fn); }
+    };
+    function advance(ms) {
+        now += ms;
+        for (const [fn, due] of [...timers]) {
+            if (due <= now) {
+                timers.delete(fn);
+                fn();
+            }
+        }
+    }
     for (const file of ["adsb_icons.js", "adsb.js"]) {
         vm.runInNewContext(fs.readFileSync(path.join(__dirname, "..", "static", file), "utf8"),
-                           { window, L });
+                           { window, L, ...clock });
     }
     const { ADSB } = window;
-    let fitted;
-    ADSB.init({ fitBounds(bounds) { fitted = bounds; } });
+    const map = { fitBounds(bounds) { this.fitted = bounds; } };
+    ADSB.init(map);
+    return { ADSB, markers, calls, status, message, button, map, advance };
+}
+
+test("demo markers update only on change, dim when stale and disappear on expiry", () => {
+    const { ADSB, markers, calls, status, message, button, map } = setup();
     const aircraft = { id: "demo01", lat: 1, lon: 2, altitude_m: 1250, icon_type: "light" };
     const data = {
         source: "simulation", demo: true, active: true, status: "fresh",
@@ -74,8 +95,42 @@ test("demo markers update only on change, dim when stale and disappear on expiry
     assert.equal([...markers][0].options.opacity, 0.4);
     assert.match(message.innerHTML, /ADS-B LIVE · Provider rate limit/);
     assert.match(message.innerHTML, /href="https:\/\/adsb\.fi\//);
-    assert.equal(fitted, undefined);
+    assert.equal(map.fitted, undefined);
     assert.equal(button.hidden, false);
     button.onclick();
-    assert.deepEqual(fitted, {center: [60, 25], meters: 20000});
+    assert.deepEqual(map.fitted, {center: [60, 25], meters: 20000});
+});
+
+test("live markers age independently between 60-second polls", () => {
+    const { ADSB, markers, message, advance } = setup();
+    const sample = {lat: 1, lon: 2, altitude_m: 300, quality: "fresh"};
+    const data = {
+        source: "adsb.fi", active: true, status: "connected", settings: {refresh_ms: "60000"},
+        aircraft: [
+            {...sample, id: "older", stale_in_ms: 3000, expire_in_ms: 13000},
+            {...sample, id: "newer", stale_in_ms: 5000, expire_in_ms: 15000}
+        ]
+    };
+    const opacity = () => [...markers].map(marker => marker.options.opacity);
+    ADSB.render(data);
+    advance(2999);
+    assert.deepEqual(opacity(), [1, 1]);
+    advance(1);
+    assert.deepEqual(opacity(), [0.35, 1]);
+    advance(2000);
+    assert.deepEqual(opacity(), [0.35, 0.35]);
+    advance(8000);
+    assert.deepEqual(opacity(), [0.35]);
+    advance(2000);
+    assert.equal(markers.size, 0);
+    assert.match(message.innerHTML, /0 aircraft/);
+
+    ADSB.render(data);
+    advance(2000);
+    ADSB.render({...data, aircraft: [data.aircraft[1]]});
+    advance(1000);
+    assert.deepEqual(opacity(), [1]);
+    ADSB.clear();
+    advance(5000);
+    assert.equal(markers.size, 0);
 });

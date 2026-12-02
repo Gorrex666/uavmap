@@ -166,8 +166,12 @@ class LiveFeed:
                 aircraft, received, state["status"] = self.aircraft, self.received, self.status
             if received is not None:
                 elapsed = (time.monotonic() - received) * 1000
+                stale, expire = adsb_feed.freshness_thresholds(settings)
                 for item in aircraft:
-                    quality = adsb_feed.data_quality(item["initial_age_ms"] + elapsed, settings)
-                    if quality != "expired":
-                        state["aircraft"].append(dict(item, quality=quality))
+                    age = item["initial_age_ms"] + elapsed
+                    if age < expire:
+                        state["aircraft"].append(dict(
+                            item, quality="fresh" if age < stale else "stale",
+                            stale_in_ms=max(0, stale - age), expire_in_ms=expire - age,
+                        ))
         return state

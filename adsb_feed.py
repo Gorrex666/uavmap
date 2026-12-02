@@ -129,10 +129,14 @@ def enabled(settings=None):
     )
 
 
-def data_quality(age_ms, settings=None):
-    settings = config() if settings is None else settings
+def freshness_thresholds(settings):
     stale = config_number(settings.get("stale_after_ms"), DEFAULTS["stale_after_ms"], 0)
     expire = config_number(settings.get("expire_after_ms"), DEFAULTS["expire_after_ms"], stale)
+    return stale, expire
+
+
+def data_quality(age_ms, settings=None):
+    stale, expire = freshness_thresholds(config() if settings is None else settings)
     if age_ms >= expire:
         return "expired"
     if age_ms >= stale:

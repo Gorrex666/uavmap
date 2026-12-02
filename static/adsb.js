@@ -7,6 +7,7 @@ window.ADSB = (() => {
     let statusMessage = null;
     let areaButton = null;
     let liveBounds = null;
+    let freshnessTimer = null;
 
     const markers = new Map();
 
@@ -236,7 +237,8 @@ window.ADSB = (() => {
         };
     }
 
-    function render(data) {
+    function render(data, receivedAt = performance.now()) {
+        clearTimeout(freshnessTimer);
         if (!layer) return;
         const demo = data.source === "simulation" && data.demo;
         const live = data.source === "adsb.fi";
@@ -249,11 +251,19 @@ window.ADSB = (() => {
         const aircraft = live || ["fresh", "stale"].includes(data.status)
             ? data.aircraft : [];
         const seen = new Set();
+        const elapsed = performance.now() - receivedAt;
+        let nextTransition = Infinity;
         const baseOpacity = Math.max(0, Math.min(1, number(settings.icon_opacity, 1)));
         const staleOpacity = Math.max(0, Math.min(1, number(settings.stale_icon_opacity, 0.35)));
 
         for (const a of aircraft) {
-            const quality = live ? a.quality : data.status;
+            let quality = live ? a.quality : data.status;
+            if (live) {
+                if (elapsed >= a.expire_in_ms) continue;
+                if (elapsed >= a.stale_in_ms) quality = "stale";
+                const deadline = quality === "fresh" ? a.stale_in_ms : a.expire_in_ms;
+                if (Number.isFinite(deadline)) nextTransition = Math.min(nextTransition, deadline);
+            }
             if (quality !== "fresh" && quality !== "stale") continue;
             const opacity = quality === "stale" ? baseOpacity * staleOpacity : baseOpacity;
             if (!Number.isFinite(a.lat) ||
@@ -330,9 +340,15 @@ window.ADSB = (() => {
                    ADS-B LIVE · ${liveMessage} · Informational · <a href="https://adsb.fi/" target="_blank" rel="noopener">adsb.fi</a>`
                 : `<span class="adsb-status-dot"></span> ADS-B DEMO · ${message}`;
         }
+        if (Number.isFinite(nextTransition)) {
+            const delay = Math.ceil(receivedAt + nextTransition - performance.now());
+            freshnessTimer = setTimeout(() => render(data, receivedAt),
+                                        Math.max(0, Math.min(delay, 2147483647)));
+        }
     }
 
     function clear() {
+        clearTimeout(freshnessTimer);
         liveBounds = null;
         if (layer) layer.clearLayers();
         markers.clear();
