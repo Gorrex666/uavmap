@@ -90,7 +90,7 @@ window.TelemetryPanel = (() => {
 
   // Flight display (panel_style = pfd): horizon, speed tape (km/h), altitude tape (m ASL), vertical speed bar.
   // Drawn in a 292 x 260 box, scaled to the canvas.
-  function pfd(c, pitch, roll, kmh, alt, vs) {
+  function pfd(c, pitch, roll, kmh, alt, vs, tgt) {
     // speed tape 0-46 | attitude 46-234, centred on CX = 140 | altitude tape 234-280 | VS bar 280-292
     const g = c.getContext('2d'), W = 292, H = 260, CX = 140, CY = 130, K = c.width / W;
     const known = has(pitch) && has(roll);
@@ -129,7 +129,7 @@ window.TelemetryPanel = (() => {
     g.lineTo(CX + 14, 142); g.lineTo(CX + 20, 142); g.closePath(); g.fill(); g.stroke();
     if (!known) { g.fillStyle = '#fff'; g.font = '12px sans-serif'; g.textAlign = 'center'; g.fillText('no attitude data', CX, CY + 50); }
     tape(g, true, kmh, 3, 10, 5);
-    tape(g, false, alt, 1.5, 20, 10);
+    tape(g, false, alt, 1.5, 20, 10, tgt);
     // vertical speed bar, full at TP_VS_FULL m/s
     g.fillStyle = 'rgba(0,0,0,.6)'; g.fillRect(280, 0, 12, H);
     g.strokeStyle = '#999'; g.lineWidth = 1;
@@ -142,8 +142,10 @@ window.TelemetryPanel = (() => {
     g.strokeStyle = '#ddd'; g.lineWidth = 2; g.beginPath(); g.moveTo(280, CY); g.lineTo(292, CY); g.stroke();
   }
 
-  // moving tape: left = speed (ticks on its right edge), else altitude; v may be unknown
-  function tape(g, left, v, ppu, lab, tick) {
+  // moving tape: left = speed (ticks on its right edge), else altitude; v may be unknown.
+  // tgt (altitude tape only): altitude of the target waypoint, drawn as a magenta copy of the
+  // altitude box over the scale and under the box itself; off the tape it stops at the edge.
+  function tape(g, left, v, ppu, lab, tick, tgt) {
     const x = left ? 0 : 234, w = 46, H = 260, CY = 130, ok = has(v) && isFinite(v);
     g.save();
     g.beginPath(); g.rect(x, 0, w, H); g.clip();
@@ -160,6 +162,13 @@ window.TelemetryPanel = (() => {
       }
     }
     g.restore();
+    if (!left && ok && has(tgt) && isFinite(tgt)) {
+      const y = Math.max(0, Math.min(H, CY - (tgt - v) * ppu));
+      g.save(); g.beginPath(); g.rect(x, 0, w, H); g.clip();
+      g.beginPath(); g.moveTo(x, y); g.lineTo(x + 7, y - 12); g.lineTo(x + 45, y - 12); g.lineTo(x + 45, y + 12); g.lineTo(x + 7, y + 12); g.closePath();
+      g.fillStyle = 'rgba(255,79,216,.18)'; g.fill(); g.strokeStyle = '#ff4fd8'; g.lineWidth = 2; g.stroke();
+      g.restore();
+    }
     g.fillStyle = '#000'; g.strokeStyle = '#fff'; g.lineWidth = 1.2; g.beginPath();
     if (left) { g.moveTo(1, 118); g.lineTo(40, 118); g.lineTo(47, 130); g.lineTo(40, 142); g.lineTo(1, 142); }
     else { g.moveTo(233, 130); g.lineTo(240, 118); g.lineTo(279, 118); g.lineTo(279, 142); g.lineTo(240, 142); }   // mirror of the speed box
@@ -240,7 +249,12 @@ window.TelemetryPanel = (() => {
         : `RSSI ${rssi} dBm\nSNR ${has(snr) ? snr : '—'}` + tx;
     }
 
-    let last;
+    let last, target = null;
+    function setTarget(a) {   // altitude (m ASL) of the waypoint the marker shows, or null
+      if (a === target) return;
+      target = a;
+      if (last) update(last);
+    }
     function update(u) {
       last = u;
       if (u && u.stream_hz) canvas.title = pfdCanvas.title =   // the app updates when flight data arrives
@@ -277,7 +291,7 @@ window.TelemetryPanel = (() => {
 
       const vs = u.vario_ms, bar = q('vsi');
       if (style === 'pfd') {
-        pfd(pfdCanvas, u.pitch_deg, u.roll_deg, has(u.speed_ms) ? u.speed_ms * 3.6 : null, u.alt_asl_m, vs);
+        pfd(pfdCanvas, u.pitch_deg, u.roll_deg, has(u.speed_ms) ? u.speed_ms * 3.6 : null, u.alt_asl_m, vs, target);
         const vp = q('vsp');
         vp.textContent = has(vs) ? (vs > 0 ? '+' : '') + num(vs, 1) : '—';
         vp.style.color = has(vs) && vs > 0.3 ? '#4caf50' : has(vs) && vs < -0.3 ? '#e53935' : '';
@@ -327,7 +341,7 @@ window.TelemetryPanel = (() => {
       const st = s.panel_style === 'classic' ? 'classic' : 'pfd';
       if (st !== style) { style = st; root.classList.toggle('pfdmode', st === 'pfd'); if (last !== undefined) update(last); }
     }
-    return { update, setFolded, setInvert, setScale, head: q('head') };
+    return { update, setFolded, setInvert, setScale, setTarget, head: q('head') };
   }
   return { create };
 })();

@@ -611,6 +611,23 @@ def apply(new, save=True):
 
 # ---- config.ini: settings you edit by hand (created on the first start) ----------
 CONFIG_FILE = DATA / "config.ini"
+MARKER_TEXT = """
+# Waypoint altitude marker (pfd style): a magenta copy of the altitude box on the
+# altitude tape, at the altitude of one waypoint of the loaded mission. It starts on
+# the closest waypoint (WP1 if the mission ends at home and the UAV is still there),
+# stays while the UAV gets closer, then moves to the next one in order:
+#   marker_switch_after_m: once the UAV is this many metres further away than the
+#                          closest it got
+#   marker_switch_early:   yes = also as soon as it moves away and the next waypoint
+#                          is closer (needed when waypoints are closer together than
+#                          marker_switch_after_m)
+#   marker_gps_jitter_m:   moving away by less than this does not count (GPS noise)
+altitude_marker = yes
+marker_switch_after_m = 150
+marker_switch_early = yes
+marker_gps_jitter_m = 5
+"""
+
 RATE_TEXT = """
 # How fast the page follows the aircraft. It updates the moment new data arrives,
 # so it adapts by itself to your link (ELRS packet rate, telemetry ratio): faster
@@ -680,7 +697,7 @@ invert_roll = no
 #             vertical speed bar; radio signal (dBm) shown big in the link box
 #   classic = round horizon with speed, altitude and vertical speed as numbers
 panel_style = pfd
-
+""" + MARKER_TEXT + """
 
 # ===================================================================== RECORDING
 [recording]
@@ -738,7 +755,9 @@ _config = {"mtime": None, "values": {"invert_pitch": True, "invert_roll": False,
                                      "trace": True, "panel_style": "pfd",
                                      "building_layers": ["city", "openbuildings"],
                                      "cells_series": 6, "cells_parallel": 2, "cell_mohm": 16.0,
-                                     "hud_max_rate": 30.0, "waypoint_max_rate": 30.0, "map_max_rate": 10.0},
+                                     "hud_max_rate": 30.0, "waypoint_max_rate": 30.0, "map_max_rate": 10.0,
+                                     "altitude_marker": True, "marker_switch_after_m": 150.0,
+                                     "marker_switch_early": True, "marker_gps_jitter_m": 5.0},
            "error": None}
 
 
@@ -786,6 +805,17 @@ def config():
                 cp = configparser.ConfigParser()
                 cp.read_string(text)
                 mtime = CONFIG_FILE.stat().st_mtime
+            if cp.has_section("horizon") and not cp.has_option("horizon", "altitude_marker"):
+                # from before the waypoint altitude marker: add its settings once, after panel_style
+                text = CONFIG_FILE.read_text()
+                if re.search(r"(?m)^panel_style\s*=", text):
+                    text = re.sub(r"(?m)^(panel_style\s*=.*)$", lambda m: m.group(1) + "\n" + MARKER_TEXT, text, count=1)
+                else:
+                    text = re.sub(r"(?m)^\[horizon\]\s*$", lambda m: "[horizon]\n" + MARKER_TEXT, text, count=1)
+                CONFIG_FILE.write_text(text)
+                cp = configparser.ConfigParser()
+                cp.read_string(text)
+                mtime = CONFIG_FILE.stat().st_mtime
             if cp.has_option("telemetry", "map_max_rate") and not cp.has_option("telemetry", "waypoint_max_rate"):
                 # written by the version before the split: add the waypoint limit; a map limit still at
                 # that version's 30 becomes the new 10 (the waypoint part keeps 30)
@@ -816,6 +846,10 @@ def config():
                 "recheck_delay_s": cp.getfloat("waypoints", "recheck_delay_s", fallback=3.0),
                 "trace": cp.getboolean("debug", "trace", fallback=True),
                 "panel_style": cp.get("horizon", "panel_style", fallback="pfd").strip().lower(),
+                "altitude_marker": cp.getboolean("horizon", "altitude_marker", fallback=True),
+                "marker_switch_after_m": cp.getfloat("horizon", "marker_switch_after_m", fallback=150.0),
+                "marker_switch_early": cp.getboolean("horizon", "marker_switch_early", fallback=True),
+                "marker_gps_jitter_m": cp.getfloat("horizon", "marker_gps_jitter_m", fallback=5.0),
                 "building_layers": [v.strip().lower() for v in cp.get(
                     "map", "building_layers", fallback="city, openbuildings").split(",") if v.strip()],
                 "cells_series": cp.getint("battery", "cells_series", fallback=6),
@@ -844,6 +878,10 @@ def config():
             for k in ("hud_max_rate", "waypoint_max_rate", "map_max_rate"):
                 if not 1 <= vals[k] <= 60:
                     raise ValueError(f"{k} = {vals[k]:g} must be 1-60 times a second")
+            if not 10 <= vals["marker_switch_after_m"] <= 5000:
+                raise ValueError(f"marker_switch_after_m = {vals['marker_switch_after_m']:g} must be 10-5000 m")
+            if not 0 <= vals["marker_gps_jitter_m"] <= 50:
+                raise ValueError(f"marker_gps_jitter_m = {vals['marker_gps_jitter_m']:g} must be 0-50 m")
             if vals["panel_style"] not in ("classic", "pfd"):
                 raise ValueError(f"panel_style = {vals['panel_style']} unknown (use classic or pfd)")
             _config["values"] = vals

@@ -751,7 +751,51 @@ function liveMap() {
 function liveNext() {
   const r = locate(), u = r.u;
   showNext(u && u.lat !== null && u.lat !== undefined ? u : null, r.best, !!r.bad);
+  showTarget(trackTarget(u && u.lat !== null && u.lat !== undefined ? u : null));
 }
+// Altitude marker on the telemetry panel: the altitude of one waypoint, chosen like this:
+// - at the start (or a new mission) the closest waypoint; on a mission that ends back at home,
+//   WP1 while the UAV is still at home (the last waypoint is there too)
+// - while the UAV gets closer it stays, remembering the closest distance reached
+// - it moves to the next waypoint in order (WP3 -> WP4) once the UAV is markerCfg.awayM further
+//   than that, or (markerCfg.early) earlier, once it moves away (more than GPS jitter) and the
+//   next waypoint is closer than this one (waypoints closer together than markerCfg.awayM)
+// - after the last waypoint: no marker
+// config.ini [horizon] altitude_marker, marker_switch_after_m, marker_switch_early, marker_gps_jitter_m
+const markerCfg = { on: true, awayM: 150, early: true, jitterM: 5 };
+let wpTgt = { key: null, i: null, dmin: Infinity };
+function trackTarget(u) {
+  if (!markerCfg.on || !M || !M.wps || !M.wps.length || !u || problem(u)) return null;
+  const wps = M.wps, last = wps.length - 1, dist = i => map.distance([u.lat, u.lon], [wps[i].lat, wps[i].lon]);
+  const key = M._tgtKey || (M._tgtKey = wps.map(w => `${w.lat},${w.lon}`).join(';'));
+  if (wpTgt.key !== key) {   // a new mission (re-analysing the same one keeps the marker where it is)
+    let i = 0;
+    wps.forEach((w, k) => { if (dist(k) < dist(i)) i = k; });
+    const home = M.homePt || wps[0];
+    if (i === last && last > 0 && map.distance([u.lat, u.lon], [home.lat, home.lon]) < 30) i = 0;
+    wpTgt = { key, i, dmin: dist(i) };
+  }
+  while (wpTgt.i <= last) {
+    const d = dist(wpTgt.i);
+    wpTgt.dmin = Math.min(wpTgt.dmin, d);
+    const away = d - wpTgt.dmin;
+    const nextCloser = markerCfg.early && wpTgt.i < last && away > markerCfg.jitterM && dist(wpTgt.i + 1) < d;
+    if (away <= Math.max(markerCfg.awayM, markerCfg.jitterM) && !nextCloser) break;
+    wpTgt.i++; wpTgt.dmin = Infinity;
+  }
+  const w = wps[wpTgt.i];
+  return w && isFinite(w.asl) ? w.asl : null;
+}
+// the pop-out panel gets the marker through a browser channel (it has no mission of its own)
+const panelChannel = 'BroadcastChannel' in window ? new BroadcastChannel('uavmap-panel') : null;
+let panelTarget = null;
+function showTarget(a) {
+  if (a === panelTarget) return;
+  panelTarget = a;
+  try { tpanel.setTarget(a); } catch (e) { /* panel not made yet (page still starting) */ }
+  if (panelChannel) panelChannel.postMessage({ target: a });
+}
+if (panelChannel) panelChannel.onmessage = e => { if (e.data && e.data.hello) panelChannel.postMessage({ target: panelTarget }); };
 function live() { located = null; liveMap(); liveNext(); }   // everything now (settings changed, 1 s check)
 
 // The graph has two layers: the fixed part (grid, buildings, alert level, plan, numbers,
@@ -1748,6 +1792,8 @@ function telShow(t) {
   tpanel.setInvert(t.config);
   if (t.config && isFinite(t.config.recheck_delay_s)) recheckDelayMs = 1000 * t.config.recheck_delay_s;
   if (t.config && t.config.map_max_rate >= 1) liveParts.map.ms = 1000 / t.config.map_max_rate;
+  if (t.config && 'altitude_marker' in t.config) Object.assign(markerCfg, { on: !!t.config.altitude_marker,
+    awayM: t.config.marker_switch_after_m, early: !!t.config.marker_switch_early, jitterM: t.config.marker_gps_jitter_m });
   if (t.config && t.config.waypoint_max_rate >= 1) liveParts.next.ms = 1000 / t.config.waypoint_max_rate;
   if (t.config && typeof t.config.trace === 'boolean') TRACE.on = t.config.trace;
   if (t.config) setBuildingOrder(t.config.building_layers);
