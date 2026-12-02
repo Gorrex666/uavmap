@@ -9,6 +9,7 @@
 Then open http://127.0.0.1:8766
 """
 import argparse
+import gzip
 import hashlib
 import os
 import json
@@ -26,6 +27,7 @@ from pathlib import Path
 
 import analysis
 import ee_setup
+import los_settings
 import feed as mwp_feed   # shared live state + /latest and /stream
 import radio_feed
 import adsb_feed
@@ -58,9 +60,9 @@ TILES = None      # process pool drawing map tiles (keeps the server responsive)
 PRE = None        # one low-priority process pre-drawing zoomed-out tiles
 GROUND_FILE = None
 files = threading.Lock()
-RESULT_VERSION = 3   # bump when results gain new data, so old saved ones are recalculated   # cache file writes (analyses themselves run in parallel)
+RESULT_VERSION = 4   # bump when results gain new data, so old saved ones are recalculated   # cache file writes (analyses themselves run in parallel)
 current = None   # last analyzed mission, used by the demo flight
-los_progress = {"stage": None, "done": 0, "total": 0, "started": None}   # shown in the page
+los_progress = {"stage": None, "done": 0, "total": 0, "started": None, "stage_started": None}   # shown in the page
 
 
 class Handler(mwp_feed.Handler):
@@ -78,8 +80,18 @@ class Handler(mwp_feed.Handler):
         self.end_headers()
 
     def reply(self, obj, status=200):
-        self.start("application/json", status)
-        self.wfile.write(json.dumps(obj).encode())
+        body = json.dumps(obj, separators=(",", ":")).encode()
+        if len(body) > 64_000 and "gzip" in self.headers.get("Accept-Encoding", ""):
+            body = gzip.compress(body, 5)   # line-of-sight results: a tenth of the size
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Encoding", "gzip")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+        else:
+            self.start("application/json", status)
+        self.wfile.write(body)
 
     def local(self):
         # Stops other web sites reaching the app through DNS tricks.
@@ -144,7 +156,12 @@ class Handler(mwp_feed.Handler):
         elif self.path == "/api/info":
             if not args.fake_obstacles and ee_changed():   # page reload after editing config.ini
                 ee_test()
-            self.reply({"preset": args.preset, "presets": list(analysis.PRESETS), "ground": analysis.GROUND,
+            presets = {n: {"label": analysis.preset_label(n), "values": analysis.preset_values(n)}
+                       for n in analysis.PRESETS}
+            self.reply({"preset": args.preset, "presets": list(analysis.PRESETS), "preset_info": presets,
+                        "los_on": los_on(), "settings_warnings": los_settings.get()[1],
+                        "inside_city": los_settings.value("earthengine", "inside_city"),
+                        "ground": analysis.GROUND,
                         "city": analysis.CITY.source if analysis.CITY else None,
                         "ground_grid": bool(analysis.CITY and analysis.CITY.ground),
                         "tiles": tile_key() if analysis.CITY else None, "version": VERSION,
@@ -153,7 +170,8 @@ class Handler(mwp_feed.Handler):
             self.reply(radio_feed.info())
         elif self.path == "/api/los_progress":
             p = dict(los_progress)
-            p["seconds"] = round(time.time() - p["started"]) if p["started"] and p["stage"] else 0
+            p["seconds"] = round(time.time() - p["started"], 1) if p["started"] and p["stage"] else 0
+            p["stage_seconds"] = round(time.time() - p["stage_started"], 1) if p["stage_started"] and p["stage"] else 0
             self.reply(p)
         elif self.path == "/api/recordings":
             self.reply(radio_feed.list_recordings())
@@ -176,9 +194,9 @@ class Handler(mwp_feed.Handler):
             if not (key.isalnum() and f.is_file()):
                 return self.reply({"error": "Not found"}, 404)
             current = json.loads(f.read_text())
-            los = CACHE / f"{key}.los.json"
-            if los.is_file():
-                current["los"] = json.loads(los.read_text())
+            los = read_los(key)
+            if los is not None:
+                current["los"] = los
             self.reply(current)
         else:
             super().do_GET()   # /latest and /stream
@@ -199,7 +217,8 @@ class Handler(mwp_feed.Handler):
             if self.headers.get("Content-Type") != "application/octet-stream":
                 return self.send_error(404)
             return self.reply(*buildings_upload(self))
-        if (self.path not in ("/api/analyze", "/api/los", "/api/telemetry", "/api/replay",
+        if (self.path not in ("/api/analyze", "/api/los", "/api/los_estimate", "/api/los_switch",
+                              "/api/telemetry", "/api/replay",
                               "/api/mission_edit", "/api/mission_export", "/api/trace",
                               "/api/buildings/download", "/api/buildings/remove", "/api/buildings/restore",
                               "/api/buildings/build", "/api/buildings/cancel", "/api/map_layers", "/api/adsb", "/api/config")
@@ -248,6 +267,29 @@ class Handler(mwp_feed.Handler):
                 return self.reply(radio_feed.save_config_text(body.get("text"), body.get("mtime")))
             except (ValueError, TypeError, OSError) as e:
                 return self.reply({"error": str(e)[:300]}, 400)
+        if self.path == "/api/los_switch":   # the page's Line of sight box: [performance] line_of_sight
+            try:
+                size = int(self.headers.get("Content-Length", 0))
+                body = json.loads(self.rfile.read(min(size, 1000)))
+                if not isinstance(body, dict) or not isinstance(body.get("on"), bool):
+                    raise ValueError("send {\"on\": true or false}")
+                los_settings.set_option("performance", "line_of_sight", "yes" if body["on"] else "no")
+                args.no_los = False   # the box wins over --no-los from now on
+                return self.reply({"los_on": los_on()})
+            except (ValueError, TypeError, OSError) as e:
+                return self.reply({"error": str(e)[:200]}, 400)
+        if self.path == "/api/los_estimate":   # the line under Calculation precision
+            try:
+                size = int(self.headers.get("Content-Length", 0))
+                if size > 1_000_000:
+                    raise ValueError("Mission file too large")
+                body = json.loads(self.rfile.read(size))
+                analysis.set_preset(body.get("preset") or args.preset)
+                e = analysis.estimate(body["mission"], home=body.get("home"), **alt_args(body))
+                e["los_on"] = los_on()
+                return self.reply(e)
+            except Exception as e:
+                return self.reply({"error": f"{type(e).__name__}: {e}"[:300]}, 400)
         if self.path == "/api/map_layers":
             try:
                 size = int(self.headers.get("Content-Length", 0))
@@ -337,29 +379,60 @@ def city_cover():
     return _cover["v"]
 
 
+def los_on():
+    """Line of sight with every check: config.ini [performance] line_of_sight, unless --no-los."""
+    return bool(los_settings.value("performance", "line_of_sight") and not args.no_los)
+
+
+def alt_args(body):
+    """The page's altitude mode, home altitude and ground at home (adaptive rays need them)."""
+    def num(k):
+        try:
+            v = float(body.get(k))
+            return v if math.isfinite(v) else None
+        except (TypeError, ValueError):
+            return None
+    mode = body.get("alt_mode") if body.get("alt_mode") in ("auto", "rel", "asl") else "auto"
+    return {"alt_mode": mode, "home_alt": num("home_alt"), "home_g": num("home_ground")}
+
+
+def read_los(stem):
+    """A saved line of sight (gzipped since 0.5, plain before), or None."""
+    for f, opener in ((CACHE / f"{stem}.los.json.gz", gzip.open), (CACHE / f"{stem}.los.json", open)):
+        if f.is_file():
+            try:
+                with opener(f, "rt", encoding="utf-8") as fh:
+                    return json.load(fh)
+            except (OSError, ValueError):
+                return None
+    return None
+
+
 def compute(path, body):
     """Route check (/api/analyze) or line of sight (/api/los), reusing saved results.
-    The same mission, home, precision and data always give the same result."""
+    The same mission, home, precision, settings and data always give the same result."""
     text = body["mission"]
-    analysis.set_preset(body.get("preset") or args.preset)   # this thread only
+    analysis.set_preset(body.get("preset") or args.preset)   # this thread only; values read now
     wps = analysis.parse_mission(text)
     home = body.get("home")
     hp = analysis.choose_home(text, wps, home)
     city = [analysis.CITY.source, list(analysis.CITY.bbox), analysis.CITY.stamp] if analysis.CITY else None
+    alts = alt_args(body) if path == "/api/los" else {}
     # the preset values, not just its name: changed settings must not reuse old results
-    key = json.dumps([RESULT_VERSION, wps, analysis.P.name(), analysis.PRESETS[analysis.P.name()], analysis.GROUND, city,
-                      round(hp["lat"], 6), round(hp["lon"], 6)])
+    key = json.dumps([RESULT_VERSION, wps, analysis.P.name(), analysis.P.values(), analysis.GROUND, city,
+                      round(hp["lat"], 6), round(hp["lon"], 6), los_settings.value("earthengine", "inside_city"),
+                      bool(analysis.CITY and analysis.CITY.ground is not None), alts])
     stem = hashlib.sha1(key.encode()).hexdigest()[:16]
-    f = CACHE / (stem + (".json" if path == "/api/analyze" else ".los.json"))
     save = not args.fake_obstacles   # never save made-up heights
-    if save and f.is_file():
-        result = json.loads(f.read_text())
-        if path == "/api/los" and "rays" not in result:
+    result = None
+    if save and path == "/api/analyze" and (CACHE / f"{stem}.json").is_file():
+        result = json.loads((CACHE / f"{stem}.json").read_text())
+    elif save and path == "/api/los":
+        result = read_los(stem)
+        if result is not None and "rays" not in result:
             result = None
-    else:
-        result = None
     if result is None:
-        if not args.fake_obstacles and (EE["problem"] or ee_changed()):
+        if not args.fake_obstacles and not analysis.inside_city_local() and (EE["problem"] or ee_changed()):
             # try again: the internet may be back, the sign-in done or config.ini changed meanwhile
             ee_test()
             if EE["problem"]:
@@ -374,20 +447,29 @@ def compute(path, body):
             result["text"] = text
         else:
             t0 = time.time()
-            los_progress.update(stage="starting", done=0, total=0, started=t0)
+            los_progress.update(stage="starting", done=0, total=0, started=t0, stage_started=t0)
 
             def note(stage, done, total):
+                if stage != los_progress["stage"]:
+                    los_progress["stage_started"] = time.time()
                 los_progress.update(stage=stage, done=done, total=total)
             try:
-                result = analysis.line_of_sight(text, fake=args.fake_obstacles, home=home, progress=note)
+                result = analysis.line_of_sight(text, fake=args.fake_obstacles, home=home, progress=note, **alts)
             finally:
                 los_progress.update(stage=None)
-            print(f"Line of sight: {len(result['rays'])} rays in {time.time() - t0:.0f} s")
+            print(f"Line of sight: {len(result['rays'])} rays in {time.time() - t0:.1f} s")
         if save:
             with files:
                 CACHE.mkdir(exist_ok=True)
-                tmp = f.with_suffix(".tmp")
-                tmp.write_text(json.dumps(result))
+                if path == "/api/analyze":
+                    f = CACHE / f"{stem}.json"
+                    tmp = f.with_suffix(".tmp")
+                    tmp.write_text(json.dumps(result))
+                else:
+                    f = CACHE / f"{stem}.los.json.gz"
+                    tmp = CACHE / f"{stem}.los.tmp"
+                    with gzip.open(tmp, "wt", encoding="utf-8", compresslevel=5) as fh:
+                        json.dump(result, fh, separators=(",", ":"))
                 tmp.replace(f)
     result["home_pt"]["src"] = hp["src"]   # same spot, maybe chosen another way
     return result
@@ -557,6 +639,18 @@ def start_city():
         if city.ground_covers(g, analysis.CITY.bbox):
             load_ground_now(path)
     threading.Thread(target=load_ground, args=(EE_OK,), daemon=True).start()
+    threading.Thread(target=pack_edges, daemon=True).start()
+
+
+def pack_edges():
+    """Building outlines for the line of sight, packed once (DATA/city_edges.npz), so the first
+    check does not wait for it."""
+    try:
+        import rays
+        if analysis.CITY:
+            rays.edges_for(analysis.CITY)
+    except Exception as e:
+        print("Building outlines not packed yet:", e)
 
 
 def stop_pools():
@@ -879,6 +973,8 @@ def main():
                    help="telemetry source at start (default: the last one chosen in the page)")
     p.add_argument("--preset", choices=list(analysis.PRESETS), default="MID",
                    help="preset selected when the page opens (can be changed there)")
+    p.add_argument("--no-los", action="store_true",
+                   help="start with the line of sight off (route check only) for this run; config.ini is not changed")
     p.add_argument("--ground", choices=["fabdem", "copernicus"], default="fabdem",
                    help="ground height under city buildings (fabdem = bare earth, non-commercial licence)")
     args = p.parse_args()
@@ -898,6 +994,14 @@ def main():
     print("ADS-B: " + adsb_startup_text())
     print(f"preset {args.preset}, ground {args.ground}, city data: "
           + (analysis.CITY.source if analysis.CITY else "none (page: Building data)"))
+    v, warnings = los_settings.get()
+    print(f"line of sight: {'on' if los_on() else 'off'}; inside the city: {v['earthengine', 'inside_city']}; "
+          f"adaptive rays: {'yes' if v['performance', 'adaptive_rays'] else 'no'}")
+    for w in warnings:
+        print("config.ini:", w)
+    threading.Thread(target=lambda: print("Rays:", __import__("rays").describe(
+        v["performance", "ray_device"], v["performance", "gpu_name"], v["performance", "gpu_precision"])),
+        daemon=True).start()
 
     global EE_OK
     if not args.fake_obstacles:

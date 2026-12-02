@@ -352,8 +352,6 @@ def device(choice="auto", name="", precision="double"):
         except Exception as ex:
             note = f"OpenCL not available ({str(ex)[:80]}); using the processor (numpy)"
     _device.update(key=key, dev=dev, note=note)
-    label = dev.name if dev else "processor (numpy)"
-    print("Rays:", label + (f" - {note}" if note else ""))
     return dev, note
 
 
