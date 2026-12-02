@@ -13,8 +13,8 @@ from paths import APP, DATA
 DEFAULTS = {
     "enabled": "yes",
     "airport": "SABE",
-    "refresh_ms": "1000",
-    "live_refresh_ms": "5000",
+    "refresh_ms": "250",
+    "live_refresh_ms": "1000",
     "timeout_ms": "3000",
     "retry_delay_ms": "5000",
     "fetch_radius_km": "10",

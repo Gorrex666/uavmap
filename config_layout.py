@@ -91,9 +91,11 @@ SECTIONS = [
         ("max_altitude_m", "3000", "Aircraft higher than this, in metres above sea level, are hidden."),
         ("hide_ground_aircraft", "yes", "yes = hide aircraft on the ground (taxiing or parked)."),
     ], [
-        ("live_refresh_ms", "5000", "How often adsb.fi is asked, in ms (2000 or more). One request for all "
-         "open tabs."),
-        ("refresh_ms", "1000", "How often the page asks the app for aircraft, in ms (local, cheap)."),
+        ("live_refresh_ms", "1000", "Wait between requests to adsb.fi, in ms, counted from each answer: 1000 "
+         "= the fastest its rules allow (1 request a second). Lower = fresher positions. 1000 or more. One "
+         "request for all open tabs."),
+        ("refresh_ms", "250", "How often the page asks the app for aircraft, in ms (local, cheap). 250 or "
+         "more."),
         ("timeout_ms", "3000", "How long to wait for an answer from adsb.fi, in ms."),
         ("retry_delay_ms", "5000", "Wait after an error from adsb.fi before asking again, in ms (it grows "
          "after repeated errors; a 'retry after' from adsb.fi is followed)."),

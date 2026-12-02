@@ -248,7 +248,7 @@ MAP AND GRAPH
   jump (grey); saved in config.ini [adsb] animate_aircraft.
   For more: config.ini [adsb] fetch_radius_km and display_radius_km (keep them
   equal), max_altitude_m, hide_ground_aircraft = no.
-  Between updates (every 5 s) each aircraft moves along its track at its
+  Between updates (every second) each aircraft moves along its track at its
   reported ground speed, redrawn on every screen refresh. That is a
   prediction: a turning aircraft is put right at the next update. config.ini
   [adsb] animate_aircraft = no shows only reported positions;

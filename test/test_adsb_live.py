@@ -66,6 +66,7 @@ class AdsbLiveTest(unittest.TestCase):
 
     def test_rate_limit_preserves_cache_until_position_expires(self):
         error = HTTPError(adsb_live.API, 429, "rate limit", {"Retry-After": "120"}, None)
+        self.settings["live_refresh_ms"] = "5000"   # a 5 s setup: dims past 8 s
         feed = adsb_live.LiveFeed(self.center)
         feed.aircraft = adsb_live.normalize(dict(now=self.now, ac=[self.row]),
                                           self.center, self.settings, self.now)
@@ -253,8 +254,24 @@ class AltitudeTest(unittest.TestCase):
 class ThresholdTest(unittest.TestCase):
     def test_live_positions_dim_only_when_an_answer_is_late(self):
         settings = adsb_feed.DEFAULTS.copy()
+        self.assertEqual(adsb_live.thresholds(settings), (5000, 15000))   # asked every second
+        settings["live_refresh_ms"] = "5000"
         self.assertEqual(adsb_live.thresholds(settings), (8000, 15000))
         settings["live_refresh_ms"] = "15000"
         self.assertEqual(adsb_live.thresholds(settings), (18000, 18000))
-        settings.update(live_refresh_ms="2000", stale_after_ms="9000", expire_after_ms="30000")
+        settings.update(live_refresh_ms="500", stale_after_ms="9000", expire_after_ms="30000")   # 500: raised to 1000
         self.assertEqual(adsb_live.thresholds(settings), (9000, 30000))
+
+
+class RequestRateTest(unittest.TestCase):
+    def test_never_more_than_one_request_a_second(self):
+        # adsb.fi: "rate limited to 1 request per second"; the wait comes after each answer
+        for configured, expected in (("1000", 1.0), ("200", 1.0), ("0", 1.0), ("2500", 2.5)):
+            settings = dict(adsb_feed.DEFAULTS, live_refresh_ms=configured)
+            feed = adsb_live.LiveFeed((0, 0))
+            stop = Mock()
+            stop.is_set.side_effect = [False, True]
+            with patch.object(adsb_feed, "config", return_value=settings), \
+                 patch.object(adsb_live, "fetch", return_value=([], 1)):
+                feed.run(stop)
+            self.assertEqual(stop.wait.call_args.args[0], expected, configured)
