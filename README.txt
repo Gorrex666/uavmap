@@ -101,8 +101,9 @@ LIVE TELEMETRY (panel "Telemetry from the radio", remembered between starts)
   TP_VS_FULL in static/panel.js; marks at 0, half (5) and full (10 m/s) each way; without a vario
   frame from the FC it is worked out from GPS height, so it lags 1-2 s), GPS speed in km/h, altitude m ASL, vertical
   speed, battery (big = volts per cell, the cell count guessed from the highest
-  voltage seen; then pack volts, amps, mAh; green / orange below 3.7 / red
-  below 3.5 V per cell). No airspeed: there is no sensor.
+  voltage seen; then amps and mAh). Colour by charge left, from the volts per
+  cell (4.20 V full, 3.45 V half, 3.00 V empty): green above 66 % (3.69 V),
+  orange 33-66 %, red below 33 % (3.30 V). No airspeed: there is no sensor.
   Horizon direction: config.ini in this folder (created at the first start), section
   [horizon]: invert_pitch = yes / no, invert_roll = yes / no. Pitch is inverted by
   default because INAV sends it with the opposite sign (checked on the real UAV).
