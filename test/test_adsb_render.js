@@ -230,3 +230,14 @@ test("altitude labels: metres ASL, GND on the ground, ~ for uncorrected pressure
     assert.match(html, /<div>GND<\/div>/);
     assert.match(html, /<div>~305<\/div>/);
 });
+
+test("by default aircraft move on every frame (no rate cap)", () => {
+    const { ADSB, markers, advance } = setup();
+    const plane = { id: "a1", lat: 0, lon: 0, altitude_m: 300, track: 90, speed_mps: 100, age_ms: 0,
+                    quality: "fresh", stale_in_ms: 8000, expire_in_ms: 15000 };
+    ADSB.render({ source: "adsb.fi", active: true, status: "connected", center: [0, 0],
+                  settings: { prediction_enabled: "on" }, aircraft: [plane] }, 0);
+    const [marker] = markers, seen = new Set();
+    for (let i = 0; i < 30; i++) { advance(16); seen.add(marker.getLatLng().lng); }
+    assert.ok(seen.size >= 29, seen.size);   // a new position each frame
+});
