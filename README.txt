@@ -108,6 +108,10 @@ LIVE TELEMETRY (panel "Telemetry from the radio", remembered between starts)
   throttle (within about 4 % up to 20 A per cell). At rest: 66 % = 3.85 V,
   50 % = 3.71 V, 33 % = 3.57 V per cell. Hover the box to see the estimate.
   Set the pack in config.ini [battery] (default 6S2P). No airspeed: there is no sensor.
+  The panel updates as fast as the radio sends flight data (attitude, heading,
+  GPS position, altitude, speed): 10 to 30 times a second. Battery and link
+  messages do not count. Hover the horizon to see the current rate. The map
+  moves the aircraft at most 5 times a second.
   Horizon direction: config.ini in this folder (created at the first start), section
   [horizon]: invert_pitch = yes / no, invert_roll = yes / no. Pitch is inverted by
   default because INAV sends it with the opposite sign (checked on the real UAV).

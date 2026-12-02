@@ -243,6 +243,8 @@ window.TelemetryPanel = (() => {
     let last;
     function update(u) {
       last = u;
+      if (u && u.stream_hz) canvas.title = pfdCanvas.title =   // the app follows the radio's flight data rate
+        `Updated ${u.stream_hz} times a second: as fast as the radio sends flight data (attitude, heading, GPS, altitude, speed), 10-30`;
       const now = Date.now() / 1000;
       const src = { replay: 'recording', usb: 'radio (USB)', udp: 'radio (WiFi)', demo: 'simulator' }[u && u.source] || 'radio';
       let msg = '';
