@@ -19,7 +19,8 @@
  #map{min-height:0} #chart{width:100%;height:230px;display:block;border-top:1px solid #333;background:#161616}
  textarea,select{width:100%;box-sizing:border-box} textarea{height:90px}
  input[type=number]{width:70px} label{margin-right:8px}
- #home,#clr{width:35px}   /* half width: Home and Margin fit on one line */
+ #home,#clr{width:35px;-moz-appearance:textfield;appearance:textfield}   /* half width: Home and Margin fit on one line */
+ #home::-webkit-inner-spin-button,#clr::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}   /* no arrows: the number keeps the room */
  .box{color:#fff;padding:8px;margin:8px 0;font-weight:bold;background:#37474f}
  #fake{background:#6a1b9a;display:none}
  #eewarn{background:#8d4b00;display:none;font-weight:normal}
