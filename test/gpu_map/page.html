@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>uavmap: GPU map test</title>
+<link rel="stylesheet" href="/leaflet.css"><link rel="stylesheet" href="/maplibre-gl.css">
+<style>
+ html,body{margin:0;height:100%;font:14px system-ui,sans-serif;background:#ddd}
+ #map{position:absolute;inset:0}
+ #msg{position:absolute;z-index:1000;left:50%;top:12px;transform:translateX(-50%);background:rgba(20,20,20,.9);
+      color:#fff;padding:8px 14px;border-radius:6px;max-width:90%}
+ #res{position:absolute;z-index:1001;left:50%;top:60px;transform:translateX(-50%);background:#fff;color:#111;
+      padding:12px 16px;border-radius:6px;display:none;box-shadow:0 2px 12px #0006}
+ #res table{border-collapse:collapse} #res td,#res th{padding:3px 10px;border-bottom:1px solid #ddd;text-align:right}
+ #res td:first-child,#res td:nth-child(2),#res th:first-child,#res th:nth-child(2){text-align:left}
+ .uav svg{overflow:visible}
+</style></head>
+<body><div id="map"></div><div id="msg">Starting…</div><div id="res"></div>
+<script src="/leaflet.js"></script><script src="/maplibre-gl.js"></script>
+<script>
+// Same tiles, same aircraft, same update rate in both maps. Each phase: SECONDS of updates at
+// RATE a second; frames are counted with requestAnimationFrame, CPU is read by the server.
+const SECONDS = 10, RATE = 30, R_M = 150;
+const msg = t => { document.getElementById('msg').textContent = t; };
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const mark = (phase, at) => fetch(`/mark?phase=${phase}&at=${at}`);
+let info;
+
+function uavSvg() {   // like the app's aircraft: ring, heading line, centre dot
+  return '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40" viewBox="-20 -20 40 40"><g stroke-linecap="round">'
+    + '<line x1="0" y1="-8" x2="0" y2="-19" stroke="#000" stroke-width="4"/><line x1="0" y1="-8" x2="0" y2="-19" stroke="#fff" stroke-width="2"/>'
+    + '<circle r="8" fill="none" stroke="#000" stroke-width="4"/><circle r="8" fill="none" stroke="#fff" stroke-width="2"/>'
+    + '<circle r="1.5" fill="#e53935"/></g></svg>';
+}
+function path(i) {   // aircraft on a circle round the centre, heading along it
+  const a = i / (RATE * 8) * 2 * Math.PI, [lat0, lon0] = info.centre;
+  const lat = lat0 + R_M * Math.cos(a) / 110574, lon = lon0 + R_M * Math.sin(a) / (111320 * Math.cos(lat0 * Math.PI / 180));
+  return { lat, lon, heading: (a * 180 / Math.PI + 90) % 360 };
+}
+function viewAt(i) {   // map centre for the "map moving" phase: a slow 60 m circle
+  const a = i / (RATE * 6) * 2 * Math.PI, [lat0, lon0] = info.centre;
+  return [lat0 + 60 * Math.sin(a) / 110574, lon0 + 60 * Math.cos(a) / (111320 * Math.cos(lat0 * Math.PI / 180))];
+}
+
+// ---- the two maps: start(), update(i, moving), stop() ----
+const engines = {
+  leaflet: {
+    async start(el) {
+      const map = this.map = L.map(el, { zoomControl: false, attributionControl: false, fadeAnimation: false })
+        .setView(info.centre, info.zoom);
+      // the app draws city tiles into canvases (to mask them), so this does too
+      const Tiles = L.GridLayer.extend({
+        createTile(c, done) {
+          const t = document.createElement('canvas'); t.width = t.height = 256;
+          const img = new Image();
+          img.onload = () => { t.getContext('2d').drawImage(img, 0, 0); done(null, t); };
+          img.onerror = () => done(null, t);
+          img.src = `/tiles/${c.z}/${c.x}/${c.y}.png`;
+          return t;
+        },
+      });
+      const layer = new Tiles({ opacity: 0.9, maxNativeZoom: 16, keepBuffer: 2 }).addTo(map);
+      this.marker = L.marker(info.centre, { icon: L.divIcon({ className: 'uav', html: uavSvg(), iconSize: [40, 40] }) }).addTo(map);
+      await new Promise(r => { layer.once('load', r); setTimeout(r, 15000); });
+    },
+    update(i, moving) {
+      const p = path(i);
+      this.marker.setLatLng([p.lat, p.lon]);
+      const el = this.marker.getElement();
+      if (el) el.firstChild.style.transform = `rotate(${p.heading}deg)`;
+      if (moving) this.map.setView(viewAt(i), info.zoom, { animate: false });
+    },
+    stop() { this.map.remove(); },
+  },
+  maplibre: {
+    async start(el) {
+      const map = this.map = new maplibregl.Map({
+        container: el, center: [info.centre[1], info.centre[0]], zoom: info.zoom,
+        attributionControl: false, fadeDuration: 0,
+        style: { version: 8, sources: { city: { type: 'raster', tiles: [location.origin + '/tiles/{z}/{x}/{y}.png'], tileSize: 256, maxzoom: 16 } },
+          layers: [{ id: 'bg', type: 'background', paint: { 'background-color': '#dddddd' } },
+                   { id: 'city', type: 'raster', source: 'city', paint: { 'raster-opacity': 0.9, 'raster-fade-duration': 0 } }] },
+      });
+      map.on('error', e => console.warn('GPU map:', e.error && e.error.message));   // a missing tile stays empty
+      await new Promise(ok => { map.once('load', ok); setTimeout(ok, 15000); });
+      // the aircraft drawn by the GPU: an image, turned by the map
+      const c = document.createElement('canvas'); c.width = c.height = 40;
+      const img = new Image(); img.src = 'data:image/svg+xml;base64,' + btoa(uavSvg());
+      await img.decode(); c.getContext('2d').drawImage(img, 0, 0);
+      map.addImage('uav', c.getContext('2d').getImageData(0, 0, 40, 40));
+      map.addSource('uav', { type: 'geojson', data: this.point(0) });
+      map.addLayer({ id: 'uav', type: 'symbol', source: 'uav', layout: { 'icon-image': 'uav', 'icon-rotate': ['get', 'heading'],
+        'icon-rotation-alignment': 'map', 'icon-allow-overlap': true, 'icon-ignore-placement': true } });
+      await new Promise(r => { map.once('idle', r); setTimeout(r, 15000); });
+    },
+    point(i) {
+      const p = path(i);
+      return { type: 'Feature', properties: { heading: p.heading }, geometry: { type: 'Point', coordinates: [p.lon, p.lat] } };
+    },
+    update(i, moving) {
+      this.map.getSource('uav').setData(this.point(i));
+      if (moving) { const [lat, lon] = viewAt(i); this.map.jumpTo({ center: [lon, lat] }); }
+    },
+    stop() { this.map.remove(); },
+  },
+};
+
+async function phase(name, engine, moving) {
+  const frames = []; let run = true, script = 0, n = 0;
+  const tick = t => { frames.push(t); if (run) requestAnimationFrame(tick); };
+  requestAnimationFrame(tick);
+  await mark(name, 'start');
+  const t0 = performance.now();
+  await new Promise(done => {
+    const iv = setInterval(() => {
+      const a = performance.now(); engine.update(n++, moving); script += performance.now() - a;
+      if (performance.now() - t0 >= SECONDS * 1000) { clearInterval(iv); done(); }
+    }, 1000 / RATE);
+  });
+  await mark(name, 'end');
+  run = false;
+  const gaps = frames.slice(1).map((t, i) => t - frames[i]);
+  const secs = (frames[frames.length - 1] - frames[0]) / 1000;
+  return { fps: +(gaps.length / secs).toFixed(1), slow_pct: +(100 * gaps.filter(g => g > 25).length / gaps.length).toFixed(1),
+           worst_frame_ms: Math.round(Math.max(...gaps)), script_ms: +(script / n).toFixed(3), updates: n };
+}
+
+async function main() {
+  info = await (await fetch('/info')).json();
+  if (!info.centre) { msg('No city map tiles found: start uavmap once and let it draw them.'); return; }
+  const rows = [], res = { browser: navigator.userAgent, window: `${innerWidth}x${innerHeight}`, pixel_ratio: devicePixelRatio, rows };
+  // what the graphics chip is (WebGL), if the browser tells
+  try {
+    const gl = document.createElement('canvas').getContext('webgl2') || document.createElement('canvas').getContext('webgl');
+    const dbg = gl && gl.getExtension('WEBGL_debug_renderer_info');
+    res.gpu = gl ? (dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER)) : 'no WebGL';
+    res.webgl2 = !!document.createElement('canvas').getContext('webgl2');
+  } catch (e) { res.gpu = 'unknown'; }
+  msg('Measuring the computer at rest (5 s)… do not touch anything');
+  await sleep(1000);
+  const idle = await phase('idle', { update() {} }, false);
+  rows.push({ map: 'none', scenario: 'at rest', phase: 'idle', ...idle });
+  for (const name of ['leaflet', 'maplibre']) {
+    const label = name === 'leaflet' ? 'current map (Leaflet)' : 'GPU map (MapLibre)';
+    const el = document.getElementById('map');
+    msg(`${label}: loading tiles…`);
+    try { await engines[name].start(el); } catch (e) {
+      res.error = `${label} could not start: ${e && e.message || e}`; msg(res.error); await sleep(3000); continue;
+    }
+    await sleep(2000);
+    for (const [scen, moving] of [['aircraft moving', false], ['map moving', true]]) {
+      msg(`${label}: ${scen}, ${SECONDS} s… do not touch anything`);
+      const r = await phase(`${name}_${moving ? 'pan' : 'still'}`, engines[name], moving);
+      rows.push({ map: name, scenario: scen, phase: `${name}_${moving ? 'pan' : 'still'}`, ...r });
+      await sleep(1000);
+    }
+    engines[name].stop(); el.innerHTML = ''; el.className = ''; el.removeAttribute('style');
+    await sleep(1500);
+  }
+  msg('Done. Saving…');
+  const out = await (await fetch('/result', { method: 'POST', body: JSON.stringify(res) })).json();
+  const box = document.getElementById('res');
+  box.innerHTML = `<b>Result</b> (window ${out.window}, ${out.cores} cores, graphics: ${out.gpu || '?'})<table>
+    <tr><th>map</th><th>what moves</th><th>frames/s</th><th>slow frames</th><th>CPU (cores busy)</th><th>script ms/update</th></tr>`
+    + out.rows.map(r => `<tr><td>${r.map}</td><td>${r.scenario}</td><td>${r.fps}</td><td>${r.slow_pct} %</td><td>${r.cpu_cores ?? '?'}</td><td>${r.script_ms}</td></tr>`).join('')
+    + `</table>${out.error ? '<p>' + out.error + '</p>' : ''}<p>Saved in the logs folder. Lower CPU and more frames = better.</p>`;
+  box.style.display = 'block';
+  msg('Done: results below (also saved in logs/).');
+}
+main();
+</script></body></html>
