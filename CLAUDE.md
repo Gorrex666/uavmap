@@ -11,13 +11,16 @@ User docs: README.md (GitHub), README.txt (full manual), FIELD_INSTALL.txt.
   (clones or updates ~/uavmap, then runs it; keep 1install.sh working both piped and inside a folder).
   The Earth Engine project ID lives in `config.ini [earthengine] project`, picked up without restart.
 - Setup: `python3 -m venv .venv && .venv/bin/pip install earthengine-api shapely pyshp pillow numpy`
+  (optional: `pyopencl`, line of sight on a graphics card; `pyopencl[pocl]` = OpenCL on the processor)
 - No accounts, no radio: `.venv/bin/python app.py --fake-obstacles --demo`, then open http://127.0.0.1:8766
-- Real data: `./run_mid.sh` (also run_low / run_high). The Earth Engine project ID comes from
+- Real data: `./run_mid.sh` (also run_low / run_high / run_extreme / run_custom). The Earth Engine project ID comes from
   `--project`, `UAVMAP_PROJECT`, `config.ini [earthengine] project` or the old `project_id.txt`
   (all git-ignored; never commit an ID). `ee_setup.py` resolves it, explains Earth Engine errors
   and checks every dataset (`python3 ee_setup.py`).
 - Fake radio over WiFi: start the app with source "Radio over WiFi (UDP)", load
   `test/dummy_mission.mission`, then `python3 test/fake_flight.py`.
+- Line of sight engine: the self-test in
+  `packaging/windows/uavmap_win.py` compares rays.py with shapely (run `selftest()` directly to check).
 - Checks: `python3 -m py_compile *.py test/*.py`, `sh -n *.sh`, `node --check static/app.js`,
   the ADS-B tests (`python3 -m unittest discover -s test`, `node --test test/test_adsb_render.js`),
   then start the app in demo mode.
@@ -27,10 +30,26 @@ User docs: README.md (GitHub), README.txt (full manual), FIELD_INSTALL.txt.
 - `app.py`: HTTP server and `/api/*` routes, start-up, Earth Engine init (through `ee_setup.py`)
 - `ee_setup.py`: Earth Engine project ID (config.ini), plain error messages, dataset check; used by
   app.py, 1install.sh and the Windows launcher. Add new Earth Engine datasets to its DATASETS list.
-- `analysis.py`: mission parsing, route sampling, obstacle and line-of-sight checks; precision PRESETS (LOW/MID/HIGH)
+- `analysis.py`: mission parsing, route sampling, obstacle and line-of-sight checks. PRESETS (LOW/MID/HIGH/EXTREME/
+  CUSTOM): all 5 m (samples, rays, `bin_m` steps along rays), differing by `full_km` (route length kept at 5 m);
+  CUSTOM and the adaptive settings come from config.ini on every check (`preset_values()`, `P.values()`; pass
+  the values, never just the name, to anything in another process). Inside full city coverage the ground comes
+  from the city ground file (`inside_city_local()`, `local_route()`, `local_ground_bins()`); only the rest goes
+  to Earth Engine (`query_route(only=...)`, `query_los_ee()` in chunks of `EE_CHUNK`, fixed bins). `make_rays()`:
+  rays by distance, adaptive (danger reach: roof + Fresnel + 2 m vs the line; docs/v0.5/ADAPTIVE_RAYS.md).
+  `build_profiles()` returns runs of equal height `[[d...], [H...]]` (result `"v": 2`; the page's `unpackLos()`
+  turns them into `{d, H}`). `estimate()` + `DATA/timing.json` for the page's time estimate.
+- `rays.py`: city buildings along all rays at once (0.5): packed outlines + grid index (`DATA/city_edges.npz`, per
+  data stamp), Liang-Barsky clip per (ray, building), numpy or the OpenCL kernel (PyOpenCL, optional; any GPU or
+  PoCL). Must give the same buildings as `City.ray_profile()` (shapely, kept as `ray_device = shapely`).
+- `los_settings.py`: `[earthengine] inside_city`, `[performance]`, `[custom_preset]` from config.ini, re-read when
+  the file changes; bad values are clamped / defaulted with a warning, never an error. `set_option()` writes one.
 - `build_city.py`: imports building data (.zip/.shp/.geojson(l), WGS84-compatible datums) into
   `city_buildings.sqlite`: `inspect()` lists the number fields and guesses height/floors (the page
   shows them to confirm), `build()`, `--download-ba` for Tejido Urbano; `job()` runs it for the page.
+  Several datasets: one database each in `DATA/city_sources/` (+ `list.json`, highest first), merged into
+  `city_buildings.sqlite` by `merge()` (per coverage square the highest wins; at its edge lower ones fill gaps
+  without overlapping). `build(mode="add")`, `rebuild(order)`, `adopt_current()` (pre-0.5 data becomes dataset 1).
   `city.py`: queries on it and map tiles. `app.py` `swap_city()` installs new data while running
   (closes the old file first: Windows cannot replace an open file). Page: Building data box.
 - `mission_io.py`: lossless read/write of INAV/mwp `.mission` files; `mission_edit.py`: waypoint edits through it
@@ -63,8 +82,10 @@ User docs: README.md (GitHub), README.txt (full manual), FIELD_INSTALL.txt.
 - Keep the app working offline for missions already analyzed (cached in `missions/`).
 - `mission_io` must keep every part of a mission file it doesn't understand (load + save = same mission).
 - INAV reports pitch with the opposite sign: `config.ini [horizon] invert_pitch = yes` is correct.
-- Never commit generated or personal data: see `.gitignore` (sqlite, npz, city_tiles, missions,
-  recordings, logs, config.ini, telemetry_settings.json, project_id.txt, .venv).
+- Never commit generated or personal data: see `.gitignore` (sqlite, ground and edges npz, city_tiles,
+  city_sources, missions, recordings, logs, config.ini, timing.json, telemetry_settings.json, project_id.txt, .venv).
+- Line of sight: never show a ray-less or partly checked result as "clear"; say what was not checked
+  (below 5 m, Open Buildings inside the city, altitudes below the adaptive margin).
 - FABDEM ground data is non-commercial (CC BY-NC-SA); `--ground copernicus` is the commercial option.
 - The user writes plain, short English; keep docs and messages in that style.
 

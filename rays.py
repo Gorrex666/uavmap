@@ -107,9 +107,9 @@ def edges_for(city):
         e = None
         try:
             if EDGES_FILE.exists():
-                d = np.load(EDGES_FILE)
-                if str(d["stamp"]) == city.stamp:
-                    e = Edges(d["vx"], d["vy"], d["nxt"], d["bstart"], d["h"], d["box"], float(d["lat_ref"]))
+                with np.load(EDGES_FILE) as d:   # closed at once: Windows cannot replace an open file
+                    if str(d["stamp"]) == city.stamp:
+                        e = Edges(d["vx"], d["vy"], d["nxt"], d["bstart"], d["h"], d["box"], float(d["lat_ref"]))
         except Exception as ex:   # a damaged or old file: pack again
             print("city_edges.npz not used:", ex)
         if e is None:

@@ -30,6 +30,7 @@ jobs:
         run: |
           python3 -m venv .venv
           .venv/bin/pip install -q earthengine-api shapely pyshp pillow numpy
+          .venv/bin/pip install -q pyopencl || echo 'PyOpenCL not installed: the line of sight uses numpy'
           .venv/bin/python -m py_compile *.py test/*.py
           for f in *.sh; do sh -n "$f"; done
           (.venv/bin/python app.py --fake-obstacles --demo --port 8766 > app.log 2>&1 &)
@@ -74,7 +75,7 @@ jobs:
             throw "Tag $env:GITHUB_REF_NAME does not match version.py ($ver)"
           }
       - name: Libraries
-        run: pip install pyinstaller earthengine-api shapely pyshp pillow numpy pyserial
+        run: pip install pyinstaller earthengine-api shapely pyshp pillow numpy pyserial pyopencl
       - name: Build uavmap.exe
         run: pyinstaller --noconfirm packaging/windows/uavmap.spec
       - name: Self-test (packaged libraries, city data, drawing)

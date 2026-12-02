@@ -76,7 +76,8 @@ def selftest():
     os.environ["UAVMAP_DATA"] = tmp
     import importlib
     for name in ("ee", "googleapiclient.discovery", "shapely", "shapefile", "PIL.Image", "numpy", "serial",
-                 "app", "analysis", "ee_setup", "radio_feed", "mission_io", "mission_edit", "feed", "trace_log"):
+                 "app", "analysis", "ee_setup", "radio_feed", "mission_io", "mission_edit", "feed", "trace_log",
+                 "rays", "los_settings"):
         importlib.import_module(name)
         print("import", name, "OK")
     import shapefile
@@ -108,6 +109,17 @@ def selftest():
     drawn = int((np.asarray(Image.open(io.BytesIO(png)).getchannel("A")) > 0).sum())
     assert h > 0 and drawn > 1000, (h, drawn)
     print(f"city data OK: tallest {h} m, tile with {drawn} building pixels")
+    # line of sight (0.5): the new ray engine gives the same buildings as shapely, numpy and OpenCL
+    import rays
+    home = {"lat": -34.6125, "lon": -58.4120}
+    targets = [(-58.3960 + k * 0.0003, -34.6000 - k * 0.0002) for k in range(20)]
+    ref = [c.ray_profile(home, {"lon": x, "lat": y}, 15)[0] for x, y in targets]
+    for choice in ("cpu", "auto"):
+        st = {}
+        got = rays.profiles(c, home, targets, 15, choice, "", "double", st)
+        for (a, _), b in zip(got, ref):
+            assert sorted(np.round(a[2], 2)) == sorted(np.round(b[2], 2)), (choice, "different buildings")
+        print(f"rays OK on {st['device']}" + (f" ({st['note']})" if st.get("note") else ""))
     from paths import APP
     assert (APP / "static" / "index.html").is_file(), "static files missing"
     import adsb_feed

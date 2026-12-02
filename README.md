@@ -7,6 +7,11 @@ Mission planner and live telemetry map for ELRS radios, tested with Buenos Aires
   line of sight and an estimated radio link quality from home.
 - **Live telemetry straight from the radio** (EdgeTX / ELRS, USB or WiFi): the UAV on the
   map and a flight panel.
+- **Line of sight at 5 m** along the whole route (presets by route length: Low 5 km, Mid 10 km,
+  High 15 km, Extreme 25 km, or Custom), with **adaptive rays** (dense where the view from home
+  changes fast, sparse where nothing can get in the way) and an optional **graphics card**
+  (NVIDIA, AMD or Intel, through OpenCL). Inside the city data it needs **no Earth Engine** and
+  works offline.
 - **Mission editor**, **flight recordings**, and **works offline** for missions already checked.
 
 > **Planning aid only. This is not collision avoidance.** The building data is
@@ -17,7 +22,9 @@ Mission planner and live telemetry map for ELRS radios, tested with Buenos Aires
 
 - Linux or Windows 10/11
 - Internet for the install and for checking new missions
-- A free Google Earth Engine project ID (see below), only for checking new missions
+- A free Google Earth Engine project ID (see below), for checking new missions outside the city
+  data (inside it, only once, to download the city's ground heights)
+- Optional: a graphics card with OpenCL for faster line of sight ([docs/GRAPHICS_CARD.md](docs/GRAPHICS_CARD.md))
 - For live telemetry: an EdgeTX radio with ELRS (USB or WiFi)
 
 ## Install
@@ -58,7 +65,11 @@ details: [docs/EARTH_ENGINE.md](docs/EARTH_ENGINE.md).
 
 - Click the **uavmap** icon: a terminal opens, then the page (http://127.0.0.1:8766).
 - **Building data** box in the page: **Import file…** (Buenos Aires: `tejido.zip`, see
-  [docs/BUILDING_DATA.md](docs/BUILDING_DATA.md)) or **Remove**.
+  [docs/BUILDING_DATA.md](docs/BUILDING_DATA.md)), instead of or added below the data you have
+  (several datasets, highest first, arrows to reorder), or **Remove**.
+- **Calculation precision** menu: the line under it shows the route length, the rays and the
+  time it should take on this computer. The **Line of sight** box turns the rays off (route
+  check only); **Calculate now** works them out later.
 - Radio over USB: plug it in and pick it in the page. The first time, log out and in once
   after installing.
 - Settings: `config.ini`. It lists every setting, with a note on each in a README at the end of the file. You can edit it in the box at the bottom of the left panel: **Save** writes it (a file with a mistake is refused), and most settings are used at once.

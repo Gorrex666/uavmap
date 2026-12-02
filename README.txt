@@ -31,7 +31,14 @@ BUILDING DATA (optional but much better inside a city)
   In the page, Building data box:
     Import file...          any other city: .zip (shapefile or GeoJSON) or .geojson,
                             GPS coordinates; shows the height / floors fields it
-                            found, already chosen; Import to use it
+                            found, already chosen; Import to use it. "Use": instead
+                            of the data you have, or added below it
+    Several datasets        listed in the box, highest first: where two cover the
+                            same place the higher one is used; at the edge of its
+                            data the lower one fills gaps. Arrows change the order,
+                            x removes one (the rest are merged again, a few seconds
+                            to minutes). Command line: build_city.py FILE --add,
+                            build_city.py --list
     Remove                  back to Open Buildings everywhere
     Map shows               what the map draws where both have buildings
   Map tiles, ground heights and missions update by themselves, no restart.
@@ -40,12 +47,28 @@ BUILDING DATA (optional but much better inside a city)
 
 RUN (all use http://127.0.0.1:8766, one at a time)
   ./run_mid.sh
-  Choose "Calculation precision" at the top of the panel (Low / Mid / High). Changing it
-  re-analyzes the current mission. run_low.sh and run_high.sh only change
-  which precision is selected when the page opens.
-    Low:  fastest (7.5 m samples, a ray every 25 m, up to 400 rays)
-    Mid:  default (5 m samples, a ray every 15 m, up to 700 rays)
-    High: slowest, finest (3 m samples, a ray every 10 m, up to 1200 rays)
+  Choose "Calculation precision" at the top of the panel. Changing it re-analyzes
+  the current mission. run_low.sh, run_high.sh, run_extreme.sh and run_custom.sh
+  only change which precision is selected when the page opens.
+  Every level works at 5 m: route samples every 5 m, a ray every 5 m (fewer
+  where nothing can get in the way: adaptive rays, below) and 5 m steps along
+  each ray. The levels differ by the route length they keep at that detail:
+    Low:     up to 5 km
+    Mid:     up to 10 km (default)
+    High:    up to 15 km
+    Extreme: up to 25 km (a graphics card helps)
+    Custom:  your own numbers, config.ini [custom_preset] (steps from 1 m; the
+             menu shows them). A check too big for memory (over 50 million
+             steps along the rays) is refused with a message.
+  A route longer than its level: rays and samples get further apart (smoothly);
+  the line under the menu says so in orange and names the level that keeps 5 m,
+  and the result says "below 5 m".
+  The line under the menu: route length, how many rays, and the time it should
+  take on this computer (learned from your last checks, timing.json).
+  While it runs: what it is doing and about how long is left.
+  "Line of sight" box next to the menu: off = route check only (faster);
+  "Calculate now" then works it out for the loaded mission. Saved in config.ini
+  [performance] line_of_sight; --no-los turns it off for one run.
   Your Cloud project ID goes in config.ini, [earthengine] project (see EARTH ENGINE).
   Try without accounts: .venv/bin/python app.py --fake-obstacles --demo
 
@@ -62,11 +85,28 @@ SPEED
   The route check and line of sight run at the same time. A mission already
   analyzed with the same home and precision opens instantly from missions/
   (same data, so the same result). Delete missions/ to force a fresh run.
+  Inside the city data no Earth Engine is needed (since 0.5): ground heights
+  come from the city ground file on this computer (config.ini [earthengine]
+  inside_city = local). Earth Engine is only asked for the parts outside it.
+  Line of sight (since 0.5): all rays at once, on an OpenCL graphics card
+  (NVIDIA, AMD or Intel), OpenCL on the processor, or plain processor maths;
+  config.ini [performance] ray_device. The terminal says which at start
+  ("Rays: ..."). docs/GRAPHICS_CARD.md.
+  Adaptive rays: seen from home, a high or far aircraft hardly moves, and
+  buildings can only reach the first part of the line; a low or close one sweeps
+  across the city. Rays are placed where the line moves more than 5 m sideways
+  or 1 m up/down where buildings can reach it (2-4x fewer rays on high flights,
+  every 5 m on low ones; it needs the city data and its ground file, elsewhere
+  there is a ray every 5 m). The radio lines ("lost below", "full signal from") are
+  exact down to 50 m below the planned altitude (config.ini [performance]
+  adaptive_alt_margin_m). docs/v0.5/ADAPTIVE_RAYS.md.
 
 FIELD PC
   Analyze missions before you go, then copy the missions/ folder to the
   field PC's uavmap folder. Saved missions open without internet or city
   data (the background map still needs a connection).
+  With the city data and its ground file (city_ground_fabdem.npz) on the field
+  PC, new missions inside the city are checked without internet too.
 
 BUILDING SOURCES (selector in the page)
   City data: inside the City of Buenos Aires. Near its border, and wherever
@@ -354,11 +394,11 @@ LIMITS
     cautious): 99 % = 20 dB, 90 % = 10 dB (OK/weak), 37 % = 0 dB (weak/lost).
     This is not the radio's own LQ reading (that one is shown in the live
     box and the telemetry panel when the source is the radio).
-  - Line of sight: one ray every 25 / 15 / 10 m along the route (Low / Mid /
-    High) plus one at every waypoint. High on long routes takes about a minute;
-    with home far from the route (e.g. an arm point kilometres away) much longer.
-    While it runs, the result box shows "Line of sight: done / total rays, seconds"
-    (or "waiting for Earth Engine"); the terminal prints how long it took.
+  - Line of sight: 5 m (see RUN). Ground between buildings comes from 30 m
+    data: buildings are placed to 5 m, the ground under them is not that fine.
+    Inside the city, Open Buildings is not checked (config.ini [earthengine]
+    inside_city = earthengine checks it too, slower, with internet).
+    The terminal prints how long each part took ("Line of sight times: ...").
 
 Credits: Tejido Urbano (c) Gobierno de la Ciudad de Buenos Aires, CC-BY-2.5-AR.
 Google Open Buildings 2.5D, CC-BY 4.0. FABDEM, CC BY-NC-SA 4.0.
