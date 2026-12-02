@@ -41,7 +41,7 @@ def reset(source):
 # The page gets an update the moment flight data arrives (attitude and heading, GPS
 # position, altitude, speed: same priority), so the rate is the time between any two of
 # them: GPS every 100 ms and attitude every 100 ms in between -> an update every 50 ms.
-# At most STREAM_MAX_HZ a second. Anything else (battery, link, vario, mode) goes with the
+# At most STREAM_MAX_HZ a second (config.ini [telemetry] hud_max_rate). Anything else (battery, link, vario, mode) goes with the
 # next update, or after at most 1 / STREAM_MIN_HZ s. Each update carries everything that
 # arrived meanwhile.
 STREAM_MIN_HZ, STREAM_MAX_HZ = 10, 30

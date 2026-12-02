@@ -244,7 +244,7 @@ window.TelemetryPanel = (() => {
     function update(u) {
       last = u;
       if (u && u.stream_hz) canvas.title = pfdCanvas.title =   // the app updates when flight data arrives
-        `Updated ${u.stream_hz} times a second: each time the radio sends attitude/heading or GPS (position, altitude, speed), at most 30`;
+        `Updated ${u.stream_hz} times a second: each time the radio sends attitude/heading or GPS (position, altitude, speed). Limit: config.ini hud_max_rate`;
       const now = Date.now() / 1000;
       const src = { replay: 'recording', usb: 'radio (USB)', udp: 'radio (WiFi)', demo: 'simulator' }[u && u.source] || 'radio';
       let msg = '';
