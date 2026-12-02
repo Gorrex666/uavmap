@@ -189,9 +189,12 @@ window.ADSB = (() => {
             number(aircraft.bearing ?? aircraft.demo_bearing, 0)
         );
 
-        const altitude = Math.round(
-            number(aircraft.altitude_m, 0)
-        );
+        // metres above sea level; GND on the ground; ~ = pressure altitude that could not be
+        // corrected for the day's pressure (no aircraft nearby sending GNSS altitude)
+        const altitude = aircraft.on_ground
+            ? "GND"
+            : (aircraft.altitude_source === "baro" ? "~" : "")
+              + Math.round(number(aircraft.altitude_m, 0));
 
         const bearingText =
             String((bearing + 360) % 360)

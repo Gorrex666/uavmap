@@ -62,22 +62,39 @@ def normalize(payload, center, settings, received_at, hidden=None):
                 or None in (lat, lon, age) or not -90 <= lat <= 90
                 or not -180 <= lon <= 180 or age < 0):
             continue
-        altitude = row.get("alt_baro")
-        on_ground = altitude == "ground"
-        altitude = 0 if on_ground else numeric(altitude)
-        if altitude is None:
+        on_ground = row.get("alt_baro") == "ground"
+        baro, geom = numeric(row.get("alt_baro")), numeric(row.get("alt_geom"))
+        if not on_ground and baro is None and geom is None:
             continue
         ident = ident.lower()
         if ident in reports and reports[ident][0] <= age:
             continue
-        reports[ident] = (age, lat, lon, altitude, on_ground, row)
+        reports[ident] = (age, lat, lon, on_ground, baro, geom, row)
+
+    # Heights in metres above sea level, like the rest of the map.
+    # alt_geom is GNSS height above the WGS84 ellipsoid: minus the geoid height = ASL.
+    # alt_baro is pressure altitude (standard 1013.25 hPa): off by the day's pressure,
+    # tens of metres (and below zero near the runway on a high-pressure day). Aircraft that
+    # send only alt_baro get the offset seen on the aircraft that send both.
+    geoid = adsb_feed.geoid_near(round(center[0], 2), round(center[1], 2))
+    offsets = sorted(g * 0.3048 - geoid - b * 0.3048 for _, _, _, ground, b, g, _ in reports.values()
+                     if not ground and b is not None and g is not None)
+    offset = offsets[len(offsets) // 2] if offsets else None
 
     aircraft = []
-    for ident, (age, lat, lon, altitude, on_ground, row) in reports.items():
-        altitude_m = altitude * 0.3048
+    for ident, (age, lat, lon, on_ground, baro, geom, row) in reports.items():
+        if on_ground:
+            altitude_m, source = None, "ground"
+        elif geom is not None:
+            altitude_m, source = geom * 0.3048 - geoid, "gnss"
+        elif offset is not None:
+            altitude_m, source = baro * 0.3048 + offset, "baro_corrected"
+        else:
+            altitude_m, source = baro * 0.3048, "baro"
         distance, bearing = geometry(center, (lat, lon))
         position_age = (response_age + age) * 1000
-        reason = ("ground" if on_ground and hide_ground else "altitude" if altitude_m > max_altitude
+        reason = ("ground" if on_ground and hide_ground
+                  else "altitude" if altitude_m is not None and altitude_m > max_altitude
                   else "distance" if distance > radius
                   else "old" if adsb_feed.data_quality(position_age, settings) == "expired" else None)
         if reason:
@@ -86,7 +103,8 @@ def normalize(payload, center, settings, received_at, hidden=None):
         track = numeric(row.get("track"))
         speed = numeric(row.get("gs"))   # ground speed, knots
         aircraft.append({
-            "id": ident, "lat": lat, "lon": lon, "altitude_m": altitude_m,
+            "id": ident, "lat": lat, "lon": lon, "altitude_m": altitude_m, "altitude_source": source,
+            "on_ground": on_ground,
             "bearing": bearing, "track": track % 360 if track is not None else None,
             "speed_mps": speed * 0.514444 if speed is not None and 0 <= speed < 2000 else None,
             "initial_age_ms": position_age, "icon_type": adsb_feed.classify_aircraft(row.get("t")),

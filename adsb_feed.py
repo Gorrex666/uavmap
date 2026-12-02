@@ -1,6 +1,8 @@
 
 import configparser
 import csv
+import functools
+import math
 import re
 import threading
 import time
@@ -77,7 +79,8 @@ DEFAULTS["icon_scale"] = "1.0"
 
 CONFIG_FILE = DATA / "config.ini"
 AIRPORTS_FILE = APP / "airports.csv"
-_AIRPORTS = {}
+_AIRPORTS = {}       # code -> (lat, lon, name, geoid_m)
+_AIRPORT_LIST = []   # every row once, for geoid_near()
 
 _LOCK = threading.Lock()
 
@@ -134,22 +137,39 @@ def enabled(settings=None):
     )
 
 
-def airport(code):
-    """(lat, lon, name) of an airport from airports.csv, or None.
-    code: IATA (3 letters, AEP) or ICAO (4 letters or digits, SABE)."""
-    code = str(code or "").strip().upper()
-    if not re.fullmatch(r"[A-Z]{3}|[A-Z0-9]{4}", code):
-        return None
+def _load_airports():
     with _LOCK:
         if not _AIRPORTS:
             with open(AIRPORTS_FILE, encoding="utf-8", newline="") as f:
                 rows = csv.reader(line for line in f if not line.startswith("#"))
                 next(rows)
-                for iata, icao, lat, lon, name in rows:
+                for iata, icao, lat, lon, geoid, name in rows:
+                    entry = (float(lat), float(lon), name, float(geoid))
+                    _AIRPORT_LIST.append(entry)
                     for key in (iata, icao):
                         if key:
-                            _AIRPORTS[key] = (float(lat), float(lon), name)
-        return _AIRPORTS.get(code)
+                            _AIRPORTS[key] = entry
+
+
+def airport(code):
+    """(lat, lon, name, geoid_m) of an airport from airports.csv, or None.
+    code: IATA (3 letters, AEP) or ICAO (4 letters or digits, SABE)."""
+    code = str(code or "").strip().upper()
+    if not re.fullmatch(r"[A-Z]{3}|[A-Z0-9]{4}", code):
+        return None
+    _load_airports()
+    return _AIRPORTS.get(code)
+
+
+@functools.lru_cache(maxsize=64)
+def geoid_near(lat, lon):
+    """EGM96 geoid height (m above the WGS84 ellipsoid) at the nearest listed airport.
+    It changes slowly (about a metre per 100 km), so near any airport this is close enough
+    to turn GNSS altitudes (ellipsoid) into metres above sea level."""
+    _load_airports()
+    scale = math.cos(math.radians(lat))
+    return min(_AIRPORT_LIST, key=lambda a: (a[0] - lat) ** 2
+               + (((a[1] - lon + 180) % 360 - 180) * scale) ** 2)[3]
 
 
 def set_enabled(on):
