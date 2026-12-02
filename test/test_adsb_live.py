@@ -61,7 +61,7 @@ class AdsbLiveTest(unittest.TestCase):
         feed = adsb_live.LiveFeed(self.center)
         feed.aircraft = adsb_live.normalize(dict(now=self.now, ac=[self.row]),
                                           self.center, self.settings, self.now)
-        feed.received = 10
+        feed.received, feed.fetched_center = 10, self.center
         stop = Mock()
         stop.is_set.side_effect = [False, True]
         with patch.object(adsb_feed, "config", return_value=self.settings), \
@@ -99,3 +99,55 @@ class AdsbLiveTest(unittest.TestCase):
             feed.run(stop)
             fetch.assert_not_called()
             self.assertFalse(feed.snapshot()["active"])
+
+
+class AirportModeTest(unittest.TestCase):
+    def setUp(self):
+        self.settings = adsb_feed.DEFAULTS.copy()
+        self.now = 1_800_000_000
+
+    def run_once(self, feed, **fetch):
+        stop = Mock()
+        stop.is_set.side_effect = [False, True]
+        with patch.object(adsb_feed, "config", return_value=self.settings), \
+             patch.object(adsb_live, "fetch", **fetch) as mock:
+            feed.run(stop)
+            return mock, feed.snapshot()
+
+    def test_airport_lookup(self):
+        lat, lon, name = adsb_feed.airport(" aep ")
+        self.assertAlmostEqual(lat, -34.559, places=2)
+        self.assertAlmostEqual(lon, -58.416, places=2)
+        self.assertIn("Aeroparque", name)
+        self.assertIsNotNone(adsb_feed.airport("EZE"))
+        for code in ("ZZZ", "AE", "AEPX", "", None, "A1P"):
+            self.assertIsNone(adsb_feed.airport(code))
+
+    def test_default_mode_queries_around_the_configured_airport(self):
+        fetch, snapshot = self.run_once(adsb_live.LiveFeed(), return_value=([], 1))
+        center = fetch.call_args.args[0]
+        self.assertEqual(center, adsb_feed.airport("AEP")[:2])
+        self.assertEqual(snapshot["status"], "connected")
+        self.assertEqual(snapshot["airport"]["code"], "AEP")
+        self.assertEqual(tuple(snapshot["center"]), center)
+
+    def test_unknown_airport_sends_no_requests(self):
+        self.settings["airport"] = "ZZZ"
+        fetch, snapshot = self.run_once(adsb_live.LiveFeed())
+        fetch.assert_not_called()
+        self.assertEqual(snapshot["status"], "unknown_airport")
+        self.assertEqual(snapshot["aircraft"], [])
+        self.assertIsNone(snapshot["center"])
+
+    def test_changing_the_airport_drops_positions_from_the_old_one(self):
+        row = dict(hex="abc012", lat=-34.56, lon=-58.41, seen_pos=0, alt_baro=1000, t="C172")
+        feed = adsb_live.LiveFeed()
+        with patch.object(adsb_live.time, "time", return_value=self.now):
+            aircraft = adsb_live.normalize(dict(now=self.now, ac=[row]),
+                                           adsb_feed.airport("AEP")[:2], self.settings, self.now)
+        self.assertEqual(len(aircraft), 1)
+        _, snapshot = self.run_once(feed, return_value=(aircraft, adsb_live.time.monotonic()))
+        self.assertEqual(len(snapshot["aircraft"]), 1)
+        self.settings["airport"] = "EZE"
+        with patch.object(adsb_feed, "config", return_value=self.settings):
+            self.assertEqual(feed.snapshot()["aircraft"], [])

@@ -200,7 +200,7 @@ class Handler(mwp_feed.Handler):
         if (self.path not in ("/api/analyze", "/api/los", "/api/telemetry", "/api/replay",
                               "/api/mission_edit", "/api/mission_export", "/api/trace",
                               "/api/buildings/download", "/api/buildings/remove", "/api/buildings/restore",
-                              "/api/buildings/build", "/api/buildings/cancel", "/api/map_layers")
+                              "/api/buildings/build", "/api/buildings/cancel", "/api/map_layers", "/api/adsb")
                 or self.headers.get("Content-Type") != "application/json"):
             return self.send_error(404)
         if self.path == "/api/buildings/download":
@@ -217,6 +217,19 @@ class Handler(mwp_feed.Handler):
                     return self.reply(*buildings_cancel(body.get("token")))
                 return self.reply(*buildings_build(body))
             except (ValueError, TypeError, AttributeError) as e:
+                return self.reply({"error": str(e)[:200]}, 400)
+        if self.path == "/api/adsb":
+            # the map's aircraft button: saves [adsb] enabled in config.ini
+            try:
+                size = int(self.headers.get("Content-Length", 0))
+                body = json.loads(self.rfile.read(min(size, 10_000)))
+                if not isinstance(body, dict) or not isinstance(body.get("enabled"), bool):
+                    raise ValueError("send {\"enabled\": true or false}")
+                if not (live_adsb or args.adsb_demo):
+                    raise ValueError("ADS-B is not available in this mode")
+                adsb_feed.set_enabled(body["enabled"])
+                return self.reply(live_adsb.snapshot() if live_adsb else adsb_feed.snapshot(demo=True))
+            except (ValueError, TypeError) as e:
                 return self.reply({"error": str(e)[:200]}, 400)
         if self.path == "/api/map_layers":
             try:
@@ -814,6 +827,22 @@ def ee_test():
             print("Earth Engine:", e)
 
 
+def adsb_startup_text():
+    settings = adsb_feed.config()
+    if args.adsb_demo:
+        mode = "fictional aircraft (--adsb-demo)"
+    elif not live_adsb:
+        return "off in demo mode (add --adsb-demo for fictional aircraft)"
+    elif args.adsb_live:
+        mode = "live from adsb.fi around %.4f, %.4f" % tuple(args.adsb_live)
+    else:
+        code = settings["airport"].strip().upper()
+        found = adsb_feed.airport(code)
+        mode = (f"live from adsb.fi around {code} ({found[2]})" if found
+                else f"unknown airport code '{code}' in config.ini [adsb] airport: no aircraft until it is fixed")
+    return mode + ("" if adsb_feed.enabled(settings) else "; now switched off (map button or config.ini [adsb] enabled)")
+
+
 def main():
     global args, live_adsb
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
@@ -823,7 +852,8 @@ def main():
     adsb_mode = p.add_mutually_exclusive_group()
     adsb_mode.add_argument("--adsb-demo", action="store_true", help="show fictional ADS-B aircraft with --demo")
     adsb_mode.add_argument("--adsb-live", type=float, nargs=2, metavar=("LAT", "LON"),
-                           help="query adsb.fi around this point for personal, non-commercial use")
+                           help="query adsb.fi around this point instead of config.ini [adsb] airport "
+                                "(without --demo, live ADS-B around that airport is the default)")
     p.add_argument("--fake-obstacles", action="store_true", help="made-up heights, no Earth Engine")
     p.add_argument("--demo-home", type=float, nargs=2, metavar=("LAT", "LON"),
                    help="with --demo: arm point the simulated UAV reports")
@@ -844,8 +874,11 @@ def main():
         if not (-90 <= lat <= 90 and -180 <= lon <= 180):
             p.error("--adsb-live requires valid latitude and longitude")
         live_adsb = LiveFeed((lat, lon))
+    elif not args.demo:
+        live_adsb = LiveFeed()   # default: around config.ini [adsb] airport, read again on each poll
     analysis.configure(args.preset, args.ground)
     print(f"uavmap {VERSION}, data in {DATA}")
+    print("ADS-B: " + adsb_startup_text())
     print(f"preset {args.preset}, ground {args.ground}, city data: "
           + (analysis.CITY.source if analysis.CITY else "none (page: Building data)"))
 

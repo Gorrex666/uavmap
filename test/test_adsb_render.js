@@ -103,9 +103,11 @@ test("demo markers update only on change, dim when stale and disappear on expiry
 
 test("a delayed snapshot cannot display an already expired marker", async () => {
     const { ADSB, markers, calls, message, advance, context } = setup();
+    const adsbbtn = { classList: { toggle(name, on) { this.on = on; } } };
     Object.assign(context, {
         ADSB,
         AbortSignal,
+        $: id => ({ adsbbtn })[id],
         fetch: async () => ({
             ok: true,
             async json() {
@@ -120,12 +122,14 @@ test("a delayed snapshot cannot display an already expired marker", async () => 
         })
     });
     const app = fs.readFileSync(path.join(__dirname, "..", "static", "app.js"), "utf8");
-    const loop = app.slice(app.indexOf("async function adsbOverlayLoop()"),
+    const loop = app.slice(app.indexOf("let adsbTimer = null"),
                            app.indexOf("if (window.ADSB) adsbOverlayLoop();"));
     await vm.runInContext(loop + "\nadsbOverlayLoop()", context);
     assert.equal(calls.icon, 0);
     assert.equal(markers.size, 0);
     assert.match(message.innerHTML, /0 aircraft/);
+    assert.equal(adsbbtn.hidden, false);
+    assert.equal(adsbbtn.classList.on, true);
 });
 
 test("live markers age independently between 60-second polls", () => {
@@ -160,4 +164,18 @@ test("live markers age independently between 60-second polls", () => {
     ADSB.clear();
     advance(5000);
     assert.equal(markers.size, 0);
+});
+
+test("live status names the airport and explains an unknown code", () => {
+    const { ADSB, message, status } = setup();
+    const base = { source: "adsb.fi", active: true, aircraft: [], settings: {} };
+    ADSB.render({ ...base, status: "connected", airport: { code: "AEP" }, center: [-34.56, -58.42] });
+    assert.match(message.innerHTML, /ADS-B LIVE · AEP · 0 aircraft/);
+    assert.equal(status.style.display, "");
+    ADSB.render({ ...base, status: "unknown_airport", airport: { code: "ZZZ" }, center: null });
+    assert.match(message.innerHTML, /Unknown airport code ZZZ: set config.ini \[adsb\] airport/);
+    ADSB.render({ ...base, status: "unknown_airport", airport: { code: "<b>" }, center: null });
+    assert.doesNotMatch(message.innerHTML, /<b>/);
+    ADSB.render({ ...base, active: false, status: "waiting" });
+    assert.equal(status.style.display, "none");
 });

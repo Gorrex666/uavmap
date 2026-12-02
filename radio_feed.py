@@ -659,6 +659,19 @@ cells_parallel = 2
 cell_mohm = 16
 """
 
+ADSB_TEXT = """# ===================================================================== AIRCRAFT (ADS-B)
+[adsb]
+# Real aircraft around an airport, from adsb.fi (free for personal, non-commercial use).
+# Information only, not for avoiding traffic: many aircraft and drones send no ADS-B.
+# The aircraft button on the map (above the theme button) turns it on and off and
+# saves the choice here. no = no requests to adsb.fi.
+enabled = yes
+# IATA code of the airport (3 letters), for example AEP (Aeroparque) or EZE (Ezeiza).
+# Aircraft within 10 km of it and below 3000 m are shown. Codes: airports_iata.csv.
+airport = AEP
+# More ADS-B settings (radius, altitude, icons, labels) and their defaults: config.ini.example.
+"""
+
 CONFIG_TEXT = """# uavmap: settings you can edit by hand.
 # Save the file: the app picks the change up within a few seconds (no restart needed).
 # Updates (unzip) never replace this file.
@@ -671,6 +684,7 @@ CONFIG_TEXT = """# uavmap: settings you can edit by hand.
 #   [waypoints]  waypoint editor / mission files
 #   [map]        what the map shows
 #   [battery]    the battery pack (telemetry panel colour)
+#   [adsb]       aircraft from adsb.fi on the map
 #   [debug]      tracing problems (freezes)
 
 
@@ -741,8 +755,10 @@ recheck_delay_s = 3
 building_layers = city, openbuildings
 
 
-# ===================================================================== DEBUG
 """ + BATTERY_TEXT + """
+""" + ADSB_TEXT + """
+
+# ===================================================================== DEBUG
 [debug]
 # Record what the page and the app do (edits, route checks, slow steps, errors) in
 # logs/trace_<date>.jsonl. If the page stops answering (frozen), the app also writes
@@ -835,6 +851,11 @@ def config():
                 with CONFIG_FILE.open("a") as f:
                     f.write("\n" + BATTERY_TEXT)
                 cp.read_string(BATTERY_TEXT)
+                mtime = CONFIG_FILE.stat().st_mtime
+            if not cp.has_section("adsb"):   # config.ini from before [adsb]: add it once
+                with CONFIG_FILE.open("a") as f:
+                    f.write("\n" + ADSB_TEXT)
+                cp.read_string(ADSB_TEXT)
                 mtime = CONFIG_FILE.stat().st_mtime
             h = cp["horizon"] if cp.has_section("horizon") else {}
             vals = {

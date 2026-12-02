@@ -1,13 +1,16 @@
 
 import configparser
+import csv
+import re
 import threading
 import time
 
 from adsb_diagnostics import DEFAULTS as DIAGNOSTIC_DEFAULTS, config_number, diagnostics
-from paths import DATA
+from paths import APP, DATA
 
 DEFAULTS = {
     "enabled": "yes",
+    "airport": "AEP",
     "refresh_ms": "1000",
     "live_refresh_ms": "5000",
     "timeout_ms": "3000",
@@ -73,6 +76,8 @@ DEFAULTS.update({
 DEFAULTS["icon_scale"] = "1.0"
 
 CONFIG_FILE = DATA / "config.ini"
+AIRPORTS_FILE = APP / "airports_iata.csv"
+_AIRPORTS = {}
 
 _LOCK = threading.Lock()
 
@@ -127,6 +132,46 @@ def enabled(settings=None):
     return (config() if settings is None else settings)["enabled"].lower() in (
         "yes", "true", "on", "1"
     )
+
+
+def airport(code):
+    """(lat, lon, name) of an IATA airport code from airports_iata.csv, or None."""
+    code = str(code or "").strip().upper()
+    if not re.fullmatch(r"[A-Z]{3}", code):
+        return None
+    with _LOCK:
+        if not _AIRPORTS:
+            with open(AIRPORTS_FILE, encoding="utf-8", newline="") as f:
+                rows = csv.reader(line for line in f if not line.startswith("#"))
+                next(rows)
+                for iata, lat, lon, name in rows:
+                    _AIRPORTS[iata] = (float(lat), float(lon), name)
+        return _AIRPORTS.get(code)
+
+
+def set_enabled(on):
+    """The map's aircraft button: write enabled = yes/no in config.ini [adsb] only
+    (comments and other settings stay as they are)."""
+    try:
+        text = CONFIG_FILE.read_text(encoding="utf-8") if CONFIG_FILE.exists() else ""
+        configparser.ConfigParser(interpolation=None).read_string(text)
+    except (configparser.Error, UnicodeError, OSError) as error:
+        raise ValueError(f"config.ini has an error, fix it first: {error}") from None
+    line = f"enabled = {'yes' if on else 'no'}"
+    lines = text.splitlines()
+    header = next((i for i, l in enumerate(lines) if l.strip().lower() == "[adsb]"), None)
+    if header is None:
+        lines += ["", "[adsb]", line]
+    else:
+        end = next((i for i in range(header + 1, len(lines)) if lines[i].lstrip().startswith("[")), len(lines))
+        found = next((i for i in range(header + 1, end) if re.match(r"\s*enabled\s*[=:]", lines[i])), None)
+        if found is None:
+            lines.insert(header + 1, line)
+        else:
+            lines[found] = line
+    tmp = CONFIG_FILE.with_name(CONFIG_FILE.name + ".tmp")
+    tmp.write_text("\n".join(lines).lstrip("\n") + "\n", encoding="utf-8")
+    tmp.replace(CONFIG_FILE)
 
 
 def freshness_thresholds(settings):

@@ -329,15 +329,19 @@ window.ADSB = (() => {
                 expired: "Expired",
                 offline: "Waiting for simulation"
             }[data.status] || "Waiting for simulation";
+            const code = data.airport && /^[A-Z]{3}$/.test(data.airport.code || "")
+                ? data.airport.code : "";
             const liveMessage = {
                 connected: `${markers.size} aircraft`,
                 waiting: "Waiting for data",
                 unavailable: "Feed unavailable",
-                rate_limited: "Provider rate limit"
+                rate_limited: "Provider rate limit",
+                unknown_airport: `Unknown airport code${code ? " " + code : ""}: set config.ini [adsb] airport`
             }[data.status] || "Waiting for data";
+            const where = code && data.status !== "unknown_airport" ? ` · ${code}` : "";
             statusMessage.innerHTML = live
                 ? `<span class="adsb-status-dot"></span>
-                   ADS-B LIVE · ${liveMessage} · Informational · <a href="https://adsb.fi/" target="_blank" rel="noopener">adsb.fi</a>`
+                   ADS-B LIVE${where} · ${liveMessage} · Informational · <a href="https://adsb.fi/" target="_blank" rel="noopener">adsb.fi</a>`
                 : `<span class="adsb-status-dot"></span> ADS-B DEMO · ${message}`;
         }
         if (Number.isFinite(nextTransition)) {

@@ -97,3 +97,35 @@ class AdsbTest(unittest.TestCase):
         adsb_feed.publish_demo()
         with self.assertLogs("adsb_diagnostics", "WARNING"):
             self.assertEqual(adsb_feed.snapshot(demo=True)["status"], "fresh")
+
+    def test_button_saves_enabled_only_in_the_adsb_section(self):
+        self.config.write_text("# my notes\n[other]\nenabled = yes\n\n[adsb]\n# keep me\n"
+                               "enabled = yes\nairport = EZE\n", encoding="utf-8")
+        adsb_feed.set_enabled(False)
+        text = self.config.read_text(encoding="utf-8")
+        self.assertIn("# my notes", text)
+        self.assertIn("# keep me", text)
+        parser = configparser.ConfigParser(interpolation=None)
+        parser.read_string(text)
+        self.assertEqual(parser["other"]["enabled"], "yes")
+        self.assertEqual(parser["adsb"]["enabled"], "no")
+        self.assertEqual(parser["adsb"]["airport"], "EZE")
+        self.assertFalse(adsb_feed.enabled())
+        adsb_feed.set_enabled(True)
+        self.assertTrue(adsb_feed.enabled())
+
+    def test_button_adds_the_setting_when_missing(self):
+        self.config.write_text("[adsb]\nairport = EZE\n", encoding="utf-8")
+        adsb_feed.set_enabled(False)
+        self.assertFalse(adsb_feed.enabled())
+        self.assertEqual(adsb_feed.config()["airport"], "EZE")
+        self.config.write_text("[map]\nbuilding_layers = city\n", encoding="utf-8")
+        adsb_feed.set_enabled(False)
+        self.assertFalse(adsb_feed.enabled())
+        self.assertIn("building_layers = city", self.config.read_text(encoding="utf-8"))
+
+    def test_button_refuses_a_broken_config(self):
+        self.config.write_text("[adsb\n", encoding="utf-8")
+        with self.assertRaises(ValueError):
+            adsb_feed.set_enabled(True)
+        self.assertEqual(self.config.read_text(encoding="utf-8"), "[adsb\n")
