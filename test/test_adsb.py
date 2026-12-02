@@ -146,3 +146,18 @@ class SeparateSettingsTest(unittest.TestCase):
         self.assertIn(text, config.read_text(encoding="utf-8"))
         self.assertEqual((settings["prediction_enabled"], settings["prediction_delay_ms"]), ("off", "1500"))
         self.assertEqual((settings["animate_aircraft"], settings["animation_fps"]), ("yes", "0"))
+
+
+class AnimateButtonTest(unittest.TestCase):
+    def test_a_button_saves_animate_aircraft_only(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        config = Path(directory.name) / "config.ini"
+        config.write_text("[adsb]\nenabled = yes\nprediction_enabled = off\n", encoding="utf-8")
+        with patch.object(adsb_feed, "CONFIG_FILE", config):
+            adsb_feed.set_option("animate_aircraft", False)
+            settings = adsb_feed.config()
+            self.assertEqual(settings["animate_aircraft"], "no")
+            self.assertEqual((settings["enabled"], settings["prediction_enabled"]), ("yes", "off"))
+            adsb_feed.set_option("animate_aircraft", True)
+            self.assertEqual(adsb_feed.config()["animate_aircraft"], "yes")

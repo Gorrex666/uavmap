@@ -3,10 +3,10 @@ window.ADSB = (() => {
     "use strict";
 
     let layer = null;
-    let status = null;
-    let statusMessage = null;
-    let areaButton = null;
+    let status = null;      // the small box: status dot, airport, radius, A button
+    let dot = null, placeLabel = null, range = null, animButton = null;
     let liveBounds = null;
+    let lastRender = null;  // to redraw at once when A is clicked
     let freshnessTimer = null;
     let animation = null;   // dead reckoning between updates (live mode)
     let lastFrame = -Infinity;
@@ -119,24 +119,37 @@ window.ADSB = (() => {
         });
 
         control.onAdd = function () {
-            status = L.DomUtil.create(
-                "div", "adsb-status demo"
-            );
-
-            statusMessage = L.DomUtil.create("span", "", status);
-            areaButton = L.DomUtil.create("button", "", status);
-            areaButton.type = "button";
-            areaButton.textContent = "Show live area";
-            areaButton.hidden = true;
+            status = L.DomUtil.create("div", "adsb-status");
+            dot = L.DomUtil.create("span", "adsb-dot", status);
+            placeLabel = L.DomUtil.create("span", "adsb-place", status);
+            range = L.DomUtil.create("span", "adsb-range", status);
+            animButton = L.DomUtil.create("button", "adsb-anim", status);
+            animButton.type = "button";
+            animButton.textContent = "A";
             L.DomEvent.disableClickPropagation(status);
-            areaButton.onclick = () => {
+            placeLabel.onclick = () => {   // the airport: fit the search area on the map
                 if (liveBounds) map.fitBounds(liveBounds, { padding: [24, 24], maxZoom: 16 });
             };
+            animButton.onclick = toggleAnimation;
 
             return status;
         };
 
         control.addTo(map);
+    }
+
+    // A: aircraft glide between updates, or jump. Saved in config.ini [adsb] animate_aircraft
+    // (every open tab follows at its next update); this tab redraws at once.
+    function toggleAnimation() {
+        if (!lastRender) return;
+        const settings = lastRender.data.settings || {};
+        const on = !bool(settings.animate_aircraft ?? "yes");
+        const data = { ...lastRender.data, settings: { ...settings, animate_aircraft: on ? "yes" : "no" } };
+        render(data, lastRender.measuredSince);
+        if (typeof fetch === "function") {
+            fetch("/api/adsb", { method: "POST", headers: { "Content-Type": "application/json" },
+                                 body: JSON.stringify({ animate: on }) }).catch(() => {});
+        }
     }
 
     function icon(aircraft, settings) {
@@ -341,6 +354,7 @@ window.ADSB = (() => {
 
     function render(data, measuredSince = performance.now()) {
         clearTimeout(freshnessTimer);
+        lastRender = { data, measuredSince };
         stopAnimation();
         motion.clear();
         if (!layer) return;
@@ -423,25 +437,12 @@ window.ADSB = (() => {
         }
 
         if (status) {
-            liveBounds = live && Array.isArray(data.center)
-                ? L.latLng(data.center).toBounds(Math.max(1, number(settings.display_radius_km, 10) * 2000))
-                : null;
-            areaButton.hidden = !liveBounds;
-            status.style.display =
-                live || bool(settings.show_connection_status)
-                ? "" : "none";
-
-            status.classList.toggle("demo", data.status === "fresh" || data.status === "connected");
-            const message = {
-                fresh: `${markers.size} aircraft`,
-                stale: `${markers.size} aircraft · Stale`,
-                expired: "Expired",
-                offline: "Waiting for simulation"
-            }[data.status] || "Waiting for simulation";
-            const code = data.airport && /^[A-Z0-9]{3,4}$/.test(data.airport.code || "")
-                ? data.airport.code : "";
-            // say what the filters left out, so a quiet map is not a mystery (config.ini [adsb])
             const radius = number(settings.display_radius_km, 10);
+            liveBounds = live && Array.isArray(data.center)
+                ? L.latLng(data.center).toBounds(Math.max(1, radius * 2000))
+                : null;
+            status.style.display = live || bool(settings.show_connection_status) ? "" : "none";
+            // say what the filters left out, so a quiet map is not a mystery (config.ini [adsb])
             const h = data.hidden || {};
             const hiddenText = [
                 h.ground && `${h.ground} on the ground`,
@@ -449,18 +450,41 @@ window.ADSB = (() => {
                 h.distance && `${h.distance} outside ${radius} km`,
                 h.old && `${h.old} with an old position`
             ].filter(Boolean).join(", ");
-            const liveMessage = {
-                connected: `${markers.size} aircraft within ${radius} km` + (hiddenText ? ` · hidden: ${hiddenText}` : ""),
-                waiting: "Waiting for data",
-                unavailable: "Feed unavailable",
-                rate_limited: "Provider rate limit",
-                unknown_airport: `Unknown airport code${code ? " " + code : ""}: set config.ini [adsb] airport`
-            }[data.status] || "Waiting for data";
-            const where = code && data.status !== "unknown_airport" ? ` · ${code}` : "";
-            statusMessage.innerHTML = live
-                ? `<span class="adsb-status-dot"></span>
-                   ADS-B LIVE${where} · ${liveMessage} · Informational · <a href="https://adsb.fi/" target="_blank" rel="noopener">adsb.fi</a>`
-                : `<span class="adsb-status-dot"></span> ADS-B DEMO · ${message}`;
+            const code = data.airport && /^[A-Z0-9]{3,4}$/.test(data.airport.code || "")
+                ? data.airport.code : "";
+            let state, label, lines;
+            if (live) {
+                state = { connected: "ok", waiting: "wait", rate_limited: "wait" }[data.status] || "bad";
+                label = code || (Array.isArray(data.center)
+                    ? data.center.map(v => Number(v).toFixed(2)).join(", ") : "?");
+                const name = data.airport && data.airport.name ? ` (${data.airport.name})` : "";
+                lines = [
+                    {
+                        connected: "Connected to adsb.fi.",
+                        waiting: "Waiting for adsb.fi.",
+                        rate_limited: "adsb.fi is limiting requests: waiting.",
+                        unavailable: "No data from adsb.fi.",
+                        unknown_airport: `Unknown airport code${code ? " " + code : ""}: set config.ini [adsb] airport.`
+                    }[data.status] || "Waiting for adsb.fi.",
+                    `${label}${name}, within ${radius} km.`,
+                    `${markers.size} aircraft shown` + (hiddenText ? ` · hidden: ${hiddenText}.` : "."),
+                    "Information only, not for avoiding traffic. Data: adsb.fi.",
+                    "Click the airport to fit the area. A: aircraft glide between updates ("
+                        + (bool(settings.animate_aircraft ?? "yes") ? "on" : "off") + ")."
+                ];
+            } else {
+                state = { fresh: "ok", stale: "wait" }[data.status] || "bad";
+                label = "DEMO";
+                lines = [`Fictional aircraft: ${markers.size} shown.`,
+                         "Information only, not for avoiding traffic."];
+            }
+            dot.className = "adsb-dot " + state;
+            placeLabel.textContent = label;
+            placeLabel.classList.toggle("fits", !!liveBounds);
+            range.textContent = live ? `· ${radius} k` : `· ${markers.size}`;
+            animButton.hidden = !live;
+            animButton.classList.toggle("on", bool(settings.animate_aircraft ?? "yes"));
+            status.title = lines.join("\n");
         }
         animate();
         if (Number.isFinite(nextTransition)) {

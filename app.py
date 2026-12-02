@@ -219,15 +219,18 @@ class Handler(mwp_feed.Handler):
             except (ValueError, TypeError, AttributeError) as e:
                 return self.reply({"error": str(e)[:200]}, 400)
         if self.path == "/api/adsb":
-            # the map's aircraft button: saves [adsb] enabled in config.ini
+            # the map's buttons: aircraft on/off ([adsb] enabled) and A ([adsb] animate_aircraft)
             try:
                 size = int(self.headers.get("Content-Length", 0))
                 body = json.loads(self.rfile.read(min(size, 10_000)))
-                if not isinstance(body, dict) or not isinstance(body.get("enabled"), bool):
-                    raise ValueError("send {\"enabled\": true or false}")
+                keys = {"enabled": "enabled", "animate": "animate_aircraft"}
+                if (not isinstance(body, dict) or len(body) != 1 or next(iter(body)) not in keys
+                        or not isinstance(next(iter(body.values())), bool)):
+                    raise ValueError("send {\"enabled\": true or false} or {\"animate\": true or false}")
                 if not (live_adsb or args.adsb_demo):
                     raise ValueError("ADS-B is not available in this mode")
-                adsb_feed.set_enabled(body["enabled"])
+                (name, value), = body.items()
+                adsb_feed.set_option(keys[name], value)
                 return self.reply(live_adsb.snapshot() if live_adsb else adsb_feed.snapshot(demo=True))
             except (ValueError, TypeError) as e:
                 return self.reply({"error": str(e)[:200]}, 400)

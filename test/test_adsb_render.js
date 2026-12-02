@@ -7,9 +7,21 @@ const vm = require("node:vm");
 function setup() {
     const markers = new Set();
     const calls = { icon: 0, move: 0, opacity: 0 };
-    const status = { style: {}, classList: { toggle() {} } };
-    const message = {};
-    const button = {};
+    // the status box parts, by class: adsb-status, adsb-dot, adsb-place, adsb-range, adsb-anim
+    const ui = {};
+    const element = (tag, className) => {
+        const classes = new Set(String(className || "").split(" ").filter(Boolean));
+        const el = {
+            tag, style: {}, textContent: "", title: "", hidden: false,
+            get className() { return [...classes].join(" "); },
+            set className(v) { classes.clear(); String(v).split(" ").filter(Boolean).forEach(c => classes.add(c)); },
+            classList: { toggle(c, on) { (on ?? !classes.has(c)) ? classes.add(c) : classes.delete(c); },
+                         contains: c => classes.has(c) }
+        };
+        if (className) ui[String(className).split(" ")[0].replace("adsb-", "")] = el;
+        return el;
+    };
+    const status = new Proxy({}, { get: (_, k) => ui.status[k], set: (_, k, v) => (ui.status[k] = v, true) });
     const layer = {
         addTo() { return this; },
         removeLayer(marker) { markers.delete(marker); },
@@ -18,7 +30,7 @@ function setup() {
     const L = {
         layerGroup: () => layer,
         control: () => ({ addTo() { this.onAdd(); } }),
-        DomUtil: { create: tag => ({ div: status, span: message, button })[tag] },
+        DomUtil: { create: (tag, className) => element(tag, className) },
         DomEvent: { disableClickPropagation() {} },
         latLng: center => ({ toBounds: meters => ({ center, meters }) }),
         divIcon(options) { calls.icon++; return { options }; },
@@ -57,11 +69,11 @@ function setup() {
     }
     const { ADSB } = window;
     ADSB.init(map);
-    return { ADSB, markers, calls, status, message, button, map, advance, context };
+    return { ADSB, markers, calls, status, ui, map, advance, context };
 }
 
 test("demo markers update only on change, dim when stale and disappear on expiry", () => {
-    const { ADSB, markers, calls, status, message, button, map } = setup();
+    const { ADSB, markers, calls, status, ui, map } = setup();
     const aircraft = { id: "demo01", lat: 1, lon: 2, altitude_m: 1250, icon_type: "light" };
     const data = {
         source: "simulation", demo: true, active: true, status: "fresh",
@@ -78,10 +90,12 @@ test("demo markers update only on change, dim when stale and disappear on expiry
     ADSB.render({ ...data, status: "stale" });
     assert.deepEqual(calls, { icon: 2, move: 1, opacity: 1 });
     assert.equal([...markers][0].options.opacity, 0.4);
-    assert.match(message.innerHTML, /Stale/);
+    assert.equal(ui.dot.className, "adsb-dot wait");
+    assert.equal(ui.place.textContent, "DEMO");
+    assert.equal(ui.anim.hidden, true);   // demo aircraft do not move
     ADSB.render({ ...data, status: "expired" });
     assert.equal(markers.size, 0);
-    assert.match(message.innerHTML, /Expired/);
+    assert.equal(ui.dot.className, "adsb-dot bad");
     ADSB.render(data);
     ADSB.render({ ...data, source: "external" });
     assert.equal(markers.size, 0);
@@ -93,16 +107,17 @@ test("demo markers update only on change, dim when stale and disappear on expiry
     });
     assert.equal(markers.size, 1);
     assert.equal([...markers][0].options.opacity, 0.4);
-    assert.match(message.innerHTML, /ADS-B LIVE · Provider rate limit/);
-    assert.match(message.innerHTML, /href="https:\/\/adsb\.fi\//);
+    assert.equal(ui.dot.className, "adsb-dot wait");
+    assert.match(status.title, /adsb.fi is limiting requests/);
+    assert.match(status.title, /Information only, not for avoiding traffic. Data: adsb.fi/);
+    assert.equal(ui.anim.hidden, false);
     assert.equal(map.fitted, undefined);
-    assert.equal(button.hidden, false);
-    button.onclick();
+    ui.place.onclick();
     assert.deepEqual(map.fitted, {center: [60, 25], meters: 20000});
 });
 
 test("a delayed snapshot cannot display an already expired marker", async () => {
-    const { ADSB, markers, calls, message, advance, context } = setup();
+    const { ADSB, markers, calls, status, advance, context } = setup();
     const adsbbtn = { classList: { toggle(name, on) { this.on = on; } } };
     Object.assign(context, {
         ADSB,
@@ -127,13 +142,13 @@ test("a delayed snapshot cannot display an already expired marker", async () => 
     await vm.runInContext(loop + "\nadsbOverlayLoop()", context);
     assert.equal(calls.icon, 0);
     assert.equal(markers.size, 0);
-    assert.match(message.innerHTML, /0 aircraft/);
+    assert.match(status.title, /0 aircraft shown/);
     assert.equal(adsbbtn.hidden, false);
     assert.equal(adsbbtn.classList.on, true);
 });
 
 test("live markers age independently between 60-second polls", () => {
-    const { ADSB, markers, message, advance } = setup();
+    const { ADSB, markers, status, advance } = setup();
     const sample = {lat: 1, lon: 2, altitude_m: 300, quality: "fresh"};
     const data = {
         source: "adsb.fi", active: true, status: "connected", settings: {refresh_ms: "60000"},
@@ -154,7 +169,7 @@ test("live markers age independently between 60-second polls", () => {
     assert.deepEqual(opacity(), [0.35]);
     advance(2000);
     assert.equal(markers.size, 0);
-    assert.match(message.innerHTML, /0 aircraft/);
+    assert.match(status.title, /0 aircraft shown/);
 
     ADSB.render(data);
     advance(2000);
@@ -167,15 +182,18 @@ test("live markers age independently between 60-second polls", () => {
 });
 
 test("live status names the airport and explains an unknown code", () => {
-    const { ADSB, message, status } = setup();
+    const { ADSB, ui, status } = setup();
     const base = { source: "adsb.fi", active: true, aircraft: [], settings: {} };
     ADSB.render({ ...base, status: "connected", airport: { code: "SABE" }, center: [-34.56, -58.42] });
-    assert.match(message.innerHTML, /ADS-B LIVE · SABE · 0 aircraft/);
+    assert.equal(ui.dot.className, "adsb-dot ok");
+    assert.equal(ui.place.textContent + " " + ui.range.textContent, "SABE · 10 k");
     assert.equal(status.style.display, "");
     ADSB.render({ ...base, status: "unknown_airport", airport: { code: "ZZZ" }, center: null });
-    assert.match(message.innerHTML, /Unknown airport code ZZZ: set config.ini \[adsb\] airport/);
+    assert.equal(ui.dot.className, "adsb-dot bad");
+    assert.equal(ui.place.textContent, "ZZZ");
+    assert.match(status.title, /Unknown airport code ZZZ: set config.ini \[adsb\] airport/);
     ADSB.render({ ...base, status: "unknown_airport", airport: { code: "<b>" }, center: null });
-    assert.doesNotMatch(message.innerHTML, /<b>/);
+    assert.equal(ui.place.textContent, "?");
     ADSB.render({ ...base, active: false, status: "waiting" });
     assert.equal(status.style.display, "none");
 });
@@ -206,15 +224,15 @@ test("live aircraft move along their track between updates (dead reckoning)", ()
 });
 
 test("live status says how many aircraft the filters hid, and why", () => {
-    const { ADSB, message } = setup();
+    const { ADSB, status } = setup();
     ADSB.render({ source: "adsb.fi", active: true, status: "connected", aircraft: [], center: [0, 0],
                   airport: { code: "SABE" }, settings: { display_radius_km: "10", max_altitude_m: "3000" },
                   hidden: { ground: 3, altitude: 1, old: 1 } });
-    assert.match(message.innerHTML,
-        /SABE · 0 aircraft within 10 km · hidden: 3 on the ground, 1 above 3000 m, 1 with an old position/);
+    assert.match(status.title,
+        /0 aircraft shown · hidden: 3 on the ground, 1 above 3000 m, 1 with an old position/);
     ADSB.render({ source: "adsb.fi", active: true, status: "connected", aircraft: [], center: [0, 0],
                   settings: {}, hidden: {} });
-    assert.doesNotMatch(message.innerHTML, /hidden/);
+    assert.doesNotMatch(status.title, /hidden/);
 });
 
 test("altitude labels: metres ASL, GND on the ground, ~ for uncorrected pressure altitude", () => {
@@ -240,4 +258,28 @@ test("by default aircraft move on every frame (no rate cap)", () => {
     const [marker] = markers, seen = new Set();
     for (let i = 0; i < 30; i++) { advance(16); seen.add(marker.getLatLng().lng); }
     assert.ok(seen.size >= 29, seen.size);   // a new position each frame
+});
+
+test("A switches the gliding off and on, and saves it", () => {
+    const { ADSB, markers, ui, advance, context } = setup();
+    const posts = [];
+    context.fetch = (url, options) => { posts.push([url, JSON.parse(options.body)]); return Promise.resolve(); };
+    const plane = { id: "a1", lat: 0, lon: 0, altitude_m: 300, track: 90, speed_mps: 100, age_ms: 0,
+                    quality: "fresh", stale_in_ms: 8000, expire_in_ms: 15000 };
+    ADSB.render({ source: "adsb.fi", active: true, status: "connected", center: [0, 0],
+                  settings: {}, aircraft: [plane] }, 0);
+    const [marker] = markers;
+    assert.equal(ui.anim.textContent, "A");
+    assert.equal(ui.anim.classList.contains("on"), true);
+    advance(1000);
+    assert.ok(marker.getLatLng().lng > 0);
+    ui.anim.onclick();
+    assert.equal(ui.anim.classList.contains("on"), false);
+    assert.equal(marker.getLatLng().lng, 0);          // back on the reported position
+    advance(1000);
+    assert.equal(marker.getLatLng().lng, 0);          // and it stays there
+    ui.anim.onclick();
+    assert.equal(ui.anim.classList.contains("on"), true);
+    assert.ok(marker.getLatLng().lng > 0);
+    assert.deepEqual(posts, [["/api/adsb", { animate: false }], ["/api/adsb", { animate: true }]]);
 });
