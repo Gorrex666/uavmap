@@ -273,10 +273,10 @@ window.ADSB = (() => {
         const speed = number(a.speed_mps, NaN), track = number(a.track, NaN);
         const age = number(a.age_ms, NaN) + (now - measuredSince);
         if (!bool(settings.prediction_enabled) || !(speed > 0) || !Number.isFinite(track)
-                || !Number.isFinite(age) || age <= 0) {
+                || !Number.isFinite(age)) {
             return { lat: a.lat, lon: a.lon, moving: false };
         }
-        const d = speed * age / 1000 / 6371000;   // metres -> radians on the Earth
+        const d = speed * Math.max(0, age) / 1000 / 6371000;   // metres -> radians on the Earth
         const t = track * Math.PI / 180, lat1 = a.lat * Math.PI / 180, lon1 = a.lon * Math.PI / 180;
         const lat2 = Math.asin(Math.sin(lat1) * Math.cos(d) + Math.cos(lat1) * Math.sin(d) * Math.cos(t));
         const lon2 = lon1 + Math.atan2(Math.sin(t) * Math.sin(d) * Math.cos(lat1),
@@ -314,12 +314,16 @@ window.ADSB = (() => {
     function animate() {
         stopAnimation();
         if (!motion.size) return;
-        const frame = () => {
+        // Every screen frame by default (prediction_fps = 0): the aircraft moves a little on
+        // each refresh. A lower rate held each position for 2 or more frames: a stutter.
+        // Positions use the frame's own time, so the steps stay even.
+        const frame = (frameTime) => {
             animation = null;
-            const now = performance.now();
+            const now = Number.isFinite(frameTime) ? frameTime : performance.now();
             const [first] = motion.values();
-            const fps = Math.max(1, Math.min(60, number(first.settings.prediction_fps, 30)));
-            if (now - lastFrame >= 1000 / fps - 2) {   // requestAnimationFrame runs at the screen rate
+            const cap = number(first.settings.prediction_fps, 0);
+            const fps = cap > 0 ? Math.max(1, Math.min(240, cap)) : 0;
+            if (!fps || now - lastFrame >= 1000 / fps - 2) {
                 lastFrame = now;
                 for (const [id, m] of motion) {
                     const marker = markers.get(id);
@@ -328,7 +332,7 @@ window.ADSB = (() => {
             }
             if (motion.size) {
                 animation = typeof requestAnimationFrame === "function"
-                    ? requestAnimationFrame(frame) : setTimeout(frame, 1000 / fps);
+                    ? requestAnimationFrame(frame) : setTimeout(frame, fps ? 1000 / fps : 16);
             }
         };
         animation = typeof requestAnimationFrame === "function"

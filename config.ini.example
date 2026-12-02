@@ -34,9 +34,11 @@ label_spacing_px = 2
 label_style = plain
 show_radius_circle = off
 # Live mode: move each aircraft along its track at its ground speed between updates
-# (dead reckoning), redrawn prediction_fps times a second. off = only reported positions.
+# (dead reckoning). off = only reported positions.
 prediction_enabled = on
-prediction_fps = 30
+# Redraws a second. 0 = every screen refresh (smoothest: 60, 120, 144...);
+# a number caps it, for slow computers (30 = every second frame on a 60 Hz screen).
+prediction_fps = 0
 # Position age (ms) at which an aircraft dims, then disappears. Live mode dims
 # no earlier than live_refresh_ms + 3000, so markers do not blink between answers.
 stale_after_ms = 5000

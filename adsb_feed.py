@@ -42,7 +42,7 @@ DEFAULTS = {
 
     "show_radius_circle": "off",
     "prediction_enabled": "on",
-    "prediction_fps": "30",
+    "prediction_fps": "0",
 
     "stale_after_ms": "5000",
     "expire_after_ms": "15000",

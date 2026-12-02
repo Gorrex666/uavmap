@@ -41,7 +41,7 @@ User docs: README.md (GitHub), README.txt (full manual), FIELD_INSTALL.txt.
   `static/adsb*.js`. Without `--demo` the default is live around `config.ini [adsb] airport` (ICAO
   or IATA, default SABE); `--adsb-live LAT LON` is a fixed point; plain `--demo` has no aircraft. The map's
   aircraft button POSTs `/api/adsb` and saves `[adsb] enabled`; off = no requests to adsb.fi. Live markers are
-  moved between updates by dead reckoning (ground speed + track, `predict()` in `static/adsb.js`, 30 fps).
+  moved between updates by dead reckoning (ground speed + track, `predict()` in `static/adsb.js`, every screen frame).
 - `trace_log.py`: optional freeze/bug tracing to `logs/` (`config.ini [debug] trace`)
 - `static/`: the page (`index.html`, `app.js`, telemetry panel `panel.*`); Leaflet is vendored, don't edit it
 - `test/`: hand-run tools (fake flight, GPS rate test, radio probe), not unit tests
