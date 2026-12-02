@@ -619,9 +619,9 @@ RATE_TEXT = """
 #   hud_max_rate: telemetry panel (horizon, heading, speed, altitude, position),
 #                 on each GPS or attitude message
 #   map_max_rate: aircraft on the map, clearance, distance to the next waypoint and
-#                 the approach scope, on each new GPS position (12.5 = every 80 ms)
+#                 the approach scope, on each new GPS position
 hud_max_rate = 30
-map_max_rate = 12.5
+map_max_rate = 30
 """
 
 BATTERY_TEXT = """
@@ -735,7 +735,7 @@ _config = {"mtime": None, "values": {"invert_pitch": True, "invert_roll": False,
                                      "trace": True, "panel_style": "pfd",
                                      "building_layers": ["city", "openbuildings"],
                                      "cells_series": 6, "cells_parallel": 2, "cell_mohm": 16.0,
-                                     "hud_max_rate": 30.0, "map_max_rate": 12.5},
+                                     "hud_max_rate": 30.0, "map_max_rate": 30.0},
            "error": None}
 
 
@@ -804,7 +804,7 @@ def config():
                 "cells_parallel": cp.getint("battery", "cells_parallel", fallback=2),
                 "cell_mohm": cp.getfloat("battery", "cell_mohm", fallback=16.0),
                 "hud_max_rate": cp.getfloat("telemetry", "hud_max_rate", fallback=30.0),
-                "map_max_rate": cp.getfloat("telemetry", "map_max_rate", fallback=12.5)}
+                "map_max_rate": cp.getfloat("telemetry", "map_max_rate", fallback=30.0)}
             # check everything first: a wrong value keeps the last good settings
             if not 0 <= vals["recheck_delay_s"] <= 600:
                 raise ValueError(f"recheck_delay_s = {vals['recheck_delay_s']:g} must be 0-600 seconds")
