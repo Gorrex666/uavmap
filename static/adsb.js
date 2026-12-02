@@ -86,8 +86,31 @@ window.ADSB = (() => {
             ? value : fallback;
     }
 
+    // Leaflet puts markers on whole pixels. A 250 km/h aircraft at zoom 13 crosses only
+    // ~4 pixels a second, so it would step a few times a second however often it is moved.
+    // Aircraft markers keep the fraction, so the 30 fps movement shows as a glide.
+    let newMarker = null;
+    function smoothMarkers() {
+        if (!L.Marker || typeof L.Marker.extend !== "function") return L.marker;   // test stand-in
+        const Smooth = L.Marker.extend({
+            update() {
+                if (this._icon && this._map) {
+                    // latLngToLayerPoint() rounds too: project without it
+                    const pos = this._map.project(this._latlng).subtract(this._map.getPixelOrigin());
+                    L.DomUtil.setPosition(this._icon, pos);
+                    if (this._shadow) L.DomUtil.setPosition(this._shadow, pos);
+                    this._zIndex = Math.round(pos.y) + this.options.zIndexOffset;   // z-index must be whole
+                    this._resetZIndex();
+                }
+                return this;
+            }
+        });
+        return (latlng, options) => new Smooth(latlng, options);
+    }
+
     function init(map) {
         if (layer) return;
+        newMarker = smoothMarkers();
 
         layer = L.layerGroup().addTo(map);
 
@@ -361,7 +384,7 @@ window.ADSB = (() => {
             if (p.moving) motion.set(a.id, m);
 
             if (!marker) {
-                marker = L.marker(
+                marker = newMarker(
                     [p.lat, p.lon],
                     {
                         icon: L.divIcon(appearance),
