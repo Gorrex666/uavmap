@@ -2,6 +2,15 @@ Mission check and live telemetry map for INAV aircraft, for Windows 10 and 11 (6
 
 **Planning aid only, not collision avoidance.** Building data is incomplete and misses wires, masts, antennas, cranes and trees.
 
+### New in VERSION
+
+- **Aircraft overlay (ADS-B), off by default.** `--demo --adsb-demo` shows three fictional aircraft. `--adsb-live LAT LON` shows real aircraft from adsb.fi around that point (default: within 10 km, below 3,000 m, ground traffic hidden). Old positions dim, then disappear. **Show live area** fits the area on the map. Settings in `config.ini [adsb]` (see `config.ini.example`). Information only: many aircraft and drones send no ADS-B. adsb.fi data is for personal, non-commercial use.
+- **Altitude tape:** a magenta marker shows the altitude of the waypoint ahead, also in the pop-out panel.
+- **Faster live updates:** the telemetry panel follows the flight data (10-30 a second); distance to the next waypoint and the approach scope up to 30 a second, the map up to 10. Upper limits for slow computers in `config.ini [telemetry]`.
+- **Battery colour by charge left**, corrected for the load (Molicel P42A curve). Pack in `config.ini [battery]` (default 6S2P).
+- Fix: on missions that end back at home, the next-waypoint card no longer jumps to the wrong waypoint.
+- Test tools: a 2 km close-waypoints mission with a slow fake flight, and a map speed test (Leaflet vs MapLibre GL).
+
 ### Install
 
 Download `uavmap-VERSION-windows-setup.exe` below and run it. No administrator rights needed.
