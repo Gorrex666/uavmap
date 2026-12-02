@@ -228,7 +228,8 @@ MAP AND GRAPH
   config.ini [adsb] airport, an ICAO or IATA code (default SABE, Aeroparque;
   SAEZ or EZE for Ezeiza; list in airports.csv), picked up without restart. Shown: within
   10 km, below 3000 m, not on the ground; old positions dim, then disappear.
-  Labels: bearing from the airport and height in m ASL, like the rest of the
+  Labels: bearing from your drone to the aircraft (none while there is no
+  drone position) and height in m ASL, like the rest of the
   map (GNSS altitude minus the EGM96 geoid height, stored per airport in
   airports.csv). Barometric altitude alone is pressure altitude, tens of
   metres off on most days and below zero near the runway when the pressure is

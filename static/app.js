@@ -158,6 +158,8 @@ function noteCourse(u) {   // course is unreliable when standing still: keep the
   if (u && u.course_deg !== null && u.course_deg !== undefined && (u.speed_ms === null || u.speed_ms >= 1)) uavCourse = u.course_deg;
 }
 function placeUav(u, bad) {
+  // aircraft labels show the bearing from the drone (static/adsb.js)
+  if (window.ADSB) ADSB.setOrigin(u && u.lat !== null && u.lat !== undefined ? [u.lat, u.lon] : null);
   if (!u || u.lat === null) return marker.remove();
   marker.setLatLng([u.lat, u.lon]).addTo(map);
   noteCourse(u);

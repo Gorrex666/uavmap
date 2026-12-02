@@ -7,6 +7,7 @@ window.ADSB = (() => {
     let dot = null, placeLabel = null, range = null, animButton = null;
     let liveBounds = null;
     let lastRender = null;  // to redraw at once when A is clicked
+    let origin = null;      // the drone's position [lat, lon]: labels show the bearing from it
     let freshnessTimer = null;
     let animation = null;   // dead reckoning between updates (live mode)
     let lastFrame = -Infinity;
@@ -198,9 +199,8 @@ window.ADSB = (() => {
             ? number(aircraft.track, 0)
             : 0;
 
-        const bearing = Math.round(
-            number(aircraft.bearing ?? aircraft.demo_bearing, 0)
-        );
+        // bearing from the drone to the aircraft; none without a drone position
+        const bearing = Number.isFinite(aircraft.bearing) ? Math.round(aircraft.bearing) % 360 : null;
 
         // metres above sea level; GND on the ground; ~ = pressure altitude that could not be
         // corrected for the day's pressure (no aircraft nearby sending GNSS altitude)
@@ -209,9 +209,8 @@ window.ADSB = (() => {
             : (aircraft.altitude_source === "baro" ? "~" : "")
               + Math.round(number(aircraft.altitude_m, 0));
 
-        const bearingText =
-            String((bearing + 360) % 360)
-                .padStart(3, "0") + "°";
+        const bearingText = bearing === null ? ""
+            : String((bearing + 360) % 360).padStart(3, "0") + "°";
 
         const labelStyle =
             ["plain", "boxed", "atc", "glass"]
@@ -258,7 +257,7 @@ window.ADSB = (() => {
                     };
                 ">
                     ${
-                        bool(settings.show_bearing)
+                        bool(settings.show_bearing) && bearingText
                         ? `<div>${bearingText}</div>`
                         : ""
                     }
@@ -297,7 +296,7 @@ window.ADSB = (() => {
         return { lat: lat2 * 180 / Math.PI, lon: ((lon2 * 180 / Math.PI) + 540) % 360 - 180, moving: true };
     }
 
-    // Bearing label from the query centre (airport) to the moved position.
+    // Bearing from a point (the drone) to an aircraft, degrees from true north.
     function bearingFrom(center, lat, lon) {
         const r = Math.PI / 180, [clat, clon] = center;
         const y = Math.sin((lon - clon) * r) * Math.cos(lat * r);
@@ -306,10 +305,18 @@ window.ADSB = (() => {
         return (Math.atan2(y, x) / r + 360) % 360;
     }
 
+    // what the label shows: the bearing from the drone to where the aircraft is drawn
+    function labelled(a, p) {
+        return { ...a, bearing: origin ? bearingFrom(origin, p.lat, p.lon) : null };
+    }
+
+    function setOrigin(position) {
+        origin = Array.isArray(position) && position.every(Number.isFinite) ? position : null;
+    }
+
     function place(marker, m, now) {
         const p = predict(m.a, m.measuredSince, now, m.settings);
-        const shown = p.moving && Array.isArray(m.center)
-            ? { ...m.a, bearing: bearingFrom(m.center, p.lat, p.lon) } : m.a;
+        const shown = labelled(m.a, p);
         const previous = marker.getLatLng();
         if (previous.lat !== p.lat || previous.lng !== p.lon) marker.setLatLng([p.lat, p.lon]);
         const appearance = icon(shown, m.settings);
@@ -399,8 +406,7 @@ window.ADSB = (() => {
 
             const m = { a, measuredSince, settings, center: live ? data.center : null };
             const p = live ? predict(a, measuredSince, now, settings) : { lat: a.lat, lon: a.lon };
-            const appearance = icon(p.moving && Array.isArray(m.center)
-                ? { ...a, bearing: bearingFrom(m.center, p.lat, p.lon) } : a, settings);
+            const appearance = icon(labelled(a, p), settings);
             let marker = markers.get(a.id);
             if (p.moving) motion.set(a.id, m);
 
@@ -510,6 +516,7 @@ window.ADSB = (() => {
     return {
         init,
         render,
-        clear
+        clear,
+        setOrigin
     };
 })();
