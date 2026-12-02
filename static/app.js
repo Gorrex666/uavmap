@@ -1757,6 +1757,24 @@ async function bldRefresh() {
   const busy = j.state === 'running';
   for (const id of ['bldimp', 'bldrm']) $(id).disabled = busy;
   $('bldrm').style.display = d ? '' : 'none';
+  // several datasets: their order (first = used where they overlap), up / down, remove one
+  const src = s.sources || [];
+  $('bldlist').replaceChildren(...(src.length > 1 ? src : []).map((e, k) => {
+    const row = document.createElement('div'); row.className = 'ds';
+    const name = document.createElement('span');
+    name.textContent = `${k + 1}. ${e.source} · ${e.buildings.toLocaleString()}`; name.title = e.source;
+    row.appendChild(name);
+    const btn = (txt, title, ok, order) => {
+      const b = document.createElement('button'); b.textContent = txt; b.title = title; b.disabled = busy || !ok;
+      b.onclick = () => bldPost('/api/buildings/order', { order });
+      row.appendChild(b);
+    };
+    const ids = src.map(x => x.id), swap = (i, j) => { const o = ids.slice(); [o[i], o[j]] = [o[j], o[i]]; return o; };
+    btn('↑', 'Higher priority', k > 0, k > 0 ? swap(k, k - 1) : ids);
+    btn('↓', 'Lower priority', k < src.length - 1, k < src.length - 1 ? swap(k, k + 1) : ids);
+    btn('✕', 'Remove this dataset (the others are merged again)', true, ids.filter(i => i !== e.id));
+    return row;
+  }));
   $('bldjob').textContent = busy ? j.lines.slice(-3).join('\n') || 'Starting…'
     : j.state === 'error' ? 'Not installed: ' + j.error
     : j.state === 'done' ? (j.lines.filter(l => l.startsWith('Done') || l.startsWith('Warning')).join('\n')) : '';
@@ -1802,6 +1820,7 @@ function bldShowForm(r) {
   $('bldfloors').replaceChildren(...opts('none'));
   $('bldheight').value = r.height || ''; $('bldfloors').value = r.floors || '';
   $('bldperfloor').value = r.per_floor; $('bldname').value = r.source;
+  $('bldmode').value = 'replace';
   $('bldfound').textContent = `${r.file}: ${r.fields.length} number field(s) in the first ${r.sampled.toLocaleString()} buildings`;
   $('bldjob').textContent = 'Check the fields, then Import.';
   $('bldform').style.display = 'block';
@@ -1810,7 +1829,7 @@ function bldHideForm() { $('bldform').style.display = 'none'; bldToken = null; }
 $('bldgo').onclick = async () => {
   if (!$('bldheight').value && !$('bldfloors').value) { $('bldjob').textContent = 'Choose a height or a floors field.'; return; }
   const body = { token: bldToken, height: $('bldheight').value, floors: $('bldfloors').value,
-                 per_floor: +$('bldperfloor').value, source: $('bldname').value };
+                 per_floor: +$('bldperfloor').value, source: $('bldname').value, mode: $('bldmode').value };
   bldHideForm();
   await bldPost('/api/buildings/build', body);
 };

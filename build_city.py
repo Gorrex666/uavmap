@@ -11,6 +11,11 @@ altura, height, building_height ... in metres above ground, else a number of flo
 (num_floors, building:levels, pisos ...) times 3 m. Buildings with neither are left out.
 
 The page does the same with Building data > Download Buenos Aires / Import file.
+
+Several datasets (0.5): each one is kept in city_sources/ (one database per dataset, list.json
+in priority order) and they are merged into city_buildings.sqlite: in each coverage square the
+highest dataset that covers it wins; at the edge of its coverage, lower datasets fill gaps with
+buildings that do not overlap its buildings. --add puts a new dataset below the others.
 """
 import argparse
 import array
@@ -31,6 +36,7 @@ from pathlib import Path
 from paths import DATA
 
 OUT = DATA / "city_buildings.sqlite"
+SOURCES = DATA / "city_sources"   # one database per dataset; list.json: their order (first = highest)
 CELL_DEG = 0.0025   # coverage grid, about 230 x 280 m
 TEJIDO_URL = ("https://cdn.buenosaires.gob.ar/datosabiertos/datasets/secretaria-de-desarrollo-urbano/"
               "tejido-urbano/tejido.zip")
@@ -224,11 +230,13 @@ def inspect(path, workdir):
 
 
 # ---------------------------------------------------------------- build
-def build(path, source=None, progress=print, finish=True, height=None, floors=None, per_floor=FLOOR_M):
+def build(path, source=None, progress=print, finish=True, height=None, floors=None, per_floor=FLOOR_M,
+          mode="replace"):
     """Read `path`, write OUT. Returns a summary dict. progress(text) gets status lines.
     height / floors: the fields to use (None: found by itself, as inspect() guesses).
     finish=False leaves the result in OUT + ".part": the running app swaps it in itself
-    (it must first close the old file, which Windows cannot replace while it is open)."""
+    (it must first close the old file, which Windows cannot replace while it is open).
+    mode: "replace" = this dataset only; "add" = below the datasets you have (merged)."""
     t0 = time.time()
     path = Path(path)
     tmp = tempfile.mkdtemp(prefix="uavmap-import-")
@@ -291,11 +299,14 @@ def build(path, source=None, progress=print, finish=True, height=None, floors=No
         db.commit()
         db.execute("VACUUM")
         db.close()
+        merged = register(part, mode, progress)
         if finish:
             part.replace(OUT)
         share = no_height / (n + no_height)
         summary = {"source": source, "buildings": n, "no_height": no_height, "not_polygon": not_polygon,
                    "seconds": round(time.time() - t0), "mb": round((OUT if finish else part).stat().st_size / 1e6)}
+        if merged:
+            summary["merged"] = merged
         progress(f"Done: {n:,} buildings, {summary['mb']} MB, in {summary['seconds']} s"
                  + (f". {no_height:,} buildings ({share:.0%}) had no height and were left out" if no_height else ""))
         if share > 0.2:
@@ -305,6 +316,223 @@ def build(path, source=None, progress=print, finish=True, height=None, floors=No
         return summary
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+
+
+# ---------------------------------------------------------------- several datasets
+def _list_file():
+    return SOURCES / "list.json"
+
+
+def source_list():
+    """The datasets, highest priority first: [{id, source, buildings, built, file}]."""
+    try:
+        items = json.loads(_list_file().read_text())
+    except (OSError, ValueError):
+        return []
+    return [e for e in items if (SOURCES / e["file"]).exists()]
+
+
+def save_list(items):
+    SOURCES.mkdir(parents=True, exist_ok=True)
+    tmp = _list_file().with_name("list.json.tmp")
+    tmp.write_text(json.dumps(items, indent=1))
+    tmp.replace(_list_file())
+    keep = {e["file"] for e in items}
+    for f in SOURCES.glob("*.sqlite"):   # datasets no longer in the list
+        if f.name not in keep:
+            f.unlink(missing_ok=True)
+
+
+def _entry(db_path, ident):
+    db = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    m = dict(db.execute("SELECT k, v FROM meta"))
+    n = m.get("count") or m.get("buildings") or db.execute("SELECT count(*) FROM b").fetchone()[0]
+    db.close()
+    return {"id": ident, "source": m.get("source") or "building data", "buildings": int(n),
+            "built": m.get("built"), "file": f"{ident}.sqlite"}
+
+
+def _keep(db_path):
+    """Copy one built dataset into city_sources/ and return its list entry."""
+    ident = f"d{time.time_ns():x}"
+    SOURCES.mkdir(parents=True, exist_ok=True)
+    tmp = SOURCES / f"{ident}.sqlite.part"
+    shutil.copyfile(db_path, tmp)
+    tmp.replace(SOURCES / f"{ident}.sqlite")
+    return _entry(SOURCES / f"{ident}.sqlite", ident)
+
+
+def adopt_current():
+    """Data built before 0.5 (no list yet): it becomes the first dataset of the list."""
+    items = source_list()
+    if not items and OUT.exists():
+        try:
+            items = [_keep(OUT)]
+            db = sqlite3.connect(f"file:{OUT}?mode=ro", uri=True)
+            m = dict(db.execute("SELECT k, v FROM meta"))
+            db.close()
+            if m.get("sources"):   # a merged file: its parts are not kept, it stays one dataset
+                items[0]["source"] = m.get("source") or items[0]["source"]
+            save_list(items)
+        except (OSError, sqlite3.Error) as e:
+            print("Building data: the current data could not be kept as a dataset:", e)
+    return items
+
+
+def register(part, mode, progress=print):
+    """After a dataset was built into part: keep it in the list; for "add", merge all into part."""
+    if mode == "add":
+        items = adopt_current() + [_keep(part)]
+        save_list(items)
+        if len(items) > 1:
+            return merge(items, progress, part)
+        return None
+    old = source_list()
+    items = [_keep(part)]
+    save_list(items)
+    for e in old:   # replaced: their copies go (the data itself stays one step back, .bak)
+        (SOURCES / e["file"]).unlink(missing_ok=True)
+    _write_sources_meta(part, items)
+    return None
+
+
+def _write_sources_meta(db_path, items):
+    db = sqlite3.connect(db_path)
+    db.execute("INSERT OR REPLACE INTO meta VALUES ('sources', ?)",
+               (json.dumps([{"id": e["id"], "source": e["source"]} for e in items]),))
+    db.commit()
+    db.close()
+
+
+def _rings_of(blob):
+    a = array.array("i")
+    a.frombytes(zlib.decompress(blob))
+    nparts = a[0]
+    starts = list(a[1:1 + nparts])
+    xy = a[1 + nparts:]
+    npts = len(xy) // 2
+    out = []
+    for s0, e0 in zip(starts, starts[1:] + [npts]):
+        r = [(xy[2 * i] / 1e7, xy[2 * i + 1] / 1e7) for i in range(s0, e0)]
+        if len(r) >= 3:
+            out.append(r)
+    return out
+
+
+def _poly(blob):
+    from shapely.geometry import Polygon
+    from shapely.ops import unary_union
+    parts = [Polygon(r).buffer(0) for r in _rings_of(blob)]
+    return parts[0] if len(parts) == 1 else unary_union(parts)
+
+
+def _cells(x0, x1, y0, y1):
+    return [(cx, cy) for cx in range(math.floor(x0 / CELL_DEG), math.floor(x1 / CELL_DEG) + 1)
+            for cy in range(math.floor(y0 / CELL_DEG), math.floor(y1 / CELL_DEG) + 1)]
+
+
+def merge(items, progress=print, out=None):
+    """Merge the datasets (highest priority first) into out (default OUT + ".part").
+    In a coverage square where a higher dataset covers the square and all 8 around it, only
+    the higher one is used. At the edge of its coverage, a lower dataset's building is kept
+    when it does not overlap any building of the higher ones (it fills a gap)."""
+    t0 = time.time()
+    out = Path(out or OUT.with_name(OUT.name + ".part"))
+    tmp = out.with_name(out.name + ".merge")
+    tmp.unlink(missing_ok=True)
+    db = sqlite3.connect(tmp)
+    db.executescript("""
+        CREATE VIRTUAL TABLE idx USING rtree(id, minx, maxx, miny, maxy);
+        CREATE TABLE b(id INTEGER PRIMARY KEY, h REAL, geom BLOB);
+        CREATE TABLE cover(cx INTEGER, cy INTEGER, PRIMARY KEY(cx, cy)) WITHOUT ROWID;
+        CREATE TABLE meta(k TEXT PRIMARY KEY, v TEXT);""")
+    higher, full, cells, n = set(), set(), set(), 0
+    lines = []
+    for k, e in enumerate(items):
+        src = sqlite3.connect(f"file:{SOURCES / e['file']}?mode=ro", uri=True)
+        top, kept, dropped = n, 0, 0
+        for _, h, geom, x0, x1, y0, y1 in src.execute(
+                "SELECT b.id, b.h, b.geom, i.minx, i.maxx, i.miny, i.maxy FROM b JOIN idx i ON i.id = b.id"):
+            cs = _cells(x0, x1, y0, y1)
+            if k and all(c in full for c in cs):
+                dropped += 1
+                continue
+            if k and any(c in higher for c in cs):
+                near = db.execute("SELECT b.geom FROM idx JOIN b ON b.id = idx.id WHERE idx.id <= ? AND "
+                                  "maxx >= ? AND minx <= ? AND maxy >= ? AND miny <= ?",
+                                  (top, x0, x1, y0, y1)).fetchall()
+                if near:
+                    p = _poly(geom)
+                    if any(p.intersection(_poly(g)).area > 0 for (g,) in near):
+                        dropped += 1
+                        continue
+            n += 1
+            kept += 1
+            db.execute("INSERT INTO idx VALUES (?,?,?,?,?)", (n, x0, x1, y0, y1))
+            db.execute("INSERT INTO b VALUES (?,?,?)", (n, h, geom))
+            cells.update(cs)
+        higher |= set(src.execute("SELECT cx, cy FROM cover"))
+        src.close()
+        full = {c for c in higher if all((c[0] + i, c[1] + j) in higher for i in (-1, 0, 1) for j in (-1, 0, 1))}
+        line = f"{e['source']}: {kept:,} buildings" + (f" ({dropped:,} left out: a higher dataset covers them)" if dropped else "")
+        lines.append(line)
+        progress(line)
+    db.executemany("INSERT INTO cover VALUES (?,?)", sorted(cells))
+    db.executemany("INSERT INTO meta VALUES (?,?)", [
+        ("source", " + ".join(e["source"] for e in items)), ("file", " + ".join(e["source"] for e in items)),
+        ("cell_deg", str(CELL_DEG)), ("built", time.strftime("%Y-%m-%d")), ("count", str(n)),
+        ("sources", json.dumps([{"id": e["id"], "source": e["source"]} for e in items])),
+        ("build_id", str(time.time_ns()))])
+    db.commit()
+    db.execute("VACUUM")
+    db.close()
+    tmp.replace(out)
+    progress(f"Merged {len(items)} datasets: {n:,} buildings in {time.time() - t0:.0f} s")
+    return {"datasets": len(items), "buildings": n, "lines": lines}
+
+
+def rebuild(order, progress=print, finish=False):
+    """New order of the datasets (ids, highest first; missing ids are removed). Returns a
+    summary, or None when no dataset is left (the app then removes the data)."""
+    items = {e["id"]: e for e in adopt_current()}
+    new = [items[i] for i in order if i in items]
+    for i, e in items.items():   # removed datasets: their files go
+        if i not in order:
+            (SOURCES / e["file"]).unlink(missing_ok=True)
+    save_list(new)
+    if not new:
+        return None
+    part = OUT.with_name(OUT.name + ".part")
+    if len(new) == 1:
+        shutil.copyfile(SOURCES / new[0]["file"], part)
+        _write_sources_meta(part, new)
+        db = sqlite3.connect(part)
+        db.execute("INSERT OR REPLACE INTO meta VALUES ('build_id', ?)", (str(time.time_ns()),))
+        db.commit()
+        db.close()
+        summary = {"datasets": 1, "buildings": new[0]["buildings"], "source": new[0]["source"]}
+    else:
+        summary = merge(new, progress, part)
+    if finish:
+        part.replace(OUT)
+    return summary
+
+
+def list_from_data(db_path):
+    """After Restore: the list as it was when that data was made (if it says)."""
+    try:
+        db = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+        m = dict(db.execute("SELECT k, v FROM meta"))
+        db.close()
+        ids = [x["id"] for x in json.loads(m.get("sources") or "[]")]
+    except (sqlite3.Error, ValueError, KeyError):
+        return
+    have = {e["id"]: e for e in source_list()}
+    if ids and all(i in have for i in ids):
+        save_list([have[i] for i in ids])
+    else:   # its datasets are gone: it becomes one dataset of its own
+        save_list([])
+        adopt_current()
 
 
 def download(url=TEJIDO_URL, progress=print):
@@ -330,9 +558,9 @@ def download(url=TEJIDO_URL, progress=print):
     return dest
 
 
-def download_ba(progress=print, finish=True):
+def download_ba(progress=print, finish=True, mode="replace"):
     url = os.environ.get("UAVMAP_TEJIDO_URL") or TEJIDO_URL   # tests use a local copy
-    return build(download(url, progress), TEJIDO, progress, finish)
+    return build(download(url, progress), TEJIDO, progress, finish, mode=mode)
 
 
 def job(kind, arg, queue):
@@ -341,10 +569,15 @@ def job(kind, arg, queue):
     say = lambda text: queue.put(("line", text))
     try:
         if kind == "download":
-            summary = download_ba(say, finish=False)
-        else:   # arg: {"path", "height", "floors", "per_floor", "source"} confirmed in the page
+            summary = download_ba(say, finish=False, mode=(arg or {}).get("mode", "replace"))
+        elif kind == "order":   # arg: {"order": [ids]} new order; ids left out are removed
+            summary = rebuild(arg["order"], say)
+            if summary is None:
+                queue.put(("empty", None))
+                return
+        else:   # arg: {"path", "height", "floors", "per_floor", "source", "mode"} confirmed in the page
             summary = build(arg["path"], arg.get("source"), say, False, arg.get("height"), arg.get("floors"),
-                            float(arg.get("per_floor") or FLOOR_M))
+                            float(arg.get("per_floor") or FLOOR_M), mode=arg.get("mode") or "replace")
         queue.put(("done", summary))
     except ImportError_ as e:
         queue.put(("error", str(e)))
@@ -361,12 +594,19 @@ if __name__ == "__main__":
     ap.add_argument("--height", help="field with the height in metres (default: found by itself)")
     ap.add_argument("--floors", help="field with the number of floors, used where there is no height")
     ap.add_argument("--per-floor", type=float, default=FLOOR_M, help="metres per floor (default 3)")
+    ap.add_argument("--add", action="store_true",
+                    help="keep the datasets you have and add this one below them (merged by priority)")
+    ap.add_argument("--list", action="store_true", help="list the datasets, highest priority first")
     a = ap.parse_args()
     try:
-        if a.download_ba:
-            download_ba()
+        if a.list:
+            for i, e in enumerate(adopt_current(), 1):
+                print(f"{i}. {e['source']} ({e['buildings']:,} buildings, {e['built']}) id {e['id']}")
+        elif a.download_ba:
+            download_ba(mode="add" if a.add else "replace")
         elif a.file:
-            build(a.file, a.source, height=a.height, floors=a.floors, per_floor=a.per_floor)
+            build(a.file, a.source, height=a.height, floors=a.floors, per_floor=a.per_floor,
+                  mode="add" if a.add else "replace")
         else:
             ap.print_help()
             sys.exit(2)

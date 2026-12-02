@@ -221,7 +221,7 @@ class Handler(mwp_feed.Handler):
                               "/api/telemetry", "/api/replay",
                               "/api/mission_edit", "/api/mission_export", "/api/trace",
                               "/api/buildings/download", "/api/buildings/remove", "/api/buildings/restore",
-                              "/api/buildings/build", "/api/buildings/cancel", "/api/map_layers", "/api/adsb", "/api/config")
+                              "/api/buildings/build", "/api/buildings/cancel", "/api/buildings/order", "/api/map_layers", "/api/adsb", "/api/config")
                 or self.headers.get("Content-Type") != "application/json"):
             return self.send_error(404)
         if self.path == "/api/buildings/download":
@@ -230,12 +230,14 @@ class Handler(mwp_feed.Handler):
             return self.reply(*buildings_remove())
         if self.path == "/api/buildings/restore":
             return self.reply(*buildings_restore())
-        if self.path in ("/api/buildings/build", "/api/buildings/cancel"):
+        if self.path in ("/api/buildings/build", "/api/buildings/cancel", "/api/buildings/order"):
             try:
                 size = int(self.headers.get("Content-Length", 0))
                 body = json.loads(self.rfile.read(min(size, 10_000)))
                 if self.path == "/api/buildings/cancel":
                     return self.reply(*buildings_cancel(body.get("token")))
+                if self.path == "/api/buildings/order":
+                    return self.reply(*buildings_order(body))
                 return self.reply(*buildings_build(body))
             except (ValueError, TypeError, AttributeError) as e:
                 return self.reply({"error": str(e)[:200]}, 400)
@@ -718,7 +720,7 @@ def buildings_status():
             backup = {"source": m.get("source"), "built": m.get("built")}
         except Exception:
             backup = {"source": "earlier data", "built": None}
-    return {"data": info, "job": job, "backup": backup}
+    return {"data": info, "job": job, "backup": backup, "sources": build_city.source_list()}
 
 
 def buildings_start(kind, arg):
@@ -753,7 +755,11 @@ def _run_job(kind, arg):
         else:
             result = (what, value)
     proc.join(5)
-    if result[0] == "done":
+    if result[0] == "empty":   # the last dataset was removed
+        swap_city(None)
+        with JOB_LOCK:
+            JOB.update(state="done", summary=None)
+    elif result[0] == "done":
         try:
             with JOB_LOCK:
                 JOB["lines"].append("Switching to the new data…")
@@ -833,7 +839,8 @@ def buildings_build(body):
     if not 1 <= per_floor <= 10:
         return {"error": "metres per floor must be 1-10"}, 400
     arg = {"path": str(path), "height": body.get("height") or None, "floors": body.get("floors") or None,
-           "per_floor": per_floor, "source": (str(body.get("source") or "").strip()[:120] or None)}
+           "per_floor": per_floor, "source": (str(body.get("source") or "").strip()[:120] or None),
+           "mode": "add" if body.get("mode") == "add" else "replace"}
     if not arg["height"] and not arg["floors"]:
         return {"error": "Choose a height or a floors field"}, 400
     return buildings_start("import", arg)
@@ -859,7 +866,16 @@ def buildings_restore():
     part = build_city.OUT.with_name(build_city.OUT.name + ".part")
     os.replace(bak, part)
     swap_city(part)   # the current data becomes the .bak
+    build_city.list_from_data(build_city.OUT)   # the datasets it was made from, if they are still kept
     return {"ok": True}, 200
+
+
+def buildings_order(body):
+    """New order of the datasets (ids, highest first); ids left out are removed."""
+    order = body.get("order")
+    if not (isinstance(order, list) and all(isinstance(i, str) and i.isalnum() for i in order)):
+        return {"error": "send {\"order\": [dataset ids]}"}, 400
+    return buildings_start("order", {"order": order})
 
 
 def buildings_remove():
@@ -868,6 +884,8 @@ def buildings_remove():
             return {"error": "Building data is being installed"}, 409
         JOB.update(state="idle", lines=[], summary=None, error=None)
     swap_city(None)
+    import build_city
+    build_city.rebuild([])   # the datasets go too (the data stays one step back, .bak)
     return {"ok": True}, 200
 
 

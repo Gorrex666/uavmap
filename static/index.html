@@ -199,7 +199,8 @@
  body.light #savebar{background:#fff;border-top-color:#ccc}
  @media (max-width:760px){body{grid-template:auto 55vh 230px/1fr;height:auto} aside{grid-row:auto;border:0} #mapbox,#chart{grid-column:auto}
   body.collapsed{grid-template:55vh 230px/1fr}}
-.losest{font-size:12px;color:#9e9e9e;margin:2px 0 4px;line-height:1.35} .losest .warn{color:#ffa726} .losest .bad{color:#ef5350}
+#bldlist .ds{display:flex;gap:4px;align-items:center;color:#9e9e9e;font-size:12px} #bldlist .ds span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap} #bldlist button{padding:0 5px}
+ .losest{font-size:12px;color:#9e9e9e;margin:2px 0 4px;line-height:1.35} .losest .warn{color:#ffa726} .losest .bad{color:#ef5350}
  body.light .losest{color:#616161} body.light .losest .warn{color:#e65100} body.light .losest .bad{color:#c62828}
 </style>
 <link rel="stylesheet" href="/adsb.css">
@@ -244,6 +245,7 @@
  <div id="report"></div>
  <div class="prec" id="bldbox"><b>Building data</b>
   <div id="bldinfo" style="color:#9e9e9e">…</div>
+  <div id="bldlist" title="Several datasets: where they overlap, the higher one in this list is used (docs/BUILDING_DATA.md)"></div>
   <button id="bldimp" title="A .zip with a shapefile or GeoJSON, or a .geojson / .geojsonl file, in GPS coordinates, with a height or floors field. Replaces the data you have (kept as city_buildings.sqlite.bak). See docs/BUILDING_DATA.md for where to get one.">Import file…</button>
   <button id="bldrm" title="Back to Open Buildings everywhere (the file is kept as city_buildings.sqlite.bak)">Remove</button>
   <input type="file" id="bldfile" accept=".zip,.geojson,.json,.geojsonl,.geojsonseq,.geojsons,.ndjson,.jsonl" hidden>
@@ -253,6 +255,8 @@
    <div class="dsrow"><span>Floors</span><select id="bldfloors" title="Used where there is no height: floors × metres per floor"></select></div>
    <div class="dsrow"><span>m/floor</span><input type="number" id="bldperfloor" value="3" min="1" max="10" step="0.5"></div>
    <div class="dsrow"><span>Name</span><input id="bldname" title="Name and licence shown on the map"></div>
+   <div class="dsrow"><span>Use</span><select id="bldmode" title="Add: keep the data you have; where both cover a place, the higher one in the list wins (change the order with the arrows)">
+    <option value="replace">instead of the data you have</option><option value="add">added below the data you have</option></select></div>
    <button id="bldgo">Import</button> <button id="bldcancel">Cancel</button>
   </div>
   <div style="margin-top:4px">Map shows <select id="maplayers" style="width:auto" title="Saved in config.ini [map] building_layers">
