@@ -18,8 +18,9 @@ User docs: README.md (GitHub), README.txt (full manual), FIELD_INSTALL.txt.
   and checks every dataset (`python3 ee_setup.py`).
 - Fake radio over WiFi: start the app with source "Radio over WiFi (UDP)", load
   `test/dummy_mission.mission`, then `python3 test/fake_flight.py`.
-- There is no automated test suite. At minimum: `python3 -m py_compile *.py test/*.py`,
-  `sh -n *.sh`, `node --check static/app.js`, then start the app in demo mode.
+- Checks: `python3 -m py_compile *.py test/*.py`, `sh -n *.sh`, `node --check static/app.js`,
+  the ADS-B tests (`python3 -m unittest discover -s test`, `node --test test/test_adsb_render.js`),
+  then start the app in demo mode.
 
 ## Layout
 
@@ -35,6 +36,9 @@ User docs: README.md (GitHub), README.txt (full manual), FIELD_INSTALL.txt.
 - `mission_io.py`: lossless read/write of INAV/mwp `.mission` files; `mission_edit.py`: waypoint edits through it
 - `radio_feed.py`: CRSF reader (USB serial or UDP); also holds the default `config.ini` text (CONFIG_TEXT)
 - `feed.py`: shared live UAV state, `/latest` and `/stream` (SSE)
+- `adsb_feed.py` (fictional aircraft, `--adsb-demo`), `adsb_live.py` (adsb.fi, `--adsb-live LAT LON`),
+  `adsb_diagnostics.py` (optional CSV logs): served at `/api/adsb`; page side `static/adsb*.js`.
+  Off unless started with one of those flags; settings in `config.ini [adsb]`.
 - `trace_log.py`: optional freeze/bug tracing to `logs/` (`config.ini [debug] trace`)
 - `static/`: the page (`index.html`, `app.js`, telemetry panel `panel.*`); Leaflet is vendored, don't edit it
 - `test/`: hand-run tools (fake flight, GPS rate test, radio probe), not unit tests
