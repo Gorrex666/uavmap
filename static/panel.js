@@ -169,13 +169,16 @@ window.TelemetryPanel = (() => {
     g.fillText(txt, left ? 36 : 244, 136);
   }
 
-  // battery left from the voltage per cell: 4.20 V full, 3.45 V half, 3.00 V empty, straight
-  // lines in between. Colour: green above 66 % (3.69 V), orange above 33 % (3.30 V), red below.
-  const CELL_FULL_V = 4.20, CELL_HALF_V = 3.45, CELL_EMPTY_V = 3.00;
+  // battery left for Molicel P42A cells: resting volts per cell -> % (datasheet 0.84 A curve, 23 C)
+  const P42A_REST = [[2.50, 0], [2.84, 2], [3.05, 5], [3.27, 10], [3.39, 15], [3.44, 20], [3.55, 30], [3.62, 40],
+    [3.71, 50], [3.80, 60], [3.89, 70], [4.01, 80], [4.07, 90], [4.09, 95], [4.20, 100]];
   function cellPercent(v) {
-    const p = v >= CELL_HALF_V ? 50 + 50 * (v - CELL_HALF_V) / (CELL_FULL_V - CELL_HALF_V)
-                               : 50 * (v - CELL_EMPTY_V) / (CELL_HALF_V - CELL_EMPTY_V);
-    return Math.max(0, Math.min(100, p));
+    const t = P42A_REST;
+    if (v <= t[0][0]) return 0;
+    for (let i = 1; i < t.length; i++) {
+      if (v <= t[i][0]) return t[i - 1][1] + (t[i][1] - t[i - 1][1]) * (v - t[i - 1][0]) / (t[i][0] - t[i - 1][0]);
+    }
+    return 100;
   }
 
   function create(outer, opts = {}) {
@@ -189,6 +192,7 @@ window.TelemetryPanel = (() => {
     let style = 'pfd';   // default until config.ini says otherwise
     root.classList.add('pfdmode');
     let maxCells = 1;
+    const pack = { series: 6, parallel: 2, mohm: 16 };   // config.ini [battery]
     q('pop').style.display = opts.onPopout ? '' : 'none';
     q('rsz').style.display = opts.resizable ? '' : 'none';
     // size: the whole panel scales (zoom), so everything keeps its proportions
@@ -292,7 +296,8 @@ window.TelemetryPanel = (() => {
         q('cell').textContent = '—'; q('rest').textContent = ''; q('cell').title = ''; b.style.background = '';
       } else {
         maxCells = Math.max(maxCells, Math.ceil(v / 4.35));
-        const pc = v / maxCells;
+        const cells = pack.series || maxCells;
+        const pc = v / cells;
         // big: volts per cell; below: amps (bigger) - mAh used. Units small.
         const unit = t => Object.assign(document.createElement('span'), { className: 'unit', textContent: t });
         q('cell').replaceChildren(`${num(pc, 2)}`, unit(' V'));
@@ -301,13 +306,21 @@ window.TelemetryPanel = (() => {
         if (has(u.mah)) rest.push(rest.length ? '  -  ' : '', `${num(u.mah)} mAh`);
         q('rest').replaceChildren(...rest);
         q('cell').title = `Pack ${num(v, 1)} V`;
-        const pct = cellPercent(pc);
-        b.title = `About ${Math.round(pct)} % left (from the voltage per cell) · ${maxCells} cells guessed from the voltage`;
+        // under load the voltage drops: add back current per cell x cell resistance
+        const ampCell = has(u.amp_a) ? Math.max(0, u.amp_a) / pack.parallel : 0;
+        const atRest = pc + ampCell * pack.mohm / 1000;
+        const pct = cellPercent(atRest);
+        b.title = `About ${Math.round(pct)} % left: ${num(atRest, 2)} V per cell at rest`
+          + (ampCell ? ` (${num(pc, 2)} V at ${num(ampCell, 1)} A per cell)` : '')
+          + ` · ${pack.series ? `${cells}S${pack.parallel}P (config.ini [battery])` : `${cells} cells guessed from the voltage`}`;
         b.style.background = pct >= 66 ? '#1b7a1b' : pct >= 33 ? '#e65100' : '#b71c1c';
       }
     }
-    function setInvert(s) {   // s: the [horizon] values from config.ini, via /api/telemetry
+    function setInvert(s) {   // s: the [horizon] and [battery] values from config.ini, via /api/telemetry
       if (!s) return;
+      if (Number.isFinite(s.cells_series)) pack.series = s.cells_series;
+      if (Number.isFinite(s.cells_parallel) && s.cells_parallel >= 1) pack.parallel = s.cells_parallel;
+      if (Number.isFinite(s.cell_mohm)) pack.mohm = s.cell_mohm;
       inv.pitch = !!s.invert_pitch; inv.roll = !!s.invert_roll;
       const st = s.panel_style === 'classic' ? 'classic' : 'pfd';
       if (st !== style) { style = st; root.classList.toggle('pfdmode', st === 'pfd'); if (last !== undefined) update(last); }
