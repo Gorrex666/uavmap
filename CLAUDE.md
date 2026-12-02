@@ -43,7 +43,8 @@ User docs: README.md (GitHub), README.txt (full manual), FIELD_INSTALL.txt.
   aircraft button POSTs `/api/adsb` and saves `[adsb] enabled`; off = no requests to adsb.fi. Live markers are
   moved between updates by dead reckoning (ground speed + track, `predict()` in `static/adsb.js`, every screen frame):
   settings `animate_aircraft`, `animation_fps`. `prediction_enabled` / `prediction_delay_ms` belong to the user's
-  own real-time-position feature: never reuse or rewrite them.
+  own real-time-position feature: never reuse or rewrite them. Label bearing: from the drone (`ADSB.setOrigin()`,
+  called from `placeUav()` in app.js), not from the airport.
 - `trace_log.py`: optional freeze/bug tracing to `logs/` (`config.ini [debug] trace`)
 - `static/`: the page (`index.html`, `app.js`, telemetry panel `panel.*`); Leaflet is vendored, don't edit it
 - `test/`: hand-run tools (fake flight, GPS rate test, radio probe), not unit tests

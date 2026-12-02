@@ -205,6 +205,7 @@ test("live aircraft move along their track between updates (dead reckoning)", ()
                     bearing: 90, age_ms: 1000, quality: "fresh", stale_in_ms: 4000, expire_in_ms: 14000 };
     const data = { source: "adsb.fi", active: true, status: "connected", center: [0, -0.01],
                    settings, aircraft: [plane] };
+    ADSB.setOrigin([0, -0.01]);   // the drone, west of the aircraft
     ADSB.render(data, 0);
     const [marker] = markers;
     const metresEast = () => marker.getLatLng().lng * 111195;
@@ -282,4 +283,24 @@ test("A switches the gliding off and on, and saves it", () => {
     assert.equal(ui.anim.classList.contains("on"), true);
     assert.ok(marker.getLatLng().lng > 0);
     assert.deepEqual(posts, [["/api/adsb", { animate: false }], ["/api/adsb", { animate: true }]]);
+});
+
+test("bearing on the label is from the drone; none without a drone position", () => {
+    const { ADSB, markers } = setup();
+    const settings = { show_bearing: "yes", show_altitude: "yes", animate_aircraft: "no" };
+    const data = { source: "adsb.fi", active: true, status: "connected", center: [5, 5], settings,
+                   aircraft: [{ id: "a1", lat: 0, lon: 0, altitude_m: 300, bearing: 123, age_ms: 0,
+                                quality: "fresh", stale_in_ms: 8000, expire_in_ms: 15000 }] };
+    const html = () => [...markers][0].options.icon.options.html;
+    ADSB.render(data, 0);
+    assert.doesNotMatch(html(), /°/);                 // no drone: no bearing (not the airport's)
+    ADSB.setOrigin([0.01, 0]);                         // drone 1.1 km north of the aircraft
+    ADSB.render(data, 0);
+    assert.match(html(), /<div>180°<\/div>/);
+    ADSB.setOrigin([0, 0.01]);                         // drone to the east
+    ADSB.render(data, 0);
+    assert.match(html(), /<div>270°<\/div>/);
+    ADSB.setOrigin(null);
+    ADSB.render(data, 0);
+    assert.doesNotMatch(html(), /°/);
 });
