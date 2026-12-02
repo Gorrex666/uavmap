@@ -651,13 +651,22 @@ function showNext(u, best, stale) {
   if (nextMission !== M) { nextMission = M; nextIdx = 0; }
   const wpD = wpDistances(M), last = M.wps.length - 1;
   let dist, direct = false;
-  if (best && nextIdx !== -1) {   // on the route (once past the last waypoint it stays on home)
-    const leg = best.p.leg;
-    nextIdx = best.forward ? leg + 1 : leg;
-    dist = Math.abs(wpD[nextIdx] - best.d);
-    if (best.forward && nextIdx === last && dist < 15) nextIdx = -1;   // last waypoint reached: home next
+  let onRouteNext = !!best && nextIdx !== -1;
+  if (onRouteNext) {   // on the route (once past the last waypoint it stays on home)
+    const leg = best.p.leg, prev = nextIdx;
+    const cand = best.forward ? leg + 1 : leg;
+    // a mission that ends back at home: before it starts, the UAV at home is also at the end of
+    // the last leg. Not started yet (WP1 still next, near home): stay on WP1, straight line.
+    const home = M.homePt || M.wps[0];
+    if (prev === 0 && leg === last - 1 && last > 0 && map.distance([u.lat, u.lon], [home.lat, home.lon]) < 30) onRouteNext = false;
+    else {
+      nextIdx = cand;
+      dist = Math.abs(wpD[nextIdx] - best.d);
+      // last waypoint reached: home next, only after flying towards it (not by jumping there)
+      if (best.forward && nextIdx === last && prev === last && dist < 15) nextIdx = -1;
+    }
   }
-  if (!best || nextIdx === -1) {   // straight line
+  if (!onRouteNext || nextIdx === -1) {   // straight line
     const t = nextIdx === -1 ? M.homePt : M.wps[nextIdx];
     dist = map.distance([u.lat, u.lon], [t.lat, t.lon]);
     direct = true;

@@ -152,11 +152,17 @@ TRY IT AT THE DESK (no radio, no UAV): test/fake_flight.py pretends to be the ra
      python3 test/fake_flight_south.py
   (Use the fake flight that matches the mission loaded in the app: the aircraft
   shows on the graph only within 30 m of the loaded route.)
+  Close waypoints (approach scope and distance at every waypoint): load
+  test/close_waypoints.mission (20 waypoints 100 m apart, a turn at each, a 2 km
+  loop back to home) and run
+     python3 test/fake_flight.py --mission test/close_waypoints.mission --cruise 30 --turn-speed 10 --slow-dist 20 --arm-away 0 --port 14550
+  = 30 km/h, down to 10 km/h from 20 m before each waypoint, about 7.5 minutes.
   Speed: cruise 60 km/h; legs of 2 km or more are flown at up to 120 km/h, slowing
   before each waypoint.
   Options: --fast 4 (4 times quicker), --cruise 60 / --max 120 (km/h), --sprint-leg
-  2000 (m), --arm-away 0 (arm at the planned home), --vario (also send vario
-  frames). Sends only to this PC.
+  2000 (m), --turn-speed 36 (km/h at the waypoints) / --slow-dist 5 (m before each
+  waypoint it is already at that speed), --arm-away 0 (arm at the planned home),
+  --port (the app's WiFi port), --vario (also send vario frames). Sends only to this PC.
 
 GPS UPDATE RATE TEST (telemetry ratio): test/gps_rate_test.py, listen-only, offline
   Measures how often GPS positions arrive, in milliseconds (average, median, fastest,
