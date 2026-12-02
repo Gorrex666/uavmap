@@ -611,6 +611,21 @@ def apply(new, save=True):
 
 # ---- config.ini: settings you edit by hand (created on the first start) ----------
 CONFIG_FILE = DATA / "config.ini"
+BATTERY_TEXT = """
+[battery]
+# The pack, for the battery box in the telemetry panel. Its colour shows the charge
+# left: green above 66 %, orange 33-66 %, red below 33 %. The charge is worked out
+# for Molicel P42A cells (datasheet resting curve, 23 C) from the volts per cell,
+# with the voltage lost under load added back (current per cell x cell resistance).
+# Cells in series (6 for 6S). 0 = guess from the highest voltage seen.
+cells_series = 6
+# Cells in parallel (2 for 6S2P): the current is shared between them.
+cells_parallel = 2
+# Resistance of one cell in milliohm (P42A datasheet: 16, DC 10 A / 1 s).
+# 0 = no correction for the load.
+cell_mohm = 16
+"""
+
 CONFIG_TEXT = """# uavmap: settings you can edit by hand.
 # Save the file: the app picks the change up within a few seconds (no restart needed).
 # Updates (unzip) never replace this file.
@@ -622,6 +637,7 @@ CONFIG_TEXT = """# uavmap: settings you can edit by hand.
 #   [recording]  flight recordings
 #   [waypoints]  waypoint editor / mission files
 #   [map]        what the map shows
+#   [battery]    the battery pack (telemetry panel colour)
 #   [debug]      tracing problems (freezes)
 
 
@@ -693,6 +709,7 @@ building_layers = city, openbuildings
 
 
 # ===================================================================== DEBUG
+""" + BATTERY_TEXT + """
 [debug]
 # Record what the page and the app do (edits, route checks, slow steps, errors) in
 # logs/trace_<date>.jsonl. If the page stops answering (frozen), the app also writes
@@ -703,7 +720,8 @@ ALTITUDE_MODES = ("asl", "relative", "keep")   # [waypoints] altitude_mode, asl 
 _config = {"mtime": None, "values": {"invert_pitch": True, "invert_roll": False, "record_flights": True,
                                      "altitude_mode": "asl", "udp_port": None, "recheck_delay_s": 3.0,
                                      "trace": True, "panel_style": "pfd",
-                                     "building_layers": ["city", "openbuildings"]},
+                                     "building_layers": ["city", "openbuildings"],
+                                     "cells_series": 6, "cells_parallel": 2, "cell_mohm": 16.0},
            "error": None}
 
 
@@ -739,6 +757,11 @@ def config():
         if mtime != _config["mtime"]:
             cp = configparser.ConfigParser()
             cp.read_string(CONFIG_FILE.read_text())
+            if not cp.has_section("battery"):   # config.ini from before [battery]: add it once
+                with CONFIG_FILE.open("a") as f:
+                    f.write("\n" + BATTERY_TEXT)
+                cp.read_string(BATTERY_TEXT)
+                mtime = CONFIG_FILE.stat().st_mtime
             h = cp["horizon"] if cp.has_section("horizon") else {}
             vals = {
                 "invert_pitch": cp.getboolean("horizon", "invert_pitch", fallback=True) if h else True,
@@ -750,7 +773,10 @@ def config():
                 "trace": cp.getboolean("debug", "trace", fallback=True),
                 "panel_style": cp.get("horizon", "panel_style", fallback="pfd").strip().lower(),
                 "building_layers": [v.strip().lower() for v in cp.get(
-                    "map", "building_layers", fallback="city, openbuildings").split(",") if v.strip()]}
+                    "map", "building_layers", fallback="city, openbuildings").split(",") if v.strip()],
+                "cells_series": cp.getint("battery", "cells_series", fallback=6),
+                "cells_parallel": cp.getint("battery", "cells_parallel", fallback=2),
+                "cell_mohm": cp.getfloat("battery", "cell_mohm", fallback=16.0)}
             # check everything first: a wrong value keeps the last good settings
             if not 0 <= vals["recheck_delay_s"] <= 600:
                 raise ValueError(f"recheck_delay_s = {vals['recheck_delay_s']:g} must be 0-600 seconds")
@@ -762,6 +788,12 @@ def config():
                     or not (layers == ["all"] or set(layers) <= {"city", "openbuildings"})):
                 raise ValueError(f"building_layers = {', '.join(layers)} unknown "
                                  "(use city and/or openbuildings, in order, or all)")
+            if not 0 <= vals["cells_series"] <= 16:
+                raise ValueError(f"cells_series = {vals['cells_series']} must be 0-16 (0 = guess)")
+            if not 1 <= vals["cells_parallel"] <= 20:
+                raise ValueError(f"cells_parallel = {vals['cells_parallel']} must be 1-20")
+            if not 0 <= vals["cell_mohm"] <= 500:
+                raise ValueError(f"cell_mohm = {vals['cell_mohm']:g} must be 0-500")
             if vals["panel_style"] not in ("classic", "pfd"):
                 raise ValueError(f"panel_style = {vals['panel_style']} unknown (use classic or pfd)")
             _config["values"] = vals
