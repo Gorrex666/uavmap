@@ -9,7 +9,7 @@ Mission check and live telemetry map for INAV aircraft, for Linux (tested on Lin
 - **Altitude tape:** a magenta marker shows the altitude of the waypoint ahead, also in the pop-out panel.
 - **Faster live updates:** the telemetry panel follows the flight data (10-30 a second); distance to the next waypoint and the approach scope up to 30 a second, the map up to 10. Upper limits for slow computers in `config.ini [telemetry]`.
 - **Battery colour by charge left**, corrected for the load (Molicel P42A curve). Pack in `config.ini [battery]` (default 6S2P).
-- Options panel: the Home and Margin boxes are narrower, so both fit on one line.
+- **Options panel:** choosing a mission file checks it at once (no more text box or Analyze / Fit / Clear buttons). At the bottom: Building data, then **config.ini** in an editable box (Save writes it; a file with a mistake is refused). The Home and Margin boxes fit on one line.
 - Fix: on missions that end back at home, the next-waypoint card no longer jumps to the wrong waypoint.
 - Test tools: a 2 km close-waypoints mission with a slow fake flight, and a map speed test (Leaflet vs MapLibre GL).
 
