@@ -228,6 +228,11 @@ MAP AND GRAPH
   config.ini [adsb] airport, an ICAO or IATA code (default SABE, Aeroparque;
   SAEZ or EZE for Ezeiza; list in airports.csv), picked up without restart. Shown: within
   10 km, below 3000 m, not on the ground; old positions dim, then disappear.
+  Between updates (every 5 s) each aircraft moves along its track at its
+  reported ground speed, redrawn 30 times a second. That is a prediction: a
+  turning aircraft is put right at the next update. config.ini [adsb]
+  prediction_enabled = off shows only reported positions; prediction_fps sets
+  the rate.
   Information only: many aircraft and drones send no ADS-B. adsb.fi data is for
   personal, non-commercial use. Other settings: config.ini.example.
   app.py --adsb-live LAT LON: a fixed point instead of the airport. --demo shows

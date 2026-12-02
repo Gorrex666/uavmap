@@ -8,8 +8,11 @@ window.ADSB = (() => {
     let areaButton = null;
     let liveBounds = null;
     let freshnessTimer = null;
+    let animation = null;   // dead reckoning between updates (live mode)
+    let lastFrame = -Infinity;
 
     const markers = new Map();
+    const motion = new Map();   // id -> what the animation needs to move that marker
 
     const SYMBOLS = {
         ...window.ADSB_ICONS,
@@ -237,8 +240,79 @@ window.ADSB = (() => {
         };
     }
 
+    // Where a live aircraft is at time `now`: its reported position moved along its track
+    // at its ground speed for the age of that position (age_ms when the snapshot was
+    // requested, plus the time since). Without speed or track: the reported position.
+    function predict(a, measuredSince, now, settings) {
+        const speed = number(a.speed_mps, NaN), track = number(a.track, NaN);
+        const age = number(a.age_ms, NaN) + (now - measuredSince);
+        if (!bool(settings.prediction_enabled) || !(speed > 0) || !Number.isFinite(track)
+                || !Number.isFinite(age) || age <= 0) {
+            return { lat: a.lat, lon: a.lon, moving: false };
+        }
+        const d = speed * age / 1000 / 6371000;   // metres -> radians on the Earth
+        const t = track * Math.PI / 180, lat1 = a.lat * Math.PI / 180, lon1 = a.lon * Math.PI / 180;
+        const lat2 = Math.asin(Math.sin(lat1) * Math.cos(d) + Math.cos(lat1) * Math.sin(d) * Math.cos(t));
+        const lon2 = lon1 + Math.atan2(Math.sin(t) * Math.sin(d) * Math.cos(lat1),
+                                       Math.cos(d) - Math.sin(lat1) * Math.sin(lat2));
+        return { lat: lat2 * 180 / Math.PI, lon: ((lon2 * 180 / Math.PI) + 540) % 360 - 180, moving: true };
+    }
+
+    // Bearing label from the query centre (airport) to the moved position.
+    function bearingFrom(center, lat, lon) {
+        const r = Math.PI / 180, [clat, clon] = center;
+        const y = Math.sin((lon - clon) * r) * Math.cos(lat * r);
+        const x = Math.cos(clat * r) * Math.sin(lat * r)
+                  - Math.sin(clat * r) * Math.cos(lat * r) * Math.cos((lon - clon) * r);
+        return (Math.atan2(y, x) / r + 360) % 360;
+    }
+
+    function place(marker, m, now) {
+        const p = predict(m.a, m.measuredSince, now, m.settings);
+        const shown = p.moving && Array.isArray(m.center)
+            ? { ...m.a, bearing: bearingFrom(m.center, p.lat, p.lon) } : m.a;
+        const previous = marker.getLatLng();
+        if (previous.lat !== p.lat || previous.lng !== p.lon) marker.setLatLng([p.lat, p.lon]);
+        const appearance = icon(shown, m.settings);
+        if (marker.options.icon.options.html !== appearance.html) marker.setIcon(L.divIcon(appearance));
+        return p.moving;
+    }
+
+    function stopAnimation() {
+        if (animation === null) return;
+        if (typeof cancelAnimationFrame === "function") cancelAnimationFrame(animation);
+        clearTimeout(animation);
+        animation = null;
+    }
+
+    function animate() {
+        stopAnimation();
+        if (!motion.size) return;
+        const frame = () => {
+            animation = null;
+            const now = performance.now();
+            const [first] = motion.values();
+            const fps = Math.max(1, Math.min(60, number(first.settings.prediction_fps, 30)));
+            if (now - lastFrame >= 1000 / fps - 2) {   // requestAnimationFrame runs at the screen rate
+                lastFrame = now;
+                for (const [id, m] of motion) {
+                    const marker = markers.get(id);
+                    if (!marker || !place(marker, m, now)) motion.delete(id);
+                }
+            }
+            if (motion.size) {
+                animation = typeof requestAnimationFrame === "function"
+                    ? requestAnimationFrame(frame) : setTimeout(frame, 1000 / fps);
+            }
+        };
+        animation = typeof requestAnimationFrame === "function"
+            ? requestAnimationFrame(frame) : setTimeout(frame, 0);
+    }
+
     function render(data, measuredSince = performance.now()) {
         clearTimeout(freshnessTimer);
+        stopAnimation();
+        motion.clear();
         if (!layer) return;
         const demo = data.source === "simulation" && data.demo;
         const live = data.source === "adsb.fi";
@@ -251,7 +325,8 @@ window.ADSB = (() => {
         const aircraft = live || ["fresh", "stale"].includes(data.status)
             ? data.aircraft : [];
         const seen = new Set();
-        const elapsed = performance.now() - measuredSince;
+        const now = performance.now();
+        const elapsed = now - measuredSince;
         let nextTransition = Infinity;
         const baseOpacity = Math.max(0, Math.min(1, number(settings.icon_opacity, 1)));
         const staleOpacity = Math.max(0, Math.min(1, number(settings.stale_icon_opacity, 0.35)));
@@ -278,12 +353,16 @@ window.ADSB = (() => {
 
             seen.add(a.id);
 
-            const appearance = icon(a, settings);
+            const m = { a, measuredSince, settings, center: live ? data.center : null };
+            const p = live ? predict(a, measuredSince, now, settings) : { lat: a.lat, lon: a.lon };
+            const appearance = icon(p.moving && Array.isArray(m.center)
+                ? { ...a, bearing: bearingFrom(m.center, p.lat, p.lon) } : a, settings);
             let marker = markers.get(a.id);
+            if (p.moving) motion.set(a.id, m);
 
             if (!marker) {
                 marker = L.marker(
-                    [a.lat, a.lon],
+                    [p.lat, p.lon],
                     {
                         icon: L.divIcon(appearance),
                         opacity,
@@ -296,8 +375,8 @@ window.ADSB = (() => {
                 markers.set(a.id, marker);
             } else {
                 const previous = marker.getLatLng();
-                if (previous.lat !== a.lat || previous.lng !== a.lon) {
-                    marker.setLatLng([a.lat, a.lon]);
+                if (previous.lat !== p.lat || previous.lng !== p.lon) {
+                    marker.setLatLng([p.lat, p.lon]);
                 }
                 if (marker.options.icon.options.html !== appearance.html) {
                     marker.setIcon(L.divIcon(appearance));
@@ -344,6 +423,7 @@ window.ADSB = (() => {
                    ADS-B LIVE${where} · ${liveMessage} · Informational · <a href="https://adsb.fi/" target="_blank" rel="noopener">adsb.fi</a>`
                 : `<span class="adsb-status-dot"></span> ADS-B DEMO · ${message}`;
         }
+        animate();
         if (Number.isFinite(nextTransition)) {
             const delay = Math.ceil(measuredSince + nextTransition - performance.now());
             freshnessTimer = setTimeout(() => render(data, measuredSince),
@@ -353,6 +433,8 @@ window.ADSB = (() => {
 
     function clear() {
         clearTimeout(freshnessTimer);
+        stopAnimation();
+        motion.clear();
         liveBounds = null;
         if (layer) layer.clearLayers();
         markers.clear();
