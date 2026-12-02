@@ -79,10 +79,15 @@ class AdsbLiveTest(unittest.TestCase):
             stop.wait.assert_called_once_with(120)
             snapshot = feed.snapshot()
             self.assertEqual(snapshot["status"], "rate_limited")
+            # 6 s old: still normal (the next answer is due every 5 s, plus 3 s margin)
+            self.assertEqual(snapshot["aircraft"][0]["quality"], "fresh")
+            self.assertEqual(snapshot["aircraft"][0]["stale_in_ms"], 2000)
+            self.assertEqual(snapshot["aircraft"][0]["age_ms"], 6000)
+            clock.return_value = 18   # 9 s old: an answer was missed, dim it
+            snapshot = feed.snapshot()
             self.assertEqual(snapshot["aircraft"][0]["quality"], "stale")
             self.assertEqual(snapshot["aircraft"][0]["stale_in_ms"], 0)
-            self.assertEqual(snapshot["aircraft"][0]["expire_in_ms"], 9000)
-            self.assertEqual(snapshot["aircraft"][0]["age_ms"], 6000)
+            self.assertEqual(snapshot["aircraft"][0]["expire_in_ms"], 6000)
             clock.return_value = 24
             self.assertEqual(feed.snapshot()["aircraft"], [])
 
@@ -243,3 +248,13 @@ class AltitudeTest(unittest.TestCase):
     def test_geoid_near_a_fixed_point_uses_the_closest_airport(self):
         self.assertAlmostEqual(adsb_feed.geoid_near(-34.6, -58.4), 16.2, places=1)
         self.assertAlmostEqual(adsb_feed.geoid_near(60.3, 24.9), 17.9, places=1)
+
+
+class ThresholdTest(unittest.TestCase):
+    def test_live_positions_dim_only_when_an_answer_is_late(self):
+        settings = adsb_feed.DEFAULTS.copy()
+        self.assertEqual(adsb_live.thresholds(settings), (8000, 15000))
+        settings["live_refresh_ms"] = "15000"
+        self.assertEqual(adsb_live.thresholds(settings), (18000, 18000))
+        settings.update(live_refresh_ms="2000", stale_after_ms="9000", expire_after_ms="30000")
+        self.assertEqual(adsb_live.thresholds(settings), (9000, 30000))

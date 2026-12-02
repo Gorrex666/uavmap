@@ -37,6 +37,8 @@ show_radius_circle = off
 # (dead reckoning), redrawn prediction_fps times a second. off = only reported positions.
 prediction_enabled = on
 prediction_fps = 30
+# Position age (ms) at which an aircraft dims, then disappears. Live mode dims
+# no earlier than live_refresh_ms + 3000, so markers do not blink between answers.
 stale_after_ms = 5000
 expire_after_ms = 15000
 stale_icon_opacity = 0.35
