@@ -38,6 +38,16 @@ def geometry(center, position):
     return 12742 * math.asin(math.sqrt(min(1, a))), math.degrees(math.atan2(y, x)) % 360
 
 
+def thresholds(settings):
+    """(stale, expire) position ages in ms for live mode. adsb.fi is asked every live_refresh_ms,
+    so a position is always up to that old before the next answer: dim only when an answer is
+    late (one interval plus 3 s for seen_pos and the network), or every marker blinks."""
+    stale, expire = adsb_feed.freshness_thresholds(settings)
+    interval = config_number(settings["live_refresh_ms"], 5000, 2000)
+    stale = max(stale, interval + 3000)
+    return stale, max(expire, stale)
+
+
 def normalize(payload, center, settings, received_at, hidden=None):
     """Aircraft to show. hidden (a dict), if given, gets how many were left out and why."""
     hidden = {} if hidden is None else hidden
@@ -96,7 +106,7 @@ def normalize(payload, center, settings, received_at, hidden=None):
         reason = ("ground" if on_ground and hide_ground
                   else "altitude" if altitude_m is not None and altitude_m > max_altitude
                   else "distance" if distance > radius
-                  else "old" if adsb_feed.data_quality(position_age, settings) == "expired" else None)
+                  else "old" if position_age >= thresholds(settings)[1] else None)
         if reason:
             hidden[reason] = hidden.get(reason, 0) + 1
             continue
@@ -229,7 +239,7 @@ class LiveFeed:
                 state["status"] = "waiting"
             if received is not None:
                 elapsed = (time.monotonic() - received) * 1000
-                stale, expire = adsb_feed.freshness_thresholds(settings)
+                stale, expire = thresholds(settings)
                 for item in aircraft:
                     age = item["initial_age_ms"] + elapsed
                     if age < expire:
