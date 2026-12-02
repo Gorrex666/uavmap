@@ -666,9 +666,10 @@ ADSB_TEXT = """# ===============================================================
 # The aircraft button on the map (above the theme button) turns it on and off and
 # saves the choice here. no = no requests to adsb.fi.
 enabled = yes
-# IATA code of the airport (3 letters), for example AEP (Aeroparque) or EZE (Ezeiza).
-# Aircraft within 10 km of it and below 3000 m are shown. Codes: airports_iata.csv.
-airport = AEP
+# The airport: ICAO code (4 letters, SABE = Aeroparque, SAEZ = Ezeiza) or IATA code
+# (3 letters, AEP, EZE). Aircraft within 10 km of it and below 3000 m are shown.
+# Codes: airports.csv.
+airport = SABE
 # More ADS-B settings (radius, altitude, icons, labels) and their defaults: config.ini.example.
 """
 

@@ -10,7 +10,7 @@ from paths import APP, DATA
 
 DEFAULTS = {
     "enabled": "yes",
-    "airport": "AEP",
+    "airport": "SABE",
     "refresh_ms": "1000",
     "live_refresh_ms": "5000",
     "timeout_ms": "3000",
@@ -76,7 +76,7 @@ DEFAULTS.update({
 DEFAULTS["icon_scale"] = "1.0"
 
 CONFIG_FILE = DATA / "config.ini"
-AIRPORTS_FILE = APP / "airports_iata.csv"
+AIRPORTS_FILE = APP / "airports.csv"
 _AIRPORTS = {}
 
 _LOCK = threading.Lock()
@@ -135,17 +135,20 @@ def enabled(settings=None):
 
 
 def airport(code):
-    """(lat, lon, name) of an IATA airport code from airports_iata.csv, or None."""
+    """(lat, lon, name) of an airport from airports.csv, or None.
+    code: IATA (3 letters, AEP) or ICAO (4 letters or digits, SABE)."""
     code = str(code or "").strip().upper()
-    if not re.fullmatch(r"[A-Z]{3}", code):
+    if not re.fullmatch(r"[A-Z]{3}|[A-Z0-9]{4}", code):
         return None
     with _LOCK:
         if not _AIRPORTS:
             with open(AIRPORTS_FILE, encoding="utf-8", newline="") as f:
                 rows = csv.reader(line for line in f if not line.startswith("#"))
                 next(rows)
-                for iata, lat, lon, name in rows:
-                    _AIRPORTS[iata] = (float(lat), float(lon), name)
+                for iata, icao, lat, lon, name in rows:
+                    for key in (iata, icao):
+                        if key:
+                            _AIRPORTS[key] = (float(lat), float(lon), name)
         return _AIRPORTS.get(code)
 
 

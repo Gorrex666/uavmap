@@ -329,7 +329,7 @@ window.ADSB = (() => {
                 expired: "Expired",
                 offline: "Waiting for simulation"
             }[data.status] || "Waiting for simulation";
-            const code = data.airport && /^[A-Z]{3}$/.test(data.airport.code || "")
+            const code = data.airport && /^[A-Z0-9]{3,4}$/.test(data.airport.code || "")
                 ? data.airport.code : "";
             const liveMessage = {
                 connected: `${markers.size} aircraft`,

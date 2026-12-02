@@ -115,12 +115,14 @@ class AirportModeTest(unittest.TestCase):
             return mock, feed.snapshot()
 
     def test_airport_lookup(self):
+        self.assertEqual(adsb_feed.airport("SABE"), adsb_feed.airport("AEP"))
+        self.assertEqual(adsb_feed.airport("saez"), adsb_feed.airport("EZE"))
         lat, lon, name = adsb_feed.airport(" aep ")
         self.assertAlmostEqual(lat, -34.559, places=2)
         self.assertAlmostEqual(lon, -58.416, places=2)
         self.assertIn("Aeroparque", name)
         self.assertIsNotNone(adsb_feed.airport("EZE"))
-        for code in ("ZZZ", "AE", "AEPX", "", None, "A1P"):
+        for code in ("ZZZ", "AE", "ZZZZ", "SABEX", "", None, "A1P", "SA-E"):
             self.assertIsNone(adsb_feed.airport(code))
 
     def test_default_mode_queries_around_the_configured_airport(self):
@@ -128,7 +130,7 @@ class AirportModeTest(unittest.TestCase):
         center = fetch.call_args.args[0]
         self.assertEqual(center, adsb_feed.airport("AEP")[:2])
         self.assertEqual(snapshot["status"], "connected")
-        self.assertEqual(snapshot["airport"]["code"], "AEP")
+        self.assertEqual(snapshot["airport"]["code"], "SABE")
         self.assertEqual(tuple(snapshot["center"]), center)
 
     def test_unknown_airport_sends_no_requests(self):
@@ -148,6 +150,6 @@ class AirportModeTest(unittest.TestCase):
         self.assertEqual(len(aircraft), 1)
         _, snapshot = self.run_once(feed, return_value=(aircraft, adsb_live.time.monotonic()))
         self.assertEqual(len(snapshot["aircraft"]), 1)
-        self.settings["airport"] = "EZE"
+        self.settings["airport"] = "SAEZ"
         with patch.object(adsb_feed, "config", return_value=self.settings):
             self.assertEqual(feed.snapshot()["aircraft"], [])
