@@ -216,3 +216,17 @@ test("live status says how many aircraft the filters hid, and why", () => {
                   settings: {}, hidden: {} });
     assert.doesNotMatch(message.innerHTML, /hidden/);
 });
+
+test("altitude labels: metres ASL, GND on the ground, ~ for uncorrected pressure altitude", () => {
+    const { ADSB, markers } = setup();
+    const settings = { show_altitude: "yes", show_bearing: "no", max_altitude_m: "3000" };
+    const base = { lat: 0, lon: 0, quality: "fresh", stale_in_ms: 5000, expire_in_ms: 15000, age_ms: 0 };
+    ADSB.render({ source: "adsb.fi", active: true, status: "connected", center: [0, 0], settings, aircraft: [
+        { ...base, id: "g", altitude_m: 1195.4, altitude_source: "gnss" },
+        { ...base, id: "p", altitude_m: 0, on_ground: true, altitude_source: "ground" },
+        { ...base, id: "b", altitude_m: 304.8, altitude_source: "baro" }] });
+    const html = [...markers].map(m => m.options.icon.options.html).join("\n");
+    assert.match(html, /<div>1195<\/div>/);
+    assert.match(html, /<div>GND<\/div>/);
+    assert.match(html, /<div>~305<\/div>/);
+});

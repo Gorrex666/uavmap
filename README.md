@@ -64,7 +64,7 @@ details: [docs/EARTH_ENGINE.md](docs/EARTH_ENGINE.md).
 - Settings: `config.ini` (comments in the file explain each one).
 - Try it with no account and no radio: `cd ~/uavmap && .venv/bin/python app.py --fake-obstacles --demo`
 - **Aircraft (ADS-B):** real aircraft around an airport, from [adsb.fi](https://adsb.fi/), on by default. Set the airport in `config.ini`, `[adsb] airport`: ICAO or IATA code (default `SABE`, Aeroparque; `SAEZ` or `EZE` for Ezeiza); a change is picked up without restart. The round **✈** button above the theme button (bottom right) turns the aircraft on and off and saves it in `config.ini` (`enabled`); while off, nothing is asked from adsb.fi. **Show live area** fits the area on the map.
-- Defaults: within 10 km of the airport, below 3,000 m, ground traffic hidden, a new query every five seconds. The status box says how many aircraft these filters hid and why. To see more, raise `fetch_radius_km` and `display_radius_km` (keep them equal), `max_altitude_m`, or set `hide_ground_aircraft = no`. Labels: bearing from the airport and barometric altitude in metres. Between updates each aircraft moves along its track at its reported ground speed, redrawn 30 times a second (a prediction: `prediction_enabled`, `prediction_fps`). Old positions dim, then disappear. More settings: `config.ini.example`.
+- Defaults: within 10 km of the airport, below 3,000 m, ground traffic hidden, a new query every five seconds. The status box says how many aircraft these filters hid and why. To see more, raise `fetch_radius_km` and `display_radius_km` (keep them equal), `max_altitude_m`, or set `hide_ground_aircraft = no`. Labels: bearing from the airport and height in metres above sea level, like the rest of the map: the aircraft's GNSS altitude minus the local geoid height (EGM96). Aircraft that send only barometric altitude are corrected by the difference seen on the others; `~` marks one that could not be corrected, `GND` one on the ground. Between updates each aircraft moves along its track at its reported ground speed, redrawn 30 times a second (a prediction: `prediction_enabled`, `prediction_fps`). Old positions dim, then disappear. More settings: `config.ini.example`.
 - Information only, not for avoiding traffic: many aircraft and drones send no ADS-B, and coverage depends on reception. Use it for personal, non-commercial use under the [adsb.fi terms](https://github.com/adsbfi/opendata#terms). Use independent flight information for operational decisions.
 - `--adsb-live LAT LON` uses a fixed point instead of the airport. `--demo` shows no aircraft; `--demo --adsb-demo` shows three fictional ones.
 - Set `diagnostic_logging = on` in `[adsb]` to record provider and snapshot timing in CSV files under `logs/adsb` in the data directory.
@@ -84,6 +84,7 @@ this repository, and each keeps its own licence:
 | Background map | © OpenStreetMap contributors |
 | Aircraft positions (ADS-B) | [adsb.fi](https://adsb.fi/) open data, personal non-commercial use |
 | Airport list (`airports.csv`) | [OurAirports](https://ourairports.com/data/), public domain |
+| Geoid heights in `airports.csv` | EGM96 (NGA), public domain |
 
 [Leaflet](https://leafletjs.com/) is included in `static/` under its own licence
 (`static/LEAFLET_LICENSE`).

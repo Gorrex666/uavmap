@@ -126,7 +126,8 @@ class AirportModeTest(unittest.TestCase):
     def test_airport_lookup(self):
         self.assertEqual(adsb_feed.airport("SABE"), adsb_feed.airport("AEP"))
         self.assertEqual(adsb_feed.airport("saez"), adsb_feed.airport("EZE"))
-        lat, lon, name = adsb_feed.airport(" aep ")
+        lat, lon, name, geoid = adsb_feed.airport(" aep ")
+        self.assertAlmostEqual(geoid, 16.2, places=1)   # EGM96 at Aeroparque
         self.assertAlmostEqual(lat, -34.559, places=2)
         self.assertAlmostEqual(lon, -58.416, places=2)
         self.assertIn("Aeroparque", name)
@@ -193,3 +194,52 @@ class HiddenCountTest(unittest.TestCase):
              patch.object(adsb_live, "fetch", side_effect=fake_fetch):
             feed.run(stop)
             self.assertEqual(feed.snapshot()["hidden"], {"ground": 3})
+
+
+class AltitudeTest(unittest.TestCase):
+    """Labels are metres above sea level, like the rest of the map."""
+    now = 1_796_213_060
+    center = (-34.559419, -58.415536)   # SABE, geoid 16.2 m above the ellipsoid
+
+    def run_rows(self, rows):
+        settings = dict(adsb_feed.DEFAULTS, display_radius_km="100", max_altitude_m="10000",
+                        hide_ground_aircraft="no")
+        base = dict(lat=-34.55, lon=-58.40, seen_pos=0.2, gs=150, track=120)
+        shown = adsb_live.normalize(dict(now=self.now, ac=[dict(base, **r) for r in rows]),
+                                    self.center, settings, self.now)
+        return {a["id"]: a for a in shown}
+
+    def test_gnss_altitude_minus_geoid_is_asl(self):
+        # real SABE answer: B38M e0b2c5 alt_baro 3800 ft, alt_geom 3975 ft
+        a = self.run_rows([dict(hex="e0b2c5", alt_baro=3800, alt_geom=3975)])["e0b2c5"]
+        self.assertEqual(a["altitude_source"], "gnss")
+        self.assertAlmostEqual(a["altitude_m"], 3975 * 0.3048 - 16.2, places=1)
+
+    def test_low_pressure_altitude_near_the_runway_is_not_negative(self):
+        # high pressure day: pressure altitude -150 ft while really ~15 m above the river
+        a = self.run_rows([dict(hex="e00001", alt_baro=-150, alt_geom=100)])["e00001"]
+        self.assertGreater(a["altitude_m"], 0)
+
+    def test_baro_only_aircraft_get_the_offset_seen_on_others(self):
+        shown = self.run_rows([dict(hex="e00001", alt_baro=2400, alt_geom=2550),
+                               dict(hex="e00002", alt_baro=3800, alt_geom=3975),
+                               dict(hex="e00003", alt_baro=1000)])
+        offsets = sorted([2550 * 0.3048 - 16.2 - 2400 * 0.3048, 3975 * 0.3048 - 16.2 - 3800 * 0.3048])
+        self.assertEqual(shown["e00003"]["altitude_source"], "baro_corrected")
+        self.assertAlmostEqual(shown["e00003"]["altitude_m"], 1000 * 0.3048 + offsets[1], places=1)
+        alone = self.run_rows([dict(hex="e00003", alt_baro=1000)])["e00003"]
+        self.assertEqual(alone["altitude_source"], "baro")
+        self.assertAlmostEqual(alone["altitude_m"], 304.8)
+
+    def test_ground_and_missing_altitudes(self):
+        shown = self.run_rows([dict(hex="e80337", alt_baro="ground", alt_geom=None),
+                               dict(hex="e00009"),
+                               dict(hex="e0000a", alt_geom=500)])
+        self.assertTrue(shown["e80337"]["on_ground"])
+        self.assertIsNone(shown["e80337"]["altitude_m"])
+        self.assertNotIn("e00009", shown)
+        self.assertAlmostEqual(shown["e0000a"]["altitude_m"], 500 * 0.3048 - 16.2, places=1)
+
+    def test_geoid_near_a_fixed_point_uses_the_closest_airport(self):
+        self.assertAlmostEqual(adsb_feed.geoid_near(-34.6, -58.4), 16.2, places=1)
+        self.assertAlmostEqual(adsb_feed.geoid_near(60.3, 24.9), 17.9, places=1)

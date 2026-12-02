@@ -228,6 +228,12 @@ MAP AND GRAPH
   config.ini [adsb] airport, an ICAO or IATA code (default SABE, Aeroparque;
   SAEZ or EZE for Ezeiza; list in airports.csv), picked up without restart. Shown: within
   10 km, below 3000 m, not on the ground; old positions dim, then disappear.
+  Labels: bearing from the airport and height in m ASL, like the rest of the
+  map (GNSS altitude minus the EGM96 geoid height, stored per airport in
+  airports.csv). Barometric altitude alone is pressure altitude, tens of
+  metres off on most days and below zero near the runway when the pressure is
+  high, so it is corrected by the difference seen on aircraft that send both.
+  ~ before the number: could not be corrected. GND: on the ground.
   The status box at the top left says how many aircraft were hidden and why.
   For more: config.ini [adsb] fetch_radius_km and display_radius_km (keep them
   equal), max_altitude_m, hide_ground_aircraft = no.
