@@ -42,6 +42,24 @@ check, so a building left out for having no height is not checked at all. The ap
 more than 1 in 5 buildings had no height. Then choose **Buildings: highest of both**, or use
 another source.
 
+## Several datasets (since 0.5)
+
+In the import form, **Use** chooses *instead of the data you have* (as before) or *added below
+the data you have*. The box then lists the datasets, highest first:
+
+- Each is kept on its own in `city_sources/` (data folder), and they are **merged** into the
+  data the app uses (`city_buildings.sqlite`).
+- In each coverage square (about 230 x 280 m), the **highest dataset that covers it wins**:
+  where it covers the square and the 8 around it, lower datasets are not used there.
+- At the **edge** of a higher dataset, a lower dataset's building is kept only if it does not
+  overlap any building of the higher ones: it fills gaps, never doubles a building.
+- **↑ ↓** change the order, **✕** removes one; the rest are merged again (seconds for a city
+  district, a minute or two for a whole city). **Remove** removes them all.
+- The map credits show every dataset in use (*A + B*).
+- Terminal: `build_city.py FILE --add` adds a file below the others, `build_city.py --list` lists them.
+- **Restore** brings back the data you had before the last change; its list comes back too if
+  those datasets are still kept, else it becomes one dataset.
+
 ## Where to get building data
 
 | Source | Coverage | Heights | Licence | Get it |
@@ -65,8 +83,9 @@ non-commercial data (GlobalBuildingAtlas heights, FABDEM ground) must not be use
 - **Other coordinates** (UTM, Gauss-Krüger, …) or **another format** (GeoPackage, KML, …):
   open it in [QGIS](https://qgis.org/), right-click the layer → Export → Save Features As →
   Format *GeoJSON*, CRS *EPSG:4326* → then import that file.
-- **Several sources together**: in QGIS, Vector → Data Management Tools → Merge Vector
-  Layers, export as above, import the result.
+- **Several sources together**: import them one by one with **Use: added below the data you
+  have** (see below). Or merge them in QGIS (Vector → Data Management Tools → Merge Vector
+  Layers), export as above, and import the result.
 - **Height in another field**: rename the field to `height` in QGIS (or in the file).
 
 ## From a terminal (optional)
@@ -74,6 +93,8 @@ non-commercial data (GlobalBuildingAtlas heights, FABDEM ground) must not be use
 ```sh
 .venv/bin/python build_city.py --download-ba          # Buenos Aires
 .venv/bin/python build_city.py buildings.zip          # any file above; --source "name (licence)"
+.venv/bin/python build_city.py more.geojson --add     # added below the data you have
+.venv/bin/python build_city.py --list                 # the datasets, highest first
 ```
 
 Restart the app afterwards (the page buttons don't need a restart). On Windows, drop the

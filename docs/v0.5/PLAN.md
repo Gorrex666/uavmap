@@ -1,6 +1,12 @@
-# uavmap 0.5: run locally as much as possible (plan, not started)
+# uavmap 0.5: run locally as much as possible
 
-Status: plan, reviewed and prototyped. No app code changed. Based on uavmap 0.45 (`analysis.py`,
+Status: **built in 0.5** (items 1-6). Item 7 (Open Buildings pack) and the "for later" options
+are not built. Differences from this plan: the packed outlines and grid index are made at the
+first check after an import (kept in `city_edges.npz`), not during the import; route samples
+still use shapely for the route check (it was never the slow part); presets use `full_km` and
+Custom's route samples follow its ray step (rays sit on route samples).
+
+Plan as written, before building: Based on uavmap 0.45 (`analysis.py`,
 `city.py`, `build_city.py`, `app.py`, `static/app.js`). Updated 2026-12-02.
 - Ray engine prototype (numpy + OpenCL kernel): [prototypes/batch.py](prototypes/batch.py).
 - Adaptive ray spacing (item 4b), maths and test: [ADAPTIVE_RAYS.md](ADAPTIVE_RAYS.md),

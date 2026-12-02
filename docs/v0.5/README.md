@@ -1,6 +1,13 @@
 # uavmap 0.5 plan: run locally as much as possible
 
-Plan only. Nothing here is used by the app yet.
+Built in uavmap 0.5 (`rays.py`, `analysis.py`, `los_settings.py`, `build_city.py`). This folder
+keeps the plan and the tests behind it. Not built: the Open Buildings pack for the city (plan
+item 7), and the per-area download outside the city (option A); both are for later.
+
+The prototypes were written against 0.45: `fixed5.py` patches 0.45's `analysis.py` and does
+not run on 0.5, so `pipeline.py` / `adaptive.py` need a 0.45 checkout
+(`git checkout v0.45-linux -- analysis.py` in a copy). `engine.py`, `batch.py`, `compare*.py`
+and `make_city.py` still run.
 
 - [PLAN.md](PLAN.md): the 0.5 plan, with the review and test results.
 - [ADAPTIVE_RAYS.md](ADAPTIVE_RAYS.md): adaptive ray spacing (maths and tests).

@@ -65,6 +65,8 @@ step "2/6 Python environment in $DIR/.venv"
 python3 -m venv .venv
 .venv/bin/python -m pip install --upgrade pip
 .venv/bin/python -m pip install earthengine-api shapely pyshp pillow numpy
+# optional: line of sight on a graphics card (NVIDIA, AMD, Intel) through OpenCL (docs/GRAPHICS_CARD.md)
+.venv/bin/python -m pip install pyopencl || echo "PyOpenCL not installed: the line of sight uses the processor (fine)."
 
 step "3/6 Building data"
 if [ -n "$1" ] && [ -f "$1" ]; then

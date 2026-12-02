@@ -10,7 +10,7 @@ import textwrap
 
 import adsb_feed
 
-MARK = "# uavmap settings (layout 2)."
+MARK = "# uavmap settings (layout 3)."
 
 # (section, one-line summary for the map of the file, [group of (key, default, note), ...])
 # A blank line separates the groups of a section.
@@ -20,6 +20,57 @@ SECTIONS = [
          "missions (building and ground heights); saved missions work without it. Use the project ID "
          "(like ee-yourname or my-project-123456), not its display name. How to get one: "
          "docs/EARTH_ENGINE.md. Each user needs their own. The next new mission uses it, no restart."),
+        ("inside_city", "local", "Where the route and the line of sight are inside the city building data: "
+         "local = ground heights from the city ground file on this computer, no Earth Engine (fast, works "
+         "offline; Open Buildings is not checked there). earthengine = ask Earth Engine everywhere, as "
+         "before 0.5 (slower; Open Buildings as a backup). Outside the city data Earth Engine is always "
+         "used. The next check uses it, no restart."),
+    ]]),
+    ("performance", "line of sight: on or off, where it is worked out, adaptive rays", [[
+        ("line_of_sight", "yes", "yes = work out the line of sight from home along the route with every "
+         "check (rays). no = route check only (buildings and ground along the route): faster; the page "
+         "shows 'Line of sight: off' with a Calculate now button. The Line of sight box next to "
+         "Calculation precision changes this. The next check uses it, no restart."),
+        ("ray_device", "auto", "Where the rays are worked out. auto = an OpenCL graphics card if one works "
+         "(NVIDIA, AMD or Intel), else OpenCL on the processor, else plain processor maths (numpy). gpu = "
+         "the graphics card only (else the processor; the terminal says why). cpu = plain processor maths, "
+         "no OpenCL. shapely = the method of 0.45 (slow; for comparison). docs/GRAPHICS_CARD.md."),
+        ("gpu_name", "", "With several OpenCL devices: part of the name of the one to use (like RTX or "
+         "Radeon). Empty = the first graphics card found."),
+        ("gpu_precision", "double", "Number size on the OpenCL device. double = 64-bit, the same results as "
+         "the processor. single = 32-bit, faster on gaming cards; can differ by a few metres for walls "
+         "running almost along the edge of the checked strip. A device without 64-bit uses single (the "
+         "terminal says so)."),
+    ], [
+        ("adaptive_rays", "yes", "yes = more rays where the view from home changes fast and buildings can "
+         "reach the line (low, close, sideways flight), fewer where they cannot (high, far, straight away): "
+         "the same precision with fewer rays. no = a ray every step along the whole route. "
+         "docs/v0.5/ADAPTIVE_RAYS.md."),
+        ("adaptive_vertical_m", "1", "Largest change of the line's height between two rays, where "
+         "buildings can reach it, in metres. 0.5-5."),
+        ("adaptive_max_gap_m", "100", "Never more than this many metres of route between two rays. 10-500."),
+        ("adaptive_alt_margin_m", "50", "Rays are chosen for this many metres below the planned altitude, "
+         "so the 'lost below' and 'full signal from' lines stay right down to there (below it they are "
+         "approximate). 0-200."),
+    ]]),
+    ("custom_preset", "the Custom calculation precision (last in the page's list)", [[
+        ("full_km", "10", "Route length kept at full detail, in km. Longer routes get rays and samples "
+         "further apart (the page says so). 1-100."),
+        ("ray_step_m", "5", "One line-of-sight ray every this many metres along the route (plus one at every "
+         "waypoint); with adaptive_rays, the largest sideways move of the line where buildings can reach "
+         "it. Smaller = finer and slower. Above 5 the page marks the result 'below 5 m'. 1-100."),
+        ("bin_m", "5", "Step along every ray, in metres: how precisely an obstacle is placed between home "
+         "and the aircraft. 1-100."),
+        ("route_step_m", "5", "Route check: one sample every this many metres (alerts and the graph). 1-100."),
+        ("half_width_m", "15", "Half width of the strip checked around each ray, in metres. A safety width, "
+         "not a precision setting: smaller can miss buildings beside the line. 1-50."),
+        ("ee_pixel_m", "2", "Earth Engine pixel size in metres (outside the city data, or everywhere with "
+         "inside_city = earthengine). Open Buildings has 4 m real detail. 1-30."),
+    ], [
+        ("adaptive_rays", "yes", "As in [performance], for Custom only."),
+        ("adaptive_vertical_m", "1", "As in [performance], for Custom only. 0.5-5."),
+        ("adaptive_max_gap_m", "100", "As in [performance], for Custom only. 10-500."),
+        ("adaptive_alt_margin_m", "50", "As in [performance], for Custom only. 0-200."),
     ]]),
     ("map", "what the map draws", [[
         ("building_layers", "city, openbuildings", "Building data drawn on the map, in order of priority; "

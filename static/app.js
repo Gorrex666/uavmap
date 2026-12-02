@@ -59,6 +59,7 @@ let onGraph = null;   // where the UAV is drawn on the graph: {d, asl, forward, 
 const GRAPH_NEAR_M = 30;   // shown on the graph within this distance of the route
 let hover = null, hoverMark = null;
 let LOS = null, losMsg = '', sel = null, peaks = [], ticket = 0;
+let presetInfo = {}, losOn = true, losEst = null, losEstTimer = null, losEstTicket = 0;   // line of sight settings and estimate (0.5)
 const PEAK_COL = '#ab47bc';   // peaks: one colour (not used by anything else), ranked by number
 function peakSvg(n, size = 22) {   // numbered triangle, centred on its point
   return `<svg width="${size}" height="${size}" viewBox="-12 -12 24 24" style="display:block">`
@@ -177,7 +178,7 @@ function say(id, text, color) {   // an empty text hides the box (the route resu
 }
 // Home m ASL field = height of the ground station (line of sight and radio only);
 // empty = the ground at home. Relative waypoint altitudes always use the ground at home.
-function homeAlt() { const v = parseFloat($('home').value); return isFinite(v) ? v : (M.home ?? null); }
+function homeAlt() { const v = parseFloat($('home').value); return isFinite(v) ? v : (M ? M.home ?? null : null); }
 function homeGround() { return M.home ?? homeAlt(); }
 
 function show(m, fit = true) {
@@ -258,6 +259,7 @@ function render() {
   }
 }
 function renderNow() {
+  losButton();
   if (!M) return;
   if (wpDragging) { renderAfterDrag = true; return; }   // a waypoint is being dragged: redraw when it is dropped
   graphVer++;   // the graph's fixed layer is redrawn
@@ -500,6 +502,29 @@ function extras(home, line) {
   const lowest = Math.min(...M.pts.filter(p => p.link !== null).map(p => linkPct(p.link)));
   line(lost ? `${name}: link LOST from ${(lost.d / 1000).toFixed(2)} km (weak or lost on ${pct}% of the route, lowest ${lowest}%)`
     : weak ? `${name}: weak on ${pct}% of the route (lowest ${lowest}%)` : `${name}: link OK on the whole route (lowest ${lowest}%)`);
+  losNotes().forEach(t => line(t));
+}
+// what the line of sight result does not cover (0.5): below 5 m, altitudes it was not placed
+// for, Open Buildings not checked inside the city, checked by an older version
+function losNotes() {
+  const i = LOS && LOS.info, out = [];
+  if (!i) { if (LOS) out.push('Line of sight checked by an older version (below 5 m): Calculate now updates it.'); return out; }
+  if (i.below_5m) out.push(`Line of sight below 5 m: rays every ${i.step_m} m, steps of ${i.bin_m} m (route longer than the precision's ${i.full_km} km, or Custom). A higher precision keeps 5 m.`);
+  if (i.alt_margin != null) {
+    out.push(`Radio lines ("lost below", "full signal from") are exact down to ${i.alt_margin} m below the planned altitude; approximate lower down.`);
+    const a = altBody();
+    if (i.alt && (i.alt.alt_mode !== a.alt_mode || i.alt.home_alt !== a.home_alt))
+      out.push('Altitudes changed since the line of sight was worked out: Calculate now places the rays for them.');
+  }
+  if (i.local_rays && source() === 'ob') out.push('Open Buildings is not checked inside the city data (config.ini [earthengine] inside_city = local): the line of sight here uses the city data.');
+  (i.warnings || []).forEach(w => out.push('config.ini: ' + w));
+  return out;
+}
+// Calculate now: line of sight off, missing, or placed for other altitudes
+function losButton() {
+  const i = LOS && LOS.info, a = altBody();
+  const stale = i && i.alt_margin != null && i.alt && (i.alt.alt_mode !== a.alt_mode || i.alt.home_alt !== a.home_alt);
+  $('losNow').style.display = M && (!LOS || stale || !i) && !/^Calculating/.test(losMsg) ? '' : 'none';
 }
 
 // radio obstacle list (top left of the map): the buildings that ruin the most route for the
@@ -1033,8 +1058,38 @@ async function refreshSaved() {
   const list = await request('/api/missions');
   $('saved').replaceChildren(new Option(list.length ? 'choose…' : 'none yet', ''), ...list.map(m => new Option(m.label, m.id)));
 }
-function post(url, mission, preset, home) {
-  return request(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mission, preset, home }) });
+function post(url, mission, preset, home, extra = {}) {
+  return request(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mission, preset, home, ...extra }) });
+}
+// what the page knows of the altitudes, sent with the line of sight: the server places the rays
+// for them (adaptive rays, docs/v0.5/ADAPTIVE_RAYS.md)
+function altBody() {
+  const v = parseFloat($('home').value);
+  return { alt_mode: $('mode').value, home_alt: isFinite(v) ? v : null, home_ground: M && M.home != null ? M.home : null };
+}
+// 0.5 sends each profile as [distances, heights] (runs of equal height); the page works on [{d, H}]
+function unpackLos(r) {
+  if (!r || r.v !== 2) return r;
+  for (const src of Object.keys(r.prof)) {
+    const out = {};
+    for (const [j, [d, H]] of Object.entries(r.prof[src])) out[j] = d.map((x, k) => ({ d: x, H: H[k] }));
+    r.prof[src] = out;
+  }
+  return r;
+}
+// the line of sight for the loaded mission, now (Calculate now, or the box switched on)
+async function calcLos() {
+  if (!M || !$('text').value.trim()) return;
+  const mine = ticket;
+  losMsg = 'Calculating line of sight…'; LOS = null; render();
+  losPillStart(mine);
+  let err = null, r = null;
+  try { r = unpackLos(await post('/api/los', $('text').value, $('presetSel').value, homeOverride, altBody())); }
+  catch (e) { err = e.message; }
+  losPillEnd(mine, err);
+  if (mine !== ticket) return;
+  LOS = r; if (err) losMsg = 'Line of sight failed: ' + err;
+  losButton(); render();
 }
 // drop the old mission first so it is never mistaken for the new one
 function clearView() {
@@ -1073,15 +1128,18 @@ async function analyze(keep = false, why = 'home') {
   else say('banner', why === 'edit' ? 'EDITED: checking the route…' : 'Updating for the new home…');
   const mine = ++ticket;
   busy = true;
-  // route check and line of sight run at the same time
+  // route check and line of sight run at the same time (line of sight only when it is on)
   let shown = false, newLos = null, losErr = null;
-  losPillStart(mine);
-  post('/api/los', text, preset, home).then(r => { newLos = r; }, e => { losErr = e.message; }).then(() => {
-    losPillEnd(mine, losErr);
-    if (mine !== ticket || !shown) return;   // not shown yet: picked up below
-    LOS = newLos; if (losErr) losMsg = 'Line of sight failed: ' + losErr;
-    render();
-  });
+  updateEstimate();
+  if (losOn) {
+    losPillStart(mine);
+    post('/api/los', text, preset, home, altBody()).then(r => { newLos = unpackLos(r); }, e => { losErr = e.message; }).then(() => {
+      losPillEnd(mine, losErr);
+      if (mine !== ticket || !shown) return;   // not shown yet: picked up below
+      LOS = newLos; if (losErr) losMsg = 'Line of sight failed: ' + losErr;
+      losButton(); render();
+    });
+  }
   try {
     const res = await post('/api/analyze', text, preset, home);
     if (wpDragging) { trace('check_waits_for_drag', {}); await dragEnded(); }   // markers are not swapped under the mouse
@@ -1089,7 +1147,8 @@ async function analyze(keep = false, why = 'home') {
     if (mine !== ticket) return;
     clearView();
     LOS = newLos;
-    losMsg = losErr ? 'Line of sight failed: ' + losErr : 'Calculating line of sight…';
+    losMsg = !losOn ? 'Line of sight: off (route check only). Calculate now works it out for this mission.'
+      : losErr ? 'Line of sight failed: ' + losErr : 'Calculating line of sight…';
     shown = true;
     show(res, !keep);
     refreshSaved();
@@ -1132,10 +1191,24 @@ function losPillSet(state, info = {}) {
   ['idle', 'wait', 'run', 'done', 'fail'].forEach(c => P.el.classList.toggle(c, c === state));
   P.bar.classList.toggle('ind', state === 'wait');
   if (state === 'wait') { P.txt.textContent = 'EE…'; P.bar.style.width = ''; }
-  if (state === 'run') { const pc = info.total ? Math.floor(100 * info.done / info.total) : 0; P.txt.textContent = pc + '%'; P.bar.style.width = pc + '%'; }
+  if (state === 'run') { const pc = info.total ? Math.floor(100 * info.done / info.total) : 0; P.txt.textContent = pc + '%'; P.bar.style.width = pc + '%'; P.el.title = 'Line of sight: ' + losProgressText(info); return; }
   if (state === 'done') { P.txt.textContent = `✓ ${Math.round((performance.now() - P.t0) / 1000)} s`; P.bar.style.width = '100%'; P.hideAt = Date.now() + LOS_PILL_DONE_MS; }
   if (state === 'fail') { P.txt.textContent = 'failed'; P.bar.style.width = '0'; P.el.title = 'Line of sight failed: ' + (info.msg || ''); }
   else P.el.title = 'Line of sight calculation';
+}
+// "rays 412 / 845 · 11 s · about 13 s left": from the speed so far, or the estimate before the check
+function losProgressText(p) {
+  const what = p.stage === 'Earth Engine' ? `waiting for Earth Engine (part ${p.done + 1} / ${p.total})`
+    : p.stage === 'rays' ? `rays (${p.total})` : p.stage === 'profiles' ? `profiles ${p.done} / ${p.total}`
+    : p.stage === 'choosing rays' ? 'choosing rays' : 'starting';
+  const est = losEst && !losEst.error ? losEst.seconds : null;
+  let left = null;
+  if (p.stage === 'profiles' && p.done > 0) left = p.stage_seconds * (p.total - p.done) / p.done;
+  if (est != null) left = left == null ? Math.max(0, est - p.seconds) : Math.min(left + 0.2 * Math.max(0, est - p.seconds), Math.max(left, 0));
+  let txt = `${what} · ${Math.round(p.seconds)} s`;
+  if (est != null && p.seconds > 2 * est + 5) txt += ` · taking longer than the estimate (about ${Math.round(est)} s)`;
+  else if (left != null) txt += ` · about ${Math.max(1, Math.round(left))} s left`;
+  return txt;
 }
 function losPillStart(t) { losPill.t0 = performance.now(); losPill.ticket = t; losPillSet('wait'); }
 function losPillEnd(t, err) { if (t === losPill.ticket) losPillSet(err ? 'fail' : 'done', { msg: err }); }
@@ -1146,7 +1219,7 @@ setInterval(async () => {
     try {
       const p = await (await fetch('/api/los_progress')).json();
       if (losPill.state === 'wait' || losPill.state === 'run') {
-        if (p.stage === 'rays') losPillSet('run', p);
+        if ((p.stage === 'rays' || p.stage === 'profiles' || p.stage === 'Earth Engine') && p.total) losPillSet('run', p);
         else if (p.stage) losPillSet('wait');
       }
     } catch (e) { /* app stopped */ }
@@ -1155,8 +1228,7 @@ setInterval(async () => {
   try {
     const p = await (await fetch('/api/los_progress')).json();
     if (!p.stage || LOS) return;
-    losMsg = p.stage === 'rays' ? `Line of sight: ${p.done} / ${p.total} rays, ${p.seconds} s`
-      : `Line of sight: waiting for Earth Engine (${p.total} rays), ${p.seconds} s`;
+    losMsg = 'Line of sight: ' + losProgressText(p);
     if ($('losline')) $('losline').textContent = losMsg;
   } catch (e) { /* app stopped */ }
 }, 1000);
@@ -1210,11 +1282,12 @@ $('saved').onchange = async () => {
   if (!$('saved').value) return;
   reset('Loading…');
   const m = await request('/api/mission/' + $('saved').value);
-  LOS = m.los || null; losMsg = 'No saved line of sight: load the mission file again with internet';
+  LOS = unpackLos(m.los || null); losMsg = 'No saved line of sight: Calculate now works it out';
   $('text').value = m.text || '';
   const OLD = { LITE: 'LOW', BALANCED: 'MID', PRECISE: 'HIGH' };   // saved before the rename
   if (m.preset) $('presetSel').value = OLD[m.preset] || m.preset;
   show(m);
+  losButton(); updateEstimate();
 };
 $('chart').onclick = e => {
   if (!M) return;
@@ -1371,7 +1444,50 @@ $('compare').onchange = () => {
   draw();
 };
 // a new preset means a new analysis (saved missions keep the preset they were made with)
-$('presetSel').onchange = () => { if ($('text').value.trim()) analyze(false); };
+$('presetSel').onchange = () => { updateEstimate(); if ($('text').value.trim()) analyze(false); };
+$('losOn').onchange = async () => {
+  losOn = $('losOn').checked;
+  try { await request('/api/los_switch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ on: losOn }) }); }
+  catch (e) { say('banner', 'Line of sight setting not saved: ' + e.message, '#b71c1c'); }
+  if (losOn && M && !LOS) calcLos();
+  else if (!losOn && M && !LOS) { losMsg = 'Line of sight: off (route check only). Calculate now works it out for this mission.'; losButton(); render(); }
+  updateEstimate();
+};
+$('losNow').onclick = () => calcLos();
+// the line under the menu: route length, rays, time on this computer, warnings
+function updateEstimate() {
+  clearTimeout(losEstTimer);
+  losEstTimer = setTimeout(async () => {
+    const text = $('text').value.trim(), mine = ++losEstTicket, box = $('losest');
+    const info = presetInfo[$('presetSel').value];
+    if (!text) { box.textContent = info ? info.label : ''; losEst = null; return; }
+    let e;
+    try { e = await post('/api/los_estimate', text, $('presetSel').value, homeOverride, altBody()); }
+    catch (err) { if (mine === losEstTicket) { box.textContent = ''; losEst = { error: err.message }; } return; }
+    if (mine !== losEstTicket) return;
+    losEst = e;
+    const esc = t => String(t).replace(/[<>&]/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;' })[c]);
+    const parts = [`Route ${e.route_km} km, farthest point ${e.far_km} km from home.`];
+    const name = e.preset.charAt(0) + e.preset.slice(1).toLowerCase();
+    parts.push(e.adaptive ? `${name}: ${e.rays} rays (adaptive; ${e.uniform} at 5 m), ${e.bin_m} m steps.`
+      : `${name}: ${e.rays} rays every ${e.step_m} m, ${e.bin_m} m steps.`);
+    const time = e.seconds == null ? 'Time: known after the first check on this computer.'
+      : `About ${e.seconds < 1 ? '1' : Math.round(e.seconds)} s on this computer` + (e.ee_rays ? ` plus Earth Engine (${e.ee_rays} rays outside the city).` : '.');
+    let html = parts.map(esc).join(' ') + ' ';
+    const cls = e.seconds == null ? '' : e.seconds > 600 ? 'bad' : e.seconds > 30 ? 'warn' : '';
+    html += cls ? `<span class="${cls}">${esc(time)}</span>` : esc(time);
+    if (!e.los_on) html += ' <span class="warn">Line of sight is off: route check only.</span>';
+    if (e.over_length) {
+      const keep = ['LOW', 'MID', 'HIGH', 'EXTREME'].find(n => presetInfo[n] && presetInfo[n].values.full_km >= e.route_km);
+      html += ` <span class="warn">Longer than ${e.full_km} km: rays every ${e.step_m} m.` + (keep ? ` ${keep.charAt(0) + keep.slice(1).toLowerCase()} keeps 5 m.` : '') + '</span>';
+    } else if (e.below_5m) html += ` <span class="warn">Below 5 m (Custom settings).</span>`;
+    if (e.over_limit) html += ' <span class="bad">Too much work for one check: use larger steps or a lower level.</span>';
+    if (e.preset === 'EXTREME' && e.device && !/graphics card/.test(e.device) && e.seconds != null && e.seconds > 30)
+      html += ' <span class="warn">Extreme without a graphics card is slow.</span>';
+    (e.warnings || []).forEach(w => { html += ` <span class="warn">config.ini: ${esc(w)}</span>`; });
+    box.innerHTML = html;
+  }, 400);
+}
 // legend for the building colours
 function buildLegend() {
   const P = PALETTE, title = $('legend').firstChild;
@@ -1390,9 +1506,15 @@ function setDark() {
   buildLegend();
 }
 request('/api/info').then(i => {
-  const label = { LOW: 'Low (fastest, coarsest)', MID: 'Mid (default)', HIGH: 'High (slowest, finest)' };
-  $('presetSel').replaceChildren(...i.presets.map(n => new Option(label[n] || n, n)));
+  presetInfo = i.preset_info || {};
+  $('presetSel').replaceChildren(...i.presets.map(n => new Option((presetInfo[n] || {}).label || n, n)));
   $('presetSel').value = i.preset;
+  $('presetSel').title = 'Every level works at 5 m: rays every 5 m (fewer where nothing can get in the way: adaptive rays) and '
+    + '5 m steps along each ray. Pick the one that covers your route length; longer routes on a lower level get rays further '
+    + 'apart. Custom uses config.ini [custom_preset]. The time depends on this computer, the graphics card and how many '
+    + 'buildings are near the route: see the estimate below.';
+  losOn = i.los_on !== false; $('losOn').checked = losOn;
+  updateEstimate();
   if (i.ee_problem) {   // Earth Engine can't be used: new missions won't be analyzed (docs/EARTH_ENGINE.md)
     $('eewarn').textContent = 'New missions can\'t be analyzed. ' + i.ee_problem;
     $('eewarn').style.display = 'block';
@@ -1635,6 +1757,24 @@ async function bldRefresh() {
   const busy = j.state === 'running';
   for (const id of ['bldimp', 'bldrm']) $(id).disabled = busy;
   $('bldrm').style.display = d ? '' : 'none';
+  // several datasets: their order (first = used where they overlap), up / down, remove one
+  const src = s.sources || [];
+  $('bldlist').replaceChildren(...(src.length > 1 ? src : []).map((e, k) => {
+    const row = document.createElement('div'); row.className = 'ds';
+    const name = document.createElement('span');
+    name.textContent = `${k + 1}. ${e.source} · ${e.buildings.toLocaleString()}`; name.title = e.source;
+    row.appendChild(name);
+    const btn = (txt, title, ok, order) => {
+      const b = document.createElement('button'); b.textContent = txt; b.title = title; b.disabled = busy || !ok;
+      b.onclick = () => bldPost('/api/buildings/order', { order });
+      row.appendChild(b);
+    };
+    const ids = src.map(x => x.id), swap = (i, j) => { const o = ids.slice(); [o[i], o[j]] = [o[j], o[i]]; return o; };
+    btn('↑', 'Higher priority', k > 0, k > 0 ? swap(k, k - 1) : ids);
+    btn('↓', 'Lower priority', k < src.length - 1, k < src.length - 1 ? swap(k, k + 1) : ids);
+    btn('✕', 'Remove this dataset (the others are merged again)', true, ids.filter(i => i !== e.id));
+    return row;
+  }));
   $('bldjob').textContent = busy ? j.lines.slice(-3).join('\n') || 'Starting…'
     : j.state === 'error' ? 'Not installed: ' + j.error
     : j.state === 'done' ? (j.lines.filter(l => l.startsWith('Done') || l.startsWith('Warning')).join('\n')) : '';
@@ -1680,6 +1820,7 @@ function bldShowForm(r) {
   $('bldfloors').replaceChildren(...opts('none'));
   $('bldheight').value = r.height || ''; $('bldfloors').value = r.floors || '';
   $('bldperfloor').value = r.per_floor; $('bldname').value = r.source;
+  $('bldmode').value = 'replace';
   $('bldfound').textContent = `${r.file}: ${r.fields.length} number field(s) in the first ${r.sampled.toLocaleString()} buildings`;
   $('bldjob').textContent = 'Check the fields, then Import.';
   $('bldform').style.display = 'block';
@@ -1688,7 +1829,7 @@ function bldHideForm() { $('bldform').style.display = 'none'; bldToken = null; }
 $('bldgo').onclick = async () => {
   if (!$('bldheight').value && !$('bldfloors').value) { $('bldjob').textContent = 'Choose a height or a floors field.'; return; }
   const body = { token: bldToken, height: $('bldheight').value, floors: $('bldfloors').value,
-                 per_floor: +$('bldperfloor').value, source: $('bldname').value };
+                 per_floor: +$('bldperfloor').value, source: $('bldname').value, mode: $('bldmode').value };
   bldHideForm();
   await bldPost('/api/buildings/build', body);
 };
@@ -1714,6 +1855,7 @@ $('err').oninput = live;
 // typing in these recalculates at once in the page (clearance, alerts, line of sight, radio):
 // no new Earth Engine request is needed
 ['mode', 'home', 'clr'].forEach(id => { $(id).oninput = render; $(id).onchange = render; });
+['mode', 'home'].forEach(id => $(id).addEventListener('change', () => { updateEstimate(); losButton(); }));
 
 // ---- telemetry panel floating on the map (drag by its top strip, – folds it) ----
 const TP_KEY = 'uavmap_panel';

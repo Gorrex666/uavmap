@@ -15,6 +15,11 @@ downloads/
 imports/
 city_buildings.*.sqlite
 city_ground_fabdem.npz
+city_ground_copernicus.npz
+city_edges.npz
+city_edges.tmp.npz
+city_sources/
+timing.json
 city_tiles/
 *.tmp
 
@@ -25,6 +30,7 @@ logs/
 
 # Backups
 *.bak
+*.bak[0-9]*
 *.before_*
 
 # Made by install_launcher.sh on each machine

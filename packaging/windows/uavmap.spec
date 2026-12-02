@@ -3,12 +3,19 @@
 from PyInstaller.utils.hooks import collect_submodules, collect_data_files
 
 ROOT = SPECPATH + "/../.."
+# PyOpenCL (line of sight on a graphics card, optional): packaged when it is installed
+try:
+    import pyopencl  # noqa: F401
+    OPENCL = collect_submodules("pyopencl")
+    OPENCL_DATA = collect_data_files("pyopencl")
+except ImportError:
+    OPENCL, OPENCL_DATA = [], []
 
 a = Analysis(
     [SPECPATH + "/uavmap_win.py"],
     pathex=[ROOT],
-    datas=[(ROOT + "/static", "static"), (ROOT + "/airports.csv", ".")] + collect_data_files("ee"),
-    hiddenimports=collect_submodules("ee") + ["serial", "serial.tools.list_ports"],
+    datas=[(ROOT + "/static", "static"), (ROOT + "/airports.csv", ".")] + collect_data_files("ee") + OPENCL_DATA,
+    hiddenimports=collect_submodules("ee") + ["serial", "serial.tools.list_ports"] + OPENCL,
     excludes=["tkinter", "matplotlib", "IPython", "pytest"],
 )
 # Google's offline API descriptions (110 MB): Earth Engine downloads its own online

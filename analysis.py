@@ -6,34 +6,85 @@ Buildings come from two sources, both returned so the page can switch:
   city - Buenos Aires "Tejido Urbano" (local file, see build_city.py),
          roofs on bare-ground terrain
 Obstacles are checked along a continuous strip, so there are no gaps.
+
+0.5: every precision works at 5 m (rays, steps along each ray, route samples); the presets
+differ by the route length they keep at full detail. Inside the city data the ground comes
+from the local ground file (config.ini [earthengine] inside_city = local), so city flights
+need no Earth Engine. Rays are placed where the view from home changes (adaptive rays,
+docs/v0.5/ADAPTIVE_RAYS.md) and worked out by rays.py (numpy or OpenCL).
 """
+import json
 import math
 import random
 import re
 import threading
 import time
 
+import numpy as np
+
+import los_settings
+from paths import DATA
+
+# Every preset: 5 m rays, 5 m steps along each ray, 5 m route samples; full detail up to full_km
+FIXED = dict(step_m=5.0, los_step_m=5.0, bin_m=5.0, los_half_w=15.0, scale=2, los_scale=2)
 PRESETS = {
-    # step_m / max_pts: route sample spacing and cap; scale: Earth Engine pixel (m)
-    # los_step_m: one line-of-sight ray every this many metres along the route
-    # (evenly spaced, plus one at every waypoint), capped at los_max_rays
-    "LOW":  dict(step_m=7.5, max_pts=1200, scale=4, los_step_m=25, los_max_rays=400,
-                 los_half_w=10, los_scale=4, los_bin_grow=1.05),
-    "MID":  dict(step_m=5, max_pts=2000, scale=3, los_step_m=15, los_max_rays=700,
-                 los_half_w=12, los_scale=3, los_bin_grow=1.035),
-    "HIGH": dict(step_m=3, max_pts=3500, scale=2, los_step_m=10, los_max_rays=1200,
-                 los_half_w=15, los_scale=2, los_bin_grow=1.025),
+    "LOW": dict(FIXED, full_km=5),
+    "MID": dict(FIXED, full_km=10),
+    "HIGH": dict(FIXED, full_km=15),
+    "EXTREME": dict(FIXED, full_km=25),
+    "CUSTOM": dict(FIXED, full_km=10),   # from config.ini [custom_preset] on every check
 }
+WORK_LIMIT = 50_000_000   # rays x steps along them: more is refused (memory and the page)
+
+
+def preset_values(name):
+    """Every value of a preset as used now (Custom and adaptive settings from config.ini)."""
+    v, _ = los_settings.get()
+    if name == "CUSTOM":
+        c = "custom_preset"
+        # rays sit on route samples (the page matches them), so samples are at least as fine as rays
+        out = dict(full_km=v[c, "full_km"], step_m=min(v[c, "route_step_m"], v[c, "ray_step_m"]),
+                   los_step_m=v[c, "ray_step_m"],
+                   bin_m=v[c, "bin_m"], los_half_w=v[c, "half_width_m"],
+                   scale=v[c, "ee_pixel_m"], los_scale=v[c, "ee_pixel_m"])
+        src = c
+    else:
+        out = dict(PRESETS[name])
+        src = "performance"
+    out.update(adaptive=v[src, "adaptive_rays"], adaptive_vertical_m=v[src, "adaptive_vertical_m"],
+               adaptive_max_gap_m=v[src, "adaptive_max_gap_m"], adaptive_alt_margin_m=v[src, "adaptive_alt_margin_m"])
+    out["max_pts"] = int(math.ceil(out["full_km"] * 1000 / out["step_m"]))
+    out["los_max_rays"] = int(math.ceil(out["full_km"] * 1000 / out["los_step_m"]))
+    return out
+
+
+def preset_label(name, values=None):
+    """Menu text for a preset."""
+    v = values or preset_values(name)
+    if name == "CUSTOM":
+        fine = max(v["los_step_m"], v["bin_m"], v["step_m"])
+        txt = f"Custom: {v['los_step_m']:g} m rays, {v['bin_m']:g} m steps, up to {v['full_km']:g} km"
+        return txt + (" (below 5 m)" if fine > 5 else "")
+    extra = {"MID": " (default)", "EXTREME": " (graphics card recommended)"}.get(name, "")
+    return f"{name.title()}: 5 m detail up to {v['full_km']:g} km{extra}"
+
+
 class _Preset:
-    """Preset values for the current request. Each web request runs in its own
-    thread, so several analyses with different presets can run at once."""
+    """Preset for the current request. Each web request runs in its own thread, so several
+    analyses with different presets can run at once. Values are read when it is set."""
     _local = threading.local()
 
     def name(self):
         return getattr(self._local, "name", "MID")
 
+    def values(self):
+        v = getattr(self._local, "values", None)
+        if v is None:
+            v = self._local.values = preset_values(self.name())
+        return v
+
     def __getitem__(self, key):
-        return PRESETS[self.name()][key]
+        return self.values()[key]
 
 
 P = _Preset()
@@ -46,15 +97,19 @@ PRESENCE_THRESH, SAFETY_BUFFER_M = -0.1, 0
 ASL_MIN, ASL_MAX = 0, 150
 PALETTE = ["000000", "0000FF", "00FFFF", "FFFF00", "FF0000"]
 LOS_IGNORE_M = 10
+HOME_AGL = 2          # home antenna above the ground, as the page (HOME_AGL in app.js)
+LAM_MAX = 299.792458 / 915   # longest wavelength of the page's radios (915 MHz): widest Fresnel zone
+EE_CHUNK = 200        # rays per Earth Engine request
 CITY = None   # city.City instance when the local file exists
 
 
 def set_preset(preset):
-    """Preset for analyses run by this thread."""
+    """Preset for analyses run by this thread (values read from config.ini now)."""
     preset = OLD_NAMES.get(preset, preset)
     if preset not in PRESETS:
         raise ValueError(f"Unknown preset {preset!r}")
     P._local.name = preset
+    P._local.values = preset_values(preset)
 
 
 def configure(preset="MID", ground="fabdem"):
@@ -178,33 +233,91 @@ def roof_tile_url():
     return m["tile_fetcher"].url_format
 
 
-def query_route(home_pt, pts):
+
+def inside_city_local():
+    """True when the ground inside the city comes from the local ground file."""
+    return bool(los_settings.value("earthengine", "inside_city") == "local"
+                and CITY and CITY.ground is not None)
+
+
+def ground_at(lons, lats):
+    """Ground (m above sea level) from the city ground file at many points; NaN where unknown."""
+    g = CITY.ground if CITY else None
+    lons, lats = np.asarray(lons, float), np.asarray(lats, float)
+    out = np.full(len(lons), np.nan)
+    if g is None:
+        return out
+    r = np.floor((g.lat1 - lats) / g.step).astype(np.int64)
+    c = np.floor((lons - g.lon0) / g.step).astype(np.int64)
+    ok = (r >= 0) & (r < g.grid.shape[0]) & (c >= 0) & (c < g.grid.shape[1])
+    out[ok] = g.grid[r[ok], c[ok]]
+    return out
+
+
+def query_route(home_pt, pts, only=None):
+    """Earth Engine: obstacle and ground along the route strips (only: these sample indices)."""
     import ee
 
     _, obstacle, ground = layers()
+    idx = list(range(len(pts))) if only is None else list(only)
     feats, n = [], len(pts)
-    for i, p in enumerate(pts):
-        s = p["strip"]
+    for i in idx:
+        s = pts[i]["strip"]
         geom = ee.Geometry.LineString(s) if len(s) > 1 else ee.Geometry.Point(s[0])
         feats.append(ee.Feature(geom.buffer(CORRIDOR_M, 2), {"id": i}))       # alerts
         feats.append(ee.Feature(geom.buffer(LINE_M, 0.5), {"id": i + n}))     # graph
-    st = obstacle.addBands(ground).reduceRegions(
-        collection=ee.FeatureCollection(feats), reducer=ee.Reducer.max(),
-        scale=P["scale"], tileScale=TILE_SCALE)
-    st = st.filter(ee.Filter.notNull(["obstacle", "ground"]))   # keeps the lists aligned
-    home = ground.reduceRegion(
-        reducer=ee.Reducer.first(), scale=30,
-        geometry=ee.Geometry.Point([home_pt["lon"], home_pt["lat"]])).get("ground")
-    res = ee.Dictionary({"id": st.aggregate_array("id"), "ob": st.aggregate_array("obstacle"),
-                         "g": st.aggregate_array("ground"), "home": home}).getInfo()
     ob, g, line = [None] * n, [None] * n, [None] * n   # None = no data, never "clear"
-    for i, o, gr in zip(res["id"], res["ob"], res["g"]):
-        i = int(i)
-        if i < n:
-            ob[i], g[i] = o, gr
-        else:
-            line[i - n] = o
-    return ob, g, line, res.get("home")
+    home = None
+    for k in range(0, max(len(feats), 1), 2 * 1000):   # at most 1000 samples per request
+        part = feats[k:k + 2 * 1000]
+        st = obstacle.addBands(ground).reduceRegions(
+            collection=ee.FeatureCollection(part), reducer=ee.Reducer.max(),
+            scale=P["scale"], tileScale=TILE_SCALE)
+        st = st.filter(ee.Filter.notNull(["obstacle", "ground"]))   # keeps the lists aligned
+        q = {"id": st.aggregate_array("id"), "ob": st.aggregate_array("obstacle"), "g": st.aggregate_array("ground")}
+        if k == 0:
+            q["home"] = ground.reduceRegion(
+                reducer=ee.Reducer.first(), scale=30,
+                geometry=ee.Geometry.Point([home_pt["lon"], home_pt["lat"]])).get("ground")
+        res = ee.Dictionary(q).getInfo()
+        if k == 0:
+            home = res.get("home")
+        for i, o, gr in zip(res["id"], res["ob"], res["g"]):
+            i = int(i)
+            if i < n:
+                ob[i], g[i] = o, gr
+            else:
+                line[i - n] = o
+    return ob, g, line, home
+
+
+def local_route(pts):
+    """Route samples fully inside the city data, with their ground from the local file:
+    {index: ground max within the corridor}. Empty when inside_city is not local."""
+    if not inside_city_local() or not pts:
+        return {}
+    from city import Local
+    lon = np.array([c[0] for p in pts for c in p["strip"]])
+    lat = np.array([c[1] for p in pts for c in p["strip"]])
+    owner = np.repeat(np.arange(len(pts)), [len(p["strip"]) for p in pts])
+    cov = CITY.coverage_many(lon, lat)
+    full = np.ones(len(pts), bool)
+    np.logical_and.at(full, owner, cov == 2)
+    loc = Local(pts[0]["lat"], pts[0]["lon"])
+    dx, dy = CORRIDOR_M / loc.kx, CORRIDOR_M / loc.ky
+    gmax = np.full(len(pts), -np.inf)
+    for ox, oy in ((0, 0), (dx, 0), (-dx, 0), (0, dy), (0, -dy), (dx, dy), (-dx, -dy), (dx, -dy), (-dx, dy)):
+        np.maximum.at(gmax, owner, np.nan_to_num(ground_at(lon + ox, lat + oy), nan=-np.inf))
+    ok = full & np.isfinite(gmax)
+    return {int(i): float(gmax[i]) for i in np.flatnonzero(ok)}
+
+
+def home_ground(h0):
+    """Ground at home from the city ground file, or None."""
+    if not (CITY and CITY.ground is not None):
+        return None
+    v = ground_at([h0["lon"]], [h0["lat"]])[0]
+    return None if np.isnan(v) else float(v)
 
 
 def add_city(pts):
@@ -232,19 +345,29 @@ def analyze(text, fake=False, home=None):
     wps = parse_mission(text)
     home_pt = choose_home(text, wps, home)
     pts, total = sample_route(wps)
+    n = len(pts)
+    local = local_route(pts)
+    rest = [i for i in range(n) if i not in local]
+    ob, g, line = [None] * n, [None] * n, [None] * n
+    home_g = home_ground(home_pt)
     if fake:
         rnd = random.Random(1)
-        ob = [20 + rnd.random() * 25 + (30 if rnd.random() > .95 else 0) for _ in pts]
-        line = [o - rnd.random() * 15 for o in ob]
-        g, home = [20.0] * len(pts), 20.0
-    else:
-        ob, g, line, home = query_route(home_pt, pts)
+        for i in rest:
+            ob[i] = 20 + rnd.random() * 25 + (30 if rnd.random() > .95 else 0)
+            line[i], g[i] = ob[i] - rnd.random() * 15, 20.0
+        if home_g is None:
+            home_g = 20.0
+    elif rest or home_g is None:
+        ob, g, line, ee_home = query_route(home_pt, pts, rest)
+        home_g = home_g if home_g is not None else ee_home
+    for i, gr in local.items():   # Open Buildings is not checked inside the city here
+        g[i] = gr
     for p, o, gr, ol in zip(pts, ob, g, line):
         p["ob"], p["ground"], p["ob_line"] = o, gr, ol
     add_city(pts)
-    return {"wps": wps, "pts": pts, "total": total, "home": home, "home_pt": home_pt,
+    return {"wps": wps, "pts": pts, "total": total, "home": home_g, "home_pt": home_pt,
             "city_line": city_on_line(wps, pts),
-            "corridor": CORRIDOR_M,
+            "corridor": CORRIDOR_M, "local_pts": len(local),
             "fake": fake, "preset": P.name(), "ground_src": GROUND,
             "city": CITY.source if CITY else None}
 
@@ -258,218 +381,431 @@ def ray_geom(h0, tg):
             "ax": kx * dx / d if d else 0, "ay": 110574 * dy / d if d else 0}
 
 
-def make_rays(h0, pts):
-    """Rays home -> route, evenly spaced along the route (plus every waypoint):
-    every k-th route sample, so the spacing is exactly k sample steps."""
+def plan_heights(wps, pts, alt_mode="auto", home_alt=None, home_g=None):
+    """(home antenna m ASL, planned m ASL per route sample), as the page works them out;
+    (None, None) when the ground at home is not known."""
+    hg = home_g if home_g is not None else home_alt
+    ha = home_alt if home_alt is not None else hg
+    if hg is None or ha is None:
+        return None, None
+    mode = alt_mode if alt_mode in ("auto", "rel", "asl") else "auto"
+    asl = [w["alt"] if (mode == "asl" or (mode == "auto" and (w["p3"] & 1))) else hg + w["alt"] for w in wps]
+    plan = np.array([asl[p["leg"]] + (asl[p["leg"] + 1] - asl[p["leg"]]) * p["t"] for p in pts])
+    return ha + HOME_AGL, plan
+
+
+def roof_grid(h0, xy, cell=50.0):
+    """Tallest roof (m above sea level) per cell around home and the route, from the city data;
+    inf where it is not known (outside full city coverage or no ground), so rays stay dense there."""
+    import rays
+    from city import Local
+    loc = Local(h0["lat"], h0["lon"])
+    w = P["los_half_w"]
+    x0, y0 = np.minimum(xy.min(0), 0) - 100
+    x1, y1 = np.maximum(xy.max(0), 0) + 100
+    nx, ny = int((x1 - x0) // cell) + 1, int((y1 - y0) // cell) + 1
+    cxs = x0 + (np.arange(nx) + 0.5) * cell
+    cys = y0 + (np.arange(ny) + 0.5) * cell
+    gx, gy = np.meshgrid(cxs, cys)
+    lon, lat = loc.lon0 + gx.ravel() / loc.kx, loc.lat0 + gy.ravel() / loc.ky
+    ground = ground_at(lon, lat).reshape(ny, nx)
+    cov = CITY.coverage_many(lon, lat).reshape(ny, nx)
+    roof = np.where((cov == 2) & ~np.isnan(ground), ground, np.inf)
+    e = rays.edges_for(CITY)
+    bx0, bx1 = (e.box[:, 0] - loc.lon0) * loc.kx, (e.box[:, 1] - loc.lon0) * loc.kx
+    by0, by1 = (e.box[:, 2] - loc.lat0) * loc.ky, (e.box[:, 3] - loc.lat0) * loc.ky
+    sel = (bx1 >= x0) & (bx0 <= x1) & (by1 >= y0) & (by0 <= y1)
+    j0 = np.clip(((bx0[sel] - w - x0) // cell).astype(int), 0, nx - 1)
+    j1 = np.clip(((bx1[sel] + w - x0) // cell).astype(int), 0, nx - 1)
+    i0 = np.clip(((by0[sel] - w - y0) // cell).astype(int), 0, ny - 1)
+    i1 = np.clip(((by1[sel] + w - y0) // cell).astype(int), 0, ny - 1)
+    h = e.h[sel]
+    flat = np.where(np.isfinite(roof), roof, -np.inf).ravel()
+    gflat = np.nan_to_num(ground, nan=-np.inf).ravel()
+    for di in range(int((i1 - i0).max(initial=0)) + 1):
+        for dj in range(int((j1 - j0).max(initial=0)) + 1):
+            m = (i0 + di <= i1) & (j0 + dj <= j1)
+            k = (i0[m] + di) * nx + (j0[m] + dj)
+            np.maximum.at(flat, k, gflat[k] + h[m])
+    roof = np.where(np.isfinite(roof), flat.reshape(ny, nx), np.inf)
+    return roof, x0, y0, cell
+
+
+def danger_reach(grid, xy, A, B):
+    """For each route sample: farthest distance from home where a roof + Fresnel zone + 2 m can
+    reach the line from home (A m ASL) to the aircraft (B m ASL). docs/v0.5/ADAPTIVE_RAYS.md."""
+    roof, x0, y0, cell = grid
+    D = np.hypot(xy[:, 0], xy[:, 1])
+    out = np.zeros(len(xy))
+    for s in range(0, len(xy), 500):
+        sl = slice(s, s + 500)
+        d = D[sl]
+        n = np.maximum((d / 10).astype(int), 0) + 2
+        owner = np.repeat(np.arange(len(d)), n)
+        k = np.arange(n.sum()) - np.repeat(np.cumsum(n) - n, n)
+        r = np.minimum(k * 10.0, np.repeat(d, n))
+        dd = np.maximum(np.repeat(d, n), 1e-9)
+        xs = np.repeat(xy[sl, 0], n) * r / dd
+        ys = np.repeat(xy[sl, 1], n) * r / dd
+        i = np.clip(((ys - y0) // cell).astype(int), 0, roof.shape[0] - 1)
+        j = np.clip(((xs - x0) // cell).astype(int), 0, roof.shape[1] - 1)
+        fres = np.sqrt(LAM_MAX * r * np.maximum(dd - r, 0) / dd)
+        z = A + (np.repeat(B[sl], n) - A) * r / dd
+        hit = roof[i, j] + fres + 2.0 >= z
+        reach = np.zeros(len(d))
+        np.maximum.at(reach, owner[hit], r[hit] + 10.0)
+        out[sl] = np.minimum(reach, d)
+    return out
+
+
+def make_rays(h0, pts, total, A=None, plan=None):
+    """Route samples that get a line-of-sight ray, and how they were chosen.
+    Uniform: one every los_step_m (wider when the route is longer than the preset's length,
+    smoothly). Adaptive: where the view from home changes enough (ADAPTIVE_RAYS.md)."""
     if not pts:
-        return []
-    spacing = pts[1]["d"] - pts[0]["d"] if len(pts) > 1 else 1
-    k = max(1, round(P["los_step_m"] / max(spacing, 1e-6)),
-            math.ceil(len(pts) / max(1, P["los_max_rays"])))
-    rays = []
-    for j, p in enumerate(pts):
-        if j % k == 0 or p["t"] == 1 or j == len(pts) - 1:
-            g = ray_geom(h0, p)
-            g["j"] = j
-            rays.append(g)
-    return rays
+        return [], {"adaptive": False, "factor": 1.0, "step_m": P["los_step_m"], "uniform": 0}
+    from city import Local
+    G, cap = P["los_step_m"], P["los_max_rays"]
+    d = np.array([p["d"] for p in pts])
+    must = {0, len(pts) - 1} | {i for i, p in enumerate(pts) if p["t"] == 1}   # every waypoint
+    uniform = int(total // G) + 1
+    info = {"uniform": uniform}
+    adaptive = bool(P["adaptive"] and A is not None and plan is not None and CITY and CITY.ground is not None)
+    if adaptive:
+        loc = Local(h0["lat"], h0["lon"])
+        xy = np.array([((p["lon"] - loc.lon0) * loc.kx, (p["lat"] - loc.lat0) * loc.ky) for p in pts])
+        grid = roof_grid(h0, xy)
+        B = plan - P["adaptive_alt_margin_m"]
+        reach = danger_reach(grid, xy, A, B)
+        th = np.arctan2(xy[:, 0], xy[:, 1])
+        D = np.maximum(np.hypot(xy[:, 0], xy[:, 1]), 1.0)
+        slope = (B - A) / D
+        W = P["los_half_w"]
+        f = 1.0
+        for _ in range(8):
+            gl, gv, smax = G * f, P["adaptive_vertical_m"] * f, max(P["adaptive_max_gap_m"] * f, G * f)
+            rays_, last = [0], 0
+            for j in range(1, len(pts)):
+                dth = abs((th[j] - th[last] + math.pi) % (2 * math.pi) - math.pi)
+                rd = max(reach[j], reach[last])
+                near = reach[j] >= D[j] - 30 or reach[last] >= D[last] - 30
+                gap = d[j] - d[last]
+                if ((near and gap > gl) or rd * dth > gl or rd * abs(slope[j] - slope[last]) > gv
+                        or max(D[j], D[last]) * dth > max(2 * W - 5, gl) or gap > smax):
+                    k = j - 1 if j - 1 > last else j
+                    rays_.append(k)
+                    last = k
+                elif j in must:
+                    rays_.append(j)
+                    last = j
+            rays_ = sorted(set(rays_) | must)
+            if len(rays_) <= cap * 1.02 or f > 1e4:
+                break
+            f *= len(rays_) / cap * 1.05
+        info.update(adaptive=True, factor=round(f, 3), step_m=round(G * f, 2))
+        return rays_, info
+    spacing = max(G, total / cap) if cap else G
+    want = np.arange(0, total + 1e-9, spacing)
+    near_idx = np.clip(np.searchsorted(d, want), 0, len(pts) - 1)
+    prev = np.clip(near_idx - 1, 0, len(pts) - 1)
+    pick = np.where(np.abs(d[prev] - want) < np.abs(d[near_idx] - want), prev, near_idx)
+    rays_ = sorted(set(pick.tolist()) | must)
+    info.update(adaptive=False, factor=round(spacing / G, 3), step_m=round(spacing, 2))
+    return rays_, info
 
 
-def bin_of(d, total):
-    """Bins 5 m wide at each end, growing towards the middle (as the original)."""
-    m = min(d, total - d)
-    return (1000 if d > total / 2 else 0) + math.floor(
-        math.log(max(m, 0) / 5 + 1) / math.log(P["los_bin_grow"]))
-
-
-def bins_of(ds, total):
-    """bin_of() for many distances at once (same numbers)."""
-    import numpy as np
-    d = np.asarray(ds, dtype=float)
-    if not len(d):
-        return []
-    m = np.minimum(d, total - d)
-    k = np.floor(np.log(np.maximum(m, 0) / 5 + 1) / math.log(P["los_bin_grow"])).astype(int)
-    return (np.where(d > total / 2, 1000, 0) + k).tolist()
-
-
-def bin_ends(b, total):
-    side, kb = (1, b - 1000) if b >= 1000 else (0, b)
-    g = P["los_bin_grow"]
-    lo, hi = 5 * (g ** kb - 1), min(5 * (g ** (kb + 1) - 1), total / 2)
-    return (total - hi, total - lo) if side else (lo, hi)
-
-
-def query_los_ee(h0, pts, rays):
-    """Per ray: {bin: [open buildings obstacle, ground]} from Earth Engine."""
+def query_los_ee(h0, pts, items, note=None):
+    """Earth Engine, per ray: max Open Buildings obstacle and ground per bin_m step along it.
+    items: [(j, D)]. Returns {j: (ob per step, ground per step)} (NaN where no pixel)."""
     import ee
 
     _, obstacle, ground = layers()
     lon0, lat0 = h0["lon"], h0["lat"]
-    feats = [ee.Feature(
-        ee.Geometry.LineString([[lon0, lat0], [pts[r["j"]]["lon"], pts[r["j"]]["lat"]]])
-        .buffer(P["los_half_w"], 1), {"j": r["j"], "D": r["D"], "ax": r["ax"], "ay": r["ay"]})
-        for r in rays if r["D"] > 2 * LOS_IGNORE_M]
-    if not feats:
-        return {}
-    ln_g = math.log(P["los_bin_grow"])
+    bm = P["bin_m"]
+    out = {}
+    chunks = [items[k:k + EE_CHUNK] for k in range(0, len(items), EE_CHUNK)]
+    for c, chunk in enumerate(chunks):
+        if note:
+            note("Earth Engine", c, len(chunks))
+        feats = []
+        for j, D in chunk:
+            g = ray_geom(h0, pts[j])
+            feats.append(ee.Feature(
+                ee.Geometry.LineString([[lon0, lat0], [pts[j]["lon"], pts[j]["lat"]]])
+                .buffer(P["los_half_w"], 1), {"j": j, "D": D, "ax": g["ax"], "ay": g["ay"]}))
 
-    def per_ray(f):
-        f = ee.Feature(f)
-        d = ee.Number(f.get("D"))
-        px = ee.Image.pixelLonLat()
-        d1 = (px.select("longitude").subtract(lon0).multiply(ee.Number(f.get("ax")))
-              .add(px.select("latitude").subtract(lat0).multiply(ee.Number(f.get("ay"))))
-              .clamp(0, d))
-        m = d1.min(ee.Image.constant(d).subtract(d1))
-        b = (d1.gt(d.divide(2)).multiply(1000)
-             .add(m.divide(5).add(1).log().divide(ln_g).floor()).int().rename("b"))
-        r = obstacle.addBands(ground).addBands(b).reduceRegion(
-            reducer=ee.Reducer.max().repeat(2).group(groupField=2, groupName="b"),
-            geometry=f.geometry(), scale=P["los_scale"], maxPixels=1e9, tileScale=4)
-        return ee.Feature(None, {"j": f.get("j"), "g": r.get("groups")})
+        def per_ray(f):
+            f = ee.Feature(f)
+            d = ee.Number(f.get("D"))
+            px = ee.Image.pixelLonLat()
+            d1 = (px.select("longitude").subtract(lon0).multiply(ee.Number(f.get("ax")))
+                  .add(px.select("latitude").subtract(lat0).multiply(ee.Number(f.get("ay"))))
+                  .clamp(0, d))
+            b = d1.divide(bm).floor().int().rename("b")
+            r = obstacle.addBands(ground).addBands(b).reduceRegion(
+                reducer=ee.Reducer.max().repeat(2).group(groupField=2, groupName="b"),
+                geometry=f.geometry(), scale=P["los_scale"], maxPixels=1e9, tileScale=4)
+            return ee.Feature(None, {"j": f.get("j"), "g": r.get("groups")})
 
-    out = ee.FeatureCollection(feats).map(per_ray)
-    res = ee.Dictionary({"j": out.aggregate_array("j"), "g": out.aggregate_array("g")}).getInfo()
-    return {int(j): {o["b"]: o["max"] for o in (gr or []) if o.get("max")}
-            for j, gr in zip(res["j"], res["g"])}
+        res = ee.FeatureCollection(feats).map(per_ray)
+        res = ee.Dictionary({"j": res.aggregate_array("j"), "g": res.aggregate_array("g")}).getInfo()
+        for j, gr in zip(res["j"], res["g"]):
+            j = int(j)
+            nb = n_bins(dict(chunk)[j])
+            ob, gd = np.full(nb, np.nan), np.full(nb, np.nan)
+            for o in gr or []:
+                k, mx = int(o["b"]), o.get("max")
+                if mx and 0 <= k < nb and mx[0] is not None and mx[1] is not None:
+                    ob[k], gd[k] = mx[0], mx[1]
+            out[j] = (ob, gd)
+    return out
 
 
-def build_profiles(h0, tg, total, ee_bins, area=None):
-    """Three obstacle profiles for one ray: city, ob (Open Buildings), max.
-    Works on all bins at once (numpy): a Python loop per bin was slow on field notebooks."""
-    import numpy as np
-    keys = [b for b, v in ee_bins.items() if v[0] is not None and v[1] is not None]
-    ob_v = [ee_bins[b][0] for b in keys]
-    g_v = [ee_bins[b][1] for b in keys]
-    suspect = None
-    c_by_bin = {}
-    if CITY and total > 2 * LOS_IGNORE_M:
-        (lo_d, hi_d, hb), suspect = CITY.ray_profile(h0, tg, P["los_half_w"], area=area)
-        if len(hb):
-            d = np.column_stack((lo_d, hi_d)).ravel()
-            cb = np.asarray(bins_of(d, total))
-            ch = np.repeat(hb, 2)
-            ub, inv = np.unique(cb, return_inverse=True)
-            cmax = np.zeros(len(ub))                       # starts at 0, as before
-            np.maximum.at(cmax, inv, ch)
-            c_by_bin = dict(zip(ub.tolist(), cmax.tolist()))
-            known = set(keys)
-            for bb in ub.tolist():                         # bins with only city buildings
-                if bb not in known:
-                    keys.append(bb); ob_v.append(np.nan); g_v.append(np.nan)
-    if not keys:
-        return {"city": [], "ob": [], "max": []}, suspect
-    bins = np.asarray(keys)
-    ob = np.asarray(ob_v, dtype=float)
-    g = np.asarray(g_v, dtype=float)
-    c = np.array([c_by_bin.get(k, np.nan) for k in keys])
-    known_g = g[~np.isnan(g)]
-    g = np.where(np.isnan(g), known_g.max() if len(known_g) else 0.0, g)   # no pixel in a tiny bin
+def n_bins(D):
+    return max(1, int(math.ceil(D / P["bin_m"] - 1e-9)))
+
+
+def local_ground_bins(h0, tg, D):
+    """Ground per bin_m step along a ray from the city ground file (max across the strip)."""
+    bm, w = P["bin_m"], P["los_half_w"]
+    nb = n_bins(D)
+    kx = 111320 * math.cos(math.radians(h0["lat"]))
+    ux, uy = (tg["lon"] - h0["lon"]) * kx / max(D, 1e-9), (tg["lat"] - h0["lat"]) * 110574 / max(D, 1e-9)
+    step = min(bm, 10.0)
+    r = np.arange(0, D + step, step)
+    r[-1] = min(r[-1], D)
+    offs = np.linspace(-w, w, 5)
+    rr = np.tile(r, len(offs))
+    ss = np.repeat(offs, len(r))
+    x, y = rr * ux - ss * uy, rr * uy + ss * ux
+    g = ground_at(h0["lon"] + x / kx, h0["lat"] + y / 110574)
+    out = np.full(nb, -np.inf)
+    k = np.minimum((rr / bm).astype(int), nb - 1)
+    np.maximum.at(out, k, np.nan_to_num(g, nan=-np.inf))
+    # a step at a bin end belongs to both bins
+    k2 = np.clip(np.ceil(rr / bm - 1e-9).astype(int) - 1, 0, nb - 1)
+    np.maximum.at(out, k2, np.nan_to_num(g, nan=-np.inf))
+    return np.where(np.isfinite(out), out, np.nan)
+
+
+def ray_full_city(h0, tg, D):
+    """True when every part of the ray is inside full city coverage."""
+    n = max(2, int(D / 50) + 2)
+    f = np.linspace(0, 1, n)
+    cov = CITY.coverage_many(h0["lon"] + (tg["lon"] - h0["lon"]) * f, h0["lat"] + (tg["lat"] - h0["lat"]) * f)
+    return bool((cov == 2).all())
+
+
+def build_profiles(h0, tg, D, city_prof, g_bins, ob_bins, all_city=False):
+    """Three obstacle profiles for one ray: city, ob (Open Buildings), max, as runs of equal
+    height: {name: [[distances], [heights]]} (start and end of every run, metres from home)."""
+    bm = P["bin_m"]
+    nb = n_bins(D)
+    lo = np.arange(nb) * bm
+    hi = np.minimum(lo + bm, D)
+    g = np.asarray(g_bins, float)
+    known = g[~np.isnan(g)]
+    g = np.where(np.isnan(g), known.max() if len(known) else 0.0, g)   # no pixel in a tiny step
+    ob = np.asarray(ob_bins, float)
     ob = np.where(np.isnan(ob), g, ob)
-    c = np.where(np.isnan(c), np.nan, g + c)
-    cg = np.where(np.isnan(c) | (c == 0), g, c)           # "c or g", as before
-    # bin ends (bin_ends() for all bins)
-    gr = P["los_bin_grow"]
-    side = bins >= 1000
-    kb = np.where(side, bins - 1000, bins)
-    lo = 5 * (gr ** kb - 1)
-    hi = np.minimum(5 * (gr ** (kb + 1) - 1), total / 2)
-    lo, hi = np.where(side, total - hi, lo), np.where(side, total - lo, hi)
-    # city data coverage at both ends and the middle of each bin
-    if CITY:
-        f = np.concatenate((lo, (lo + hi) / 2, hi)) / total if total else np.zeros(3 * len(lo))
+    c = np.full(nb, np.nan)
+    if city_prof is not None and len(city_prof[2]):
+        s, e, h = city_prof
+        k0 = np.clip((s / bm).astype(int), 0, nb - 1)
+        k1 = np.clip(np.maximum(np.ceil(e / bm - 1e-9).astype(int) - 1, k0), 0, nb - 1)
+        cnt = k1 - k0 + 1
+        kk = np.repeat(k0, cnt) + (np.arange(cnt.sum()) - np.repeat(np.cumsum(cnt) - cnt, cnt))
+        cm = np.full(nb, -np.inf)
+        np.maximum.at(cm, kk, np.repeat(h, cnt))
+        c = np.where(np.isfinite(cm), cm, np.nan)
+    c = g + c
+    cg = np.where(np.isnan(c), g, c)
+    if all_city:
+        cov = np.full(nb, 2)
+    elif CITY:
+        f = np.concatenate((lo, (lo + hi) / 2, hi)) / D if D else np.zeros(3 * nb)
         cov3 = CITY.coverage_many(h0["lon"] + (tg["lon"] - h0["lon"]) * f,
                                   h0["lat"] + (tg["lat"] - h0["lat"]) * f).reshape(3, -1)
         cov = np.where((cov3 == 2).all(axis=0), 2, np.where((cov3 == 0).all(axis=0), 0, 1))
     else:
-        cov = np.zeros(len(bins), int)
+        cov = np.zeros(nb, int)
     mx = np.maximum(np.maximum(ob, g), cg)
-    vals = {"ob": ob, "max": mx,
-            "city": np.where(cov == 2, np.maximum(g, cg), np.where(cov == 1, mx, ob))}
-    # points in order along the ray; where one bin ends and the next starts (same distance),
-    # the end comes first, so the profile steps cleanly
-    d = np.column_stack((lo, hi)).ravel()
-    end = np.tile([1, 0], len(lo))
-    order = np.lexsort((end, d))
-    dl = d[order].tolist()
+    vals = {"ob": ob, "max": mx, "city": np.where(cov == 2, np.maximum(g, cg), np.where(cov == 1, mx, ob))}
     out = {}
     for k, H in vals.items():
-        hl = np.repeat(H, 2)[order].tolist()
-        out[k] = [{"d": x, "H": y} for x, y in zip(dl, hl)]
-    return out, suspect
+        H = np.round(H, 1)
+        cut = np.flatnonzero(np.diff(H) != 0) + 1
+        st, en = np.r_[0, cut], np.r_[cut, nb]
+        dd = np.column_stack((lo[st], hi[en - 1])).ravel()
+        out[k] = [np.round(dd, 1).tolist(), np.repeat(H[st], 2).tolist()]
+    return out
 
 
-_worker = {}
+def los_work(items):
+    """Steps along all rays (the Custom work limit)."""
+    return sum(n_bins(D) for _, D in items)
 
 
-def los_part(preset, stamp, h0, box, items):
-    """Runs in a worker process (app.py's tile pool): build_profiles for some rays.
-    items: [(j, target, D, ee bins)]. Returns [(j, profiles, suspect)]."""
-    global CITY
-    set_preset(preset)
-    if _worker.get("stamp") != stamp:   # first call, or new building data
-        import city
-        CITY = city.City()
-        _worker.update(stamp=stamp, key=None)
-    key = (h0["lat"], h0["lon"], box, P["los_half_w"])
-    if _worker.get("key") != key:   # buildings are decoded in home's frame, once per home
-        _worker.update(key=key, area=CITY.area(h0, box[0::2], box[1::2], P["los_half_w"]))
-    return [(j, *build_profiles(h0, tg, D, bins, _worker["area"])) for j, tg, D, bins in items]
-
-
-def line_of_sight(text, fake=False, home=None, progress=None, pool=None):
-    """progress(stage, done, total) is called while it works (for the page); it may raise
-    to stop the work. pool: worker processes (one per core) that share the rays."""
+def line_of_sight(text, fake=False, home=None, progress=None, alt_mode="auto", home_alt=None, home_g=None):
+    """progress(stage, done, total) is called while it works (for the page); it may raise to
+    stop the work. alt_mode / home_alt / home_g: the page's altitude mode, home altitude and
+    ground at home (for adaptive rays; the ground file is used when they are missing)."""
+    import rays
     note = progress or (lambda *a: None)
-    wps = parse_mission(text)
-    pts, _ = sample_route(wps)
-    h0 = choose_home(text, wps, home)
-    rays = make_rays(h0, pts)
-    note("Earth Engine", 0, len(rays))
+    v, warnings = los_settings.get()
     t0 = time.time()
+    wps = parse_mission(text)
+    pts, total = sample_route(wps)
+    h0 = choose_home(text, wps, home)
+    note("choosing rays", 0, 0)
+    hg = home_g if home_g is not None else home_ground(h0)
+    A, plan = plan_heights(wps, pts, alt_mode, home_alt, hg)
+    chosen, info = make_rays(h0, pts, total, A, plan)
+    items = []
+    for j in chosen:
+        D = ray_geom(h0, pts[j])["D"]
+        if D > 2 * LOS_IGNORE_M:
+            items.append((j, D))
+    work = los_work(items)
+    if work > WORK_LIMIT:
+        raise ValueError(f"This check would need {work / 1e6:.0f} million steps along the rays; the limit is "
+                         f"{WORK_LIMIT / 1e6:.0f} million. Use larger steps (config.ini [custom_preset]) "
+                         "or a lower precision.")
+    t_choose = time.time() - t0
+    local = set()
+    if inside_city_local():
+        local = {j for j, D in items if ray_full_city(h0, pts[j], D)}
+    ee_items = [(j, D) for j, D in items if j not in local]
+    t1 = time.time()
     if fake:
         rnd = random.Random(2)
-        ee_bins = {r["j"]: {b: [20 + rnd.random() * 30, 20.0]
-                            for b in {bin_of(r["D"] * k / 40, r["D"]) for k in range(1, 40)}}
-                   for r in rays}
+        ee_bins = {}
+        for j, D in ee_items:   # made-up "Open Buildings": ground 20 m, a building every 35 m
+            ob = np.full(n_bins(D), 20.0)
+            ob[3::7] = 20 + 30 * rnd.random()
+            ee_bins[j] = (ob, np.full(n_bins(D), 20.0))
+    elif ee_items:
+        ee_bins = query_los_ee(h0, pts, ee_items, note)
     else:
-        ee_bins = query_los_ee(h0, pts, rays)
-    t_ee = time.time() - t0
+        ee_bins = {}
+    t_ee = time.time() - t1
+    t2 = time.time()
+    device = v["performance", "ray_device"]
+    stats = {}
+    city_profs = {}
+    if CITY and items:
+        note("rays", 0, len(items))
+        if device == "shapely":
+            area = CITY.area(h0, [pts[j]["lon"] for j, _ in items], [pts[j]["lat"] for j, _ in items], P["los_half_w"])
+            for n, (j, D) in enumerate(items):
+                if n % 50 == 0:
+                    note("rays", n, len(items))
+                city_profs[j] = CITY.ray_profile(h0, pts[j], P["los_half_w"], area=area)
+            stats["device"] = "processor (shapely, as 0.45)"
+        else:
+            got = rays.profiles(CITY, h0, [(pts[j]["lon"], pts[j]["lat"]) for j, _ in items], P["los_half_w"],
+                                device, v["performance", "gpu_name"], v["performance", "gpu_precision"], stats)
+            city_profs = {j: g for (j, _), g in zip(items, got)}
+        note("rays", len(items), len(items))
+    t_rays = time.time() - t2
+    t3 = time.time()
     prof = {"city": {}, "ob": {}, "max": {}}
     suspects = []
-    todo = [(r["j"], pts[r["j"]], r["D"], ee_bins.get(r["j"], {})) for r in rays if r["D"] > 2 * LOS_IGNORE_M]
-    done = {}
-    # the corners of all the rays: their buildings are read once, not once per ray
-    lons, lats = [t[1]["lon"] for t in todo], [t[1]["lat"] for t in todo]
-    box = (min(lons), min(lats), max(lons), max(lats)) if todo else None
-    workers = getattr(pool, "_max_workers", 0) if CITY else 0
-    if workers > 1 and len(todo) > 40:
-        # every n-th ray to each part, so long and short rays are spread evenly
-        n = workers * 4
-        futs = [pool.submit(los_part, P.name(), CITY.stamp, h0, box, todo[i::n]) for i in range(n)]
-        try:
-            from concurrent.futures import as_completed
-            for f in as_completed(futs):
-                for j, per, s in f.result():
-                    done[j] = (per, s)
-                note("rays", len(done), len(todo))
-        finally:
-            for f in futs:
-                f.cancel()   # stopped (a newer check): drop the parts not started
-    else:
-        area = CITY.area(h0, box[0::2], box[1::2], P["los_half_w"]) if CITY and todo else None
-        for i, (j, tg, D, bins) in enumerate(todo):
-            note("rays", i, len(todo))
-            done[j] = build_profiles(h0, tg, D, bins, area)
-    # where the time went, in the terminal: Earth Engine waits on the internet, buildings on the CPU
-    print(f"Line of sight times: Earth Engine {t_ee:.0f} s, buildings {time.time() - t0 - t_ee:.0f} s "
-          f"({len(todo)} rays, {max(workers, 1)} process(es))")
-    for j, *_ in todo:   # in ray order, as before
-        per, s = done[j]
+    for n, (j, D) in enumerate(items):
+        if n % 200 == 0:
+            note("profiles", n, len(items))
+        if j in local:
+            gb = local_ground_bins(h0, pts[j], D)
+            ob = np.full(len(gb), np.nan)
+        else:
+            ob, gb = ee_bins.get(j, (np.full(n_bins(D), np.nan), np.full(n_bins(D), np.nan)))
+        cp, s = city_profs.get(j, (None, None))
+        per = build_profiles(h0, pts[j], D, cp, gb, ob, all_city=j in local)
         for k in prof:
             prof[k][j] = per[k]
         if s:
             suspects.append(s)
-    return {"rays": [r["j"] for r in rays], "prof": prof, "home_pt": h0,
-            "suspect": max(suspects) if suspects else None}
+    t_prof = time.time() - t3
+    ray_km = sum(D for _, D in items) / 1000
+    print(f"Line of sight times: Earth Engine {t_ee:.0f} s, buildings {t_rays + t_prof:.1f} s "
+          f"({len(items)} rays, {len(local)} with local ground, {len(ee_items)} to Earth Engine; "
+          f"{stats.get('device', 'no city data')}; preset {P.name()}"
+          + (f", adaptive: {len(chosen)} rays instead of {info['uniform']}" if info.get("adaptive") else "") + ")")
+    info.update(rays=len(chosen), local_rays=len(local), ee_rays=len(ee_items), device=stats.get("device"),
+                ray_km=round(ray_km, 2), bin_m=P["bin_m"], full_km=P["full_km"],
+                below_5m=bool(info.get("step_m", 5) > 5.0 + 1e-6 or P["bin_m"] > 5 + 1e-6),
+                alt_margin=P["adaptive_alt_margin_m"] if info.get("adaptive") else None,
+                alt={"alt_mode": alt_mode, "home_alt": home_alt}, warnings=warnings,
+                seconds={"choose": round(t_choose, 2), "ee": round(t_ee, 2), "rays": round(t_rays, 2),
+                         "profiles": round(t_prof, 2), "total": round(time.time() - t0, 2)})
+    record_timing(info, len(ee_items))
+    return {"v": 2, "rays": chosen, "prof": prof, "home_pt": h0,
+            "suspect": max(suspects) if suspects else None, "info": info}
+
+
+# ------------------------------------------------------------------ time estimate
+TIMING = DATA / "timing.json"
+_timing_lock = threading.Lock()
+
+
+def _timing():
+    try:
+        return json.loads(TIMING.read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def record_timing(info, n_ee):
+    """Keep how long this computer took, per device: seconds per ray-km (buildings) and per
+    Earth Engine ray; the last 10 checks."""
+    s = info["seconds"]
+    with _timing_lock:
+        t = _timing()
+        d = t.setdefault(info.get("device") or "none", {"local": [], "ee": []})
+        if info["ray_km"] > 0.05:
+            d["local"] = (d["local"] + [(s["rays"] + s["profiles"] + s["choose"]) / info["ray_km"]])[-10:]
+        if n_ee:
+            d["ee"] = (d["ee"] + [s["ee"] / n_ee])[-10:]
+        t["last_device"] = info.get("device")
+        try:
+            tmp = TIMING.with_name("timing.json.tmp")
+            tmp.write_text(json.dumps(t))
+            tmp.replace(TIMING)
+        except OSError:
+            pass
+
+
+def estimate(text, home=None, alt_mode="auto", home_alt=None, home_g=None):
+    """What a line-of-sight check of this mission would do, for the line under the menu."""
+    wps = parse_mission(text)
+    pts, total = sample_route(wps)
+    h0 = choose_home(text, wps, home)
+    hg = home_g if home_g is not None else home_ground(h0)
+    A, plan = plan_heights(wps, pts, alt_mode, home_alt, hg)
+    chosen, info = make_rays(h0, pts, total, A, plan)
+    items = [(j, ray_geom(h0, pts[j])["D"]) for j in chosen]
+    items = [(j, D) for j, D in items if D > 2 * LOS_IGNORE_M]
+    far = max((D for _, D in items), default=0)
+    local = 0
+    if inside_city_local():
+        local = sum(ray_full_city(h0, pts[j], D) for j, D in items)
+    ray_km = sum(D for _, D in items) / 1000
+    t = _timing()
+    dev = t.get("last_device")
+    rec = t.get(dev or "", {})
+    secs = None
+    if rec.get("local"):
+        secs = float(np.median(rec["local"])) * ray_km
+        n_ee = len(items) - local
+        if n_ee:
+            secs = secs + float(np.median(rec["ee"])) * n_ee if rec.get("ee") else None
+    work = los_work(items)
+    return {"preset": P.name(), "label": preset_label(P.name(), P.values()), "route_km": round(total / 1000, 2),
+            "far_km": round(far / 1000, 2), "rays": len(chosen), "uniform": info["uniform"],
+            "adaptive": info.get("adaptive", False), "step_m": info["step_m"], "bin_m": P["bin_m"],
+            "full_km": P["full_km"], "below_5m": bool(info["step_m"] > 5 + 1e-6 or P["bin_m"] > 5 + 1e-6),
+            "over_length": bool(total / 1000 > P["full_km"] + 1e-9), "local_rays": int(local),
+            "ee_rays": len(items) - int(local), "seconds": None if secs is None else round(secs, 1),
+            "device": dev, "work": work, "over_limit": work > WORK_LIMIT,
+            "warnings": los_settings.get()[1], "los_on": los_settings.value("performance", "line_of_sight"),
+            "alt_margin": P["adaptive_alt_margin_m"] if info.get("adaptive") else None}

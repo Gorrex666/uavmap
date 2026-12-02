@@ -4,6 +4,19 @@ Mission check and live telemetry map for INAV aircraft, for Windows 10 and 11 (6
 
 ### New in VERSION
 
+- **Line of sight at 5 m along the whole route.** Every precision uses 5 m route samples, a ray every 5 m and 5 m steps along each ray (0.45 placed obstacles in the middle of a ray to within 25-150 m). The levels differ by the route length they keep at that detail: **Low 5 km, Mid 10 km, High 15 km, Extreme 25 km**, and **Custom** with your own numbers in `config.ini [custom_preset]`. A longer route gets rays further apart, smoothly, and the page says so.
+- **Adaptive rays:** seen from home, a high or far aircraft hardly moves and buildings can only reach the first part of the line; a low or close one sweeps across the city. Rays are placed where the line moves more than 5 m sideways or 1 m up/down where buildings can reach it: 2-4x fewer rays on high flights, every 5 m on low ones. Tested against a ray every 5 m: never more than 0.5 dB more optimistic. `config.ini [performance] adaptive_*`.
+- **No Earth Engine inside the city data:** ground heights come from the city ground file on this computer, so city missions are checked faster and also offline (`[earthengine] inside_city = local`; `earthengine` = as before). Open Buildings is then not checked inside the city.
+- **Graphics card (optional):** the rays can run on an NVIDIA, AMD or Intel graphics card through OpenCL, or OpenCL on the processor; plain processor maths otherwise. Same results as before. `[performance] ray_device`. See docs/GRAPHICS_CARD.md.
+- **Time estimate and countdown:** the line under the precision menu shows the route, the rays and how long the check should take on this computer; while it runs, how long is left.
+- **Line of sight on/off:** a box next to the precision menu; off = route check only, **Calculate now** works it out later. `--no-los` for one run.
+- **Several building datasets:** import a file *added below* the data you have; where two cover the same place the higher one is used, and at its edge the lower one fills gaps. Arrows change the order. `build_city.py FILE --add`.
+- Line-of-sight results are about 10x smaller (compressed, only the runs of equal height).
+- Fix: a route just over a precision's length no longer got half the rays.
+- `config.ini` gets the new settings once at the first start (old file saved as `config.ini.bak`). Missions checked before 0.5 still open; checking them again gives the 5 m result.
+
+### New in 0.45
+
 - **config.ini lists every setting**, in order, each at its default, with a README at the end: a map of the file and a note on every setting. All ADS-B settings are in it now (fetch and draw distance, altitude limit, ground traffic, timing, icons, labels, logging). A config.ini from an older version is put in this order once at the first start: every value you set is kept, settings this version does not use are kept at the end of their section, and the old file is saved as `config.ini.bak`.
 - **Aircraft update every second** (was every 5 s; the most adsb.fi allows) and the page shows each update within 0.25 s: positions on screen are about 1 s old instead of about 3 s. A config.ini from before keeps its old values: set `live_refresh_ms = 1000` and `refresh_ms = 250` in `[adsb]` (config.ini box at the bottom of the panel, then Save).
 

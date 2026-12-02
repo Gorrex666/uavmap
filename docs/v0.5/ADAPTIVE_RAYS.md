@@ -1,7 +1,8 @@
 # uavmap 0.5: adaptive ray spacing (plan item 4b, tested)
 
 Part of [PLAN.md](PLAN.md). Prototype and test: [prototypes/adaptive.py](prototypes/adaptive.py)
-(see [README.md](README.md) to run it). No app code changed yet.
+(see [README.md](README.md) to run it). Built in 0.5: `make_rays()`, `roof_grid()` and
+`danger_reach()` in `analysis.py`; tested again there (same results).
 
 ## Idea
 
