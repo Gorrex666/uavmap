@@ -43,7 +43,7 @@ def thresholds(settings):
     so a position is always up to that old before the next answer: dim only when an answer is
     late (one interval plus 3 s for seen_pos and the network), or every marker blinks."""
     stale, expire = adsb_feed.freshness_thresholds(settings)
-    interval = config_number(settings["live_refresh_ms"], 5000, 2000)
+    interval = config_number(settings["live_refresh_ms"], 1000, 1000)
     stale = max(stale, interval + 3000)
     return stale, max(expire, stale)
 
@@ -192,7 +192,7 @@ class LiveFeed:
                 stop.wait(2)
                 continue
             # Provider limit is one request per second. Poll independently of browser tabs.
-            delay = min(3600, config_number(settings["live_refresh_ms"], 5000, 2000) / 1000)
+            delay = min(3600, config_number(settings["live_refresh_ms"], 1000, 1000) / 1000)
             retry = min(3600, config_number(settings["retry_delay_ms"], 5000, 0) / 1000)
             started = time.monotonic()
             try:
