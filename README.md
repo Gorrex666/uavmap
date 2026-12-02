@@ -1,6 +1,6 @@
 # uavmap
 
-A mission planner and live telemetry map for ELRS radios, tested with Buenos Aires , in theary usable anywhere were you can get building height data.
+Mission planner and live telemetry map for ELRS radios, tested with Buenos Aires , in theary usable anywhere were you can get building height data.
 
 - **Mission planner:** load an INAV / mwp `.mission` file and see building height and ground along
   the route around your planned altitudes. Each leg is marked UNSAFE / CAUTION / OK, plus
