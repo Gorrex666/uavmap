@@ -38,12 +38,42 @@ def reset(source):
     publish()
 
 
+# The page is updated as fast as flight data arrives (attitude and heading, GPS position,
+# altitude, speed, vario: all the same priority), between STREAM_MIN_HZ and STREAM_MAX_HZ
+# updates a second. Battery, link and mode messages do not count. Each update carries
+# everything that arrived meanwhile (the radio sends one message at a time, up to ~50 a second).
+STREAM_MIN_HZ, STREAM_MAX_HZ = 10, 30
+FLIGHT_KEYS = {"pitch_deg", "roll_deg", "heading_deg", "lat", "lon", "alt_asl_m",
+               "speed_ms", "course_deg", "vario_ms"}
+flight = {"last": None, "gap": None}   # when flight data last came, average time between messages
+
+
 def publish(**values):
     with lock:
+        now = time.time()
+        if FLIGHT_KEYS & values.keys():
+            last = flight["last"]
+            if last is None or now - last >= 0.005:   # closer: the same radio message (GPS = 2-3 calls)
+                if last is not None and now - last < 2:
+                    g = flight["gap"]
+                    flight["gap"] = now - last if g is None else g + 0.2 * (now - last - g)
+                flight["last"] = now
         state.update(values)
         state["seq"] += 1
-        state["time"] = time.time()  # when the feed last got an update
+        state["time"] = now  # when the feed last got an update
         lock.notify_all()
+
+
+def stream_gap():
+    """Seconds between page updates: the flight data rate, kept within STREAM_MIN/MAX_HZ."""
+    last, g = flight["last"], flight["gap"]
+    if last is None or g is None or time.time() - last > 1:
+        return 1 / STREAM_MIN_HZ   # no flight data lately: 10 a second
+    return min(1 / STREAM_MIN_HZ, max(1 / STREAM_MAX_HZ, g * 0.9))   # a little early: no message missed
+
+
+def stream_hz():
+    return round(1 / stream_gap())
 
 
 def position(lat, lon, alt):
@@ -87,13 +117,11 @@ class Handler(BaseHTTPRequestHandler):
                         lock.wait_for(lambda: state["seq"] != seen, timeout=5)
                         changed = state["seq"] != seen
                         seen = state["seq"]
-                        body = json.dumps(state)
+                        body = json.dumps({**state, "stream_hz": stream_hz()})
                     msg = f"data: {body}\n\n" if changed else ": keepalive\n\n"
                     self.wfile.write(msg.encode())
                     self.wfile.flush()
-                    # at most 10 updates a second per window: the radio sends one message at a
-                    # time (up to ~50/s); the next update carries everything that arrived meanwhile
-                    time.sleep(0.1)
+                    time.sleep(stream_gap())   # follows the flight data rate, see STREAM_MIN_HZ
             except (BrokenPipeError, ConnectionResetError):
                 pass
         else:
