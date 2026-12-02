@@ -2,11 +2,11 @@
 
 A mission planner and live telemetry map for ELRS radios, tested with Buenos Aires , in theary usable anywhere were you can get building height data.
 
-- **Mission check:** load an INAV / mwp `.mission` file and see buildings and ground along
-  the route against your planned altitudes. Each leg is marked UNSAFE / CAUTION / OK, plus
-  line of sight and an estimated radio link from home.
+- **Mission planner:** load an INAV / mwp `.mission` file and see building height and ground along
+  the route around your planned altitudes. Each leg is marked UNSAFE / CAUTION / OK, plus
+  line of sight and an estimated radio link quality from home.
 - **Live telemetry straight from the radio** (EdgeTX / ELRS, USB or WiFi): the UAV on the
-  map and a flight panel. mwp is not needed.
+  map and a flight panel.
 - **Mission editor**, **flight recordings**, and **works offline** for missions already checked.
 
 > **Planning aid only. This is not collision avoidance.** The building data is
@@ -15,7 +15,7 @@ A mission planner and live telemetry map for ELRS radios, tested with Buenos Air
 
 ## Requirements
 
-- Linux Mint / Ubuntu, or Windows 10/11
+- Linux or Windows 10/11
 - Internet for the install and for checking new missions
 - A free Google Earth Engine project ID (see below), only for checking new missions
 - For live telemetry: an EdgeTX radio with ELRS (USB or WiFi)
