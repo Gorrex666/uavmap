@@ -240,8 +240,8 @@ MAP AND GRAPH
   Between updates (every 5 s) each aircraft moves along its track at its
   reported ground speed, redrawn on every screen refresh. That is a
   prediction: a turning aircraft is put right at the next update. config.ini
-  [adsb] prediction_enabled = off shows only reported positions;
-  prediction_fps = 30 (for example) caps the redraws for a slow computer.
+  [adsb] animate_aircraft = no shows only reported positions;
+  animation_fps = 30 (for example) caps the redraws for a slow computer.
   Information only: many aircraft and drones send no ADS-B. adsb.fi data is for
   personal, non-commercial use. Other settings: config.ini.example.
   app.py --adsb-live LAT LON: a fixed point instead of the airport. --demo shows

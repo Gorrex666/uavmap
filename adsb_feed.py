@@ -41,8 +41,10 @@ DEFAULTS = {
     "label_style": "plain",
 
     "show_radius_circle": "off",
-    "prediction_enabled": "on",
-    "prediction_fps": "0",
+    "prediction_enabled": "off",
+    "prediction_delay_ms": "1500",
+    "animate_aircraft": "yes",
+    "animation_fps": "0",
 
     "stale_after_ms": "5000",
     "expire_after_ms": "15000",
