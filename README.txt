@@ -234,7 +234,11 @@ MAP AND GRAPH
   metres off on most days and below zero near the runway when the pressure is
   high, so it is corrected by the difference seen on aircraft that send both.
   ~ before the number: could not be corrected. GND: on the ground.
-  The status box at the top left says how many aircraft were hidden and why.
+  Status box, top left: a dot (green connected, yellow waiting, red no data or
+  a wrong airport code), the airport (click: fit the area on the map) and the
+  radius in km ("SABE · 10 k"). Hover it for the details, including how many
+  aircraft were hidden and why. A: aircraft glide between updates (yellow) or
+  jump (grey); saved in config.ini [adsb] animate_aircraft.
   For more: config.ini [adsb] fetch_radius_km and display_radius_km (keep them
   equal), max_altitude_m, hide_ground_aircraft = no.
   Between updates (every 5 s) each aircraft moves along its track at its

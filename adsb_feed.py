@@ -175,21 +175,27 @@ def geoid_near(lat, lon):
 
 
 def set_enabled(on):
-    """The map's aircraft button: write enabled = yes/no in config.ini [adsb] only
-    (comments and other settings stay as they are)."""
+    """The map's aircraft button: enabled = yes/no in config.ini [adsb]."""
+    set_option("enabled", on)
+
+
+def set_option(key, on):
+    """Write key = yes/no in config.ini [adsb] only (comments and other settings stay as
+    they are). The map's buttons: enabled (aircraft) and animate_aircraft (A)."""
     try:
         text = CONFIG_FILE.read_text(encoding="utf-8") if CONFIG_FILE.exists() else ""
         configparser.ConfigParser(interpolation=None).read_string(text)
     except (configparser.Error, UnicodeError, OSError) as error:
         raise ValueError(f"config.ini has an error, fix it first: {error}") from None
-    line = f"enabled = {'yes' if on else 'no'}"
+    line = f"{key} = {'yes' if on else 'no'}"
     lines = text.splitlines()
     header = next((i for i, l in enumerate(lines) if l.strip().lower() == "[adsb]"), None)
     if header is None:
         lines += ["", "[adsb]", line]
     else:
         end = next((i for i in range(header + 1, len(lines)) if lines[i].lstrip().startswith("[")), len(lines))
-        found = next((i for i in range(header + 1, end) if re.match(r"\s*enabled\s*[=:]", lines[i])), None)
+        found = next((i for i in range(header + 1, end)
+                      if re.match(rf"\s*{re.escape(key)}\s*[=:]", lines[i])), None)
         if found is None:
             lines.insert(header + 1, line)
         else:
