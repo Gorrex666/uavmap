@@ -670,102 +670,13 @@ enabled = yes
 # (3 letters, AEP, EZE). Aircraft within 10 km of it and below 3000 m are shown.
 # Codes: airports.csv.
 airport = SABE
-# More ADS-B settings (radius, altitude, icons, labels) and their defaults: config.ini.example.
+# All ADS-B settings: the README at the end of config.ini.
 """
 
-CONFIG_TEXT = """# uavmap: settings you can edit by hand.
-# Save the file: the app picks the change up within a few seconds (no restart needed).
-# Updates (unzip) never replace this file.
-#
-# Categories:
-#   [earthengine] your Google Earth Engine project (needed for new missions)
-#   [telemetry]  radio connection
-#   [horizon]    telemetry panel
-#   [recording]  flight recordings
-#   [waypoints]  waypoint editor / mission files
-#   [map]        what the map shows
-#   [battery]    the battery pack (telemetry panel colour)
-#   [adsb]       aircraft from adsb.fi on the map
-#   [debug]      tracing problems (freezes)
-
-
-""" + ee_section() + """
-
-# ===================================================================== TELEMETRY
-[telemetry]
-# UDP port the app listens on for the radio over WiFi (ELRS backpack).
-# The TX12 backpack broadcasts on 14550 (measured with telemetry_finder.py).
-# Used when the app starts and whenever you save this file with a new value;
-# the port box on the page can still change it until then.
-udp_port = 14550
-""" + RATE_TEXT + """
-[horizon]
-# Telemetry panel horizon. yes = flip that axis.
-# INAV sends pitch with the opposite sign (checked on the real UAV: nose up showed
-# nose down), so pitch is flipped. If a direction looks wrong on your aircraft,
-# change it here.
-invert_pitch = yes
-invert_roll = no
-
-# Telemetry panel style:
-#   pfd     = flight display (default): horizon with speed and altitude tapes and a
-#             vertical speed bar; radio signal (dBm) shown big in the link box
-#   classic = round horizon with speed, altitude and vertical speed as numbers
-panel_style = pfd
-""" + MARKER_TEXT + """
-
-# ===================================================================== RECORDING
-[recording]
-# Save every flight (from 30 s before arming to 10 s after disarming) in the
-# recordings folder, to replay it later (Telemetry from the radio > Replay).
-record_flights = yes
-
-
-# ===================================================================== WAYPOINTS
-[waypoints]
-# Altitude mode written to the .mission files the editor saves
-# (INAV / mwp format, "parameter3" of each waypoint):
-#   asl      = metres above sea level (parameter3 = 1). Needs INAV 3.0 or newer.
-#   relative = metres above home (parameter3 = 0). Converted with the ground
-#              height at the mission's home point.
-#   keep     = keep the mode each waypoint already has in the loaded file;
-#              new waypoints use asl.
-# The map always shows heights in metres above sea level, whatever is chosen here.
-altitude_mode = asl
-
-# Seconds to wait after the last waypoint edit (move, altitude, add, delete) before the
-# route and the line of sight (rays) are calculated again. Several quick edits are
-# checked once. 0 = right away.
-recheck_delay_s = 3
-
-
-# ===================================================================== MAP
-[map]
-# Building data drawn on the map, in order of priority. Where two of them have
-# buildings in the same place, only the first one is drawn there.
-#   city          = local building data (Buenos Aires Tejido Urbano, or what you
-#                   imported with build_city.py)
-#   openbuildings = Google Open Buildings 2.5D (covers everywhere)
-# Examples:
-#   city, openbuildings = city data inside the city, Open Buildings outside (default)
-#   openbuildings       = Open Buildings only
-#   city                = city data only
-#   all                 = draw both on top of each other (city on top)
-# Only changes what the map draws: the route check is set with "Buildings:" in the page.
-# You can still switch layers on and off in the map's layers menu.
-building_layers = city, openbuildings
-
-
-""" + BATTERY_TEXT + """
-""" + ADSB_TEXT + """
-
-# ===================================================================== DEBUG
-[debug]
-# Record what the page and the app do (edits, route checks, slow steps, errors) in
-# logs/trace_<date>.jsonl. If the page stops answering (frozen), the app also writes
-# what it was doing at that moment. Small files. no = off.
-trace = yes
-"""
+# The file made at the first start: every setting, then a README with a note on each.
+# config_layout.py holds the settings, their defaults and the notes.
+import config_layout
+CONFIG_TEXT = config_layout.render()
 ALTITUDE_MODES = ("asl", "relative", "keep")   # [waypoints] altitude_mode, asl = default
 _config = {"mtime": None, "values": {"invert_pitch": True, "invert_roll": False, "record_flights": True,
                                      "altitude_mode": "asl", "udp_port": None, "recheck_delay_s": 3.0,
@@ -834,6 +745,7 @@ def config():
             CONFIG_FILE.write_text(CONFIG_TEXT)
         mtime = CONFIG_FILE.stat().st_mtime
         if mtime != _config["mtime"]:
+            original = CONFIG_FILE.read_bytes()   # the backup if this start converts it (below)
             cp = configparser.ConfigParser()
             cp.read_string(CONFIG_FILE.read_text())
             if not cp.has_option("telemetry", "hud_max_rate"):   # from before the rate limits: add them once
@@ -883,6 +795,23 @@ def config():
                 with CONFIG_FILE.open("a") as f:
                     f.write("\n" + ADSB_TEXT)
                 cp.read_string(ADSB_TEXT)
+                mtime = CONFIG_FILE.stat().st_mtime
+            new_layout = config_layout.migrate(CONFIG_FILE.read_text(encoding="utf-8", errors="replace"))
+            if new_layout:
+                # once: every setting in order with its default, notes at the end. Every value set
+                # and every line this version does not use are kept; the old file is saved first.
+                backup = CONFIG_FILE.with_name("config.ini.bak")
+                n = 1
+                while backup.exists():
+                    n += 1
+                    backup = CONFIG_FILE.with_name(f"config.ini.bak{n}")
+                backup.write_bytes(original)   # the file as it was, before any step above
+                tmp = CONFIG_FILE.with_name(CONFIG_FILE.name + ".tmp")
+                tmp.write_text(new_layout, encoding="utf-8")
+                tmp.replace(CONFIG_FILE)
+                print(f"config.ini: all settings listed in order, notes at the end (old file: {backup.name})")
+                cp = configparser.ConfigParser()
+                cp.read_string(new_layout)
                 mtime = CONFIG_FILE.stat().st_mtime
             h = cp["horizon"] if cp.has_section("horizon") else {}
             vals = {

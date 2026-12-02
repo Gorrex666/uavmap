@@ -1,0 +1,245 @@
+"""config.ini layout: every setting the app uses, in order, with its default and its note.
+
+The file the app writes has all settings first (no comments between them), then a README at the
+end: a map of the file and a note on every setting. render() writes it; migrate() turns an older
+config.ini into this layout once, keeping every value the user set and every line this version
+does not know (kept at the end of its section, with its value as it was).
+"""
+import configparser
+import textwrap
+
+import adsb_feed
+
+MARK = "# uavmap settings (layout 2)."
+
+# (section, one-line summary for the map of the file, [group of (key, default, note), ...])
+# A blank line separates the groups of a section.
+SECTIONS = [
+    ("earthengine", "Google Earth Engine project, needed to check new missions", [[
+        ("project", "", "Your Google Cloud project ID, registered for Earth Engine. Needed to check NEW "
+         "missions (building and ground heights); saved missions work without it. Use the project ID "
+         "(like ee-yourname or my-project-123456), not its display name. How to get one: "
+         "docs/EARTH_ENGINE.md. Each user needs their own. The next new mission uses it, no restart."),
+    ]]),
+    ("map", "what the map draws", [[
+        ("building_layers", "city, openbuildings", "Building data drawn on the map, in order of priority; "
+         "where two have buildings in the same place, only the first is drawn there. city = local data "
+         "(Buenos Aires Tejido Urbano or what you imported); openbuildings = Google Open Buildings 2.5D "
+         "(everywhere). Examples: 'city, openbuildings' (default), 'openbuildings', 'city', 'all' (both, "
+         "city on top). Only changes what the map draws: the route check uses 'Buildings:' in the page."),
+    ]]),
+    ("waypoints", "waypoint editor and the .mission files it saves", [[
+        ("altitude_mode", "asl", "Altitude mode written to the .mission files the editor saves "
+         "(parameter3 of each waypoint): asl = metres above sea level (needs INAV 3.0 or newer); "
+         "relative = metres above home, converted with the ground height at home; keep = the mode each "
+         "waypoint already has (new ones: asl). The map always shows metres above sea level."),
+        ("recheck_delay_s", "3", "Seconds after the last waypoint edit before the route and the line of "
+         "sight are checked again; quick edits are checked once. 0 = right away. 0-600."),
+    ]]),
+    ("telemetry", "radio connection and how fast the page follows the UAV", [[
+        ("udp_port", "14550", "UDP port for the radio over WiFi (ELRS backpack). The TX12 backpack "
+         "broadcasts on 14550. Used at start and whenever this file is saved with a new value."),
+    ], [
+        ("hud_max_rate", "30", "Upper limit, times a second, for the telemetry panel (horizon, heading, "
+         "speed, altitude, position). The page updates as soon as data arrives; lower these only if a "
+         "slow computer struggles. 1-60."),
+        ("waypoint_max_rate", "30", "Upper limit for the distance to the next waypoint and the approach "
+         "scope, times a second. 1-60."),
+        ("map_max_rate", "10", "Upper limit for the UAV on the map, the clearance box and the graph "
+         "(the heaviest part: lower = less work), times a second. 1-60."),
+    ]]),
+    ("horizon", "telemetry panel", [[
+        ("invert_pitch", "yes", "yes = flip pitch. INAV sends pitch with the opposite sign (checked on the "
+         "real UAV), so yes is right for INAV."),
+        ("invert_roll", "no", "yes = flip roll."),
+        ("panel_style", "pfd", "pfd = flight display: horizon with speed and altitude tapes and a vertical "
+         "speed bar, radio signal (dBm) big in the link box. classic = round horizon with speed, altitude "
+         "and vertical speed as numbers."),
+    ], [
+        ("altitude_marker", "yes", "pfd style: a magenta marker on the altitude tape at the altitude of "
+         "one waypoint of the loaded mission. It starts on the closest waypoint and moves to the next "
+         "one as the UAV passes it."),
+        ("marker_switch_after_m", "150", "The marker moves to the next waypoint once the UAV is this many "
+         "metres further away than the closest it got. 10-5000."),
+        ("marker_switch_early", "yes", "yes = also move it as soon as the UAV moves away and the next "
+         "waypoint is closer (needed when waypoints are closer together than marker_switch_after_m)."),
+        ("marker_gps_jitter_m", "5", "Moving away by less than this many metres does not count "
+         "(GPS noise)."),
+    ]]),
+    ("battery", "the battery pack (colour of the battery box)", [[
+        ("cells_series", "6", "Cells in series (6 for 6S). 0 = guess from the highest voltage seen. The "
+         "box is green above 66 % charge, orange 33-66 %, red below 33 %, worked out for Molicel P42A "
+         "cells with the voltage lost under load added back."),
+        ("cells_parallel", "2", "Cells in parallel (2 for 6S2P): the current is shared between them. 1-20."),
+        ("cell_mohm", "16", "Resistance of one cell in milliohm (P42A datasheet: 16). 0 = no correction "
+         "for the load. 0-500."),
+    ]]),
+    ("recording", "flight recordings", [[
+        ("record_flights", "yes", "Save every flight (30 s before arming to 10 s after disarming) in the "
+         "recordings folder, to replay it later (Telemetry from the radio > Replay)."),
+    ]]),
+    ("adsb", "aircraft from adsb.fi on the map (information only, not for avoiding traffic)", [[
+        ("enabled", "yes", "Show real aircraft from adsb.fi (free for personal, non-commercial use). The "
+         "aircraft button on the map changes this. no = nothing is asked from adsb.fi. Information only: "
+         "many aircraft and drones send no ADS-B."),
+        ("airport", "SABE", "Where to look: ICAO (4 letters, SABE = Aeroparque, SAEZ = Ezeiza) or IATA "
+         "(3 letters, AEP, EZE) code, from airports.csv. app.py --adsb-live LAT LON uses a fixed point "
+         "instead."),
+        ("fetch_radius_km", "10", "How far around the airport adsb.fi is asked, in km (sent rounded up to "
+         "whole nautical miles). Keep it equal to display_radius_km."),
+        ("display_radius_km", "10", "How far around the airport aircraft are drawn, in km."),
+        ("max_altitude_m", "3000", "Aircraft higher than this, in metres above sea level, are hidden."),
+        ("hide_ground_aircraft", "yes", "yes = hide aircraft on the ground (taxiing or parked)."),
+    ], [
+        ("live_refresh_ms", "5000", "How often adsb.fi is asked, in ms (2000 or more). One request for all "
+         "open tabs."),
+        ("refresh_ms", "1000", "How often the page asks the app for aircraft, in ms (local, cheap)."),
+        ("timeout_ms", "3000", "How long to wait for an answer from adsb.fi, in ms."),
+        ("retry_delay_ms", "5000", "Wait after an error from adsb.fi before asking again, in ms (it grows "
+         "after repeated errors; a 'retry after' from adsb.fi is followed)."),
+        ("stale_after_ms", "5000", "Position age at which an aircraft is drawn dimmed, in ms. Live mode "
+         "dims no earlier than live_refresh_ms + 3000, so markers do not blink between answers."),
+        ("expire_after_ms", "15000", "Position age at which an aircraft is removed, in ms."),
+    ], [
+        ("animate_aircraft", "yes", "Live mode: between answers, glide each aircraft along its track at its "
+         "reported ground speed. no = it jumps at each answer. The A button changes this."),
+        ("animation_fps", "0", "Redraws a second for the glide. 0 = every screen refresh (smoothest); a "
+         "number caps it, for slow computers (30 = every second frame on a 60 Hz screen)."),
+    ], [
+        ("icon_style", "auto", "auto = an icon for the aircraft's type (helicopter, light, twin_prop, "
+         "small_jet, airliner, heavy, unknown); or one icon for all: one of those names, or plane, diamond, "
+         "triangle, radar, target."),
+        ("icon_scale", "1.0", "Multiplies every icon size below (icons are kept within 8-128 px)."),
+        ("icon_size_px", "24", "Icon size in px for an icon whose own size is not set below."),
+        ("helicopter_size_px", "30", "Icon size in px: helicopters."),
+        ("light_size_px", "28", "Icon size in px: light single-engine aircraft."),
+        ("twin_prop_size_px", "30", "Icon size in px: twin-engine propeller aircraft."),
+        ("small_jet_size_px", "32", "Icon size in px: business and regional jets."),
+        ("airliner_size_px", "36", "Icon size in px: narrow-body airliners."),
+        ("heavy_size_px", "40", "Icon size in px: wide-body airliners."),
+        ("unknown_size_px", "28", "Icon size in px: type not known."),
+        ("icon_color", "#ffcf00", "Icon colour (#rrggbb)."),
+        ("icon_opacity", "1.0", "Icon opacity, 0-1."),
+        ("stale_icon_opacity", "0.35", "Opacity of a dimmed (old) position, 0-1."),
+        ("rotate_icons", "yes", "yes = turn each icon to the aircraft's track (direction of travel)."),
+        ("icon_outline", "yes", "yes = draw a thin outline around each icon."),
+        ("icon_outline_color", "#665414", "Icon outline colour (#rrggbb)."),
+        ("icon_outline_width", "1.3", "Icon outline width, 0-4."),
+    ], [
+        ("show_bearing", "yes", "Label: bearing from your drone to the aircraft (none while there is no "
+         "drone position)."),
+        ("show_altitude", "yes", "Label: height in metres above sea level (GNSS altitude minus the geoid "
+         "height; aircraft that send only pressure altitude are corrected by the difference seen on the "
+         "others, ~ = could not be corrected; GND = on the ground)."),
+        ("label_style", "plain", "plain, boxed, atc or glass."),
+        ("label_font_size_px", "16", "Label text size in px, 8-24."),
+        ("label_color", "#ffcf00", "Label text colour (#rrggbb)."),
+        ("label_bold", "yes", "yes = bold label text."),
+        ("label_outline", "yes", "yes = dark outline around the label text (easier to read on the map)."),
+        ("label_outline_color", "#000000", "Label outline colour (#rrggbb)."),
+    ], [
+        ("show_connection_status", "yes", "Demo mode: show the small status box (live mode always "
+         "shows it)."),
+    ], [
+        ("diagnostic_logging", "off", "on = write CSV files with adsb.fi request timing and status, and "
+         "snapshot timing, for finding problems."),
+        ("diagnostic_directory", "logs/adsb", "Folder for those CSV files, inside the app's data folder."),
+        ("diagnostic_flush_ms", "1000", "How often the CSV file is written to disk, in ms."),
+        ("diagnostic_max_size_mb", "20", "Start a new CSV file at this size, in MB."),
+        ("diagnostic_keep_files", "10", "Keep this many CSV files; older ones are deleted."),
+    ]]),
+    ("debug", "tracing problems", [[
+        ("trace", "yes", "Record what the page and the app do (edits, route checks, slow steps, errors) "
+         "in logs/trace_<date>.jsonl; if the page freezes, also what it was doing. Small files. no = off."),
+    ]]),
+]
+
+KNOWN = {name: [key for group in groups for key, _, _ in group] for name, _, groups in SECTIONS}
+
+
+def defaults():
+    return {name: {key: value for group in groups for key, value, _ in group} for name, _, groups in SECTIONS}
+
+
+def _note(prefix, text, width=92):
+    lines = textwrap.wrap(text, width - len(prefix) - 2)
+    return [f"# {prefix}{lines[0]}"] + [f"# {' ' * len(prefix)}{line}" for line in lines[1:]]
+
+
+def render(values=None, extras=None, extra_sections=None):
+    """The whole config.ini. values: {section: {key: value}} (defaults where missing).
+    extras: {section: [(key, value), ...]} lines this version does not use, kept after the known ones.
+    extra_sections: [(section, [(key, value), ...]), ...] sections this version does not know."""
+    values = values or {}
+    extras = extras or {}
+    extra_sections = extra_sections or []
+    out = [MARK + " Notes on every setting: README at the end of this file.",
+           "# Edit a value and save (here, or in the config.ini box at the bottom of the page's left",
+           "# panel): the app uses most settings at once, no restart. Updates never replace this file.",
+           ""]
+    for name, _, groups in SECTIONS:
+        out.append(f"[{name}]")
+        for i, group in enumerate(groups):
+            if i:
+                out.append("")
+            for key, default, _ in group:
+                value = values.get(name, {}).get(key, default)
+                out.append(f"{key} = {value}".rstrip())
+        if extras.get(name):
+            out.append("")
+            out += [f"{key} = {value}".rstrip() for key, value in extras[name]]
+        out.append("")
+    for name, items in extra_sections:
+        out.append(f"[{name}]")
+        out += [f"{key} = {value}".rstrip() for key, value in items]
+        out.append("")
+    bar = "# " + "=" * 90
+    out += [bar, "# README", bar, "#",
+            "# Map of this file: settings first, notes after (this part). Sections, in order:"]
+    for name, summary, _ in SECTIONS:
+        out.append(f"#   [{name}]".ljust(18) + summary)
+    if extra_sections:
+        out.append("#   other sections: kept from your file; this version does not use them")
+    out += ["#",
+            "# Values: yes/no (also on/off, true/false); numbers without units (the unit is in the note);",
+            "# colours as #rrggbb. A line that is missing uses the default shown in its note.",
+            "# A wrong value is not used: the app keeps the last good settings.",
+            "# Lines this version does not use are kept at the end of their section.",
+            "# Planning aid only, not collision avoidance."]
+    for name, summary, groups in SECTIONS:
+        out += ["#", "# " + f"---- [{name}] ".ljust(90, "-"), f"# {summary[0].upper()}{summary[1:]}."]
+        for group in groups:
+            for key, default, note in group:
+                out += [f"# {key} = {default}".rstrip()] + _note("    ", note)
+    return "\n".join(out) + "\n"
+
+
+def is_current(text):
+    return text.lstrip().startswith(MARK)
+
+
+def migrate(text):
+    """An older config.ini in this layout, or None if it is already in it or does not parse.
+    Keeps every value set, and lines this version does not use (with their values as they were)."""
+    if is_current(text):
+        return None
+    cp = configparser.ConfigParser(interpolation=None)
+    cp.optionxform = str   # keep the user's spelling of unknown keys
+    try:
+        cp.read_string(text)
+    except configparser.Error:
+        return None
+    values, extras, extra_sections = {}, {}, []
+    for name in cp.sections():
+        items = list(cp[name].items())
+        if name.lower() in KNOWN:
+            known = KNOWN[name.lower()]
+            values.setdefault(name.lower(), {}).update((k.lower(), v) for k, v in items if k.lower() in known)
+            extras.setdefault(name.lower(), []).extend((k, v) for k, v in items if k.lower() not in known)
+        else:
+            extra_sections.append((name, items))
+    return render(values, extras, extra_sections)
+
+
+assert defaults()["adsb"] == {k: v for k, v in adsb_feed.DEFAULTS.items() if k in KNOWN["adsb"]}, \
+    "config_layout [adsb] defaults differ from adsb_feed.DEFAULTS"

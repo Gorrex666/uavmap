@@ -130,7 +130,10 @@ LIVE TELEMETRY (panel "Telemetry from the radio", remembered between starts)
   [horizon]: invert_pitch = yes / no, invert_roll = yes / no. Pitch is inverted by
   default because INAV sends it with the opposite sign (checked on the real UAV).
   Edit and save: the app uses the change within a few seconds, no restart.
-  Updates never replace config.ini (it is not in the zip).
+  Updates never replace config.ini (it is not in the zip). It lists every
+  setting first, then a README at the end with a map of the file and a note on
+  each setting. A config.ini from an older version is put in this order once
+  (every value kept; the old file is saved as config.ini.bak).
   Edit it in the page: the config.ini box at the bottom of the left panel.
   Save writes it (refused if the text has a mistake, or if the file changed
   meanwhile: press Reload, then edit again); most settings are used at once.
@@ -251,7 +254,8 @@ MAP AND GRAPH
   [adsb] animate_aircraft = no shows only reported positions;
   animation_fps = 30 (for example) caps the redraws for a slow computer.
   Information only: many aircraft and drones send no ADS-B. adsb.fi data is for
-  personal, non-commercial use. Other settings: config.ini.example.
+  personal, non-commercial use. Every setting is in config.ini [adsb], with a
+  note on each in the README at the end of the file.
   app.py --adsb-live LAT LON: a fixed point instead of the airport. --demo shows
   no aircraft; --demo --adsb-demo shows three fictional ones.
   All building and UAV heights are metres above sea level (ASL).

@@ -34,7 +34,9 @@ User docs: README.md (GitHub), README.txt (full manual), FIELD_INSTALL.txt.
   `city.py`: queries on it and map tiles. `app.py` `swap_city()` installs new data while running
   (closes the old file first: Windows cannot replace an open file). Page: Building data box.
 - `mission_io.py`: lossless read/write of INAV/mwp `.mission` files; `mission_edit.py`: waypoint edits through it
-- `radio_feed.py`: CRSF reader (USB serial or UDP); also holds the default `config.ini` text (CONFIG_TEXT)
+- `radio_feed.py`: CRSF reader (USB serial or UDP); reads config.ini (`config()`, which also converts an older
+  file once). `config_layout.py`: every setting, its default and its note; `render()` is the default config.ini
+  (settings first, README at the end; config.ini.example is a copy). A new setting goes there.
 - `feed.py`: shared live UAV state, `/latest` and `/stream` (SSE)
 - `adsb_feed.py` (settings, fictional aircraft for `--adsb-demo`, airport lookup in `airports.csv`),
   `adsb_live.py` (adsb.fi), `adsb_diagnostics.py` (optional CSV logs): served at `/api/adsb`; page side
