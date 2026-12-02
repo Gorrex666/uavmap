@@ -169,6 +169,15 @@ window.TelemetryPanel = (() => {
     g.fillText(txt, left ? 36 : 244, 136);
   }
 
+  // battery left from the voltage per cell: 4.20 V full, 3.45 V half, 3.00 V empty, straight
+  // lines in between. Colour: green above 66 % (3.69 V), orange above 33 % (3.30 V), red below.
+  const CELL_FULL_V = 4.20, CELL_HALF_V = 3.45, CELL_EMPTY_V = 3.00;
+  function cellPercent(v) {
+    const p = v >= CELL_HALF_V ? 50 + 50 * (v - CELL_HALF_V) / (CELL_FULL_V - CELL_HALF_V)
+                               : 50 * (v - CELL_EMPTY_V) / (CELL_HALF_V - CELL_EMPTY_V);
+    return Math.max(0, Math.min(100, p));
+  }
+
   function create(outer, opts = {}) {
     // the panel lives in an inner box: scaling it (zoom) leaves the outer box's position alone
     const root = document.createElement('div');
@@ -292,8 +301,9 @@ window.TelemetryPanel = (() => {
         if (has(u.mah)) rest.push(rest.length ? '  -  ' : '', `${num(u.mah)} mAh`);
         q('rest').replaceChildren(...rest);
         q('cell').title = `Pack ${num(v, 1)} V`;
-        b.title = `${maxCells} cells guessed from the voltage`;
-        b.style.background = pc >= 3.7 ? '#1b7a1b' : pc >= 3.5 ? '#e65100' : '#b71c1c';
+        const pct = cellPercent(pc);
+        b.title = `About ${Math.round(pct)} % left (from the voltage per cell) · ${maxCells} cells guessed from the voltage`;
+        b.style.background = pct >= 66 ? '#1b7a1b' : pct >= 33 ? '#e65100' : '#b71c1c';
       }
     }
     function setInvert(s) {   // s: the [horizon] values from config.ini, via /api/telemetry
