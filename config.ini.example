@@ -1,8 +1,12 @@
-# Copy this section into your local config.ini or use it as a new file.
-# ADS-B is off unless the app starts with --demo --adsb-demo (fictional aircraft)
-# or --adsb-live LAT LON (real aircraft from adsb.fi around that point).
+# Copy what you want to change into the [adsb] section of your local config.ini.
+# Without --demo, the app shows real aircraft from adsb.fi around the airport below.
+# --adsb-live LAT LON uses a fixed point instead; --demo --adsb-demo shows fictional
+# aircraft; plain --demo shows none.
 [adsb]
+# yes/no. The aircraft button on the map (above the theme button) changes this.
 enabled = yes
+# IATA airport code (3 letters), looked up in airports_iata.csv.
+airport = AEP
 refresh_ms = 1000
 # Interval between adsb.fi polls in live mode.
 live_refresh_ms = 5000

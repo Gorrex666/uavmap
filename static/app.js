@@ -2195,8 +2195,23 @@ $('savemission').onclick = async () => {
   }
 };
 
-// Poll the locally enabled overlay. Provider requests are scheduled by the server.
+// Poll the local overlay. Provider requests are scheduled by the server.
+// The aircraft button (above the theme button) switches it on and off for every tab:
+// the server saves config.ini [adsb] enabled and stops asking adsb.fi while it is off.
+let adsbTimer = null, adsbRound = 0, adsbActive = false;
+function adsbButton(data) {
+    const btn = $('adsbbtn');
+    if (!data) { btn.hidden = true; return; }
+    adsbActive = !!data.active;
+    btn.hidden = false;
+    btn.classList.toggle('on', adsbActive);
+    const where = data.airport && data.airport.code ? ` around ${data.airport.code}` : '';
+    btn.title = adsbActive ? `Aircraft${where} (ADS-B): on. Click to hide them.`
+                           : `Aircraft${where} (ADS-B): off. Click to show them.`;
+}
 async function adsbOverlayLoop() {
+    clearTimeout(adsbTimer);
+    const round = ++adsbRound;   // a newer call (button click) replaces this one
     let delay = 1000;
     const requestedAt = performance.now();
     try {
@@ -2207,10 +2222,13 @@ async function adsbOverlayLoop() {
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
 
         const data = await response.json();
+        if (round !== adsbRound) return;
         if (data.source !== "adsb.fi" && !(data.source === "simulation" && data.demo)) {
             ADSB.clear();
+            adsbButton(null);
             return;
         }
+        adsbButton(data);
         ADSB.init(map);
         // Local request time bounds when the server measured the remaining lifetime.
         ADSB.render(data, requestedAt);
@@ -2219,9 +2237,27 @@ async function adsbOverlayLoop() {
             delay = Math.max(250, Math.min(refresh, 60000));
         }
     } catch (error) {
+        if (round !== adsbRound) return;
         ADSB.clear();
     }
-    setTimeout(adsbOverlayLoop, delay);
+    adsbTimer = setTimeout(adsbOverlayLoop, delay);
 }
+$('adsbbtn').onclick = async () => {
+    const btn = $('adsbbtn');
+    btn.disabled = true;
+    try {
+        const response = await fetch("/api/adsb", {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ enabled: !adsbActive })
+        });
+        const r = await response.json();
+        if (!response.ok) throw new Error(r.error || `HTTP ${response.status}`);
+    } catch (e) {
+        say('banner', 'Aircraft on/off not saved: ' + e.message, '#b71c1c');
+    } finally {
+        btn.disabled = false;
+    }
+    adsbOverlayLoop();
+};
 
 if (window.ADSB) adsbOverlayLoop();

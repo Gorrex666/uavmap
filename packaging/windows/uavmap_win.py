@@ -110,6 +110,9 @@ def selftest():
     print(f"city data OK: tallest {h} m, tile with {drawn} building pixels")
     from paths import APP
     assert (APP / "static" / "index.html").is_file(), "static files missing"
+    import adsb_feed
+    assert adsb_feed.airport("AEP"), "airports_iata.csv missing"
+    print("airport list OK")
     print("selftest OK")
 
 

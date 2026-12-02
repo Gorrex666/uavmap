@@ -118,6 +118,10 @@
 
  /* ---- light theme (body.light), switched with the button at the bottom right ---- */
  #themebtn{position:fixed;right:12px;bottom:12px;z-index:3000;width:34px;height:34px;border-radius:50%;font:17px sans-serif;padding:0;box-shadow:0 1px 4px rgba(0,0,0,.5)}
+ /* aircraft (ADS-B) on/off, just above the theme button; shown only when the app has an ADS-B mode */
+ #adsbbtn{position:fixed;right:12px;bottom:54px;z-index:3000;width:34px;height:34px;border-radius:50%;font:18px sans-serif;padding:0;box-shadow:0 1px 4px rgba(0,0,0,.5);opacity:.55}
+ #adsbbtn.on{opacity:1;color:#ffcf00;border-color:#ffcf00}
+ body.light #adsbbtn.on{color:#9a7400;border-color:#9a7400}
  body.light{background:#f2f2f2;color:#212121;color-scheme:light}
  body.light a{color:#1565c0}
  body.light input,body.light select,body.light textarea,body.light button{background:#fff;color:#212121;border-color:#b0b0b0}
@@ -261,6 +265,7 @@
 <canvas id="chart"></canvas>
 <div id="tip"></div><div id="maptip"></div>
 <script src="/leaflet.js"></script>
+<button id="adsbbtn" title="Aircraft (ADS-B)" hidden>&#x2708;&#xFE0E;</button>
 <button id="themebtn" title="Light / dark theme">☀</button>
 <script src="/panel.js"></script>
 <script src="/adsb_icons.js"></script>

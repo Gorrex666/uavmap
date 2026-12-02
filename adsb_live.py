@@ -1,4 +1,4 @@
-"""Opt-in adsb.fi point queries for the informational map overlay."""
+"""adsb.fi point queries around an airport (or a fixed point) for the informational map overlay."""
 import json
 import math
 import re
@@ -118,12 +118,27 @@ def retry_after(value):
 
 
 class LiveFeed:
-    def __init__(self, center):
-        self.center = center
+    """center: a fixed (lat, lon) from --adsb-live, or None to follow config.ini [adsb] airport."""
+
+    def __init__(self, center=None):
+        self.fixed = center
         self.lock = threading.Lock()
         self.aircraft = []
         self.received = None
+        self.fetched_center = None
         self.status = "waiting"
+
+    def place(self, settings):
+        """(center, airport): where to look. center is None for an unknown airport code."""
+        if self.fixed is not None:
+            return self.fixed, None
+        code = str(settings.get("airport", "")).strip().upper()
+        found = adsb_feed.airport(code)
+        return (found[:2] if found else None), {"code": code, "name": found[2] if found else None}
+
+    @property
+    def center(self):
+        return self.place(adsb_feed.config())[0]
 
     def run(self, stop):
         while not stop.is_set():
@@ -134,12 +149,19 @@ class LiveFeed:
                 diagnostics.close()
                 stop.wait(1)
                 continue
+            center, _ = self.place(settings)
+            if center is None:
+                # unknown airport code: no requests until config.ini names a real one
+                with self.lock:
+                    self.aircraft, self.received, self.status = [], None, "unknown_airport"
+                stop.wait(2)
+                continue
             # Provider limit is one request per second. Poll independently of browser tabs.
             delay = min(3600, config_number(settings["live_refresh_ms"], 5000, 2000) / 1000)
             retry = min(3600, config_number(settings["retry_delay_ms"], 5000, 0) / 1000)
             started = time.monotonic()
             try:
-                aircraft, received = fetch(self.center, settings)
+                aircraft, received = fetch(center, settings)
             except HTTPError as error:
                 error.close()
                 status = "rate_limited" if error.code == 429 else "unavailable"
@@ -153,9 +175,12 @@ class LiveFeed:
                 status = "connected"
                 with self.lock:
                     self.aircraft, self.received, self.status = aircraft, received, status
+                    self.fetched_center = center
             if status != "connected":
                 with self.lock:
                     self.status = status
+                    if self.fetched_center != center:   # the airport changed: old positions are elsewhere
+                        self.aircraft, self.received = [], None
             diagnostics.record(settings, "provider_poll", source="adsb.fi",
                                duration_ms=(time.monotonic() - started) * 1000, status=status)
             stop.wait(min(delay, threading.TIMEOUT_MAX / 2))
@@ -165,9 +190,16 @@ class LiveFeed:
         active = adsb_feed.enabled(settings)
         state = adsb_feed.overlay_state(settings, "adsb.fi", active=active)
         if active:
-            state["center"] = self.center
+            center, state["airport"] = self.place(settings)
+            state["center"] = center
             with self.lock:
                 aircraft, received, state["status"] = self.aircraft, self.received, self.status
+                if self.fetched_center != center:
+                    aircraft, received = [], None
+            if center is None:
+                state["status"] = "unknown_airport"
+            elif state["status"] == "unknown_airport":
+                state["status"] = "waiting"
             if received is not None:
                 elapsed = (time.monotonic() - received) * 1000
                 stale, expire = adsb_feed.freshness_thresholds(settings)
