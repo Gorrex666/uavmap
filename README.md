@@ -1,7 +1,6 @@
 # uavmap
 
-A mission checker and live telemetry map for INAV aircraft, made for Buenos Aires but
-usable anywhere.
+A mission planner and live telemetry map for ELRS radios, tested with Buenos Aires , in theary usable anywhere were you can get building height data.
 
 - **Mission check:** load an INAV / mwp `.mission` file and see buildings and ground along
   the route against your planned altitudes. Each leg is marked UNSAFE / CAUTION / OK, plus
