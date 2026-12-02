@@ -154,11 +154,13 @@ const marker = L.marker([0, 0], { interactive: false, keyboard: false, zIndexOff
   icon: L.divIcon({ className: 'uavicon', iconSize: [UAV_ICON_PX, UAV_ICON_PX], iconAnchor: [UAV_ICON_PX / 2, UAV_ICON_PX / 2],
     html: UAV_SVG }) });
 let uavCourse = 0, uavTurn = 0;   // uavTurn: shown angle, kept continuous so 359° -> 1° turns 2°, not back round
+function noteCourse(u) {   // course is unreliable when standing still: keep the last one
+  if (u && u.course_deg !== null && u.course_deg !== undefined && (u.speed_ms === null || u.speed_ms >= 1)) uavCourse = u.course_deg;
+}
 function placeUav(u, bad) {
   if (!u || u.lat === null) return marker.remove();
   marker.setLatLng([u.lat, u.lon]).addTo(map);
-  // course is unreliable when standing still: keep the last one
-  if (u.course_deg !== null && u.course_deg !== undefined && (u.speed_ms === null || u.speed_ms >= 1)) uavCourse = u.course_deg;
+  noteCourse(u);
   const el = marker.getElement();
   if (!el) return;
   uavTurn += ((uavCourse - uavTurn) % 360 + 540) % 360 - 180;
@@ -688,22 +690,21 @@ $('nextwp').onpointerdown = e => {
   if (e.button !== 0) return;
   if (e.target.closest('.nfold') || !nextOpen) { e.preventDefault(); nextOpen = !nextOpen; live(); }
 };
-function live() {
-  onRoute = null; onGraph = null;
-  const u = uav, bad = problem(u);
-  placeUav(u, bad);
-  let nb = null;
-  const done = (text, color) => {
-    say('live', text, color); draw();
-    showNext(u && u.lat !== null && u.lat !== undefined ? u : null, nb, !!bad);
-  };
-  if (bad) return done(bad);
+// Where the UAV is on the route, and the clearance there: worked out once per telemetry
+// sample, shared by the map part and the next-waypoint part below.
+let located = null;
+function locate() {
+  const u = uav;
+  if (located && located.u === u && located.M === M) return located;
+  noteCourse(u);   // the route matching uses it: either part may run first
+  const r = located = { u, M, bad: problem(u), best: null, onRoute: null, onGraph: null, text: '', color: undefined };
+  if (r.bad) { r.text = r.bad; return r; }
   const age = Math.max(0, Math.round(Date.now() / 1000 - u.pos_time));
   const lq = u.lq_up !== null && u.lq_up !== undefined && Date.now() / 1000 - u.link_time < 5 ? `Radio LQ ${u.lq_up}%. ` : '';
   const tag = (u.demo ? 'SIMULATED. ' : '') + `Fix ${age} s old. ` + lq;
   // UAV altitude straight from the GPS: height above sea level (drifts: see the ± error)
   const asl = u.alt_asl_m;
-  if (!M) return done(tag + `UAV ${Math.round(asl)} m ASL. No mission loaded`);
+  if (!M) { r.text = tag + `UAV ${Math.round(asl)} m ASL. No mission loaded`; return r; }
   // only route samples near the UAV need the exact (slower) distance: quick check first
   const kx = 111320 * Math.cos(u.lat * Math.PI / 180), NEAR = 120;
   const all = M.pts.filter(p => Math.abs(p.lat - u.lat) * 110574 < NEAR && Math.abs(p.lon - u.lon) * kx < NEAR)
@@ -715,21 +716,34 @@ function live() {
     return { ...n, forward: diff <= 90 };
   });
   const pick = list => list.reduce((a, b) => (b.off < a.off ? b : a));
-  const best = cand.length ? pick(cand.filter(n => n.forward).length ? cand.filter(n => n.forward) : cand) : null;
-  if (best) onGraph = { d: best.d, asl, forward: best.forward, inCorridor: best.off <= M.corridor };
-  nb = best;
+  const best = r.best = cand.length ? pick(cand.filter(n => n.forward).length ? cand.filter(n => n.forward) : cand) : null;
+  if (best) r.onGraph = { d: best.d, asl, forward: best.forward, inCorridor: best.off <= M.corridor };
   // every strip within the corridor counts for clearance (routes can cross themselves)
   const near = all.filter(n => n.off <= M.corridor);
-  if (!near.length) return done(tag + 'OFF ROUTE: no obstacle data here', '#e65100');
-  onRoute = { d: best && best.off <= M.corridor ? best.d : pick(near).d, asl };
-  if (near.some(n => n.p.obs === null)) return done(tag + 'No obstacle data here', '#e65100');
+  if (!near.length) { r.text = tag + 'OFF ROUTE: no obstacle data here'; r.color = '#e65100'; return r; }
+  r.onRoute = { d: best && best.off <= M.corridor ? best.d : pick(near).d, asl };
+  if (near.some(n => n.p.obs === null)) { r.text = tag + 'No obstacle data here'; r.color = '#e65100'; return r; }
   const clr = asl - Math.max(...near.map(n => n.p.obs));
   const margin = parseFloat($('clr').value) || 0;
   const err = Math.max(0, parseFloat($('err').value) || 0);
   // colour by the worst case within the altitude error
-  done(tag + `Clearance ${Math.round(clr)} m ± ${err} (UAV about ${Math.round(asl)} m ASL)`,
-    clr < 0 ? '#b71c1c' : clr - err < margin ? '#e65100' : '#1b5e20');
+  r.text = tag + `Clearance ${Math.round(clr)} m ± ${err} (UAV about ${Math.round(asl)} m ASL)`;
+  r.color = clr < 0 ? '#b71c1c' : clr - err < margin ? '#e65100' : '#1b5e20';
+  return r;
 }
+// map part: aircraft on the map, clearance box, UAV on the graph
+function liveMap() {
+  const r = locate();
+  placeUav(uav, r.bad);
+  onRoute = r.onRoute; onGraph = r.onGraph;
+  say('live', r.text, r.color); draw();
+}
+// next-waypoint part: distance and approach scope
+function liveNext() {
+  const r = locate(), u = r.u;
+  showNext(u && u.lat !== null && u.lat !== undefined ? u : null, r.best, !!r.bad);
+}
+function live() { located = null; liveMap(); liveNext(); }   // everything now (settings changed, 1 s check)
 
 // The graph has two layers: the fixed part (grid, buildings, alert level, plan, numbers,
 // peaks, radio dots) is drawn once into a stored picture and only redrawn when the
@@ -1686,16 +1700,20 @@ window.addEventListener('resize', tpPlace);
 tpPlace();
 tpanel.update(null);
 
-// live position, clearance, graph, next-waypoint distance and approach scope: on each new GPS
-// position, so they follow the link's speed by themselves, at most every LIVE_MS (about 4 ms
-// of work each time on a slow notebook). config.ini [telemetry] map_max_rate sets it.
-// The telemetry panel updates on every message.
-let LIVE_MS = 1000 / 30;
-let liveTimer = null, liveLast = 0, livePos = null;
+// On each new GPS position, so they follow the link's speed by themselves, each with its own
+// upper limit (config.ini [telemetry]): the map part (aircraft, clearance, graph; map_max_rate)
+// and the next-waypoint part (distance, approach scope; waypoint_max_rate). Each costs the
+// browser about 6 ms of drawing on a slow notebook. The telemetry panel updates on every message.
+const liveParts = {
+  map: { ms: 1000 / 10, timer: null, last: 0, run: liveMap },
+  next: { ms: 1000 / 30, timer: null, last: 0, run: liveNext },
+};
 function liveSoon() {
-  if (liveTimer) return;
-  const wait = Math.max(0, LIVE_MS - (Date.now() - liveLast));
-  liveTimer = setTimeout(() => { liveTimer = null; liveLast = Date.now(); live(); }, wait);
+  for (const part of Object.values(liveParts)) {
+    if (part.timer) continue;
+    const wait = Math.max(0, part.ms - (Date.now() - part.last));
+    part.timer = setTimeout(() => { part.timer = null; part.last = Date.now(); part.run(); }, wait);
+  }
 }
 const feed = new EventSource('/stream');
 feed.onmessage = e => {
@@ -1720,7 +1738,8 @@ function telShow(t) {
   put('homerule', 'value', s.home_rule);
   tpanel.setInvert(t.config);
   if (t.config && isFinite(t.config.recheck_delay_s)) recheckDelayMs = 1000 * t.config.recheck_delay_s;
-  if (t.config && t.config.map_max_rate >= 1) LIVE_MS = 1000 / t.config.map_max_rate;
+  if (t.config && t.config.map_max_rate >= 1) liveParts.map.ms = 1000 / t.config.map_max_rate;
+  if (t.config && t.config.waypoint_max_rate >= 1) liveParts.next.ms = 1000 / t.config.waypoint_max_rate;
   if (t.config && typeof t.config.trace === 'boolean') TRACE.on = t.config.trace;
   if (t.config) setBuildingOrder(t.config.building_layers);
   if (t.config && t.config.building_layers && document.activeElement !== $('maplayers')) {
