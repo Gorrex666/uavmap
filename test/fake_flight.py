@@ -31,6 +31,7 @@ Options: --port 14551  --cruise 60  --max 120 (km/h)  --sprint-leg 2000 (m)  --f
          --turn-speed 36 (km/h)  --slow-dist 5 (m)
          --arm-away 40 (m, 0 = at planned home)
          --vario (also send a vario frame; your UAV does not, so off by default)
+         --ground 25 (m ASL, ground height at the arm point)
 """
 import argparse
 import math
@@ -151,6 +152,7 @@ class Sender:
 
 
 def main():
+    global GROUND_ASL
     here = Path(__file__).resolve().parent
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--mission", default=str(here / "dummy_mission.mission"))
@@ -166,7 +168,10 @@ def main():
     ap.add_argument("--arm-away", type=float, default=40,
                     help="arm this many metres east of the planned home (0 = at it)")
     ap.add_argument("--vario", action="store_true", help="also send vario frames")
+    ap.add_argument("--ground", type=float, default=GROUND_ASL,
+                    help="ground height at the arm point, m above sea level")
     args = ap.parse_args()
+    GROUND_ASL = args.ground
     if args.host not in ("127.0.0.1", "localhost"):
         sys.exit("This test only sends to this PC (127.0.0.1).")
 

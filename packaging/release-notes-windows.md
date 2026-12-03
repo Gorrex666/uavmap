@@ -4,6 +4,11 @@ Mission check and live telemetry map for INAV aircraft, for Windows 10 and 11 (6
 
 ### New in VERSION
 
+- **Load demo flight** (button at the bottom of the left panel): replays a recorded 5-minute flight over Palermo (Buenos Aires) with its mission, through the same telemetry panel as a real flight. Climbs and steep descents between waypoints show the vertical speed bar and the magenta waypoint altitude marker at work; WP3 needs a faster descent than the aircraft can do, so it arrives high. Telemetry switches to Replay (play / pause, speed, timeline); choose your radio again in the Telemetry box when done. The mission is in `demo/demo_flight.mission`: **demo only, inside Aeroparque controlled airspace, do not fly it.**
+- `test/fake_flight.py --ground M`: ground height at the arm point (m above sea level).
+
+### New in 0.5
+
 - **Line of sight at 5 m along the whole route.** Every precision uses 5 m route samples, a ray every 5 m and 5 m steps along each ray (0.45 placed obstacles in the middle of a ray to within 25-150 m). The levels differ by the route length they keep at that detail: **Low 5 km, Mid 10 km, High 15 km, Extreme 25 km**, and **Custom** with your own numbers in `config.ini [custom_preset]`. A longer route gets rays further apart, smoothly, and the page says so.
 - **Adaptive rays:** seen from home, a high or far aircraft hardly moves and buildings can only reach the first part of the line; a low or close one sweeps across the city. Rays are placed where the line moves more than 5 m sideways or 1 m up/down where buildings can reach it: 2-4x fewer rays on high flights, every 5 m on low ones. Tested against a ray every 5 m: never more than 0.5 dB more optimistic. `config.ini [performance] adaptive_*`.
 - **No Earth Engine inside the city data:** ground heights come from the city ground file on this computer, so city missions are checked faster and also offline (`[earthengine] inside_city = local`; `earthengine` = as before). Open Buildings is then not checked inside the city.

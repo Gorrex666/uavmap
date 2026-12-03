@@ -13,6 +13,8 @@ Mission planner and live telemetry map for ELRS radios, tested with Buenos Aires
   (NVIDIA, AMD or Intel, through OpenCL). Inside the city data it needs **no Earth Engine** and
   works offline.
 - **Mission editor**, **flight recordings**, and **works offline** for missions already checked.
+- **Demo flight:** the **Load demo flight** button (bottom of the left panel) replays a recorded
+  flight with its mission, so you can try the map and the flight panel with no radio.
 
 > **Planning aid only. This is not collision avoidance.** The building data is
 > incomplete and partly out of date, and no dataset reliably includes wires,

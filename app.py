@@ -218,7 +218,7 @@ class Handler(mwp_feed.Handler):
                 return self.send_error(404)
             return self.reply(*buildings_upload(self))
         if (self.path not in ("/api/analyze", "/api/los", "/api/los_estimate", "/api/los_switch",
-                              "/api/telemetry", "/api/replay",
+                              "/api/telemetry", "/api/replay", "/api/demo_flight",
                               "/api/mission_edit", "/api/mission_export", "/api/trace",
                               "/api/buildings/download", "/api/buildings/remove", "/api/buildings/restore",
                               "/api/buildings/build", "/api/buildings/cancel", "/api/buildings/order", "/api/map_layers", "/api/adsb", "/api/config")
@@ -334,6 +334,13 @@ class Handler(mwp_feed.Handler):
                 body = json.loads(self.rfile.read(min(size, 1000)))
                 return self.reply(radio_feed.replay_control(body.get("action"), body.get("value")))
             except (ValueError, TypeError, AttributeError) as e:
+                return self.reply({"error": str(e), **radio_feed.info()}, 400)
+        if self.path == "/api/demo_flight":
+            try:
+                if args.demo:
+                    raise ValueError("Simulated UAV (--demo): the source cannot be changed")
+                return self.reply(radio_feed.load_demo())
+            except (OSError, ValueError) as e:
                 return self.reply({"error": str(e), **radio_feed.info()}, 400)
         if self.path == "/api/telemetry":
             try:

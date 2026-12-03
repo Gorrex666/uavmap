@@ -66,6 +66,10 @@ User docs: README.md (GitHub), README.txt (full manual), FIELD_INSTALL.txt.
   settings `animate_aircraft`, `animation_fps`. `prediction_enabled` / `prediction_delay_ms` belong to the user's
   own real-time-position feature: never reuse or rewrite them. Label bearing: from the drone (`ADSB.setOrigin()`,
   called from `placeUav()` in app.js), not from the airport.
+- `demo/`: the demo flight (`demo_flight.mission` and its recording `demo_flight.jsonl`, made with
+  `test/fake_flight.py --mission demo/demo_flight.mission --port 14550 --ground 12 --arm-away 0 --cruise 40
+  --max 40 --turn-speed 25 --slow-dist 15` while the app recorded). "Load demo flight" (`/api/demo_flight`,
+  `radio_feed.load_demo()`) copies it to recordings/ as `flight_demo.jsonl` and replays it. Packaged in both builds.
 - `trace_log.py`: optional freeze/bug tracing to `logs/` (`config.ini [debug] trace`)
 - `static/`: the page (`index.html`, `app.js`, telemetry panel `panel.*`); Leaflet is vendored, don't edit it
 - `test/`: hand-run tools (fake flight, GPS rate test, radio probe), not unit tests

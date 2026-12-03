@@ -240,6 +240,11 @@ FLIGHT RECORDINGS AND REPLAY
   clearance). "REPLAY - not live" shows on the map and the panel. Replays are not
   recorded again; nothing is ever sent to the radio or the UAV.
   To delete a recording: delete its file in the recordings folder.
+  Demo flight: the "Load demo flight" button at the bottom of the left panel
+  replays a recorded 5-minute flight over Palermo with its mission (shown as
+  "Demo flight" in the list). Good to try the panel without a radio. Choose your
+  radio again in the Telemetry box when done. Its mission (demo/demo_flight.mission)
+  is inside Aeroparque controlled airspace: demo only, do not fly it.
 
 HOME POSITION (used for line of sight, radio link and "relative to home" altitudes)
   First available of:
