@@ -780,7 +780,9 @@ function liveNext() {
   showNext(u && u.lat !== null && u.lat !== undefined ? u : null, r.best, !!r.bad);
   showTarget(trackTarget(u && u.lat !== null && u.lat !== undefined ? u : null));
 }
-// Altitude marker on the telemetry panel: the altitude of one waypoint, chosen like this:
+// Altitude marker on the telemetry panel: the altitude of one waypoint.
+// markerCfg.mode 'normal' (default): the next waypoint, as in the next waypoint card, only while
+// the flight mode is WP. 'strg': shown all the time, the waypoint chosen like this:
 // - at the start (or a new mission) the closest waypoint; on a mission that ends back at home,
 //   WP1 while the UAV is still at home (the last waypoint is there too)
 // - while the UAV gets closer it stays, remembering the closest distance reached
@@ -788,11 +790,16 @@ function liveNext() {
 //   than that, or (markerCfg.early) earlier, once it moves away (more than GPS jitter) and the
 //   next waypoint is closer than this one (waypoints closer together than markerCfg.awayM)
 // - after the last waypoint: no marker
-// config.ini [horizon] altitude_marker, marker_switch_after_m, marker_switch_early, marker_gps_jitter_m
-const markerCfg = { on: true, awayM: 150, early: true, jitterM: 5 };
+// config.ini [horizon] altitude_marker, marker_mode, marker_switch_after_m, marker_switch_early, marker_gps_jitter_m
+const markerCfg = { on: true, mode: 'normal', awayM: 150, early: true, jitterM: 5 };
 let wpTgt = { key: null, i: null, dmin: Infinity };
 function trackTarget(u) {
   if (!markerCfg.on || !M || !M.wps || !M.wps.length || !u || problem(u)) return null;
+  if (markerCfg.mode !== 'strg') {   // normal: next waypoint (showNext() ran just before), WP mode only
+    if (!/^WP/.test(String(u.flight_mode || '').trim().toUpperCase())) return null;
+    const w = nextMission === M && nextIdx >= 0 ? M.wps[nextIdx] : null;
+    return w && isFinite(w.asl) ? w.asl : null;
+  }
   const wps = M.wps, last = wps.length - 1, dist = i => map.distance([u.lat, u.lon], [wps[i].lat, wps[i].lon]);
   const key = M._tgtKey || (M._tgtKey = wps.map(w => `${w.lat},${w.lon}`).join(';'));
   if (wpTgt.key !== key) {   // a new mission (re-analysing the same one keeps the marker where it is)
@@ -1933,7 +1940,7 @@ function telShow(t) {
   tpanel.setInvert(t.config);
   if (t.config && isFinite(t.config.recheck_delay_s)) recheckDelayMs = 1000 * t.config.recheck_delay_s;
   if (t.config && t.config.map_max_rate >= 1) liveParts.map.ms = 1000 / t.config.map_max_rate;
-  if (t.config && 'altitude_marker' in t.config) Object.assign(markerCfg, { on: !!t.config.altitude_marker,
+  if (t.config && 'altitude_marker' in t.config) Object.assign(markerCfg, { on: !!t.config.altitude_marker, mode: t.config.marker_mode || 'normal',
     awayM: t.config.marker_switch_after_m, early: !!t.config.marker_switch_early, jitterM: t.config.marker_gps_jitter_m });
   if (t.config && t.config.waypoint_max_rate >= 1) liveParts.next.ms = 1000 / t.config.waypoint_max_rate;
   if (t.config && typeof t.config.trace === 'boolean') TRACE.on = t.config.trace;

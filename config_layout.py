@@ -10,7 +10,7 @@ import textwrap
 
 import adsb_feed
 
-MARK = "# uavmap settings (layout 3)."
+MARK = "# uavmap settings (layout 4)."
 
 # (section, one-line summary for the map of the file, [group of (key, default, note), ...])
 # A blank line separates the groups of a section.
@@ -108,13 +108,16 @@ SECTIONS = [
          "and vertical speed as numbers."),
     ], [
         ("altitude_marker", "yes", "pfd style: a magenta marker on the altitude tape at the altitude of "
-         "one waypoint of the loaded mission. It starts on the closest waypoint and moves to the next "
-         "one as the UAV passes it."),
-        ("marker_switch_after_m", "150", "The marker moves to the next waypoint once the UAV is this many "
+         "one waypoint of the loaded mission."),
+        ("marker_mode", "normal", "normal = the altitude of the next waypoint (the one in the next "
+         "waypoint card), shown only while the flight mode is WP (waypoint mission). strg = the "
+         "waypoint closest to the UAV, then the next one as it passes it (the marker_switch settings "
+         "below), shown all the time, in any flight mode."),
+        ("marker_switch_after_m", "150", "strg: the marker moves to the next waypoint once the UAV is this many "
          "metres further away than the closest it got. 10-5000."),
-        ("marker_switch_early", "yes", "yes = also move it as soon as the UAV moves away and the next "
+        ("marker_switch_early", "yes", "strg: yes = also move it as soon as the UAV moves away and the next "
          "waypoint is closer (needed when waypoints are closer together than marker_switch_after_m)."),
-        ("marker_gps_jitter_m", "5", "Moving away by less than this many metres does not count "
+        ("marker_gps_jitter_m", "5", "strg: moving away by less than this many metres does not count "
          "(GPS noise)."),
     ]]),
     ("battery", "the battery pack (colour of the battery box)", [[
