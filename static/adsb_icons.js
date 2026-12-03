@@ -90,14 +90,5 @@ window.ADSB_ICONS = {
               height="10" rx="2"/>
     `,
 
-    unknown: `
-        <path d="
-            M0,-18 L3,-13 L3,-4
-            L15,6 L15,10 L3,5
-            L2,13 L8,17 L0,15
-            L-8,17 L-2,13 L-3,5
-            L-15,10 L-15,6 L-3,-4
-            L-3,-13 Z
-        "/>
-    `
+    unknown: `<path d="M0,-10 L10,0 L0,10 L-10,0 Z"/>`
 };

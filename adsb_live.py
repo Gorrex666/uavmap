@@ -117,7 +117,7 @@ def normalize(payload, center, settings, received_at, hidden=None):
             "on_ground": on_ground,
             "bearing": bearing, "track": track % 360 if track is not None else None,
             "speed_mps": speed * 0.514444 if speed is not None and 0 <= speed < 2000 else None,
-            "initial_age_ms": position_age, "icon_type": adsb_feed.classify_aircraft(row.get("t")),
+            "initial_age_ms": position_age, "icon_type": adsb_feed.classify_aircraft(row.get("t"), row.get("category")),
         })
     return aircraft
 

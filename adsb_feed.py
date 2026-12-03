@@ -103,14 +103,93 @@ DEMO_AIRCRAFT = (
 )
 
 # Designators used in the synthetic fixture and offline icon tests.
-ICON_TYPES = {
-    "R44": "helicopter", "C172": "light", "BE20": "twin_prop",
-    "C560": "small_jet", "B738": "airliner", "B77W": "heavy",
+
+ICON_TYPES = {}
+
+AIRCRAFT_GROUPS = {
+    "helicopter": """
+        R22 R44 R66 B06 B407 B412 B429 B505
+        EC20 EC30 EC35 EC45 EC55 EC75
+        AS32 AS50 AS55 AS65 A109 A119
+        A139 A169 A189 S76 S92 H500
+        H269 H60 MI8 MI17
+    """,
+    "light": """
+        C150 C152 C170 C172 C175 C177
+        C180 C182 C185 C206 C207 C208
+        C210 C240 PA18 PA22 PA24 PA28
+        P28A P28B P28R P28T PA32 PA38
+        PA46 P46T P46P P46A
+        BE33 BE35 BE36
+        SR20 SR22 S22T DA20 DA40
+        PC6 PC12 TBM7 TBM8 TBM9
+        RV6 RV7 RV8 RV9 RV10 RV12 RV14
+        P92 P200 P208
+    """,
+    "twin_prop": """
+        PA23 PA27 PA30 PA31 PA34 PA44
+        BE55 BE58 BE60 BE65 BE80 BE90
+        BE99 BE10 BE20 BE30 BE9L
+        C310 C320 C340 C402 C404 C414
+        C421 C425 C441 DA42 DA62
+        DHC6 DHC7 DH8A DH8B DH8C DH8D
+        AT43 AT45 AT46 AT72 AT75 AT76
+        SF34 SW3 SW4 JS31 JS32 JS41
+        P180
+    """,
+    "small_jet": """
+        C25A C25B C25C C500 C501
+        C510 C525 C550 C551 C560
+        C56X C650 C680 C68A C700 C750
+        LJ24 LJ25 LJ31 LJ35 LJ40 LJ45
+        LJ55 LJ60 LJ70 LJ75
+        E50P E55P E545 E550
+        GLF4 GLF5 GLF6 G280
+        FA10 FA20 FA50 F2TH F900 F7X F8X
+        CL30 CL35 CL60 GLEX
+        GL5T GL7T PC24 HA4T SF50
+    """,
+    "airliner": """
+        A318 A319 A320 A321 A19N A20N A21N
+        B731 B732 B733 B734 B735 B736
+        B737 B738 B739 B37M B38M B39M B3XM
+        B752 B753 B712
+        E135 E145 E170 E175 E190 E195
+        E290 E295 E75L E75S
+        CRJ1 CRJ2 CRJ7 CRJ9 CRJX
+        BCS1 BCS3 F70 F100
+        MD80 MD81 MD82 MD83 MD87 MD88 MD90
+    """,
+    "heavy": """
+        A306 A30B A310 A332 A333 A338 A339
+        A342 A343 A345 A346 A359 A35K A388
+        B741 B742 B743 B744 B748 B74S
+        B762 B763 B764 B772 B773
+        B77L B77W B778 B779
+        B788 B789 B78X MD11 DC10
+    """,
 }
 
+for icon_type, codes in AIRCRAFT_GROUPS.items():
+    for code in codes.split():
+        ICON_TYPES[code] = icon_type
 
-def classify_aircraft(type_code):
-    return ICON_TYPES.get(str(type_code or "").strip().upper(), "unknown")
+
+def classify_aircraft(type_code, category=None):
+    code = str(type_code or "").strip().upper()
+    category = str(category or "").strip().upper()
+
+    # Prefer a known aircraft model.
+    if code in ICON_TYPES:
+        return ICON_TYPES[code]
+
+    # Rotorcraft emitter category.
+    if category == "A7":
+        return "helicopter"
+
+    # Do not guess propulsion from weight category.
+    return "unknown"
+
 
 
 def config():
