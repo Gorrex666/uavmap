@@ -10,7 +10,7 @@ import textwrap
 
 import adsb_feed
 
-MARK = "# uavmap settings (layout 3)."
+MARK = "# uavmap settings (layout 4)."
 
 # (section, one-line summary for the map of the file, [group of (key, default, note), ...])
 # A blank line separates the groups of a section.
@@ -158,6 +158,14 @@ SECTIONS = [
          "reported ground speed. no = it jumps at each answer. The A button changes this."),
         ("animation_fps", "0", "Redraws a second for the glide. 0 = every screen refresh (smoothest); a "
          "number caps it, for slow computers (30 = every second frame on a 60 Hz screen)."),
+    ], [
+        ("estimated_position_style", "off", "Separate live ADS-B estimate: off, marker (hollow diamond), "
+         "vector (diamond and dashed line), or label (diamond with projection time). With any estimate style "
+         "on, the plane icon stays at the reported position. Information only, not for avoiding traffic."),
+        ("estimated_position_extra_latency_ms", "0", "Extra time to add to the feed's position age, in ms. "
+         "Enter only delay that the feed age does not already cover. Default 0 uses the feed age."),
+        ("estimated_position_max_age_ms", "5000", "Hide the estimate when the total projection time "
+         "reaches this limit, in ms. Stale and ground reports never get estimates."),
     ], [
         ("icon_style", "auto", "auto = an icon for the aircraft's type (helicopter, light, twin_prop, "
          "small_jet, airliner, heavy, unknown); or one icon for all: one of those names, or plane, diamond, "

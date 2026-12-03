@@ -45,6 +45,9 @@ DEFAULTS = {
     "prediction_delay_ms": "1500",
     "animate_aircraft": "yes",
     "animation_fps": "0",
+    "estimated_position_style": "off",
+    "estimated_position_extra_latency_ms": "0",
+    "estimated_position_max_age_ms": "5000",
 
     "stale_after_ms": "5000",
     "expire_after_ms": "15000",

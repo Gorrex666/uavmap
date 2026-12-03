@@ -6,6 +6,7 @@ const vm = require("node:vm");
 
 function setup() {
     const markers = new Set();
+    const lines = new Set();
     const calls = { icon: 0, move: 0, opacity: 0 };
     // the status box parts, by class: adsb-status, adsb-dot, adsb-place, adsb-range, adsb-anim
     const ui = {};
@@ -24,8 +25,8 @@ function setup() {
     const status = new Proxy({}, { get: (_, k) => ui.status[k], set: (_, k, v) => (ui.status[k] = v, true) });
     const layer = {
         addTo() { return this; },
-        removeLayer(marker) { markers.delete(marker); },
-        clearLayers() { markers.clear(); }
+        removeLayer(item) { markers.delete(item); lines.delete(item); },
+        clearLayers() { markers.clear(); lines.clear(); }
     };
     const L = {
         layerGroup: () => layer,
@@ -33,6 +34,13 @@ function setup() {
         DomUtil: { create: (tag, className) => element(tag, className) },
         DomEvent: { disableClickPropagation() {} },
         latLng: center => ({ toBounds: meters => ({ center, meters }) }),
+        polyline(points) {
+            return {
+                points,
+                addTo() { lines.add(this); return this; },
+                setLatLngs(next) { this.points = next; }
+            };
+        },
         divIcon(options) { calls.icon++; return { options }; },
         marker([lat, lng], options) {
             return {
@@ -69,8 +77,59 @@ function setup() {
     }
     const { ADSB } = window;
     ADSB.init(map);
-    return { ADSB, markers, calls, status, ui, map, advance, context };
+    return { ADSB, markers, lines, calls, status, ui, map, advance, context };
 }
+
+test("ADS-B estimate styles preserve the report and project by the position age plus extra latency", () => {
+    const { ADSB, markers, lines, ui } = setup();
+    const aircraft = { id: "test01", lat: 0, lon: 179.999, track: 90, speed_mps: 100,
+                       age_ms: 1000, stale_in_ms: 4000, expire_in_ms: 14000, quality: "fresh" };
+    const render = (style) => ADSB.render({
+        source: "adsb.fi", active: true, status: "connected", aircraft: [aircraft],
+        settings: { animate_aircraft: "yes", estimated_position_style: style,
+                    estimated_position_extra_latency_ms: "500" }
+    });
+    render("vector");
+    const [reported, estimate] = [...markers];
+    assert.deepEqual(reported.getLatLng(), { lat: 0, lng: aircraft.lon });
+    const displayedDistance = (estimate.getLatLng().lng - aircraft.lon) * Math.PI / 180 * 6371000;
+    assert.ok(Math.abs(displayedDistance - 150) < 0.01);
+    assert.equal([...lines][0].points[1][1], estimate.getLatLng().lng);
+    assert.equal(ui.anim.hidden, true);
+    assert.equal(ui["estimate-legend"].hidden, false);
+    render("label");
+    assert.equal(lines.size, 0);
+    assert.match(estimate.options.icon.options.html, /Est\. 1\.5 s/);
+    render("marker");
+    assert.doesNotMatch(estimate.options.icon.options.html, /Est\. 1\.5 s/);
+    render("off");
+    assert.equal(markers.size, 1);
+    assert.notEqual(reported.getLatLng().lng, aircraft.lon);
+    assert.equal(ui.anim.hidden, false);
+});
+
+test("ADS-B estimates disappear at their age limit and require an airborne report with a track", () => {
+    const { ADSB, markers, lines, advance } = setup();
+    const aircraft = { id: "test01", lat: 1, lon: 2, track: 90, speed_mps: 100,
+                       age_ms: 1500, stale_in_ms: 3500, expire_in_ms: 13500, quality: "fresh" };
+    const render = (report) => ADSB.render({
+        source: "adsb.fi", active: true, status: "connected", aircraft: [report],
+        settings: { estimated_position_style: "vector", estimated_position_max_age_ms: "2000" }
+    });
+    render(aircraft);
+    assert.equal(markers.size, 2);
+    advance(500);
+    assert.equal(markers.size, 1);
+    assert.equal(lines.size, 0);
+    for (const fields of [{ track: null }, { speed_mps: null }, { on_ground: true }, { quality: "stale" }]) {
+        render({ ...aircraft, ...fields });
+        assert.equal(markers.size, 1);
+    }
+    render(aircraft);
+    ADSB.clear();
+    assert.equal(markers.size, 0);
+    assert.equal(lines.size, 0);
+});
 
 test("demo markers update only on change, dim when stale and disappear on expiry", () => {
     const { ADSB, markers, calls, status, ui, map } = setup();

@@ -109,6 +109,41 @@
 .adsb-anim.on { opacity: 1; color: #ffcf00; border-color: #ffcf00; }
 .adsb-anim[hidden] { display: none; }
 
+.adsb-estimate-legend {
+    padding: 0 3px;
+    color: #63e7ff;
+}
+
+.adsb-estimate {
+    pointer-events: none;
+}
+
+.adsb-estimate-symbol {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 10px;
+    height: 10px;
+    box-sizing: border-box;
+    border: 2px solid #63e7ff;
+    box-shadow: 0 0 0 1px #15222a;
+    transform: translate(-50%, -50%) rotate(45deg);
+}
+
+.adsb-estimate-label {
+    position: absolute;
+    top: 50%;
+    left: 100%;
+    padding: 2px 4px;
+    border-radius: 3px;
+    transform: translateY(-50%);
+    color: #63e7ff;
+    background: #15222a;
+    font: 11px Arial, sans-serif;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
 /* Aircraft visibility fix */
 .adsb-marker {
     overflow: visible !important;

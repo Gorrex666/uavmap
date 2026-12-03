@@ -276,6 +276,16 @@ colour = blue
         self.assertEqual(self.config.read_text(encoding="utf-8"), text)
         self.assertFalse((self.dir / "config.ini.bak2").exists())
 
+    def test_layout_three_adds_estimate_controls_without_changing_existing_settings(self):
+        old = "# uavmap settings (layout 3).\n[adsb]\nanimate_aircraft = no\n"
+        self.config.write_text(old, encoding="utf-8")
+        self.rf.config()
+        settings = adsb_feed.config()
+        self.assertEqual(settings["animate_aircraft"], "no")
+        self.assertEqual(settings["estimated_position_style"], "off")
+        self.assertIn("\nestimated_position_extra_latency_ms = 0\n", self.config.read_text(encoding="utf-8"))
+        self.assertEqual((self.dir / "config.ini.bak").read_text(encoding="utf-8"), old)
+
     def test_buttons_still_write_their_line(self):
         self.rf.config()
         adsb_feed.set_option("animate_aircraft", False)

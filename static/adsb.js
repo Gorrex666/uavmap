@@ -5,6 +5,7 @@ window.ADSB = (() => {
     let layer = null;
     let status = null;      // the small box: status dot, airport, radius, A button
     let dot = null, placeLabel = null, range = null, animButton = null;
+    let estimateLegend = null;
     let liveBounds = null;
     let lastRender = null;  // to redraw at once when A is clicked
     let origin = null;      // the drone's position [lat, lon]: labels show the bearing from it
@@ -13,6 +14,7 @@ window.ADSB = (() => {
     let lastFrame = -Infinity;
 
     const markers = new Map();
+    const estimates = new Map();
     const motion = new Map();   // id -> what the animation needs to move that marker
 
     const SYMBOLS = {
@@ -127,6 +129,9 @@ window.ADSB = (() => {
             animButton = L.DomUtil.create("button", "adsb-anim", status);
             animButton.type = "button";
             animButton.textContent = "A";
+            estimateLegend = L.DomUtil.create("span", "adsb-estimate-legend", status);
+            estimateLegend.textContent = "◇ Estimated";
+            estimateLegend.hidden = true;
             L.DomEvent.disableClickPropagation(status);
             placeLabel.onclick = () => {   // the airport: fit the search area on the map
                 if (liveBounds) map.fitBounds(liveBounds, { padding: [24, 24], maxZoom: 16 });
@@ -288,12 +293,46 @@ window.ADSB = (() => {
                 || !Number.isFinite(age)) {
             return { lat: a.lat, lon: a.lon, moving: false };
         }
-        const d = speed * Math.max(0, age) / 1000 / 6371000;   // metres -> radians on the Earth
+        return { ...projectPosition(a, speed, track, Math.max(0, age)), moving: true };
+    }
+
+    function projectPosition(a, speed, track, age) {
+        const d = speed * age / 1000 / 6371000;   // metres -> radians on the Earth
         const t = track * Math.PI / 180, lat1 = a.lat * Math.PI / 180, lon1 = a.lon * Math.PI / 180;
         const lat2 = Math.asin(Math.sin(lat1) * Math.cos(d) + Math.cos(lat1) * Math.sin(d) * Math.cos(t));
         const lon2 = lon1 + Math.atan2(Math.sin(t) * Math.sin(d) * Math.cos(lat1),
                                        Math.cos(d) - Math.sin(lat1) * Math.sin(lat2));
-        return { lat: lat2 * 180 / Math.PI, lon: ((lon2 * 180 / Math.PI) + 540) % 360 - 180, moving: true };
+        return { lat: lat2 * 180 / Math.PI, lon: ((lon2 * 180 / Math.PI) + 540) % 360 - 180 };
+    }
+
+    function renderEstimate(a, style, age) {
+        const p = projectPosition(a, a.speed_mps, a.track, age);
+        // Use the marker's copy of the world so the line stays local at the antimeridian.
+        const position = [p.lat, a.lon + (p.lon - a.lon + 540) % 360 - 180];
+        const label = style === "label" ? `<span class="adsb-estimate-label">Est. ${(age / 1000).toFixed(1)} s</span>` : "";
+        const html = `<span class="adsb-estimate-symbol" role="img" aria-label="Estimated position"></span>${label}`;
+        const appearance = { className: "adsb-estimate", html, iconSize: [16, 16], iconAnchor: [8, 8] };
+        let estimate = estimates.get(a.id);
+        if (!estimate) {
+            const marker = newMarker(position, {
+                icon: L.divIcon(appearance), interactive: false, keyboard: false, zIndexOffset: 510
+            }).addTo(layer);
+            estimate = { marker, line: null };
+            estimates.set(a.id, estimate);
+        } else {
+            estimate.marker.setLatLng(position);
+            if (estimate.marker.options.icon.options.html !== html) estimate.marker.setIcon(L.divIcon(appearance));
+        }
+        if (style === "vector") {
+            const points = [[a.lat, a.lon], position];
+            if (estimate.line) estimate.line.setLatLngs(points);
+            else estimate.line = L.polyline(points, {
+                className: "adsb-estimate-vector", color: "#63e7ff", weight: 2, dashArray: "4 4", interactive: false
+            }).addTo(layer);
+        } else if (estimate.line) {
+            layer.removeLayer(estimate.line);
+            estimate.line = null;
+        }
     }
 
     // Bearing from a point (the drone) to an aircraft, degrees from true north.
@@ -373,9 +412,14 @@ window.ADSB = (() => {
         }
 
         const settings = data.settings || {};
+        const estimateStyle = String(settings.estimated_position_style).trim().toLowerCase();
+        const showEstimates = live && ["marker", "vector", "label"].includes(estimateStyle);
+        const extraLatency = Math.max(0, number(settings.estimated_position_extra_latency_ms, 0));
+        const maxEstimateAge = Math.max(0, number(settings.estimated_position_max_age_ms, 5000));
         const aircraft = live || ["fresh", "stale"].includes(data.status)
             ? data.aircraft : [];
         const seen = new Set();
+        const estimated = new Set();
         const now = performance.now();
         const elapsed = now - measuredSince;
         let nextTransition = Infinity;
@@ -405,7 +449,7 @@ window.ADSB = (() => {
             seen.add(a.id);
 
             const m = { a, measuredSince, settings, center: live ? data.center : null };
-            const p = live ? predict(a, measuredSince, now, settings) : { lat: a.lat, lon: a.lon };
+            const p = live && !showEstimates ? predict(a, measuredSince, now, settings) : a;
             const appearance = icon(labelled(a, p), settings);
             let marker = markers.get(a.id);
             if (p.moving) motion.set(a.id, m);
@@ -433,6 +477,15 @@ window.ADSB = (() => {
                 }
                 if (marker.options.opacity !== opacity) marker.setOpacity(opacity);
             }
+
+            const estimateAge = a.age_ms + elapsed + extraLatency;
+            if (showEstimates && quality === "fresh" && !a.on_ground && Number.isFinite(a.speed_mps) && a.speed_mps > 0
+                    && Number.isFinite(a.track) && Number.isFinite(a.age_ms)
+                    && estimateAge > 0 && estimateAge < maxEstimateAge) {
+                renderEstimate(a, estimateStyle, estimateAge);
+                estimated.add(a.id);
+                nextTransition = Math.min(nextTransition, maxEstimateAge - a.age_ms - extraLatency);
+            }
         }
 
         for (const [id, marker] of markers) {
@@ -440,6 +493,12 @@ window.ADSB = (() => {
                 layer.removeLayer(marker);
                 markers.delete(id);
             }
+        }
+        for (const [id, estimate] of estimates) {
+            if (estimated.has(id)) continue;
+            layer.removeLayer(estimate.marker);
+            if (estimate.line) layer.removeLayer(estimate.line);
+            estimates.delete(id);
         }
 
         if (status) {
@@ -475,8 +534,10 @@ window.ADSB = (() => {
                     `${label}${name}, within ${radius} km.`,
                     `${markers.size} aircraft shown` + (hiddenText ? ` · hidden: ${hiddenText}.` : "."),
                     "Information only, not for avoiding traffic. Data: adsb.fi.",
-                    "Click the airport to fit the area. A: aircraft glide between updates ("
-                        + (bool(settings.animate_aircraft ?? "yes") ? "on" : "off") + ")."
+                    "Click the airport to fit the area.",
+                    showEstimates ? "Plane: last ADS-B report. Diamond: estimated position."
+                        : "A: aircraft glide between updates ("
+                            + (bool(settings.animate_aircraft ?? "yes") ? "on" : "off") + ")."
                 ];
             } else {
                 state = { fresh: "ok", stale: "wait" }[data.status] || "bad";
@@ -488,8 +549,9 @@ window.ADSB = (() => {
             placeLabel.textContent = label;
             placeLabel.classList.toggle("fits", !!liveBounds);
             range.textContent = live ? `· ${radius} k` : `· ${markers.size}`;
-            animButton.hidden = !live;
+            animButton.hidden = !live || showEstimates;
             animButton.classList.toggle("on", bool(settings.animate_aircraft ?? "yes"));
+            estimateLegend.hidden = !showEstimates;
             status.title = lines.join("\n");
         }
         animate();
@@ -507,6 +569,7 @@ window.ADSB = (() => {
         liveBounds = null;
         if (layer) layer.clearLayers();
         markers.clear();
+        estimates.clear();
 
         if (status) {
             status.style.display = "none";

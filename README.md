@@ -81,6 +81,7 @@ details: [docs/EARTH_ENGINE.md](docs/EARTH_ENGINE.md).
 - Information only, not for avoiding traffic: many aircraft and drones send no ADS-B, and coverage depends on reception. Use it for personal, non-commercial use under the [adsb.fi terms](https://github.com/adsbfi/opendata#terms). Use independent flight information for operational decisions.
 - `--adsb-live LAT LON` uses a fixed point instead of the airport. `--demo` shows no aircraft; `--demo --adsb-demo` shows three fictional ones.
 - Set `diagnostic_logging = on` in `[adsb]` to record provider and snapshot timing in CSV files under `logs/adsb` in the data directory.
+- To compare the last ADS-B report and an estimated current position, set `[adsb] estimated_position_style` to `marker` (hollow diamond), `vector` (diamond and dashed line) or `label` (diamond and projection time). In these modes the plane icon stays on the reported coordinates. The diamond uses the age of the position, reported ground speed and track. Set `estimated_position_extra_latency_ms` only for delay outside the app's position age. Use `estimated_position_max_age_ms` to limit the projection and `estimated_position_style = off` for the regular overlay.
 
 Full manual: [README.txt](README.txt). Field notebook: [FIELD_INSTALL.txt](FIELD_INSTALL.txt).
 
