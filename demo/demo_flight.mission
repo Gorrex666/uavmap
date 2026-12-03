@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<mission>
+  <version value="2.3-pre8"></version>
+  <mwp save-date="2026-12-03T01:20:00-0300" zoom="16" cx="-58.4130" cy="-34.5695" home-x="-58.4170" home-y="-34.5715" generator="uavmap demo"></mwp>
+  <!-- uavmap demo flight, Palermo parks (Buenos Aires). Altitudes are ASL (parameter3=1), ground about 12 m. -->
+  <!-- DEMO / SIMULATION ONLY: this area is inside Aeroparque controlled airspace. -->
+  <!-- WP1 climb to 60 m AGL, WP2 climb to 120 m AGL, WP3 steep drop of 80 m in 250 m, WP4 climb back, WP5 descend, RTH. -->
+  <missionitem no="1" action="WAYPOINT" lat="-34.5690000" lon="-58.4143000" alt="72" parameter1="0" parameter2="0" parameter3="1" flag="0"></missionitem>
+  <missionitem no="2" action="WAYPOINT" lat="-34.5660000" lon="-58.4108000" alt="132" parameter1="0" parameter2="0" parameter3="1" flag="0"></missionitem>
+  <missionitem no="3" action="WAYPOINT" lat="-34.5677000" lon="-58.4090000" alt="52" parameter1="0" parameter2="0" parameter3="1" flag="0"></missionitem>
+  <missionitem no="4" action="WAYPOINT" lat="-34.5705000" lon="-58.4110000" alt="112" parameter1="0" parameter2="0" parameter3="1" flag="0"></missionitem>
+  <missionitem no="5" action="WAYPOINT" lat="-34.5725000" lon="-58.4150000" alt="42" parameter1="0" parameter2="0" parameter3="1" flag="0"></missionitem>
+  <missionitem no="6" action="RTH" lat="0.0000000" lon="0.0000000" alt="0" parameter1="0" parameter2="0" parameter3="0" flag="165"></missionitem>
+</mission>

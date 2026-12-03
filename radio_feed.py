@@ -28,7 +28,7 @@ import time
 from pathlib import Path
 
 import feed
-from paths import DATA, WINDOWS
+from paths import APP, DATA, WINDOWS
 from ee_setup import section as ee_section   # config.ini [earthengine]
 
 SETTINGS_FILE = DATA / "telemetry_settings.json"
@@ -432,6 +432,28 @@ def recording_mission(name):
             return json.loads(fh.readline()).get("mission")
     except (OSError, ValueError):
         return None
+
+
+# ---- demo flight -------------------------------------------------------------------------
+# A recorded flight that ships with the app (demo/, made with test/fake_flight.py on
+# demo/demo_flight.mission). "Load demo flight" copies it into the recordings and replays it.
+DEMO_FILE = APP / "demo" / "demo_flight.jsonl"
+DEMO_NAME = "flight_demo.jsonl"
+
+
+def load_demo():
+    """Copy the demo recording into recordings/ (if missing or changed) and replay it."""
+    if not DEMO_FILE.is_file():
+        raise ValueError("the demo flight is missing from this install")
+    REC_DIR.mkdir(parents=True, exist_ok=True)
+    dst = REC_DIR / DEMO_NAME
+    data = DEMO_FILE.read_bytes()
+    if not dst.is_file() or dst.read_bytes() != data:
+        dst.write_bytes(data)
+    if settings["source"] == "replay" and settings["replay_file"] == DEMO_NAME and replay["file"] == DEMO_NAME:
+        replay_control("seek", 0)   # already loaded: play it again from the start
+        return replay_control("play")
+    return apply({"source": "replay", "replay_file": DEMO_NAME})
 
 
 # ---- replay -----------------------------------------------------------------------------

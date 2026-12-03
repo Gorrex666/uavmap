@@ -1976,7 +1976,8 @@ async function refreshRecordings(selected) {
   if (key === recList) return;
   recList = key;
   $('recsel').replaceChildren(...(list.length ? list.map(r => {
-    const o = new Option(`${r.started.slice(5, 16).replace('-', '/')} · ${fmtT(r.dur)}${r.mission ? '' : ' · no mission'}`, r.name);
+    const when = r.name === 'flight_demo.jsonl' ? 'Demo flight' : r.started.slice(5, 16).replace('-', '/');
+    const o = new Option(`${when} · ${fmtT(r.dur)}${r.mission ? '' : ' · no mission'}`, r.name);
     o.selected = r.name === selected;
     return o;
   }) : [new Option('no recorded flights yet', '')]));
@@ -2033,6 +2034,16 @@ async function telSave() {
   telShow(t);
 }
 ['telsrc', 'teldev', 'telport', 'tomwp', 'mwpport', 'homerule'].forEach(id => { $(id).onchange = telSave; });
+// demo flight: a recorded flight shipped with the app, replayed with its mission
+$('demoflight').onclick = async () => {
+  try {
+    const r = await fetch('/api/demo_flight', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    const t = await r.json();
+    if (t.error) return alert(t.error);
+    $('telsrc').value = 'replay';
+    telShow(t);
+  } catch (e) { alert('The app is not running'); }
+};
 setInterval(telLoad, 2000);
 telLoad();
 $('panelbtn').onclick = tpPopout;

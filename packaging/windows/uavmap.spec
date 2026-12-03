@@ -14,7 +14,7 @@ except ImportError:
 a = Analysis(
     [SPECPATH + "/uavmap_win.py"],
     pathex=[ROOT],
-    datas=[(ROOT + "/static", "static"), (ROOT + "/airports.csv", ".")] + collect_data_files("ee") + OPENCL_DATA,
+    datas=[(ROOT + "/static", "static"), (ROOT + "/airports.csv", "."), (ROOT + "/demo", "demo")] + collect_data_files("ee") + OPENCL_DATA,
     hiddenimports=collect_submodules("ee") + ["serial", "serial.tools.list_ports"] + OPENCL,
     excludes=["tkinter", "matplotlib", "IPython", "pytest"],
 )
