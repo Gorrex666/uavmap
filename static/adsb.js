@@ -13,6 +13,7 @@ window.ADSB = (() => {
     let lastFrame = -Infinity;
 
     const markers = new Map();
+    const leadMarkers = new Map();
     const motion = new Map();   // id -> what the animation needs to move that marker
 
     const SYMBOLS = {
@@ -282,12 +283,31 @@ window.ADSB = (() => {
                 || !Number.isFinite(age)) {
             return { lat: a.lat, lon: a.lon, moving: false };
         }
-        const d = speed * Math.max(0, age) / 1000 / 6371000;   // metres -> radians on the Earth
-        const t = track * Math.PI / 180, lat1 = a.lat * Math.PI / 180, lon1 = a.lon * Math.PI / 180;
+        return { ...project(a, track, speed * Math.max(0, age) / 1000), moving: true };
+    }
+
+    function project(position, track, distance) {
+        const d = distance / 6371000;   // metres -> radians on the Earth
+        const t = track * Math.PI / 180;
+        const lat1 = position.lat * Math.PI / 180, lon1 = position.lon * Math.PI / 180;
         const lat2 = Math.asin(Math.sin(lat1) * Math.cos(d) + Math.cos(lat1) * Math.sin(d) * Math.cos(t));
         const lon2 = lon1 + Math.atan2(Math.sin(t) * Math.sin(d) * Math.cos(lat1),
                                        Math.cos(d) - Math.sin(lat1) * Math.sin(lat2));
-        return { lat: lat2 * 180 / Math.PI, lon: ((lon2 * 180 / Math.PI) + 540) % 360 - 180, moving: true };
+        return { lat: lat2 * 180 / Math.PI, lon: ((lon2 * 180 / Math.PI) + 540) % 360 - 180 };
+    }
+
+    function leadCoordinates(a, displayed, leadMs) {
+        const estimate = project(displayed, a.track, a.speed_mps * leadMs / 1000);
+        // Keep both markers in the same copy of the map when a lead crosses the antimeridian.
+        const wrap = Math.round((displayed.lon - estimate.lon) / 360) * 360;
+        return [estimate.lat, estimate.lon + wrap];
+    }
+
+    function removeLead(id) {
+        const marker = leadMarkers.get(id);
+        if (!marker) return;
+        layer.removeLayer(marker);
+        leadMarkers.delete(id);
     }
 
     // Bearing from a point (the drone) to an aircraft, degrees from true north.
@@ -310,6 +330,7 @@ window.ADSB = (() => {
 
     function place(marker, m, now) {
         const p = predict(m.a, m.measuredSince, now, m.settings);
+        if (m.lead) m.lead.setLatLng(leadCoordinates(m.a, p, m.leadMs));
         const shown = labelled(m.a, p);
         const previous = marker.getLatLng();
         if (previous.lat !== p.lat || previous.lng !== p.lon) marker.setLatLng([p.lat, p.lon]);
@@ -367,6 +388,7 @@ window.ADSB = (() => {
         }
 
         const settings = data.settings || {};
+        const leadMs = Math.max(0, number(settings.aircraft_position_lead_ms, 330));
         const aircraft = live || ["fresh", "stale"].includes(data.status)
             ? data.aircraft : [];
         const seen = new Set();
@@ -398,7 +420,7 @@ window.ADSB = (() => {
 
             seen.add(a.id);
 
-            const m = { a, measuredSince, settings, center: live ? data.center : null };
+            const m = { a, measuredSince, settings, leadMs };
             const p = live ? predict(a, measuredSince, now, settings) : { lat: a.lat, lon: a.lon };
             const appearance = icon(labelled(a, p), settings);
             let marker = markers.get(a.id);
@@ -427,12 +449,32 @@ window.ADSB = (() => {
                 }
                 if (marker.options.opacity !== opacity) marker.setOpacity(opacity);
             }
+
+            if (live && quality === "fresh" && !a.on_ground && opacity > 0 && leadMs > 0
+                    && Number.isFinite(a.speed_mps) && a.speed_mps > 0 && Number.isFinite(a.track)) {
+                const coordinates = leadCoordinates(a, p, leadMs);
+                m.lead = leadMarkers.get(a.id);
+                if (m.lead) {
+                    m.lead.setLatLng(coordinates);
+                    if (m.lead.options.opacity !== opacity) m.lead.setOpacity(opacity);
+                } else {
+                    m.lead = newMarker(coordinates, {
+                        icon: L.divIcon({ className: "adsb-marker", iconSize: [8, 8], iconAnchor: [4, 4],
+                            html: '<span class="adsb-lead-diamond" role="img" aria-label="Estimated aircraft position"></span>' }),
+                        opacity, interactive: false, keyboard: false, zIndexOffset: 510
+                    }).addTo(layer);
+                    leadMarkers.set(a.id, m.lead);
+                }
+            } else {
+                removeLead(a.id);
+            }
         }
 
         for (const [id, marker] of markers) {
             if (!seen.has(id)) {
                 layer.removeLayer(marker);
                 markers.delete(id);
+                removeLead(id);
             }
         }
 
@@ -502,6 +544,7 @@ window.ADSB = (() => {
         liveBounds = null;
         if (layer) layer.clearLayers();
         markers.clear();
+        leadMarkers.clear();
 
         if (status) {
             status.style.display = "none";

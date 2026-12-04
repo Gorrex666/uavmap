@@ -47,6 +47,7 @@ DEFAULTS = {
     "prediction_delay_ms": "1500",
     "animate_aircraft": "yes",
     "animation_fps": "0",
+    "aircraft_position_lead_ms": "330",
 
     "stale_after_ms": "5000",
     "expire_after_ms": "15000",
