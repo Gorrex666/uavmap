@@ -248,7 +248,8 @@ FLIGHT RECORDINGS AND REPLAY
   Demo flight: the "Load demo flight" button at the bottom of the left panel
   replays a recorded 5-minute flight over Palermo with its mission (shown as
   "Demo flight" in the list). Good to try the panel without a radio. Choose your
-  radio again in the Telemetry box when done. Its mission (demo/demo_flight.mission)
+  radio again in the Telemetry box when done; the demo is not saved, so the next
+  start comes back to your radio anyway. Its mission (demo/demo_flight.mission)
   is inside Aeroparque controlled airspace: demo only, do not fly it.
 
 HOME POSITION (used for line of sight, radio link and "relative to home" altitudes)

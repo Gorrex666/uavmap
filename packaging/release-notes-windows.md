@@ -4,6 +4,10 @@ Mission check and live telemetry map for INAV aircraft, for Windows 10 and 11 (6
 
 ### New in VERSION
 
+- Fixed: after **Load demo flight**, the app started on the demo replay every time, because the demo was saved as the telemetry source. The demo is no longer saved: the next start comes back to your radio. If an older version saved the demo, the app starts on the default source (USB) once: choose your radio again in the Telemetry box.
+
+### New in 0.523
+
 - **More aircraft: airplanes.live as a second source.** adsb.fi and airplanes.live are asked in parallel, each once a second with its own limits. Each network has its own receivers, so together they see more aircraft. An aircraft seen by both is drawn and counted once, with the newest position. `config.ini [adsb] sources` (default `adsb.fi, airplanes.live`); the status box shows each network. `config.ini` gets the new line once at the first start (every value kept, old file saved as `config.ini.bak`).
 - Fixed: on Windows, closing or reloading the page printed `ConnectionAbortedError` (WinError 10053) tracebacks in the console. These are normal and are now ignored quietly.
 
