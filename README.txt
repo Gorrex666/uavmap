@@ -296,6 +296,11 @@ MAP AND GRAPH
   metres off on most days and below zero near the runway when the pressure is
   high, so it is corrected by the difference seen on aircraft that send both.
   ~ before the number: could not be corrected. GND: on the ground.
+  Icons (config.ini [adsb] icon_style = auto): by size, like FlightRadar24:
+  helicopter, light, twin_prop, four_prop, small_jet, airliner, heavy,
+  quad_jet, from the aircraft type (ICAO aircraft database); glider, balloon,
+  drone and ground_vehicle from the ADS-B category. Type not known: the ADS-B
+  size category picks the icon; neither known: a plain plane.
   Status box, top left: a dot (green: at least one network connected, yellow
   waiting, red no data or a wrong airport code; hover for each network), the airport (click: fit the area on the map) and the
   radius in km ("SABE · 10 k"). Hover it for the details, including how many

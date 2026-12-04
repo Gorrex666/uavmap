@@ -1,4 +1,4 @@
-from aircraft_database import classify_icao
+from aircraft_database import CATEGORY_ICONS, SPECIAL, classify_icao
 
 import configparser
 import csv
@@ -71,6 +71,12 @@ DEFAULTS.update({
     "airliner_size_px": "36",
     "heavy_size_px": "40",
     "unknown_size_px": "28",
+    "four_prop_size_px": "36",
+    "quad_jet_size_px": "44",
+    "glider_size_px": "30",
+    "balloon_size_px": "24",
+    "drone_size_px": "22",
+    "ground_vehicle_size_px": "18",
     "icon_color": "#ffcf00",
     "label_color": "#ffcf00",
     "label_font_size_px": "16",
@@ -134,7 +140,7 @@ AIRCRAFT_GROUPS = {
         BE99 BE10 BE20 BE30 BE9L
         C310 C320 C340 C402 C404 C414
         C421 C425 C441 DA42 DA62
-        DHC6 DHC7 DH8A DH8B DH8C DH8D
+        DHC6 DH8A DH8B DH8C DH8D
         AT43 AT45 AT46 AT72 AT75 AT76
         SF34 SW3 SW4 JS31 JS32 JS41
         P180
@@ -164,11 +170,17 @@ AIRCRAFT_GROUPS = {
     """,
     "heavy": """
         A306 A30B A310 A332 A333 A338 A339
-        A342 A343 A345 A346 A359 A35K A388
-        B741 B742 B743 B744 B748 B74S
+        A359 A35K
         B762 B763 B764 B772 B773
         B77L B77W B778 B779
         B788 B789 B78X MD11 DC10
+    """,
+    "four_prop": """
+        DHC7 C130 C30J A400 L188 P3
+    """,
+    "quad_jet": """
+        A342 A343 A345 A346 A388
+        B741 B742 B743 B744 B748 B74S
     """,
 }
 
@@ -180,6 +192,11 @@ for icon_type, codes in AIRCRAFT_GROUPS.items():
 def classify_aircraft(type_code, category=None):
     code = str(type_code or "").strip().upper()
     category = str(category or "").strip().upper()
+
+    # A ground vehicle, balloon, drone or glider says so in its ADS-B category: that wins.
+    special = CATEGORY_ICONS.get(category)
+    if special in SPECIAL:
+        return special
 
     # Manual aircraft overrides.
     if code in ICON_TYPES:
