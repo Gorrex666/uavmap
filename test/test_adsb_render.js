@@ -62,7 +62,13 @@ function setup() {
             }
         }
     }
-    const map = { fitBounds(bounds) { this.fitted = bounds; } };
+    const map = {
+        zoom: 17,
+        getZoom() { return this.zoom; },
+        on(event, listener) { this[event] = listener; },
+        setZoom(zoom) { this.zoom = zoom; this.zoomend(); },
+        fitBounds(bounds) { this.fitted = bounds; }
+    };
     const context = vm.createContext({ window, L, map, ...clock });
     for (const file of ["adsb_icons.js", "adsb.js"]) {
         vm.runInContext(fs.readFileSync(path.join(__dirname, "..", "static", file), "utf8"), context);
@@ -256,6 +262,25 @@ test("the estimate diamond leads the displayed aircraft by the configured time",
     assert.equal(markers.size, 1);
     ADSB.render(data);
     ADSB.render({ ...data, aircraft: [] });
+    assert.equal(markers.size, 0);
+});
+
+test("the estimate diamond appears from zoom 17 and follows zoom changes without a new report", () => {
+    const { ADSB, markers, map } = setup();
+    const plane = { id: "a1", lat: 0, lon: 0, altitude_m: 300, track: 90, speed_mps: 100,
+                    age_ms: 1000, quality: "fresh", stale_in_ms: 4000, expire_in_ms: 14000 };
+    map.setZoom(16.5);
+    ADSB.render({ source: "adsb.fi", active: true, status: "connected", aircraft: [plane] });
+    const [aircraft] = markers;
+    assert.equal(markers.size, 1);
+    map.setZoom(17);
+    assert.equal(markers.size, 2);
+    map.setZoom(18);
+    assert.equal(markers.size, 2);
+    map.setZoom(16.5);
+    assert.deepEqual([...markers], [aircraft]);
+    ADSB.clear();
+    map.setZoom(17);
     assert.equal(markers.size, 0);
 });
 

@@ -4,6 +4,10 @@ Mission check and live telemetry map for INAV aircraft, for Linux (tested on Lin
 
 ### New in VERSION
 
+- The ADS-B position estimate diamond appears at map zoom level 17 and above. It still leads the displayed aircraft by 330 ms by default.
+
+### New in 0.51
+
 - **Line of sight: a ray every 2 m** (was 5 m) in every precision level, on 2 m route samples; steps along each ray stay 5 m. About 2.5x more rays, so the ray part of a check takes about 2.5x longer (adaptive rays still drop the ones that cannot matter). Missions checked before are checked again with the new spacing. Custom keeps its own values in `config.ini [custom_preset]`.
 - **Aircraft icons grouped by size, like FlightRadar24.** Every type in the ICAO aircraft database gets an icon from its class and wake size: helicopter, light, twin_prop, **four_prop** (C-130, A400M, Dash 7), small_jet, airliner, heavy, **quad_jet** (747, A340, A380). New: **glider**, **balloon**, **drone** and airport **ground_vehicle** icons from the ADS-B category. A type that is not known gets its icon from the ADS-B size category (A1 light ... A5 heavy); with neither, an **X** instead of a diamond. New size settings in `config.ini [adsb]` (`four_prop_size_px`, `quad_jet_size_px`, `glider_size_px`, `balloon_size_px`, `drone_size_px`, `ground_vehicle_size_px`), added once at the first start.
 - Fixed: the helicopter rotor and the radar and target icons were painted in the outline colour (dark, almost invisible at map size); they are now drawn in the icon colour.
