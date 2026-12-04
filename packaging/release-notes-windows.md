@@ -4,13 +4,16 @@ Mission check and live telemetry map for INAV aircraft, for Windows 10 and 11 (6
 
 ### New in VERSION
 
+- **Waypoint altitude marker, two behaviours** (`config.ini [horizon] marker_mode`): **normal** (default) shows the altitude of the next waypoint, the one in the next waypoint card, only while the flight mode is WP. **strg** is the behaviour up to 0.521: always shown in any flight mode, closest waypoint then the next as you pass it. `config.ini` gets the new line once at the first start (every value kept, old file saved as `config.ini.bak`).
+
+### New in 0.521
+
 - The Windows installer includes the ICAO aircraft database. On a fresh install, UAVMap can use it to select ADS-B aircraft icons without a manual file copy.
 
 ### New in 0.51
 
 - **Load demo flight** (button at the bottom of the left panel): replays a recorded 5-minute flight over Palermo (Buenos Aires) with its mission, through the same telemetry panel as a real flight. Climbs and steep descents between waypoints show the vertical speed bar and the magenta waypoint altitude marker at work; WP3 needs a faster descent than the aircraft can do, so it arrives high. Telemetry switches to Replay (play / pause, speed, timeline); choose your radio again in the Telemetry box when done. The mission is in `demo/demo_flight.mission`: **demo only, inside Aeroparque controlled airspace, do not fly it.**
 - `test/fake_flight.py --ground M`: ground height at the arm point (m above sea level).
-- **Waypoint altitude marker, two behaviours** (`config.ini [horizon] marker_mode`): **normal** (default) shows the altitude of the next waypoint, the one in the next waypoint card, only while the flight mode is WP. **strg** is the behaviour before 0.51: always shown, closest waypoint then the next as you pass it. `config.ini` gets the new line once at the first start (old file saved as `config.ini.bak`).
 
 ### New in 0.5
 
