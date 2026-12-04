@@ -645,6 +645,7 @@ MARKER_TEXT = """
 #                          marker_switch_after_m)
 #   marker_gps_jitter_m:   moving away by less than this does not count (GPS noise)
 altitude_marker = yes
+marker_mode = normal
 marker_switch_after_m = 150
 marker_switch_early = yes
 marker_gps_jitter_m = 5
@@ -706,7 +707,8 @@ _config = {"mtime": None, "values": {"invert_pitch": True, "invert_roll": False,
                                      "building_layers": ["city", "openbuildings"],
                                      "cells_series": 6, "cells_parallel": 2, "cell_mohm": 16.0,
                                      "hud_max_rate": 30.0, "waypoint_max_rate": 30.0, "map_max_rate": 10.0,
-                                     "altitude_marker": True, "marker_switch_after_m": 150.0,
+                                     "altitude_marker": True, "marker_mode": "normal",
+                                     "marker_switch_after_m": 150.0,
                                      "marker_switch_early": True, "marker_gps_jitter_m": 5.0},
            "error": None}
 
@@ -846,6 +848,7 @@ def config():
                 "trace": cp.getboolean("debug", "trace", fallback=True),
                 "panel_style": cp.get("horizon", "panel_style", fallback="pfd").strip().lower(),
                 "altitude_marker": cp.getboolean("horizon", "altitude_marker", fallback=True),
+                "marker_mode": cp.get("horizon", "marker_mode", fallback="normal").strip().lower(),
                 "marker_switch_after_m": cp.getfloat("horizon", "marker_switch_after_m", fallback=150.0),
                 "marker_switch_early": cp.getboolean("horizon", "marker_switch_early", fallback=True),
                 "marker_gps_jitter_m": cp.getfloat("horizon", "marker_gps_jitter_m", fallback=5.0),
@@ -881,6 +884,8 @@ def config():
                 raise ValueError(f"marker_switch_after_m = {vals['marker_switch_after_m']:g} must be 10-5000 m")
             if not 0 <= vals["marker_gps_jitter_m"] <= 50:
                 raise ValueError(f"marker_gps_jitter_m = {vals['marker_gps_jitter_m']:g} must be 0-50 m")
+            if vals["marker_mode"] not in ("normal", "strg"):
+                raise ValueError(f"marker_mode = {vals['marker_mode']} unknown (use normal or strg)")
             if vals["panel_style"] not in ("classic", "pfd"):
                 raise ValueError(f"panel_style = {vals['panel_style']} unknown (use classic or pfd)")
             _config["values"] = vals

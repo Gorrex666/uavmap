@@ -4,6 +4,10 @@ Mission check and live telemetry map for INAV aircraft, for Linux (tested on Lin
 
 ### New in VERSION
 
+- **Waypoint altitude marker, two behaviours** (`config.ini [horizon] marker_mode`): **normal** (default) shows the altitude of the next waypoint, the one in the next waypoint card, only while the flight mode is WP. **strg** is the behaviour up to 0.521: always shown in any flight mode, closest waypoint then the next as you pass it. `config.ini` gets the new line once at the first start (every value kept, old file saved as `config.ini.bak`).
+
+### New in 0.521
+
 - UAVMap looks up the bundled ICAO aircraft database in the app directory to select ADS-B aircraft icons.
 
 ### New in 0.51
