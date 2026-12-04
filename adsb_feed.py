@@ -1,3 +1,4 @@
+from aircraft_database import classify_icao
 
 import configparser
 import csv
@@ -179,17 +180,12 @@ def classify_aircraft(type_code, category=None):
     code = str(type_code or "").strip().upper()
     category = str(category or "").strip().upper()
 
-    # Prefer a known aircraft model.
+    # Manual aircraft overrides.
     if code in ICON_TYPES:
         return ICON_TYPES[code]
 
-    # Rotorcraft emitter category.
-    if category == "A7":
-        return "helicopter"
-
-    # Do not guess propulsion from weight category.
-    return "unknown"
-
+    # ICAO aircraft database.
+    return classify_icao(code, category)
 
 
 def config():
