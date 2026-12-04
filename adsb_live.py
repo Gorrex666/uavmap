@@ -1,4 +1,9 @@
-"""adsb.fi point queries around an airport (or a fixed point) for the informational map overlay."""
+"""Point queries around an airport (or a fixed point) for the informational map overlay.
+
+Several free networks are asked in parallel (config.ini [adsb] sources: adsb.fi, airplanes.live),
+each on its own thread with its own rate limit and back-off. Their raw reports are merged by
+aircraft address, keeping the newest position, before the filters run: an aircraft seen by both
+networks is drawn and counted once."""
 import json
 import math
 import re
@@ -13,7 +18,53 @@ import adsb_feed
 from adsb_diagnostics import config_number, diagnostics
 
 API = "https://opendata.adsb.fi/api/v3"
+# point query URL per network (same readsb JSON: "now" + "ac" rows); radius in nautical miles
+PROVIDERS = {
+    "adsb.fi": API + "/lat/{lat:.6f}/lon/{lon:.6f}/dist/{nm}",
+    "airplanes.live": "https://api.airplanes.live/v2/point/{lat:.6f}/{lon:.6f}/{nm}",
+}
 MAX_BYTES = 2 * 1024 * 1024
+
+
+def sources(settings):
+    """The networks to ask, in config.ini order; unknown names are skipped, none = adsb.fi."""
+    names = [n.strip().lower() for n in str(settings.get("sources", "adsb.fi")).split(",")]
+    picked = [n for n in dict.fromkeys(names) if n in PROVIDERS]
+    return picked or ["adsb.fi"]
+
+
+def payload_time(payload):
+    """The answer's "now" in seconds (readsb gives milliseconds), or None."""
+    if not isinstance(payload, dict):
+        return None
+    t = numeric(payload.get("now"))
+    if t is None or t <= 0:
+        return None
+    return t / 1000 if t >= 100_000_000_000 else t
+
+
+def merge(answers, now):
+    """One readsb payload from several answers [(payload, received wall time)], at wall time now.
+    Each row's seen_pos is made relative to now (its answer's own age added); for an aircraft in
+    more than one answer the row with the newest position wins."""
+    best = {}
+    for payload, received in answers:
+        stamp = payload_time(payload)
+        if stamp is None or not isinstance(payload.get("ac"), list):
+            continue
+        shift = max(0, received - stamp) + max(0, now - received)
+        for row in payload["ac"]:
+            if not isinstance(row, dict):
+                continue
+            seen = numeric(row.get("seen_pos"))
+            ident = row.get("hex")
+            if seen is None or not isinstance(ident, str):
+                continue
+            row = dict(row, seen_pos=seen + shift)
+            key = ident.lower()
+            if key not in best or row["seen_pos"] < best[key]["seen_pos"]:
+                best[key] = row
+    return {"now": now, "ac": list(best.values())}
 
 
 def numeric(value):
@@ -122,21 +173,30 @@ def normalize(payload, center, settings, received_at, hidden=None):
     return aircraft
 
 
-def fetch(center, settings, hidden=None):
+def fetch_raw(center, settings, provider="adsb.fi"):
+    """One network's answer: (payload, wall time received). Raises on errors."""
     lat, lon = center
     radius_km = config_number(settings["fetch_radius_km"], 10, 0.1)
     radius_nm = min(250, math.ceil(radius_km / 1.852))
     timeout = min(10, config_number(settings["timeout_ms"], 3000, 500) / 1000)
     req = Request(
-        f"{API}/lat/{lat:.6f}/lon/{lon:.6f}/dist/{radius_nm}",
+        PROVIDERS[provider].format(lat=lat, lon=lon, nm=radius_nm),
         headers={"Accept": "application/json", "User-Agent": "UAVMap/ADS-B"},
     )
     with urlopen(req, timeout=timeout) as response:
         body = response.read(MAX_BYTES + 1)
     if len(body) > MAX_BYTES:
         raise ValueError("ADS-B response too large")
+    payload = json.loads(body)
+    if payload_time(payload) is None or not isinstance(payload.get("ac"), list):
+        raise ValueError("not an aircraft answer")
+    return payload, time.time()
+
+
+def fetch(center, settings, hidden=None, provider="adsb.fi"):
+    payload, received_wall = fetch_raw(center, settings, provider)
     received = time.monotonic()
-    return normalize(json.loads(body), center, settings, time.time(), hidden), received
+    return normalize(payload, center, settings, received_wall, hidden), received
 
 
 def retry_after(value):
@@ -162,6 +222,8 @@ class LiveFeed:
         self.fetched_center = None
         self.hidden = {}
         self.status = "waiting"
+        self.answers = {}    # network -> (payload, wall time received, center)
+        self.statuses = {}   # network -> connected / waiting / rate_limited / unavailable
 
     def place(self, settings):
         """(center, airport): where to look. center is None for an unknown airport code."""
@@ -176,12 +238,24 @@ class LiveFeed:
         return self.place(adsb_feed.config())[0]
 
     def run(self, stop):
+        """One polling thread per network (each keeps its own rate limit and back-off)."""
+        threads = [threading.Thread(target=self.poll, args=(name, stop), daemon=True) for name in PROVIDERS]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+
+    def poll(self, provider, stop):
         while not stop.is_set():
             settings = adsb_feed.config()
-            if not adsb_feed.enabled(settings):
+            if not adsb_feed.enabled(settings) or provider not in sources(settings):
                 with self.lock:
-                    self.aircraft, self.received, self.status = [], None, "waiting"
-                diagnostics.close()
+                    self.answers.pop(provider, None)
+                    self.statuses.pop(provider, None)
+                    if not adsb_feed.enabled(settings):
+                        self.aircraft, self.received, self.status = [], None, "waiting"
+                if provider == "adsb.fi" and not adsb_feed.enabled(settings):
+                    diagnostics.close()
                 stop.wait(1)
                 continue
             center, _ = self.place(settings)
@@ -191,13 +265,12 @@ class LiveFeed:
                     self.aircraft, self.received, self.status = [], None, "unknown_airport"
                 stop.wait(2)
                 continue
-            # Provider limit is one request per second. Poll independently of browser tabs.
+            # Each network allows one request per second. Poll independently of browser tabs.
             delay = min(3600, config_number(settings["live_refresh_ms"], 1000, 1000) / 1000)
             retry = min(3600, config_number(settings["retry_delay_ms"], 5000, 0) / 1000)
             started = time.monotonic()
             try:
-                hidden = {}
-                aircraft, received = fetch(center, settings, hidden)
+                payload, received = fetch_raw(center, settings, provider)
             except HTTPError as error:
                 error.close()
                 status = "rate_limited" if error.code == 429 else "unavailable"
@@ -210,22 +283,43 @@ class LiveFeed:
             else:
                 status = "connected"
                 with self.lock:
-                    self.aircraft, self.received, self.status = aircraft, received, status
-                    self.fetched_center, self.hidden = center, hidden
-            if status != "connected":
-                with self.lock:
-                    self.status = status
-                    if self.fetched_center != center:   # the airport changed: old positions are elsewhere
-                        self.aircraft, self.received = [], None
-            diagnostics.record(settings, "provider_poll", source="adsb.fi",
+                    self.answers[provider] = (payload, received, center)
+            with self.lock:
+                self.statuses[provider] = status
+                self.combine(settings, center)
+            diagnostics.record(settings, "provider_poll", source=provider,
                                duration_ms=(time.monotonic() - started) * 1000, status=status)
             stop.wait(min(delay, threading.TIMEOUT_MAX / 2))
+
+    def combine(self, settings, center):
+        """Merge the latest answers of the networks in use (call with the lock held)."""
+        names = sources(settings)
+        states = [self.statuses.get(n, "waiting") for n in names]
+        self.status = ("connected" if "connected" in states else "rate_limited" if "rate_limited" in states
+                       else "unavailable" if "unavailable" in states else "waiting")
+        answers = [(p, t) for n, (p, t, c) in self.answers.items() if n in names and c == center]
+        if not answers:
+            if self.fetched_center != center:   # the airport changed: old positions are elsewhere
+                self.aircraft, self.received = [], None
+            return
+        now = time.time()
+        hidden = {}
+        try:
+            aircraft = normalize(merge(answers, now), center, settings, now, hidden)
+        except ValueError:
+            return
+        self.aircraft, self.received = aircraft, time.monotonic()
+        self.fetched_center, self.hidden = center, hidden
 
     def snapshot(self):
         settings = adsb_feed.config()
         active = adsb_feed.enabled(settings)
-        state = adsb_feed.overlay_state(settings, "adsb.fi", active=active)
+        names = sources(settings)
+        state = adsb_feed.overlay_state(settings, " + ".join(names), active=active)
+        state["live"] = True
         if active:
+            with self.lock:
+                state["sources"] = {n: self.statuses.get(n, "waiting") for n in names}
             center, state["airport"] = self.place(settings)
             state["center"] = center
             with self.lock:

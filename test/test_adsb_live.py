@@ -74,9 +74,9 @@ class AdsbLiveTest(unittest.TestCase):
         stop = Mock()
         stop.is_set.side_effect = [False, True]
         with patch.object(adsb_feed, "config", return_value=self.settings), \
-             patch.object(adsb_live, "fetch", side_effect=error), \
+             patch.object(adsb_live, "fetch_raw", side_effect=error), \
              patch.object(adsb_live.time, "monotonic", return_value=15) as clock:
-            feed.run(stop)
+            feed.poll("adsb.fi", stop)
             stop.wait.assert_called_once_with(120)
             snapshot = feed.snapshot()
             self.assertEqual(snapshot["status"], "rate_limited")
@@ -99,8 +99,9 @@ class AdsbLiveTest(unittest.TestCase):
         states = []
         stop.wait.side_effect = lambda delay: states.append(feed.snapshot()["status"])
         with patch.object(adsb_feed, "config", return_value=self.settings), \
-             patch.object(adsb_live, "fetch", side_effect=[IncompleteRead(b""), ([], 1)]):
-            feed.run(stop)
+             patch.object(adsb_live, "fetch_raw",
+                          side_effect=[IncompleteRead(b""), (dict(now=self.now, ac=[]), self.now)]):
+            feed.poll("adsb.fi", stop)
             self.assertEqual(states, ["unavailable", "connected"])
             self.assertEqual(feed.snapshot()["center"], self.center)
 
@@ -110,8 +111,9 @@ class AdsbLiveTest(unittest.TestCase):
         stop = Mock()
         stop.is_set.side_effect = [False, True]
         with patch.object(adsb_feed, "config", return_value=self.settings), \
-             patch.object(adsb_live, "fetch") as fetch:
-            feed.run(stop)
+             patch.object(adsb_live, "fetch_raw") as fetch:
+            feed.poll("adsb.fi", stop)
+            feed.poll("airplanes.live", Mock(is_set=Mock(side_effect=[False, True])))
             fetch.assert_not_called()
             self.assertFalse(feed.snapshot()["active"])
 
@@ -125,8 +127,8 @@ class AirportModeTest(unittest.TestCase):
         stop = Mock()
         stop.is_set.side_effect = [False, True]
         with patch.object(adsb_feed, "config", return_value=self.settings), \
-             patch.object(adsb_live, "fetch", **fetch) as mock:
-            feed.run(stop)
+             patch.object(adsb_live, "fetch_raw", **fetch) as mock:
+            feed.poll("adsb.fi", stop)
             return mock, feed.snapshot()
 
     def test_airport_lookup(self):
@@ -142,7 +144,8 @@ class AirportModeTest(unittest.TestCase):
             self.assertIsNone(adsb_feed.airport(code))
 
     def test_default_mode_queries_around_the_configured_airport(self):
-        fetch, snapshot = self.run_once(adsb_live.LiveFeed(), return_value=([], 1))
+        now = adsb_live.time.time()
+        fetch, snapshot = self.run_once(adsb_live.LiveFeed(), return_value=(dict(now=now, ac=[]), now))
         center = fetch.call_args.args[0]
         self.assertEqual(center, adsb_feed.airport("AEP")[:2])
         self.assertEqual(snapshot["status"], "connected")
@@ -160,11 +163,8 @@ class AirportModeTest(unittest.TestCase):
     def test_changing_the_airport_drops_positions_from_the_old_one(self):
         row = dict(hex="abc012", lat=-34.56, lon=-58.41, seen_pos=0, alt_baro=1000, t="C172")
         feed = adsb_live.LiveFeed()
-        with patch.object(adsb_live.time, "time", return_value=self.now):
-            aircraft = adsb_live.normalize(dict(now=self.now, ac=[row]),
-                                           adsb_feed.airport("AEP")[:2], self.settings, self.now)
-        self.assertEqual(len(aircraft), 1)
-        _, snapshot = self.run_once(feed, return_value=(aircraft, adsb_live.time.monotonic()))
+        now = adsb_live.time.time()
+        _, snapshot = self.run_once(feed, return_value=(dict(now=now, ac=[row]), now))
         self.assertEqual(len(snapshot["aircraft"]), 1)
         self.settings["airport"] = "SAEZ"
         with patch.object(adsb_feed, "config", return_value=self.settings):
@@ -193,12 +193,11 @@ class HiddenCountTest(unittest.TestCase):
         feed = adsb_live.LiveFeed((0, 0))
         stop = Mock()
         stop.is_set.side_effect = [False, True]
-        def fake_fetch(center, settings, hidden):
-            hidden["ground"] = 3
-            return [], 1
+        now = adsb_live.time.time()
+        ground = [dict(hex=f"abc01{i}", alt_baro="ground", lat=0, lon=0.001, seen_pos=0.5) for i in range(3)]
         with patch.object(adsb_feed, "config", return_value=adsb_feed.DEFAULTS.copy()), \
-             patch.object(adsb_live, "fetch", side_effect=fake_fetch):
-            feed.run(stop)
+             patch.object(adsb_live, "fetch_raw", return_value=(dict(now=now, ac=ground), now)):
+            feed.poll("adsb.fi", stop)
             self.assertEqual(feed.snapshot()["hidden"], {"ground": 3})
 
 
@@ -265,13 +264,60 @@ class ThresholdTest(unittest.TestCase):
 
 class RequestRateTest(unittest.TestCase):
     def test_never_more_than_one_request_a_second(self):
-        # adsb.fi: "rate limited to 1 request per second"; the wait comes after each answer
+        # adsb.fi and airplanes.live: 1 request per second each; the wait comes after each answer
         for configured, expected in (("1000", 1.0), ("200", 1.0), ("0", 1.0), ("2500", 2.5)):
             settings = dict(adsb_feed.DEFAULTS, live_refresh_ms=configured)
             feed = adsb_live.LiveFeed((0, 0))
             stop = Mock()
             stop.is_set.side_effect = [False, True]
             with patch.object(adsb_feed, "config", return_value=settings), \
-                 patch.object(adsb_live, "fetch", return_value=([], 1)):
-                feed.run(stop)
+                 patch.object(adsb_live, "fetch_raw", return_value=(dict(now=1, ac=[]), 1)):
+                feed.poll("airplanes.live", stop)
             self.assertEqual(stop.wait.call_args.args[0], expected, configured)
+
+
+class TwoSourcesTest(unittest.TestCase):
+    def test_both_networks_are_polled_and_merged(self):
+        now = adsb_live.time.time()
+        row = dict(hex="abc012", lat=0, lon=0.01, alt_baro=1000, track=90)
+        answers = {"adsb.fi": [dict(row, seen_pos=3), dict(row, hex="abc013", seen_pos=1)],
+                   "airplanes.live": [dict(row, seen_pos=0.5, lon=0.02)]}
+        feed = adsb_live.LiveFeed((0, 0))
+        asked = []
+        def fake(center, settings, provider):
+            asked.append(provider)
+            return dict(now=now, ac=answers[provider]), now
+        with patch.object(adsb_feed, "config", return_value=adsb_feed.DEFAULTS.copy()), \
+             patch.object(adsb_live, "fetch_raw", side_effect=fake):
+            for name in ("adsb.fi", "airplanes.live"):
+                feed.poll(name, Mock(is_set=Mock(side_effect=[False, True])))
+            snap = feed.snapshot()
+        self.assertEqual(asked, ["adsb.fi", "airplanes.live"])
+        by_id = {a["id"]: a for a in snap["aircraft"]}
+        self.assertEqual(sorted(by_id), ["abc012", "abc013"])   # abc012 once
+        self.assertEqual(by_id["abc012"]["lon"], 0.02)           # the newer report
+        self.assertEqual(snap["sources"], {"adsb.fi": "connected", "airplanes.live": "connected"})
+        self.assertEqual(snap["status"], "connected")
+        self.assertTrue(snap["live"])
+
+    def test_one_network_down_still_shows_the_other(self):
+        now = adsb_live.time.time()
+        feed = adsb_live.LiveFeed((0, 0))
+        row = dict(hex="abc012", lat=0, lon=0.01, alt_baro=1000, seen_pos=0.2)
+        with patch.object(adsb_feed, "config", return_value=adsb_feed.DEFAULTS.copy()), \
+             patch.object(adsb_live, "fetch_raw", side_effect=[OSError("down"), (dict(now=now, ac=[row]), now)]):
+            feed.poll("adsb.fi", Mock(is_set=Mock(side_effect=[False, True])))
+            feed.poll("airplanes.live", Mock(is_set=Mock(side_effect=[False, True])))
+            snap = feed.snapshot()
+        self.assertEqual([a["id"] for a in snap["aircraft"]], ["abc012"])
+        self.assertEqual(snap["sources"], {"adsb.fi": "unavailable", "airplanes.live": "connected"})
+        self.assertEqual(snap["status"], "connected")
+
+    def test_a_network_left_out_of_sources_is_not_asked(self):
+        settings = dict(adsb_feed.DEFAULTS, sources="adsb.fi")
+        feed = adsb_live.LiveFeed((0, 0))
+        with patch.object(adsb_feed, "config", return_value=settings), \
+             patch.object(adsb_live, "fetch_raw") as fetch:
+            feed.poll("airplanes.live", Mock(is_set=Mock(side_effect=[False, True])))
+            fetch.assert_not_called()
+            self.assertEqual(feed.snapshot()["sources"], {"adsb.fi": "waiting"})

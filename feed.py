@@ -124,7 +124,7 @@ class Handler(BaseHTTPRequestHandler):
                     msg = f"data: {body}\n\n" if changed else ": keepalive\n\n"
                     self.wfile.write(msg.encode())
                     self.wfile.flush()
-            except (BrokenPipeError, ConnectionResetError):
+            except ConnectionError:   # page closed (Windows: ConnectionAbortedError)
                 pass
         else:
             self.send_error(404)

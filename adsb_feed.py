@@ -14,6 +14,7 @@ from paths import APP, DATA
 DEFAULTS = {
     "enabled": "yes",
     "airport": "SABE",
+    "sources": "adsb.fi, airplanes.live",
     "refresh_ms": "250",
     "live_refresh_ms": "1000",
     "timeout_ms": "3000",
