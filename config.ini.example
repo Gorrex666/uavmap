@@ -361,9 +361,9 @@ trace = yes
 # icon_style = auto
 #     auto = an icon by aircraft size, like FlightRadar24 (helicopter, light, twin_prop,
 #     four_prop, small_jet, airliner, heavy, quad_jet, glider, balloon, drone,
-#     ground_vehicle; unknown = a plain plane), from the ICAO aircraft database, or the
-#     ADS-B size category when the type is not known; or one icon for all: one of those
-#     names, or plane, diamond, triangle, radar, target.
+#     ground_vehicle; unknown = an X), from the ICAO aircraft database, or the ADS-B size
+#     category when the type is not known; or one icon for all: one of those names, or
+#     plane, diamond, triangle, radar, target.
 # icon_scale = 1.0
 #     Multiplies every icon size below (icons are kept within 8-128 px).
 # icon_size_px = 24

@@ -156,11 +156,11 @@ window.ADSB_ICONS = {
         <rect x="-4" y="-6" width="8" height="3.5" rx="1" fill="#665414"/>
     `,
 
-    // type and size not known: a plain plane (not a diamond, as FlightRadar24 does)
+    // type and size not known: an X (filled, so it gets the outline like the others)
     unknown: `
         <path d="
-            M0,-14 L2,-11 L2,-4 L12,3 L12,6 L2,2 L2,9 L6,12 L6,14
-            L0,11 L-6,14 L-6,12 L-2,9 L-2,2 L-12,6 L-12,3 L-2,-4 L-2,-11 Z
+            M-8,-11 L0,-3 L8,-11 L11,-8 L3,0 L11,8
+            L8,11 L0,3 L-8,11 L-11,8 L-3,0 L-11,-8 Z
         "/>
     `
 };

@@ -21,7 +21,7 @@ def lookup_aircraft(type_code):
 # Like FlightRadar24, aircraft are grouped by size, one icon per group: the ICAO type class
 # ("L2J" = landplane, 2 engines, jet) and wake category decide; without a known type, the
 # ADS-B emitter category (A1 light ... A5 heavy, B1 glider, B2 balloon, B6 drone, C1/C2
-# ground vehicles) picks the size. Never a diamond: the last fallback is a generic plane.
+# ground vehicles) picks the size. The last fallback ("unknown") is drawn as an X.
 CATEGORY_ICONS = {
     "A1": "light", "A2": "small_jet", "A3": "airliner", "A4": "airliner", "A5": "heavy",
     "A6": "small_jet", "A7": "helicopter", "B1": "glider", "B2": "balloon", "B4": "light",
