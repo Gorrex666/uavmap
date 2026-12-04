@@ -11,6 +11,7 @@ window.ADSB = (() => {
     let freshnessTimer = null;
     let animation = null;   // dead reckoning between updates (live mode)
     let lastFrame = -Infinity;
+    let showLead = false;
 
     const markers = new Map();
     const leadMarkers = new Map();
@@ -109,6 +110,13 @@ window.ADSB = (() => {
         newMarker = smoothMarkers();
 
         layer = L.layerGroup().addTo(map);
+        showLead = map.getZoom() >= 17;
+        map.on("zoomend", () => {
+            const visible = map.getZoom() >= 17;
+            if (visible === showLead) return;
+            showLead = visible;
+            if (lastRender) render(lastRender.data, lastRender.measuredSince);
+        });
 
         const control = L.control({
             position: "topleft"
@@ -450,7 +458,7 @@ window.ADSB = (() => {
                 if (marker.options.opacity !== opacity) marker.setOpacity(opacity);
             }
 
-            if (live && quality === "fresh" && !a.on_ground && opacity > 0 && leadMs > 0
+            if (showLead && live && quality === "fresh" && !a.on_ground && opacity > 0 && leadMs > 0
                     && Number.isFinite(a.speed_mps) && a.speed_mps > 0 && Number.isFinite(a.track)) {
                 const coordinates = leadCoordinates(a, p, leadMs);
                 m.lead = leadMarkers.get(a.id);
@@ -540,6 +548,7 @@ window.ADSB = (() => {
     function clear() {
         clearTimeout(freshnessTimer);
         stopAnimation();
+        lastRender = null;
         motion.clear();
         liveBounds = null;
         if (layer) layer.clearLayers();
