@@ -109,6 +109,16 @@
 .adsb-anim.on { opacity: 1; color: #ffcf00; border-color: #ffcf00; }
 .adsb-anim[hidden] { display: none; }
 
+.adsb-lead-diamond {
+    display: block;
+    width: 100%;
+    height: 100%;
+    box-sizing: border-box;
+    border: 2px solid #63e7ff;
+    box-shadow: 0 0 0 1px #15222a;
+    transform: rotate(45deg);
+}
+
 /* Aircraft visibility fix */
 .adsb-marker {
     overflow: visible !important;

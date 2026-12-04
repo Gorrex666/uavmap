@@ -10,7 +10,7 @@ import textwrap
 
 import adsb_feed
 
-MARK = "# uavmap settings (layout 6)."
+MARK = "# uavmap settings (layout 7)."
 
 # (section, one-line summary for the map of the file, [group of (key, default, note), ...])
 # A blank line separates the groups of a section.
@@ -164,6 +164,9 @@ SECTIONS = [
          "reported ground speed. no = it jumps at each answer. The A button changes this."),
         ("animation_fps", "0", "Redraws a second for the glide. 0 = every screen refresh (smoothest); a "
          "number caps it, for slow computers (30 = every second frame on a 60 Hz screen)."),
+        ("aircraft_position_lead_ms", "330", "Draw a small cyan diamond this many ms ahead of the displayed "
+         "aircraft, along its reported ground track. 0 hides the diamond. The default comes from a display "
+         "latency test with animation on. Only fresh airborne positions with speed and track get a diamond."),
     ], [
         ("icon_style", "auto", "auto = an icon by aircraft size, like FlightRadar24 (helicopter, light, "
          "twin_prop, four_prop, small_jet, airliner, heavy, quad_jet, glider, balloon, drone, "

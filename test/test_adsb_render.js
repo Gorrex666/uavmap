@@ -224,6 +224,41 @@ test("live aircraft move along their track between updates (dead reckoning)", ()
     assert.equal(marker.getLatLng().lng, 0);
 });
 
+test("the estimate diamond leads the displayed aircraft by the configured time", () => {
+    const { ADSB, markers, advance, status } = setup();
+    const plane = { id: "a1", lat: 0, lon: 0, altitude_m: 300, track: 90, speed_mps: 100,
+                    age_ms: 1000, quality: "fresh", stale_in_ms: 4000, expire_in_ms: 14000 };
+    const data = { source: "adsb.fi", active: true, status: "connected", aircraft: [plane] };
+    const leadMetres = () => {
+        const [aircraft, diamond] = markers;
+        return (diamond.getLatLng().lng - aircraft.getLatLng().lng) * 111195;
+    };
+
+    ADSB.render(data);
+    assert.equal(markers.size, 2);
+    assert.match([...markers][1].options.icon.options.html, /adsb-lead-diamond/);
+    assert.match(status.title, /1 aircraft shown/);
+    assert.ok(Math.abs(leadMetres() - 33) < 0.05);
+    advance(1000);
+    assert.ok(Math.abs(leadMetres() - 33) < 0.05);
+
+    ADSB.render({ ...data, settings: { aircraft_position_lead_ms: "500", animate_aircraft: "no" } });
+    assert.equal([...markers][0].getLatLng().lng, 0);
+    assert.ok(Math.abs(leadMetres() - 50) < 0.05);
+    advance(4000);
+    assert.equal(markers.size, 1);
+
+    ADSB.render({ ...data, settings: { aircraft_position_lead_ms: "0" } });
+    assert.equal(markers.size, 1);
+    ADSB.render({ ...data, aircraft: [{ ...plane, track: null }] });
+    assert.equal(markers.size, 1);
+    ADSB.render({ ...data, aircraft: [{ ...plane, on_ground: true }] });
+    assert.equal(markers.size, 1);
+    ADSB.render(data);
+    ADSB.render({ ...data, aircraft: [] });
+    assert.equal(markers.size, 0);
+});
+
 test("live status says how many aircraft the filters hid, and why", () => {
     const { ADSB, status } = setup();
     ADSB.render({ source: "adsb.fi", active: true, status: "connected", aircraft: [], center: [0, 0],
