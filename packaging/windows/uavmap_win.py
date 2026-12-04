@@ -125,6 +125,9 @@ def selftest():
     import adsb_feed
     assert adsb_feed.airport("SABE"), "airports.csv missing"
     print("airport list OK")
+    # B350 uses the ICAO database because it has no manual icon override.
+    assert adsb_feed.classify_aircraft("B350") == "twin_prop", "ICAO aircraft database missing or invalid"
+    print("ICAO aircraft database OK")
     print("selftest OK")
 
 

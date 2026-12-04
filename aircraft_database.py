@@ -1,7 +1,8 @@
 import json
-from pathlib import Path
 
-DATABASE_PATH = Path(__file__).with_name("icao_aircraft.json")
+from paths import APP
+
+DATABASE_PATH = APP / "icao_aircraft.json"
 
 try:
     AIRCRAFT = json.loads(
