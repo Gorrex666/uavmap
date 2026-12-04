@@ -18,34 +18,39 @@ def lookup_aircraft(type_code):
     return AIRCRAFT.get(code)
 
 
+# Like FlightRadar24, aircraft are grouped by size, one icon per group: the ICAO type class
+# ("L2J" = landplane, 2 engines, jet) and wake category decide; without a known type, the
+# ADS-B emitter category (A1 light ... A5 heavy, B1 glider, B2 balloon, B6 drone, C1/C2
+# ground vehicles) picks the size. The last fallback ("unknown") is drawn as an X.
+CATEGORY_ICONS = {
+    "A1": "light", "A2": "small_jet", "A3": "airliner", "A4": "airliner", "A5": "heavy",
+    "A6": "small_jet", "A7": "helicopter", "B1": "glider", "B2": "balloon", "B4": "light",
+    "B6": "drone", "C1": "ground_vehicle", "C2": "ground_vehicle",
+}
+SPECIAL = ("glider", "balloon", "drone", "ground_vehicle")
+
+
 def classify_icao(type_code, category=None):
     category = str(category or "").strip().upper()
+    by_category = CATEGORY_ICONS.get(category)
+    if by_category in SPECIAL:   # a vehicle, balloon, drone or glider says so itself
+        return by_category
     aircraft = lookup_aircraft(type_code)
-
-    if aircraft:
-        description = aircraft.get("class") or ""
-        wake = aircraft.get("wake") or ""
-
-        if len(description) == 3:
-            kind, engines, propulsion = description
-
-            if kind == "H":
-                return "helicopter"
-
-            if kind in ("L", "A", "S"):
-                if propulsion in ("P", "T"):
-                    if engines == "1":
-                        return "light"
-                    if engines == "2":
-                        return "twin_prop"
-
-                if propulsion == "J":
-                    if wake in ("H", "J"):
-                        return "heavy"
-                    if engines == "1" or wake == "L":
-                        return "small_jet"
-
-    if category == "A7":
-        return "helicopter"
-
-    return "unknown"
+    description = (aircraft or {}).get("class") or ""
+    wake = ((aircraft or {}).get("wake") or "")[:1]
+    if len(description) == 3:
+        kind, engines, propulsion = description
+        n = int(engines) if engines.isdigit() else 2   # "C" = coupled engines
+        if kind in ("H", "G"):        # helicopter, gyrocopter
+            return "helicopter"
+        if kind == "T":               # tiltrotor
+            return "twin_prop"
+        if propulsion in ("P", "T", "E"):
+            return "light" if n <= 1 else "twin_prop" if n == 2 else "four_prop"
+        if propulsion == "J":
+            if n >= 4 or (n == 3 and wake in ("H", "J")):
+                return "quad_jet"
+            if wake in ("H", "J"):
+                return "heavy"
+            return "small_jet"        # business, regional and military jets (airliners are listed by name)
+    return by_category or "unknown"

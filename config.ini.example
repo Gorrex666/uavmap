@@ -1,4 +1,4 @@
-# uavmap settings (layout 5). Notes on every setting: README at the end of this file.
+# uavmap settings (layout 6). Notes on every setting: README at the end of this file.
 # Edit a value and save (here, or in the config.ini box at the bottom of the page's left
 # panel): the app uses most settings at once, no restart. Updates never replace this file.
 
@@ -92,6 +92,12 @@ small_jet_size_px = 32
 airliner_size_px = 36
 heavy_size_px = 40
 unknown_size_px = 28
+four_prop_size_px = 36
+quad_jet_size_px = 44
+glider_size_px = 30
+balloon_size_px = 24
+drone_size_px = 22
+ground_vehicle_size_px = 18
 icon_color = #ffcf00
 icon_opacity = 1.0
 stale_icon_opacity = 0.35
@@ -353,9 +359,11 @@ trace = yes
 #     Redraws a second for the glide. 0 = every screen refresh (smoothest); a number caps
 #     it, for slow computers (30 = every second frame on a 60 Hz screen).
 # icon_style = auto
-#     auto = an icon for the aircraft's type (helicopter, light, twin_prop, small_jet,
-#     airliner, heavy, unknown); or one icon for all: one of those names, or plane, diamond,
-#     triangle, radar, target.
+#     auto = an icon by aircraft size, like FlightRadar24 (helicopter, light, twin_prop,
+#     four_prop, small_jet, airliner, heavy, quad_jet, glider, balloon, drone,
+#     ground_vehicle; unknown = an X), from the ICAO aircraft database, or the ADS-B size
+#     category when the type is not known; or one icon for all: one of those names, or
+#     plane, diamond, triangle, radar, target.
 # icon_scale = 1.0
 #     Multiplies every icon size below (icons are kept within 8-128 px).
 # icon_size_px = 24
@@ -373,7 +381,19 @@ trace = yes
 # heavy_size_px = 40
 #     Icon size in px: wide-body airliners.
 # unknown_size_px = 28
-#     Icon size in px: type not known.
+#     Icon size in px: type and size not known.
+# four_prop_size_px = 36
+#     Icon size in px: four-engine propeller aircraft (C-130, A400M).
+# quad_jet_size_px = 44
+#     Icon size in px: four-engine jets (747, A340, A380).
+# glider_size_px = 30
+#     Icon size in px: gliders.
+# balloon_size_px = 24
+#     Icon size in px: balloons.
+# drone_size_px = 22
+#     Icon size in px: drones (that send ADS-B).
+# ground_vehicle_size_px = 18
+#     Icon size in px: airport ground vehicles.
 # icon_color = #ffcf00
 #     Icon colour (#rrggbb).
 # icon_opacity = 1.0

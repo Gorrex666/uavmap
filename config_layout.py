@@ -10,7 +10,7 @@ import textwrap
 
 import adsb_feed
 
-MARK = "# uavmap settings (layout 5)."
+MARK = "# uavmap settings (layout 6)."
 
 # (section, one-line summary for the map of the file, [group of (key, default, note), ...])
 # A blank line separates the groups of a section.
@@ -165,9 +165,11 @@ SECTIONS = [
         ("animation_fps", "0", "Redraws a second for the glide. 0 = every screen refresh (smoothest); a "
          "number caps it, for slow computers (30 = every second frame on a 60 Hz screen)."),
     ], [
-        ("icon_style", "auto", "auto = an icon for the aircraft's type (helicopter, light, twin_prop, "
-         "small_jet, airliner, heavy, unknown); or one icon for all: one of those names, or plane, diamond, "
-         "triangle, radar, target."),
+        ("icon_style", "auto", "auto = an icon by aircraft size, like FlightRadar24 (helicopter, light, "
+         "twin_prop, four_prop, small_jet, airliner, heavy, quad_jet, glider, balloon, drone, "
+         "ground_vehicle; unknown = an X), from the ICAO aircraft database, or the ADS-B "
+         "size category when the type is not known; or one icon for all: one of those names, or plane, "
+         "diamond, triangle, radar, target."),
         ("icon_scale", "1.0", "Multiplies every icon size below (icons are kept within 8-128 px)."),
         ("icon_size_px", "24", "Icon size in px for an icon whose own size is not set below."),
         ("helicopter_size_px", "30", "Icon size in px: helicopters."),
@@ -176,7 +178,13 @@ SECTIONS = [
         ("small_jet_size_px", "32", "Icon size in px: business and regional jets."),
         ("airliner_size_px", "36", "Icon size in px: narrow-body airliners."),
         ("heavy_size_px", "40", "Icon size in px: wide-body airliners."),
-        ("unknown_size_px", "28", "Icon size in px: type not known."),
+        ("unknown_size_px", "28", "Icon size in px: type and size not known."),
+        ("four_prop_size_px", "36", "Icon size in px: four-engine propeller aircraft (C-130, A400M)."),
+        ("quad_jet_size_px", "44", "Icon size in px: four-engine jets (747, A340, A380)."),
+        ("glider_size_px", "30", "Icon size in px: gliders."),
+        ("balloon_size_px", "24", "Icon size in px: balloons."),
+        ("drone_size_px", "22", "Icon size in px: drones (that send ADS-B)."),
+        ("ground_vehicle_size_px", "18", "Icon size in px: airport ground vehicles."),
         ("icon_color", "#ffcf00", "Icon colour (#rrggbb)."),
         ("icon_opacity", "1.0", "Icon opacity, 0-1."),
         ("stale_icon_opacity", "0.35", "Opacity of a dimmed (old) position, 0-1."),

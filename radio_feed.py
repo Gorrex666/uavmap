@@ -453,7 +453,8 @@ def load_demo():
     if settings["source"] == "replay" and settings["replay_file"] == DEMO_NAME and replay["file"] == DEMO_NAME:
         replay_control("seek", 0)   # already loaded: play it again from the start
         return replay_control("play")
-    return apply({"source": "replay", "replay_file": DEMO_NAME})
+    # not saved: the next start comes back to the source chosen before (radio), not the demo
+    return apply({"source": "replay", "replay_file": DEMO_NAME}, save=False)
 
 
 # ---- replay -----------------------------------------------------------------------------
@@ -931,6 +932,13 @@ def start(source=None, demo=False):
         settings = clean(json.loads(SETTINGS_FILE.read_text()))
     except (OSError, ValueError):
         pass
+    if settings["source"] == "replay" and settings["replay_file"] == DEMO_NAME:
+        # 0.51-0.523 saved the demo as the telemetry source: never start on it
+        settings = clean({"source": DEFAULTS["source"], "replay_file": ""})
+        try:
+            SETTINGS_FILE.write_text(json.dumps(settings, indent=1))
+        except OSError:
+            pass
     if source:
         settings = clean({"source": source})
     port = config().get("udp_port")   # also creates config.ini on the first start

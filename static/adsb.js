@@ -49,24 +49,18 @@ window.ADSB = (() => {
         `,
 
         radar: `
-            <rect x="-5" y="-5"
-                  width="10" height="10"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="2"/>
+            <rect class="line" x="-5" y="-5"
+                  width="10" height="10"/>
             <circle cx="0" cy="0" r="2"/>
         `,
 
         target: `
-            <path d="
+            <path class="line" d="
                 M-11,-5 V-11 H-5
                 M5,-11 H11 V-5
                 M11,5 V11 H5
                 M-5,11 H-11 V5
-            "
-            stroke="currentColor"
-            stroke-width="2"
-            fill="none"/>
+            "/>
             <path d="M0,-7 L5,6 L0,3 L-5,6 Z"/>
         `
     };
