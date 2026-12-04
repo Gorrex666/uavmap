@@ -25,8 +25,9 @@ import numpy as np
 import los_settings
 from paths import DATA
 
-# Every preset: 5 m rays, 5 m steps along each ray, 5 m route samples; full detail up to full_km
-FIXED = dict(step_m=5.0, los_step_m=5.0, bin_m=5.0, los_half_w=15.0, scale=2, los_scale=2)
+# Every preset (0.524): a ray every 2 m on 2 m route samples (rays sit on samples), 5 m steps
+# along each ray; full detail up to full_km
+FIXED = dict(step_m=2.0, los_step_m=2.0, bin_m=5.0, los_half_w=15.0, scale=2, los_scale=2)
 PRESETS = {
     "LOW": dict(FIXED, full_km=5),
     "MID": dict(FIXED, full_km=10),
@@ -66,7 +67,7 @@ def preset_label(name, values=None):
         txt = f"Custom: {v['los_step_m']:g} m rays, {v['bin_m']:g} m steps, up to {v['full_km']:g} km"
         return txt + (" (below 5 m)" if fine > 5 else "")
     extra = {"MID": " (default)", "EXTREME": " (graphics card recommended)"}.get(name, "")
-    return f"{name.title()}: 5 m detail up to {v['full_km']:g} km{extra}"
+    return f"{name.title()}: {v['los_step_m']:g} m rays up to {v['full_km']:g} km{extra}"
 
 
 class _Preset:
@@ -801,7 +802,7 @@ def estimate(text, home=None, alt_mode="auto", home_alt=None, home_g=None):
             secs = secs + float(np.median(rec["ee"])) * n_ee if rec.get("ee") else None
     work = los_work(items)
     return {"preset": P.name(), "label": preset_label(P.name(), P.values()), "route_km": round(total / 1000, 2),
-            "far_km": round(far / 1000, 2), "rays": len(chosen), "uniform": info["uniform"],
+            "far_km": round(far / 1000, 2), "rays": len(chosen), "uniform": info["uniform"], "ray_step_m": P["los_step_m"],
             "adaptive": info.get("adaptive", False), "step_m": info["step_m"], "bin_m": P["bin_m"],
             "full_km": P["full_km"], "below_5m": bool(info["step_m"] > 5 + 1e-6 or P["bin_m"] > 5 + 1e-6),
             "over_length": bool(total / 1000 > P["full_km"] + 1e-9), "local_rays": int(local),

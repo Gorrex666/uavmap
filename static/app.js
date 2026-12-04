@@ -1476,7 +1476,7 @@ function updateEstimate() {
     const esc = t => String(t).replace(/[<>&]/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;' })[c]);
     const parts = [`Route ${e.route_km} km, farthest point ${e.far_km} km from home.`];
     const name = e.preset.charAt(0) + e.preset.slice(1).toLowerCase();
-    parts.push(e.adaptive ? `${name}: ${e.rays} rays (adaptive; ${e.uniform} at 5 m), ${e.bin_m} m steps.`
+    parts.push(e.adaptive ? `${name}: ${e.rays} rays (adaptive; ${e.uniform} at ${e.ray_step_m || 2} m), ${e.bin_m} m steps.`
       : `${name}: ${e.rays} rays every ${e.step_m} m, ${e.bin_m} m steps.`);
     const time = e.seconds == null ? 'Time: known after the first check on this computer.'
       : `About ${e.seconds < 1 ? '1' : Math.round(e.seconds)} s on this computer` + (e.ee_rays ? ` plus Earth Engine (${e.ee_rays} rays outside the city).` : '.');
@@ -1516,7 +1516,7 @@ request('/api/info').then(i => {
   presetInfo = i.preset_info || {};
   $('presetSel').replaceChildren(...i.presets.map(n => new Option((presetInfo[n] || {}).label || n, n)));
   $('presetSel').value = i.preset;
-  $('presetSel').title = 'Every level works at 5 m: rays every 5 m (fewer where nothing can get in the way: adaptive rays) and '
+  $('presetSel').title = 'Every level: a ray every 2 m (fewer where nothing can get in the way: adaptive rays) and '
     + '5 m steps along each ray. Pick the one that covers your route length; longer routes on a lower level get rays further '
     + 'apart. Custom uses config.ini [custom_preset]. The time depends on this computer, the graphics card and how many '
     + 'buildings are near the route: see the estimate below.';

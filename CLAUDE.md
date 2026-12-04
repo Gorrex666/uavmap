@@ -31,7 +31,8 @@ User docs: README.md (GitHub), README.txt (full manual), FIELD_INSTALL.txt.
 - `ee_setup.py`: Earth Engine project ID (config.ini), plain error messages, dataset check; used by
   app.py, 1install.sh and the Windows launcher. Add new Earth Engine datasets to its DATASETS list.
 - `analysis.py`: mission parsing, route sampling, obstacle and line-of-sight checks. PRESETS (LOW/MID/HIGH/EXTREME/
-  CUSTOM): all 5 m (samples, rays, `bin_m` steps along rays), differing by `full_km` (route length kept at 5 m);
+  CUSTOM): 2 m route samples and rays, 5 m `bin_m` steps along rays (0.524; was all 5 m), differing by
+  `full_km` (route length kept at that detail);
   CUSTOM and the adaptive settings come from config.ini on every check (`preset_values()`, `P.values()`; pass
   the values, never just the name, to anything in another process). Inside full city coverage the ground comes
   from the city ground file (`inside_city_local()`, `local_route()`, `local_ground_bins()`); only the rest goes

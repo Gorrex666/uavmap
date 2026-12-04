@@ -50,9 +50,9 @@ RUN (all use http://127.0.0.1:8766, one at a time)
   Choose "Calculation precision" at the top of the panel. Changing it re-analyzes
   the current mission. run_low.sh, run_high.sh, run_extreme.sh and run_custom.sh
   only change which precision is selected when the page opens.
-  Every level works at 5 m: route samples every 5 m, a ray every 5 m (fewer
-  where nothing can get in the way: adaptive rays, below) and 5 m steps along
-  each ray. The levels differ by the route length they keep at that detail:
+  Every level: route samples every 2 m, a ray every 2 m (fewer where nothing
+  can get in the way: adaptive rays, below) and 5 m steps along each ray
+  (2 m rays since 0.524; before, 5 m: about 2.5x more rays and time). The levels differ by the route length they keep at that detail:
     Low:     up to 5 km
     Mid:     up to 10 km (default)
     High:    up to 15 km
@@ -96,8 +96,8 @@ SPEED
   buildings can only reach the first part of the line; a low or close one sweeps
   across the city. Rays are placed where the line moves more than 5 m sideways
   or 1 m up/down where buildings can reach it (2-4x fewer rays on high flights,
-  every 5 m on low ones; it needs the city data and its ground file, elsewhere
-  there is a ray every 5 m). The radio lines ("lost below", "full signal from") are
+  every 2 m on low ones; it needs the city data and its ground file, elsewhere
+  there is a ray every 2 m). The radio lines ("lost below", "full signal from") are
   exact down to 50 m below the planned altitude (config.ini [performance]
   adaptive_alt_margin_m). docs/v0.5/ADAPTIVE_RAYS.md.
 
