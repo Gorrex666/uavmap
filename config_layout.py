@@ -10,7 +10,7 @@ import textwrap
 
 import adsb_feed
 
-MARK = "# uavmap settings (layout 4)."
+MARK = "# uavmap settings (layout 5)."
 
 # (section, one-line summary for the map of the file, [group of (key, default, note), ...])
 # A blank line separates the groups of a section.
@@ -132,27 +132,30 @@ SECTIONS = [
         ("record_flights", "yes", "Save every flight (30 s before arming to 10 s after disarming) in the "
          "recordings folder, to replay it later (Telemetry from the radio > Replay)."),
     ]]),
-    ("adsb", "aircraft from adsb.fi on the map (information only, not for avoiding traffic)", [[
-        ("enabled", "yes", "Show real aircraft from adsb.fi (free for personal, non-commercial use). The "
-         "aircraft button on the map changes this. no = nothing is asked from adsb.fi. Information only: "
+    ("adsb", "aircraft from adsb.fi and airplanes.live on the map (information only, not for avoiding traffic)", [[
+        ("enabled", "yes", "Show real aircraft from free ADS-B networks (personal, non-commercial use). The "
+         "aircraft button on the map changes this. no = nothing is asked from them. Information only: "
          "many aircraft and drones send no ADS-B."),
+        ("sources", "adsb.fi, airplanes.live", "Networks to ask, in parallel, comma separated: adsb.fi, "
+         "airplanes.live. Each has its own receivers, so together they see more aircraft; an aircraft "
+         "seen by both is shown once (the newest position wins)."),
         ("airport", "SABE", "Where to look: ICAO (4 letters, SABE = Aeroparque, SAEZ = Ezeiza) or IATA "
          "(3 letters, AEP, EZE) code, from airports.csv. app.py --adsb-live LAT LON uses a fixed point "
          "instead."),
-        ("fetch_radius_km", "10", "How far around the airport adsb.fi is asked, in km (sent rounded up to "
+        ("fetch_radius_km", "10", "How far around the airport each network is asked, in km (sent rounded up to "
          "whole nautical miles). Keep it equal to display_radius_km."),
         ("display_radius_km", "10", "How far around the airport aircraft are drawn, in km."),
         ("max_altitude_m", "3000", "Aircraft higher than this, in metres above sea level, are hidden."),
         ("hide_ground_aircraft", "yes", "yes = hide aircraft on the ground (taxiing or parked)."),
     ], [
-        ("live_refresh_ms", "1000", "Wait between requests to adsb.fi, in ms, counted from each answer: 1000 "
-         "= the fastest its rules allow (1 request a second). Lower = fresher positions. 1000 or more. One "
+        ("live_refresh_ms", "1000", "Wait between requests to each network, in ms, counted from each answer: "
+         "1000 = the fastest their rules allow (1 request a second each). Lower = fresher positions. 1000 or more. One "
          "request for all open tabs."),
         ("refresh_ms", "250", "How often the page asks the app for aircraft, in ms (local, cheap). 250 or "
          "more."),
-        ("timeout_ms", "3000", "How long to wait for an answer from adsb.fi, in ms."),
-        ("retry_delay_ms", "5000", "Wait after an error from adsb.fi before asking again, in ms (it grows "
-         "after repeated errors; a 'retry after' from adsb.fi is followed)."),
+        ("timeout_ms", "3000", "How long to wait for an answer from a network, in ms."),
+        ("retry_delay_ms", "5000", "Wait after an error from a network before asking it again, in ms (it "
+         "grows after repeated errors; a 'retry after' from the network is followed)."),
         ("stale_after_ms", "5000", "Position age at which an aircraft is drawn dimmed, in ms. Live mode "
          "dims no earlier than live_refresh_ms + 3000, so markers do not blink between answers."),
         ("expire_after_ms", "15000", "Position age at which an aircraft is removed, in ms."),

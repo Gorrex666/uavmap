@@ -2382,7 +2382,8 @@ async function adsbOverlayLoop() {
 
         const data = await response.json();
         if (round !== adsbRound) return;
-        if (data.source !== "adsb.fi" && !(data.source === "simulation" && data.demo)) {
+        const live = data.live === true || data.source === "adsb.fi";
+        if (!live && !(data.source === "simulation" && data.demo)) {
             ADSB.clear();
             adsbButton(null);
             return;

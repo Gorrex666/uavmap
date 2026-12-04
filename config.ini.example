@@ -1,4 +1,4 @@
-# uavmap settings (layout 4). Notes on every setting: README at the end of this file.
+# uavmap settings (layout 5). Notes on every setting: README at the end of this file.
 # Edit a value and save (here, or in the config.ini box at the bottom of the page's left
 # panel): the app uses most settings at once, no restart. Updates never replace this file.
 
@@ -65,6 +65,7 @@ record_flights = yes
 
 [adsb]
 enabled = yes
+sources = adsb.fi, airplanes.live
 airport = SABE
 fetch_radius_km = 10
 display_radius_km = 10
@@ -133,7 +134,7 @@ trace = yes
 #   [horizon]     telemetry panel
 #   [battery]     the battery pack (colour of the battery box)
 #   [recording]   flight recordings
-#   [adsb]        aircraft from adsb.fi on the map (information only, not for avoiding traffic)
+#   [adsb]        aircraft from adsb.fi and airplanes.live on the map (information only, not for avoiding traffic)
 #   [debug]       tracing problems
 #
 # Values: yes/no (also on/off, true/false); numbers without units (the unit is in the note);
@@ -307,18 +308,22 @@ trace = yes
 #     folder, to replay it later (Telemetry from the radio > Replay).
 #
 # ---- [adsb] ------------------------------------------------------------------------------
-# Aircraft from adsb.fi on the map (information only, not for avoiding traffic).
+# Aircraft from adsb.fi and airplanes.live on the map (information only, not for avoiding traffic).
 # enabled = yes
-#     Show real aircraft from adsb.fi (free for personal, non-commercial use). The aircraft
-#     button on the map changes this. no = nothing is asked from adsb.fi. Information only:
-#     many aircraft and drones send no ADS-B.
+#     Show real aircraft from free ADS-B networks (personal, non-commercial use). The
+#     aircraft button on the map changes this. no = nothing is asked from them. Information
+#     only: many aircraft and drones send no ADS-B.
+# sources = adsb.fi, airplanes.live
+#     Networks to ask, in parallel, comma separated: adsb.fi, airplanes.live. Each has its
+#     own receivers, so together they see more aircraft; an aircraft seen by both is shown
+#     once (the newest position wins).
 # airport = SABE
 #     Where to look: ICAO (4 letters, SABE = Aeroparque, SAEZ = Ezeiza) or IATA (3 letters,
 #     AEP, EZE) code, from airports.csv. app.py --adsb-live LAT LON uses a fixed point
 #     instead.
 # fetch_radius_km = 10
-#     How far around the airport adsb.fi is asked, in km (sent rounded up to whole nautical
-#     miles). Keep it equal to display_radius_km.
+#     How far around the airport each network is asked, in km (sent rounded up to whole
+#     nautical miles). Keep it equal to display_radius_km.
 # display_radius_km = 10
 #     How far around the airport aircraft are drawn, in km.
 # max_altitude_m = 3000
@@ -326,16 +331,16 @@ trace = yes
 # hide_ground_aircraft = yes
 #     yes = hide aircraft on the ground (taxiing or parked).
 # live_refresh_ms = 1000
-#     Wait between requests to adsb.fi, in ms, counted from each answer: 1000 = the fastest
-#     its rules allow (1 request a second). Lower = fresher positions. 1000 or more. One
-#     request for all open tabs.
+#     Wait between requests to each network, in ms, counted from each answer: 1000 = the
+#     fastest their rules allow (1 request a second each). Lower = fresher positions. 1000
+#     or more. One request for all open tabs.
 # refresh_ms = 250
 #     How often the page asks the app for aircraft, in ms (local, cheap). 250 or more.
 # timeout_ms = 3000
-#     How long to wait for an answer from adsb.fi, in ms.
+#     How long to wait for an answer from a network, in ms.
 # retry_delay_ms = 5000
-#     Wait after an error from adsb.fi before asking again, in ms (it grows after repeated
-#     errors; a 'retry after' from adsb.fi is followed).
+#     Wait after an error from a network before asking it again, in ms (it grows after
+#     repeated errors; a 'retry after' from the network is followed).
 # stale_after_ms = 5000
 #     Position age at which an aircraft is drawn dimmed, in ms. Live mode dims no earlier
 #     than live_refresh_ms + 3000, so markers do not blink between answers.

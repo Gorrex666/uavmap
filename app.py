@@ -69,8 +69,9 @@ class Handler(mwp_feed.Handler):
     def handle(self):
         try:
             super().handle()
-        except (BrokenPipeError, ConnectionResetError):
-            pass   # the browser cancelled a request (normal when panning the map)
+        except ConnectionError:
+            pass   # the browser cancelled a request (normal when panning the map, reloading or
+                   # closing the page). ConnectionError also covers Windows' ConnectionAbortedError.
 
     def start(self, content_type, status=200):
         # No cross-origin header: only this page may read the app.

@@ -366,7 +366,7 @@ window.ADSB = (() => {
         motion.clear();
         if (!layer) return;
         const demo = data.source === "simulation" && data.demo;
-        const live = data.source === "adsb.fi";
+        const live = data.live === true || data.source === "adsb.fi";
         if ((!demo && !live) || !data.active) {
             clear();
             return;
@@ -464,17 +464,18 @@ window.ADSB = (() => {
                 label = code || (Array.isArray(data.center)
                     ? data.center.map(v => Number(v).toFixed(2)).join(", ") : "?");
                 const name = data.airport && data.airport.name ? ` (${data.airport.name})` : "";
+                // one line per network: "adsb.fi: connected · airplanes.live: no data"
+                const said = { connected: "connected", waiting: "waiting", rate_limited: "limiting requests",
+                               unavailable: "no data" };
+                const nets = data.sources && Object.keys(data.sources).length
+                    ? data.sources : { [data.source || "adsb.fi"]: data.status };
                 lines = [
-                    {
-                        connected: "Connected to adsb.fi.",
-                        waiting: "Waiting for adsb.fi.",
-                        rate_limited: "adsb.fi is limiting requests: waiting.",
-                        unavailable: "No data from adsb.fi.",
-                        unknown_airport: `Unknown airport code${code ? " " + code : ""}: set config.ini [adsb] airport.`
-                    }[data.status] || "Waiting for adsb.fi.",
+                    data.status === "unknown_airport"
+                        ? `Unknown airport code${code ? " " + code : ""}: set config.ini [adsb] airport.`
+                        : Object.entries(nets).map(([n, s]) => `${n}: ${said[s] || "waiting"}`).join(" · ") + ".",
                     `${label}${name}, within ${radius} km.`,
                     `${markers.size} aircraft shown` + (hiddenText ? ` · hidden: ${hiddenText}.` : "."),
-                    "Information only, not for avoiding traffic. Data: adsb.fi.",
+                    `Information only, not for avoiding traffic. Data: ${Object.keys(nets).join(", ")}.`,
                     "Click the airport to fit the area. A: aircraft glide between updates ("
                         + (bool(settings.animate_aircraft ?? "yes") ? "on" : "off") + ")."
                 ];

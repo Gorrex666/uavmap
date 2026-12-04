@@ -108,7 +108,7 @@ test("demo markers update only on change, dim when stale and disappear on expiry
     assert.equal(markers.size, 1);
     assert.equal([...markers][0].options.opacity, 0.4);
     assert.equal(ui.dot.className, "adsb-dot wait");
-    assert.match(status.title, /adsb.fi is limiting requests/);
+    assert.match(status.title, /adsb.fi: limiting requests/);
     assert.match(status.title, /Information only, not for avoiding traffic. Data: adsb.fi/);
     assert.equal(ui.anim.hidden, false);
     assert.equal(map.fitted, undefined);

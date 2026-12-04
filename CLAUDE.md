@@ -58,7 +58,8 @@ User docs: README.md (GitHub), README.txt (full manual), FIELD_INSTALL.txt.
   (settings first, README at the end; config.ini.example is a copy). A new setting goes there.
 - `feed.py`: shared live UAV state, `/latest` and `/stream` (SSE)
 - `adsb_feed.py` (settings, fictional aircraft for `--adsb-demo`, airport lookup in `airports.csv`),
-  `adsb_live.py` (adsb.fi), `adsb_diagnostics.py` (optional CSV logs): served at `/api/adsb`; page side
+  `adsb_live.py` (adsb.fi and airplanes.live polled in parallel, one thread each, `[adsb] sources`;
+  raw answers merged by hex, newest `seen_pos` wins, then one `normalize()`), `adsb_diagnostics.py` (optional CSV logs): served at `/api/adsb`; page side
   `static/adsb*.js`. Without `--demo` the default is live around `config.ini [adsb] airport` (ICAO
   or IATA, default SABE); `--adsb-live LAT LON` is a fixed point; plain `--demo` has no aircraft. The map's
   aircraft button POSTs `/api/adsb` and saves `[adsb] enabled`; off = no requests to adsb.fi. Live markers are

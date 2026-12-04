@@ -279,8 +279,12 @@ MAP AND GRAPH
   right of the window (☀ / ☾); remembered, and the instrument window follows it.
   The map background is chosen separately (layers button: black or streets).
   Aircraft (ADS-B): the round aircraft button above the theme button shows or
-  hides real aircraft around an airport, from adsb.fi (on by default; saved in
-  config.ini [adsb] enabled; while off nothing is asked from adsb.fi). Airport:
+  hides real aircraft around an airport, from adsb.fi and airplanes.live (on by
+  default; saved in config.ini [adsb] enabled; while off nothing is asked from
+  them). Both networks are asked in parallel, each once a second: each has its
+  own receivers, so together they see more aircraft; an aircraft seen by both is
+  shown once, with the newest position. config.ini [adsb] sources picks them
+  (default "adsb.fi, airplanes.live"). Airport:
   config.ini [adsb] airport, an ICAO or IATA code (default SABE, Aeroparque;
   SAEZ or EZE for Ezeiza; list in airports.csv), picked up without restart. Shown: within
   10 km, below 3000 m, not on the ground; old positions dim, then disappear.
@@ -291,8 +295,8 @@ MAP AND GRAPH
   metres off on most days and below zero near the runway when the pressure is
   high, so it is corrected by the difference seen on aircraft that send both.
   ~ before the number: could not be corrected. GND: on the ground.
-  Status box, top left: a dot (green connected, yellow waiting, red no data or
-  a wrong airport code), the airport (click: fit the area on the map) and the
+  Status box, top left: a dot (green: at least one network connected, yellow
+  waiting, red no data or a wrong airport code; hover for each network), the airport (click: fit the area on the map) and the
   radius in km ("SABE · 10 k"). Hover it for the details, including how many
   aircraft were hidden and why. A: aircraft glide between updates (yellow) or
   jump (grey); saved in config.ini [adsb] animate_aircraft.
@@ -303,8 +307,9 @@ MAP AND GRAPH
   prediction: a turning aircraft is put right at the next update. config.ini
   [adsb] animate_aircraft = no shows only reported positions;
   animation_fps = 30 (for example) caps the redraws for a slow computer.
-  Information only: many aircraft and drones send no ADS-B. adsb.fi data is for
-  personal, non-commercial use. Every setting is in config.ini [adsb], with a
+  Information only: many aircraft and drones send no ADS-B. adsb.fi and
+  airplanes.live data are for personal, non-commercial use. FlightRadar24 shows
+  more: it has its own receivers and adds estimated positions. Every setting is in config.ini [adsb], with a
   note on each in the README at the end of the file.
   app.py --adsb-live LAT LON: a fixed point instead of the airport. --demo shows
   no aircraft; --demo --adsb-demo shows three fictional ones.

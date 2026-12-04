@@ -4,6 +4,11 @@ Mission check and live telemetry map for INAV aircraft, for Linux (tested on Lin
 
 ### New in VERSION
 
+- **More aircraft: airplanes.live as a second source.** adsb.fi and airplanes.live are asked in parallel, each once a second with its own limits. Each network has its own receivers, so together they see more aircraft. An aircraft seen by both is drawn and counted once, with the newest position. `config.ini [adsb] sources` (default `adsb.fi, airplanes.live`); the status box shows each network. `config.ini` gets the new line once at the first start (every value kept, old file saved as `config.ini.bak`).
+- Fixed: on Windows, closing or reloading the page printed `ConnectionAbortedError` (WinError 10053) tracebacks in the console. These are normal and are now ignored quietly.
+
+### New in 0.522
+
 - **Waypoint altitude marker, two behaviours** (`config.ini [horizon] marker_mode`): **normal** (default) shows the altitude of the next waypoint, the one in the next waypoint card, only while the flight mode is WP. **strg** is the behaviour up to 0.521: always shown in any flight mode, closest waypoint then the next as you pass it. `config.ini` gets the new line once at the first start (every value kept, old file saved as `config.ini.bak`).
 
 ### New in 0.521
