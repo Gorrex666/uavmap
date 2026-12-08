@@ -67,7 +67,14 @@ GROUND_FILE = None
 files = threading.Lock()
 RESULT_VERSION = 4   # bump when results gain new data, so old saved ones are recalculated   # cache file writes (analyses themselves run in parallel)
 current = None   # last analyzed mission, used by the demo flight
-los_progress = {"stage": None, "done": 0, "total": 0, "started": None, "stage_started": None}   # shown in the page
+los_progress = {"stage": None, "done": 0, "total": 0, "started": None, "stage_started": None,
+                "owner": None}   # shown in the page; owner: the request it is about
+# Line of sight per page (the page sends its id): a newer request from the same page stops the
+# older one at its next progress step. While waypoints are edited the page asks again after each
+# edit, and the old calculations used to run on to the end, all at once, for nothing.
+los_latest = {}
+los_numbers = iter(range(1, 1 << 62))
+los_lock = threading.Lock()
 
 
 class Handler(mwp_feed.Handler):
@@ -357,6 +364,9 @@ class Handler(mwp_feed.Handler):
             result = compute(self.path, body)
             if self.path == "/api/analyze":
                 current = result
+        except analysis.Stopped as e:   # the page asked again meanwhile: nothing to show
+            print("Line of sight: stopped,", e)
+            return self.reply({"error": str(e), "stopped": True}, 409)
         except Exception as e:   # show Earth Engine / parsing errors in the page
             traceback.print_exc()
             trace_log.write({"src": "server", "k": "analysis_error", "path": self.path,
@@ -547,16 +557,30 @@ def compute(path, body):
             result["text"] = text
         else:
             t0 = time.time()
-            los_progress.update(stage="starting", done=0, total=0, started=t0, stage_started=t0)
+            page = str(body.get("page") or "")[:40]
+            with los_lock:
+                mine = next(los_numbers)
+                if page:
+                    los_latest[page] = mine
+                los_progress.update(stage="starting", done=0, total=0, started=t0, stage_started=t0, owner=mine)
 
             def note(stage, done, total):
-                if stage != los_progress["stage"]:
-                    los_progress["stage_started"] = time.time()
-                los_progress.update(stage=stage, done=done, total=total)
+                if page and los_latest.get(page) != mine:
+                    raise analysis.Stopped("a newer line of sight check from this page replaced this one")
+                with los_lock:
+                    if los_progress["owner"] != mine:
+                        return
+                    if stage != los_progress["stage"]:
+                        los_progress["stage_started"] = time.time()
+                    los_progress.update(stage=stage, done=done, total=total)
             try:
                 result = analysis.line_of_sight(text, fake=args.fake_obstacles, home=home, progress=note, **alts)
             finally:
-                los_progress.update(stage=None)
+                with los_lock:
+                    if los_progress["owner"] == mine:
+                        los_progress.update(stage=None)
+                    if page and los_latest.get(page) == mine:
+                        del los_latest[page]
             print(f"Line of sight: {len(result['rays'])} rays in {time.time() - t0:.1f} s")
         if save:
             folder = DRAFTS if draft else CACHE

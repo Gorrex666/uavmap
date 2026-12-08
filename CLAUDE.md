@@ -43,7 +43,9 @@ User docs: README.md (GitHub), README.txt (full manual), FIELD_INSTALL.txt.
   `"city"`; the page's `unpackLos()` keeps each as `{d, H}` Float64Arrays, radio results cached per ray in `rayCache()`). The check uses `build_profiles_many()` / `local_ground_bins_many()`: the same numbers
   for a batch of rays (`chunks_of()`), batches on threads (`run_parallel()`, `[performance] threads`; it passes the
   thread-local precision `P` to the workers). Earth Engine chunks go `ee_parallel` at a time.
-  test/test_threads.py checks the batched results equal the one-ray functions. `estimate()` + `DATA/timing.json` for the page's time estimate.
+  test/test_threads.py checks the batched results equal the one-ray functions. A newer `/api/los` from the same
+  page (`page` = the page's id) stops the older one: its progress callback raises `analysis.Stopped` (409),
+  checked between stages, Earth Engine chunks, profile batches and rays.py batches (`tick`). `estimate()` + `DATA/timing.json` for the page's time estimate.
 - `rays.py`: city buildings along all rays at once (0.5): packed outlines + grid index (`DATA/city_edges.npz`, per
   data stamp), Liang-Barsky clip per (ray, building), numpy or the OpenCL kernel (PyOpenCL, optional; any GPU or
   PoCL). Must give the same buildings as `City.ray_profile()` (shapely, kept as `ray_device = shapely`).

@@ -131,15 +131,22 @@ def edges_for(city):
 
 
 # ---------------------------------------------------------------------- candidates
-def _map(fn, jobs, threads):
-    """[fn(job) for job in jobs], on up to `threads` threads, in order."""
+def _map(fn, jobs, threads, tick=None):
+    """[fn(job) for job in jobs], on up to `threads` threads, in order. tick() is called before
+    each job: it may raise to stop the work (a newer check replaced this one)."""
+    if tick is not None:
+        inner = fn
+
+        def fn(job):
+            tick()
+            return inner(job)
     if threads <= 1 or len(jobs) <= 1:
         return [fn(job) for job in jobs]
     with ThreadPoolExecutor(min(threads, len(jobs))) as ex:
         return list(ex.map(fn, jobs))
 
 
-def pairs(e, home, targets, w, threads=1):
+def pairs(e, home, targets, w, threads=1, tick=None):
     """(ray index, building index) of every building that may overlap each ray's strip.
     targets: (n, 2) array of (x, y) metres from home. Sorted by ray."""
     lat0, lon0 = home
@@ -193,12 +200,12 @@ def pairs(e, home, targets, w, threads=1):
         vmin, vmax = np.minimum.reduce(vs), np.maximum.reduce(vs)
         keep = (umax >= 0) & (umin <= D[pr]) & (vmax >= -w) & (vmin <= w)
         return pr[keep], pb[keep]
-    got = _map(one, groups, threads)
+    got = _map(one, groups, threads, tick)
     return np.concatenate([g[0] for g in got]), np.concatenate([g[1] for g in got])
 
 
 # --------------------------------------------------------------------- the clipping
-def clip_numpy(X, Y, e, pr, pb, ux, uy, D, w, threads=1):
+def clip_numpy(X, Y, e, pr, pb, ux, uy, D, w, threads=1, tick=None):
     """lo, hi along the ray and hit, per pair (numpy, float64). Batches on `threads` threads."""
     n = len(pr)
     lo = np.full(n, np.inf); hi = np.full(n, -np.inf); hit = np.zeros(n, bool)
@@ -207,7 +214,7 @@ def clip_numpy(X, Y, e, pr, pb, ux, uy, D, w, threads=1):
     def one(s):
         sl = slice(s, s + size)
         _clip_part(X, Y, e, pr[sl], pb[sl], ux, uy, D, w, lo[sl], hi[sl], hit[sl])
-    _map(one, list(range(0, n, size)), threads)
+    _map(one, list(range(0, n, size)), threads, tick)
     return lo, hi, hit & (hi > lo)
 
 
@@ -384,10 +391,12 @@ def describe(choice="auto", name="", precision="double"):
 
 
 # ------------------------------------------------------------------------- the call
-def profiles(city, home, targets_lonlat, w, choice="auto", name="", precision="double", stats=None, threads=1):
+def profiles(city, home, targets_lonlat, w, choice="auto", name="", precision="double", stats=None, threads=1,
+             tick=None):
     """For each target: (starts, ends, heights) arrays of the buildings overlapping the strip
     from home, and the tallest suspect height (or None). stats: dict filled with timing.
-    threads: for the candidate search and the numpy clipping."""
+    threads: for the candidate search and the numpy clipping. tick(): called between batches; it may
+    raise to stop the work."""
     from city import Local, SUSPECT_M
     t0 = time.time()
     e = edges_for(city)
@@ -396,7 +405,7 @@ def profiles(city, home, targets_lonlat, w, choice="auto", name="", precision="d
     targets = np.column_stack(((tl[:, 0] - loc.lon0) * loc.kx, (tl[:, 1] - loc.lat0) * loc.ky))
     D = np.hypot(targets[:, 0], targets[:, 1])
     t1 = time.time()
-    pr, pb = pairs(e, (home["lat"], home["lon"]), targets, w, threads)
+    pr, pb = pairs(e, (home["lat"], home["lon"]), targets, w, threads, tick)
     t2 = time.time()
     X = (e.vx - loc.lon0) * loc.kx
     Y = (e.vy - loc.lat0) * loc.ky
@@ -412,7 +421,7 @@ def profiles(city, home, targets_lonlat, w, choice="auto", name="", precision="d
             used = "processor (numpy) after an OpenCL error"
             lo = None
     if lo is None:
-        lo, hi, hit = clip_numpy(X, Y, e, pr, pb, ux, uy, D, w, threads)
+        lo, hi, hit = clip_numpy(X, Y, e, pr, pb, ux, uy, D, w, threads, tick)
     t3 = time.time()
     out = []
     bounds = np.searchsorted(pr, np.arange(len(targets) + 1))
