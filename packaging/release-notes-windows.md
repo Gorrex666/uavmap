@@ -5,10 +5,10 @@ Mission check and live telemetry map for INAV aircraft, for Windows 10 and 11 (6
 ### New in VERSION
 
 - Quieter start in the terminal: the config.ini values are no longer printed (at start and on every change), and the `open http://127.0.0.1:8766` line comes last, in bold green.
+- **Tracing is off by default** (`config.ini [debug] trace = no`): the app no longer writes a log of everything the page does to `logs/`. A config.ini still on the old default (yes) is turned off once at the first start; set it back to yes to track down a problem. Flight recordings stay on.
 
 ### New in 0.55
 
-- **Tracing is off by default** (`config.ini [debug] trace = no`): the app no longer writes a log of everything the page does to `logs/`. A config.ini still on the old default (yes) is turned off once at the first start; set it back to yes to track down a problem.
 - **A third aircraft network: adsb.lol** (free, no account), asked with adsb.fi and airplanes.live; each has its own volunteer receivers, so together they see more. Hover the status box on the map: how many aircraft each network sends, and how many only it does. A config.ini still on the old default gets it once; a list you chose stays. Each network is now asked for at least the display radius (a display radius raised alone used to show only the fetch radius).
 - **Aircraft labels no longer jump against their icon.** The icon glides by fractions of a pixel, but the number was drawn on whole pixels, so it stepped a pixel at a time beside the gliding icon, most visible zoomed out. Icon and label now move as one picture.
 - **Files with several missions.** INAV files can hold several missions (each ends with flag 165). The route check used to join them into one route, with a leg from the end of one to the start of the next that is never flown. Now one mission is checked and edited at a time: a menu under the file chooser picks it ("Mission 1 of 2"). Save still writes the whole file.
