@@ -10,7 +10,7 @@ import textwrap
 
 import adsb_feed
 
-MARK = "# uavmap settings (layout 8)."
+MARK = "# uavmap settings (layout 9)."
 
 # (section, one-line summary for the map of the file, [group of (key, default, note), ...])
 # A blank line separates the groups of a section.
@@ -41,6 +41,11 @@ SECTIONS = [
          "the processor. single = 32-bit, faster on gaming cards; can differ by a few metres for walls "
          "running almost along the edge of the checked strip. A device without 64-bit uses single (the "
          "terminal says so)."),
+        ("threads", "0", "Processor threads for the line of sight (finding the buildings along the rays and "
+         "the height profiles). 0 = one per processor core, up to 8. 1 = one at a time, as before. 0-32."),
+        ("ee_parallel", "4", "Earth Engine requests sent at the same time (line of sight outside the city "
+         "data, and the route check). 1 = one at a time, as before. Lower it if Earth Engine says too many "
+         "requests. 1-10."),
     ], [
         ("adaptive_rays", "yes", "yes = more rays where the view from home changes fast and buildings can "
          "reach the line (low, close, sideways flight), fewer where they cannot (high, far, straight away): "

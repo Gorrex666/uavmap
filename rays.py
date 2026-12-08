@@ -18,11 +18,14 @@ How:
     "overlap with area > 0").
   * That last step runs in numpy, or as an OpenCL kernel (graphics card of any make, or the
     processor), set by config.ini [performance] ray_device.
+  * With numpy, the candidate search and the clipping run in batches on several threads
+    (config.ini [performance] threads): numpy works on big arrays without Python's lock.
 """
 import math
 import threading
 import time
 import zlib
+from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 
@@ -128,68 +131,83 @@ def edges_for(city):
 
 
 # ---------------------------------------------------------------------- candidates
-def pairs(e, home, targets, w):
+def _map(fn, jobs, threads):
+    """[fn(job) for job in jobs], on up to `threads` threads, in order."""
+    if threads <= 1 or len(jobs) <= 1:
+        return [fn(job) for job in jobs]
+    with ThreadPoolExecutor(min(threads, len(jobs))) as ex:
+        return list(ex.map(fn, jobs))
+
+
+def pairs(e, home, targets, w, threads=1):
     """(ray index, building index) of every building that may overlap each ray's strip.
     targets: (n, 2) array of (x, y) metres from home. Sorted by ray."""
     lat0, lon0 = home
     kx, ky = 111320 * math.cos(math.radians(lat0)), 110574.0
-    out_r, out_b = [], []
     if not e.n or not len(targets):
         return np.zeros(0, np.int32), np.zeros(0, np.int32)
     D = np.hypot(targets[:, 0], targets[:, 1])
     # look-up lines across the strip at most 10 m apart: every point of the strip is then within
     # sqrt((STEP_M / 2)^2 + 5^2) of a look-up point, less than the half cell each box is grown by
     offs = np.linspace(-w, w, max(3, int(math.ceil(2 * w / 10.0)) + 1))
-    group, size = [], 0
-    for r in range(len(targets) + 1):   # rays in groups of about 200,000 look-up points
-        if r < len(targets):
-            group.append(r)
-            size += len(offs) * (int(D[r] / STEP_M) + 2)
-        if group and (size > 200_000 or r == len(targets)):
-            rr = np.asarray(group)
-            n = (D[rr] / STEP_M).astype(int) + 2
-            ray = np.repeat(rr, n)
-            k = np.arange(n.sum()) - np.repeat(np.cumsum(n) - n, n)
-            t = np.minimum(k * STEP_M, np.repeat(D[rr], n))
-            ux = targets[ray, 0] / np.maximum(D[ray], 1e-9)
-            uy = targets[ray, 1] / np.maximum(D[ray], 1e-9)
-            xs = np.concatenate([t * ux - s * uy for s in offs])
-            ys = np.concatenate([t * uy + s * ux for s in offs])
-            ray3 = np.tile(ray, len(offs))
-            ci = np.floor((lon0 + xs / kx) / e.cx).astype(np.int64) - e.i_min
-            cj = np.floor((lat0 + ys / ky) / e.cy).astype(np.int64) - e.j_min
-            ok = (ci >= 0) & (cj >= 0) & (ci < e.ni) & (cj < e.nj)
-            key = np.unique(ray3[ok].astype(np.int64) * (e.ni * e.nj) + cj[ok] * e.ni + ci[ok])
-            ray_c, cell = key // (e.ni * e.nj), key % (e.ni * e.nj)
-            a, b = e.cell_start[cell], e.cell_start[cell + 1]
-            cnt = b - a
-            idx = np.repeat(a, cnt) + (np.arange(cnt.sum()) - np.repeat(np.cumsum(cnt) - cnt, cnt))
-            pk = np.unique(np.repeat(ray_c, cnt) * e.n + e.cell_b[idx])
-            out_r.append((pk // e.n).astype(np.int32))
-            out_b.append((pk % e.n).astype(np.int32))
+    groups, group, size = [], [], 0
+    for r in range(len(targets)):   # rays in groups of about 200,000 look-up points
+        group.append(r)
+        size += len(offs) * (int(D[r] / STEP_M) + 2)
+        if size > 200_000:
+            groups.append(group)
             group, size = [], 0
-    pr, pb = np.concatenate(out_r), np.concatenate(out_b)
-    # quick test: the building's box, turned into the ray's frame, must overlap the strip
-    bx = (e.box[pb][:, :2] - lon0) * kx
-    by = (e.box[pb][:, 2:] - lat0) * ky
-    ux = targets[pr, 0] / np.maximum(D[pr], 1e-9)
-    uy = targets[pr, 1] / np.maximum(D[pr], 1e-9)
-    us = [bx[:, i] * ux + by[:, j] * uy for i in (0, 1) for j in (0, 1)]
-    vs = [by[:, j] * ux - bx[:, i] * uy for i in (0, 1) for j in (0, 1)]
-    umin, umax = np.minimum.reduce(us), np.maximum.reduce(us)
-    vmin, vmax = np.minimum.reduce(vs), np.maximum.reduce(vs)
-    keep = (umax >= 0) & (umin <= D[pr]) & (vmax >= -w) & (vmin <= w)
-    return pr[keep], pb[keep]
+    if group:
+        groups.append(group)
+
+    def one(group):
+        """Candidates of one group of rays, after the box test (sorted by ray)."""
+        rr = np.asarray(group)
+        n = (D[rr] / STEP_M).astype(int) + 2
+        ray = np.repeat(rr, n)
+        k = np.arange(n.sum()) - np.repeat(np.cumsum(n) - n, n)
+        t = np.minimum(k * STEP_M, np.repeat(D[rr], n))
+        ux = targets[ray, 0] / np.maximum(D[ray], 1e-9)
+        uy = targets[ray, 1] / np.maximum(D[ray], 1e-9)
+        xs = np.concatenate([t * ux - s * uy for s in offs])
+        ys = np.concatenate([t * uy + s * ux for s in offs])
+        ray3 = np.tile(ray, len(offs))
+        ci = np.floor((lon0 + xs / kx) / e.cx).astype(np.int64) - e.i_min
+        cj = np.floor((lat0 + ys / ky) / e.cy).astype(np.int64) - e.j_min
+        ok = (ci >= 0) & (cj >= 0) & (ci < e.ni) & (cj < e.nj)
+        key = np.unique(ray3[ok].astype(np.int64) * (e.ni * e.nj) + cj[ok] * e.ni + ci[ok])
+        ray_c, cell = key // (e.ni * e.nj), key % (e.ni * e.nj)
+        a, b = e.cell_start[cell], e.cell_start[cell + 1]
+        cnt = b - a
+        idx = np.repeat(a, cnt) + (np.arange(cnt.sum()) - np.repeat(np.cumsum(cnt) - cnt, cnt))
+        pk = np.unique(np.repeat(ray_c, cnt) * e.n + e.cell_b[idx])
+        pr, pb = (pk // e.n).astype(np.int32), (pk % e.n).astype(np.int32)
+        # quick test: the building's box, turned into the ray's frame, must overlap the strip
+        bx = (e.box[pb][:, :2] - lon0) * kx
+        by = (e.box[pb][:, 2:] - lat0) * ky
+        ux = targets[pr, 0] / np.maximum(D[pr], 1e-9)
+        uy = targets[pr, 1] / np.maximum(D[pr], 1e-9)
+        us = [bx[:, i] * ux + by[:, j] * uy for i in (0, 1) for j in (0, 1)]
+        vs = [by[:, j] * ux - bx[:, i] * uy for i in (0, 1) for j in (0, 1)]
+        umin, umax = np.minimum.reduce(us), np.maximum.reduce(us)
+        vmin, vmax = np.minimum.reduce(vs), np.maximum.reduce(vs)
+        keep = (umax >= 0) & (umin <= D[pr]) & (vmax >= -w) & (vmin <= w)
+        return pr[keep], pb[keep]
+    got = _map(one, groups, threads)
+    return np.concatenate([g[0] for g in got]), np.concatenate([g[1] for g in got])
 
 
 # --------------------------------------------------------------------- the clipping
-def clip_numpy(X, Y, e, pr, pb, ux, uy, D, w):
-    """lo, hi along the ray and hit, per pair (numpy, float64)."""
+def clip_numpy(X, Y, e, pr, pb, ux, uy, D, w, threads=1):
+    """lo, hi along the ray and hit, per pair (numpy, float64). Batches on `threads` threads."""
     n = len(pr)
     lo = np.full(n, np.inf); hi = np.full(n, -np.inf); hit = np.zeros(n, bool)
-    for s in range(0, n, CHUNK_PAIRS):
-        sl = slice(s, s + CHUNK_PAIRS)
+    size = CHUNK_PAIRS if threads <= 1 else max(20_000, min(CHUNK_PAIRS, -(-n // (2 * threads))))
+
+    def one(s):
+        sl = slice(s, s + size)
         _clip_part(X, Y, e, pr[sl], pb[sl], ux, uy, D, w, lo[sl], hi[sl], hit[sl])
+    _map(one, list(range(0, n, size)), threads)
     return lo, hi, hit & (hi > lo)
 
 
@@ -366,9 +384,10 @@ def describe(choice="auto", name="", precision="double"):
 
 
 # ------------------------------------------------------------------------- the call
-def profiles(city, home, targets_lonlat, w, choice="auto", name="", precision="double", stats=None):
+def profiles(city, home, targets_lonlat, w, choice="auto", name="", precision="double", stats=None, threads=1):
     """For each target: (starts, ends, heights) arrays of the buildings overlapping the strip
-    from home, and the tallest suspect height (or None). stats: dict filled with timing."""
+    from home, and the tallest suspect height (or None). stats: dict filled with timing.
+    threads: for the candidate search and the numpy clipping."""
     from city import Local, SUSPECT_M
     t0 = time.time()
     e = edges_for(city)
@@ -377,7 +396,7 @@ def profiles(city, home, targets_lonlat, w, choice="auto", name="", precision="d
     targets = np.column_stack(((tl[:, 0] - loc.lon0) * loc.kx, (tl[:, 1] - loc.lat0) * loc.ky))
     D = np.hypot(targets[:, 0], targets[:, 1])
     t1 = time.time()
-    pr, pb = pairs(e, (home["lat"], home["lon"]), targets, w)
+    pr, pb = pairs(e, (home["lat"], home["lon"]), targets, w, threads)
     t2 = time.time()
     X = (e.vx - loc.lon0) * loc.kx
     Y = (e.vy - loc.lat0) * loc.ky
@@ -393,7 +412,7 @@ def profiles(city, home, targets_lonlat, w, choice="auto", name="", precision="d
             used = "processor (numpy) after an OpenCL error"
             lo = None
     if lo is None:
-        lo, hi, hit = clip_numpy(X, Y, e, pr, pb, ux, uy, D, w)
+        lo, hi, hit = clip_numpy(X, Y, e, pr, pb, ux, uy, D, w, threads)
     t3 = time.time()
     out = []
     bounds = np.searchsorted(pr, np.arange(len(targets) + 1))

@@ -4,9 +4,9 @@ Since 0.5 the line of sight works out all rays at once. It can run on:
 
 | Device | What you need | Speed |
 |---|---|---|
-| Graphics card: NVIDIA, AMD or Intel | Its normal driver (it brings OpenCL) and PyOpenCL | fastest on big checks (Extreme, Custom) |
+| Graphics card: NVIDIA, AMD or Intel | Its normal driver (it brings OpenCL) and PyOpenCL | fastest on big checks (long routes, Custom) |
 | OpenCL on the processor | PoCL (Linux: `pip install pyopencl[pocl]`) or Intel's CPU runtime | very fast; no graphics card needed |
-| Plain processor maths (numpy) | nothing | fine for everyday checks |
+| Plain processor maths (numpy) | nothing | fine for everyday checks; uses every processor core (`config.ini [performance] threads`) |
 
 Without a graphics card everything works: the app uses the next one in the list. All three
 give the same buildings as the method of 0.45 (tested on 5,000 rays and 2.7 million buildings
