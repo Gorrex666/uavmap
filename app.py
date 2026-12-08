@@ -35,7 +35,7 @@ from adsb_live import LiveFeed, sources
 from adsb_diagnostics import diagnostics
 import trace_log
 
-from paths import APP, DATA
+from paths import APP, DATA, WINDOWS
 from version import VERSION
 
 CACHE = DATA / "missions"
@@ -400,6 +400,22 @@ def city_cover():
 def los_on():
     """Line of sight with every check: config.ini [performance] line_of_sight, unless --no-los."""
     return bool(los_settings.value("performance", "line_of_sight") and not args.no_los)
+
+
+def highlight(text):
+    """Bold bright green in a terminal (Linux, Windows 10+ console); plain text otherwise."""
+    if os.environ.get("NO_COLOR") or not getattr(sys.stdout, "isatty", lambda: False)():
+        return text
+    if WINDOWS:
+        try:   # let the Windows console understand colour codes
+            import ctypes
+            k = ctypes.windll.kernel32
+            h, mode = k.GetStdHandle(-11), ctypes.c_uint32()
+            if not k.GetConsoleMode(h, ctypes.byref(mode)) or not k.SetConsoleMode(h, mode.value | 4):
+                return text
+        except (AttributeError, OSError):
+            return text
+    return f"\033[1;92m{text}\033[0m"
 
 
 def mission_no(body):
@@ -1189,12 +1205,12 @@ def main():
         adsb_worker.start()
     server.daemon_threads = True
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    print(f"open http://127.0.0.1:{args.port}")
     mwp_feed.state["demo"] = args.demo
     radio_feed.mission_text = lambda: (current or {}).get("text")   # saved with each flight recording
     radio_feed.start(args.source, demo=args.demo)
     trace_log.start()
     print("telemetry source:", "simulated" if args.demo else radio_feed.settings["source"])
+    print(highlight(f"open http://127.0.0.1:{args.port}"))
     import signal
     signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt))
     try:
