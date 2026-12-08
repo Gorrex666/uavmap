@@ -969,6 +969,8 @@ def line_of_sight(text, fake=False, home=None, progress=None, alt_mode="auto", h
         for (j, _), per in zip(chunk, per_ray):
             for k in prof:
                 prof[k][j] = per[k]
+            if per["max"] == per["city"]:   # always inside the city data: sent once (the page reads 0 as "as city")
+                prof["max"][j] = 0
     t_prof = time.time() - t3
     ray_km = sum(D for _, D in items) / 1000
     print(f"Line of sight times: Earth Engine {t_ee:.0f} s, buildings {t_rays + t_prof:.1f} s "

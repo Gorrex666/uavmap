@@ -1,0 +1,76 @@
+// The page's radio maths on compact profiles: same numbers as the old per-point objects,
+// and every saved line-of-sight format still loads (node --test test/test_page_los.js).
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const test = require("node:test");
+const vm = require("node:vm");
+
+const app = fs.readFileSync(path.join(__dirname, "..", "static", "app.js"), "utf8");
+const part = (from, to) => app.slice(app.indexOf(from), app.indexOf(to));
+const ctx = vm.createContext({ Float64Array, Math, Map, Object, Array });
+vm.runInContext("const HOME_AGL = 2, IGNORE_M = 10, WEAK_DB = 10;\n"
+    + part("function J(v)", "// lowest UAV altitude") + part("// Each ray's profile, kept as", "// the line of sight for the loaded mission")
+    + "\nthis.out = { linkProf, unpackLos, EMPTY_PROF };", ctx);
+const { linkProf, unpackLos, EMPTY_PROF } = ctx.out;
+
+// the version before compact profiles, kept here as the reference
+function J(v) { return v > -0.78 ? 6.9 + 20 * Math.log10(Math.sqrt((v - 0.1) * (v - 0.1) + 1) + v - 0.1) : 0; }
+function oldWorst(pts, dA, hA, dB, hB, lam, ignA, ignB) {
+    const best = { v: -99, i: -1 };
+    for (let i = 0; i < pts.length; i++) {
+        const d = pts[i].d;
+        if (d <= dA + ignA || d >= dB - ignB) continue;
+        const d1 = d - dA, d2 = dB - d, h = pts[i].Hc - (hA + (hB - hA) * d1 / (dB - dA));
+        const v = h * Math.sqrt(2 * (d1 + d2) / (lam * d1 * d2));
+        if (v > best.v) { best.v = v; best.i = i; }
+    }
+    return best;
+}
+function oldLinkProf(pts, D, homeEle, R, B) {
+    const lam = 299.792458 / R.f, A = homeEle + 2, Re = 8.5e6, ig = 10;
+    pts.forEach(p => { p.Hc = p.H + p.d * (D - p.d) / (2 * Re); });
+    const e = oldWorst(pts, 0, A, D, B, lam, ig, ig);
+    let loss = J(e.v);
+    if (e.i >= 0 && e.v > -0.78) {
+        const E = pts[e.i];
+        loss += J(oldWorst(pts, 0, A, E.d, E.Hc, lam, ig, 1).v) + J(oldWorst(pts, E.d, E.Hc, D, B, lam, 1, ig).v);
+    }
+    const D3 = Math.sqrt(D * D + (B - A) * (B - A));
+    const fspl = D3 < 1 ? 0 : 20 * Math.log10(D3 / 1000) + 20 * Math.log10(R.f) + 32.44;
+    const m = R.tx + R.gt + R.gr - fspl - loss - R.sens;
+    return { m, st: m < 0 ? 2 : (m < 10 ? 1 : 0), edge: e.i >= 0 && e.v > -0.78 ? pts[e.i].d : null };
+}
+
+test("link margins equal the old per-point version", () => {
+    let seed = 3;
+    const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    const R = { f: 2440, tx: 20, gt: 2, gr: 2, sens: -108 };
+    for (let n = 0; n < 300; n++) {
+        const D = 50 + 3000 * rnd(), k = Math.floor(rnd() * 40);
+        const d = [], H = [];
+        for (let i = 0, x = 0; i < k && x < D; i++, x += 5 + 80 * rnd()) { d.push(+x.toFixed(1)); H.push(+(10 + 60 * rnd()).toFixed(1)); }
+        const objs = d.map((x, i) => ({ d: x, H: H[i] }));
+        const P = { d: Float64Array.from(d), H: Float64Array.from(H) };
+        for (const B of [20, 45 + 40 * rnd(), 300]) {
+            const a = linkProf(P, D, 12, R, B), b = oldLinkProf(objs, D, 12, R, B);
+            assert.deepEqual({ ...a }, b);
+        }
+    }
+});
+
+test("every saved line-of-sight format loads", () => {
+    const v2 = unpackLos({ v: 2, rays: [1, 2], prof: {
+        city: { 1: [[0, 5, 5, 10], [20, 20, 30, 30]], 2: [[0, 7], [12, 12]] },
+        ob: { 1: [[0, 10], [15, 15]], 2: [[0, 7], [11, 11]] },
+        max: { 1: 0, 2: [[0, 7], [13, 13]] } } });
+    assert.deepEqual([...v2.prof.city[1].d], [0, 5, 5, 10]);
+    assert.equal(v2.prof.max[1], v2.prof.city[1]);                 // 0 = the same as city
+    assert.deepEqual([...v2.prof.max[2].H], [13, 13]);
+    const v1 = unpackLos({ rays: [1], prof: { city: { 1: [{ d: 0, H: 5 }, { d: 9, H: 6 }] }, ob: {}, max: {} } });
+    assert.deepEqual([...v1.prof.city[1].H], [5, 6]);
+    const oldest = unpackLos({ rays: [1], prof: { 1: [{ d: 0, H: 5 }] } });   // one table, no sources
+    assert.deepEqual([...oldest.prof[1].d], [0]);
+    assert.equal(unpackLos(null), null);
+    assert.equal(unpackLos({ v: 2, rays: [3], prof: { city: { 3: null } } }).prof.city[3], EMPTY_PROF);
+});

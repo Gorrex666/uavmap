@@ -279,9 +279,26 @@ function renderNow() {
     min = Math.min(min, p.clr);
     if (!legs[p.leg] || p.clr < legs[p.leg].clr) legs[p.leg] = p;
   });
-  // route: dark edge first (all of it), then the line on top: white OK, orange caution, red unsafe
-  M.pts.forEach(p => L.polyline(p.strip.map(c => [c[1], c[0]]), { color: '#000', weight: ROUTE_W + 2, interactive: false }).addTo(routeLayer));
-  M.pts.forEach(p => L.polyline(p.strip.map(c => [c[1], c[0]]), { color: ROUTE_COL[p.st], weight: ROUTE_W }).addTo(routeLayer));
+  // route: dark edge first (all of it), then the line on top: white OK, orange caution, red unsafe.
+  // One line per stretch of the same colour (each sample's strip ends where the next one starts),
+  // not two per 2 m sample: a 16 km route was 16,000 map layers.
+  const join = (line, strip) => strip.forEach(c => {
+    const last = line[line.length - 1];
+    if (!last || last[0] !== c[1] || last[1] !== c[0]) line.push([c[1], c[0]]);
+  });
+  const edge = [], runs = [];
+  M.pts.forEach(p => {
+    join(edge, p.strip);
+    let run = runs[runs.length - 1];
+    if (!run || run.st !== p.st) {
+      run = { st: p.st, line: [] };
+      if (runs.length) { const prev = runs[runs.length - 1].line; run.line.push(prev[prev.length - 1]); }   // no gap
+      runs.push(run);
+    }
+    join(run.line, p.strip);
+  });
+  L.polyline(edge, { color: '#000', weight: ROUTE_W + 2, interactive: false }).addTo(routeLayer);
+  runs.forEach(r => L.polyline(r.line, { color: ROUTE_COL[r.st], weight: ROUTE_W }).addTo(routeLayer));
   // waypoints: drag to move, click for the altitude popup (editor below)
   if (EDIT) {   // edited, new check not in yet: old route faded, new one dashed
     routeLayer.eachLayer(l => l.setStyle && l.setStyle({ opacity: 0.3 }));
@@ -322,37 +339,53 @@ function rayGeom(h0, tg) {
   return { D: Math.hypot(dx, dy) };
 }
 function J(v) { return v > -0.78 ? 6.9 + 20 * Math.log10(Math.sqrt((v - 0.1) * (v - 0.1) + 1) + v - 0.1) : 0; }
-// worst knife edge between two points of the path (dA,hA) -> (dB,hB)
-function worstEdge(pts, dA, hA, dB, hB, lam, ignA, ignB) {
-  const best = { v: -99, i: -1 };
-  for (let i = 0; i < pts.length; i++) {
-    const d = pts[i].d;
-    if (d <= dA + ignA || d >= dB - ignB) continue;
-    const d1 = d - dA, d2 = dB - d, h = pts[i].Hc - (hA + (hB - hA) * d1 / (dB - dA));
-    const v = h * Math.sqrt(2 * (d1 + d2) / (lam * d1 * d2));
-    if (v > best.v) { best.v = v; best.i = i; }
+// A ray's obstacle profile, as unpackLos() keeps it: {d, H} typed arrays (distance from home, top in m ASL).
+// Hc: H plus the earth bulge for a ray of length D, worked out once per ray (not on every link test).
+const EMPTY_PROF = { d: new Float64Array(0), H: new Float64Array(0) };
+function bulged(P, D) {
+  if (P.hcD !== D) {
+    const Re = 8.5e6, n = P.d.length, Hc = P.Hc && P.Hc.length === n ? P.Hc : new Float64Array(n);
+    for (let i = 0; i < n; i++) Hc[i] = P.H[i] + P.d[i] * (D - P.d[i]) / (2 * Re);
+    P.Hc = Hc; P.hcD = D;
   }
-  return best;
+  return P.Hc;
+}
+// worst knife edge between two points of the path (dA,hA) -> (dB,hB)
+function worstEdge(P, Hc, dA, hA, dB, hB, lam, ignA, ignB) {
+  let bv = -99, bi = -1;
+  const d = P.d, n = d.length;
+  for (let i = 0; i < n; i++) {
+    const x = d[i];
+    if (x <= dA + ignA || x >= dB - ignB) continue;
+    const d1 = x - dA, d2 = dB - x, h = Hc[i] - (hA + (hB - hA) * d1 / (dB - dA));
+    const v = h * Math.sqrt(2 * (d1 + d2) / (lam * d1 * d2));
+    if (v > bv) { bv = v; bi = i; }
+  }
+  return { v: bv, i: bi };
+}
+function profOf(j) {
+  const prof = LOS.prof[source()] || LOS.prof;   // older saves have one profile
+  return prof[j] || EMPTY_PROF;
 }
 function linkFor(j, homeEle, R, alt) {   // alt: UAV altitude to test (default: the planned one)
-  const tg = M.pts[j], prof = LOS.prof[source()] || LOS.prof;   // older saves have one profile
-  return linkProf(prof[j] || [], Math.max(rayGeom(M.homePt, tg).D, 1), homeEle, R, alt === undefined ? tg.plan : alt);
+  const tg = M.pts[j];
+  return linkProf(profOf(j), Math.max(rayGeom(M.homePt, tg).D, 1), homeEle, R, alt === undefined ? tg.plan : alt);
 }
-// link margin along one obstacle profile (pts: [{d, H}]) to a point D m from home at B m ASL;
+// link margin along one obstacle profile to a point D m from home at B m ASL;
 // edge = distance from home (m) of the main knife edge, or null
-function linkProf(pts, D, homeEle, R, B) {
-  const lam = 299.792458 / R.f, A = homeEle + HOME_AGL, Re = 8.5e6, ig = IGNORE_M;
-  pts.forEach(p => { p.Hc = p.H + p.d * (D - p.d) / (2 * Re); });   // earth bulge
-  const e = worstEdge(pts, 0, A, D, B, lam, ig, ig);                 // Deygout 3-edge
+function linkProf(P, D, homeEle, R, B) {
+  const lam = 299.792458 / R.f, A = homeEle + HOME_AGL, ig = IGNORE_M;
+  const Hc = bulged(P, D);                                           // earth bulge
+  const e = worstEdge(P, Hc, 0, A, D, B, lam, ig, ig);               // Deygout 3-edge
   let loss = J(e.v);
   if (e.i >= 0 && e.v > -0.78) {
-    const E = pts[e.i];
-    loss += J(worstEdge(pts, 0, A, E.d, E.Hc, lam, ig, 1).v) + J(worstEdge(pts, E.d, E.Hc, D, B, lam, 1, ig).v);
+    const Ed = P.d[e.i], Eh = Hc[e.i];
+    loss += J(worstEdge(P, Hc, 0, A, Ed, Eh, lam, ig, 1).v) + J(worstEdge(P, Hc, Ed, Eh, D, B, lam, 1, ig).v);
   }
   const D3 = Math.sqrt(D * D + (B - A) * (B - A));
   const fspl = D3 < 1 ? 0 : 20 * Math.log10(D3 / 1000) + 20 * Math.log10(R.f) + 32.44;
   const m = R.tx + R.gt + R.gr - fspl - loss - R.sens;
-  return { m, st: m < 0 ? 2 : (m < WEAK_DB ? 1 : 0), edge: e.i >= 0 && e.v > -0.78 ? pts[e.i].d : null };
+  return { m, st: m < 0 ? 2 : (m < WEAK_DB ? 1 : 0), edge: e.i >= 0 && e.v > -0.78 ? P.d[e.i] : null };
 }
 // lowest UAV altitude (m ASL) at this ray with a margin of at least `need` dB
 // (0: not lost, WEAK_DB: full signal); null if not even LINK_FLOOR_MAX m is enough
@@ -368,14 +401,26 @@ function linkFloor(j, homeEle, R, need) {
   }
   return hi;
 }
+// The radio numbers of one ray only change with the building source, the radio, the home and
+// the planned altitude there: kept per ray, so a redraw for anything else (margin, theme, a
+// waypoint popup) does not work out thousands of rays again. One table per line of sight result.
+function rayCache(homeEle, R) {
+  const h = M.homePt, key = `${source()}|${R.name}|${homeEle}|${h.lat}|${h.lon}`;
+  if (!LOS._cache || LOS._cache.key !== key) LOS._cache = { key, link: new Map(), edge: new Map() };
+  return LOS._cache;
+}
 // margin for every route sample: between two rays take the worse one
 function linkMargins(homeEle) {
-  const R = RADIOS[$('radio').selectedIndex], rays = LOS.rays, at = {};
+  const R = RADIOS[$('radio').selectedIndex], rays = LOS.rays, at = {}, cache = rayCache(homeEle, R).link;
   rays.forEach(j => {
+    const plan = M.pts[j].plan, hit = cache.get(j);
+    if (hit && hit.plan === plan) { at[j] = hit; return; }
     at[j] = linkFor(j, homeEle, R);
     at[j].lostBelow = linkFloor(j, homeEle, R, 0);      // radio lost below this altitude
     at[j].fullFrom = linkFloor(j, homeEle, R, WEAK_DB); // full signal from this altitude
     at[j].ray = j;                                       // the ray that decides (radio obstacle list)
+    at[j].plan = plan;
+    cache.set(j, at[j]);
   });
   let k = 0;
   return M.pts.map((_, j) => {
@@ -392,14 +437,18 @@ function linkMargins(homeEle) {
 // ray has it as main edge; the list shows the OBST_SHOW that ruin the most route (km).
 const OBST_MERGE_M = 30, OBST_SHOW = 3, OBST_STRIP_GAP_M = 40;   // strip: gaps up to this are joined
 function mainEdge(j, homeEle, R) {   // same geometry as linkFor, at the planned altitude
-  const lam = 299.792458 / R.f, A = homeEle + HOME_AGL, tg = M.pts[j], B = tg.plan;
-  const D = Math.max(rayGeom(M.homePt, tg).D, 1), Re = 8.5e6;
-  const prof = LOS.prof[source()] || LOS.prof, pts = prof[j] || [];
-  pts.forEach(p => { p.Hc = p.H + p.d * (D - p.d) / (2 * Re); });
-  const e = worstEdge(pts, 0, A, D, B, lam, IGNORE_M, IGNORE_M);
-  if (e.i < 0 || e.v <= -0.78) return null;   // no diffraction loss on this ray
-  const E = pts[e.i], f = E.d / D, h = M.homePt;
-  return { lat: h.lat + (tg.lat - h.lat) * f, lon: h.lon + (tg.lon - h.lon) * f, H: E.H, db: J(e.v), dHome: E.d };
+  const cache = rayCache(homeEle, R).edge, tg = M.pts[j], hit = cache.get(j);
+  if (hit && hit.plan === tg.plan) return hit.e;
+  const lam = 299.792458 / R.f, A = homeEle + HOME_AGL, B = tg.plan;
+  const D = Math.max(rayGeom(M.homePt, tg).D, 1), P = profOf(j), Hc = bulged(P, D);
+  const e = worstEdge(P, Hc, 0, A, D, B, lam, IGNORE_M, IGNORE_M);
+  let out = null;
+  if (e.i >= 0 && e.v > -0.78) {   // else: no diffraction loss on this ray
+    const f = P.d[e.i] / D, h = M.homePt;
+    out = { lat: h.lat + (tg.lat - h.lat) * f, lon: h.lon + (tg.lon - h.lon) * f, H: P.H[e.i], db: J(e.v), dHome: P.d[e.i] };
+  }
+  cache.set(j, { plan: tg.plan, e: out });
+  return out;
 }
 function radioObstacles(home, lk) {
   peaks = [];
@@ -407,9 +456,27 @@ function radioObstacles(home, lk) {
   if (!lk) return;
   const R = RADIOS[$('radio').selectedIndex], groups = [], ofRay = {};
   const edges = LOS.rays.map(j => [j, mainEdge(j, home, R)]).filter(x => x[1]).sort((a, b) => b[1].db - a[1].db);
+  // groups by grid square (OBST_MERGE_M across): only the 9 squares around an edge can hold a group
+  // within OBST_MERGE_M of it; of those, the oldest group wins, as when every group was checked
+  const ky = 110574, kx = 111320 * Math.cos(M.homePt.lat * Math.PI / 180), grid = new Map();
+  const cell = (a, b) => `${a},${b}`;
   edges.forEach(([j, e]) => {   // strongest edge first: it names the building
-    let g = groups.find(o => map.distance([o.lat, o.lon], [e.lat, e.lon]) <= OBST_MERGE_M);
-    if (!g) { g = { ...e, len: 0, lost: 0, fix: -Infinity, worst: null, weakRuns: [], lostRuns: [] }; groups.push(g); }
+    const cx = Math.floor(e.lon * kx / OBST_MERGE_M), cy = Math.floor(e.lat * ky / OBST_MERGE_M);
+    let g = null;
+    for (let a = cx - 1; a <= cx + 1; a++) {
+      for (let b = cy - 1; b <= cy + 1; b++) {
+        for (const o of grid.get(cell(a, b)) || []) {
+          if ((!g || o.n < g.n) && map.distance([o.lat, o.lon], [e.lat, e.lon]) <= OBST_MERGE_M) g = o;
+        }
+      }
+    }
+    if (!g) {
+      g = { ...e, n: groups.length, len: 0, lost: 0, fix: -Infinity, worst: null, weakRuns: [], lostRuns: [] };
+      groups.push(g);
+      const k = cell(cx, cy);
+      if (!grid.has(k)) grid.set(k, []);
+      grid.get(k).push(g);
+    }
     ofRay[j] = g;
   });
   const P = M.pts, n = P.length;
@@ -1076,13 +1143,26 @@ function altBody() {
   const v = parseFloat($('home').value);
   return { alt_mode: $('mode').value, home_alt: isFinite(v) ? v : null, home_ground: M && M.home != null ? M.home : null };
 }
-// 0.5 sends each profile as [distances, heights] (runs of equal height); the page works on [{d, H}]
+// Each ray's profile, kept as two typed arrays {d, H} (8 bytes a number; an object per point took
+// about 6x the memory: a 16 km route used 390 MB). 0.5 sends [distances, heights] (runs of equal
+// height), "max" as 0 where it is the same as "city"; older saves have [{d, H}, ...] lists, and the
+// oldest one profile table without sources.
+function compactProf(x) {
+  if (!x) return EMPTY_PROF;
+  if (x.d instanceof Float64Array) return x;
+  if (Array.isArray(x) && x.length === 2 && Array.isArray(x[0]) && Array.isArray(x[1]))
+    return { d: Float64Array.from(x[0]), H: Float64Array.from(x[1]) };
+  if (Array.isArray(x)) return { d: Float64Array.from(x, p => p.d), H: Float64Array.from(x, p => p.H) };
+  return EMPTY_PROF;
+}
 function unpackLos(r) {
-  if (!r || r.v !== 2) return r;
-  for (const src of Object.keys(r.prof)) {
-    const out = {};
-    for (const [j, [d, H]] of Object.entries(r.prof[src])) out[j] = d.map((x, k) => ({ d: x, H: H[k] }));
-    r.prof[src] = out;
+  if (!r || !r.prof) return r;
+  const SRC = ['city', 'ob', 'max'];
+  const table = t => { const out = {}; for (const [j, x] of Object.entries(t)) out[j] = compactProf(x); return out; };
+  if (!Object.keys(r.prof).some(k => SRC.includes(k))) { r.prof = table(r.prof); return r; }   // oldest saves
+  for (const src of SRC) if (r.prof[src]) r.prof[src] = table(r.prof[src]);
+  if (r.prof.max && r.prof.city) {   // 0 = same as city (sent once)
+    for (const j of Object.keys(r.prof.max)) if (r.prof.max[j] === EMPTY_PROF && r.prof.city[j]) r.prof.max[j] = r.prof.city[j];
   }
   return r;
 }
