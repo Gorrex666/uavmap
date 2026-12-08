@@ -17,10 +17,12 @@ docs/v0.5/ADAPTIVE_RAYS.md) and worked out by rays.py (numpy or OpenCL).
 """
 import json
 import math
+import os
 import random
 import re
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 
@@ -271,21 +273,23 @@ def query_route(home_pt, pts, only=None):
         feats.append(ee.Feature(geom.buffer(CORRIDOR_M, 2), {"id": i}))       # alerts
         feats.append(ee.Feature(geom.buffer(LINE_M, 0.5), {"id": i + n}))     # graph
     ob, g, line = [None] * n, [None] * n, [None] * n   # None = no data, never "clear"
-    home = None
-    for k in range(0, max(len(feats), 1), 2 * 1000):   # at most 1000 samples per request
-        part = feats[k:k + 2 * 1000]
+    scale = P["scale"]   # read here: the threads below do not see this request's precision
+
+    def part(k):   # at most 1000 samples per request
         st = obstacle.addBands(ground).reduceRegions(
-            collection=ee.FeatureCollection(part), reducer=ee.Reducer.max(),
-            scale=P["scale"], tileScale=TILE_SCALE)
+            collection=ee.FeatureCollection(feats[k:k + 2 * 1000]), reducer=ee.Reducer.max(),
+            scale=scale, tileScale=TILE_SCALE)
         st = st.filter(ee.Filter.notNull(["obstacle", "ground"]))   # keeps the lists aligned
         q = {"id": st.aggregate_array("id"), "ob": st.aggregate_array("obstacle"), "g": st.aggregate_array("ground")}
         if k == 0:
             q["home"] = ground.reduceRegion(
                 reducer=ee.Reducer.first(), scale=30,
                 geometry=ee.Geometry.Point([home_pt["lon"], home_pt["lat"]])).get("ground")
-        res = ee.Dictionary(q).getInfo()
-        if k == 0:
-            home = res.get("home")
+        return ee.Dictionary(q).getInfo()
+    # several requests at once (config.ini [performance] ee_parallel)
+    answers = run_parallel(part, list(range(0, max(len(feats), 1), 2 * 1000)), ee_parallel())
+    home = answers[0].get("home")
+    for res in answers:
         for i, o, gr in zip(res["id"], res["ob"], res["g"]):
             i = int(i)
             if i < n:
@@ -579,18 +583,20 @@ def query_los_ee(h0, pts, items, note=None):
 
     _, obstacle, ground = layers()
     lon0, lat0 = h0["lon"], h0["lat"]
-    bm = P["bin_m"]
+    bm, half_w, scale = P["bin_m"], P["los_half_w"], P["los_scale"]   # read here, for the threads
+    nbins = {j: n_bins(D) for j, D in items}
     out = {}
     chunks = [items[k:k + EE_CHUNK] for k in range(0, len(items), EE_CHUNK)]
-    for c, chunk in enumerate(chunks):
-        if note:
-            note("Earth Engine", c, len(chunks))
+    if note:
+        note("Earth Engine", 0, len(chunks))
+
+    def one(chunk):
         feats = []
         for j, D in chunk:
             g = ray_geom(h0, pts[j])
             feats.append(ee.Feature(
                 ee.Geometry.LineString([[lon0, lat0], [pts[j]["lon"], pts[j]["lat"]]])
-                .buffer(P["los_half_w"], 1), {"j": j, "D": D, "ax": g["ax"], "ay": g["ay"]}))
+                .buffer(half_w, 1), {"j": j, "D": D, "ax": g["ax"], "ay": g["ay"]}))
 
         def per_ray(f):
             f = ee.Feature(f)
@@ -602,14 +608,17 @@ def query_los_ee(h0, pts, items, note=None):
             b = d1.divide(bm).floor().int().rename("b")
             r = obstacle.addBands(ground).addBands(b).reduceRegion(
                 reducer=ee.Reducer.max().repeat(2).group(groupField=2, groupName="b"),
-                geometry=f.geometry(), scale=P["los_scale"], maxPixels=1e9, tileScale=4)
+                geometry=f.geometry(), scale=scale, maxPixels=1e9, tileScale=4)
             return ee.Feature(None, {"j": f.get("j"), "g": r.get("groups")})
 
         res = ee.FeatureCollection(feats).map(per_ray)
-        res = ee.Dictionary({"j": res.aggregate_array("j"), "g": res.aggregate_array("g")}).getInfo()
+        return ee.Dictionary({"j": res.aggregate_array("j"), "g": res.aggregate_array("g")}).getInfo()
+    # several requests at once (config.ini [performance] ee_parallel)
+    answers = run_parallel(one, chunks, ee_parallel(), done=note and (lambda m: note("Earth Engine", m, len(chunks))))
+    for res in answers:
         for j, gr in zip(res["j"], res["g"]):
             j = int(j)
-            nb = n_bins(dict(chunk)[j])
+            nb = nbins[j]
             ob, gd = np.full(nb, np.nan), np.full(nb, np.nan)
             for o in gr or []:
                 k, mx = int(o["b"]), o.get("max")
@@ -624,7 +633,8 @@ def n_bins(D):
 
 
 def local_ground_bins(h0, tg, D):
-    """Ground per bin_m step along a ray from the city ground file (max across the strip)."""
+    """Ground per bin_m step along a ray from the city ground file (max across the strip).
+    One ray at a time: the reference for local_ground_bins_many() (test/test_threads.py)."""
     bm, w = P["bin_m"], P["los_half_w"]
     nb = n_bins(D)
     kx = 111320 * math.cos(math.radians(h0["lat"]))
@@ -656,7 +666,8 @@ def ray_full_city(h0, tg, D):
 
 def build_profiles(h0, tg, D, city_prof, g_bins, ob_bins, all_city=False):
     """Three obstacle profiles for one ray: city, ob (Open Buildings), max, as runs of equal
-    height: {name: [[distances], [heights]]} (start and end of every run, metres from home)."""
+    height: {name: [[distances], [heights]]} (start and end of every run, metres from home).
+    One ray at a time: the reference for build_profiles_many(), which the check uses."""
     bm = P["bin_m"]
     nb = n_bins(D)
     lo = np.arange(nb) * bm
@@ -696,6 +707,170 @@ def build_profiles(h0, tg, D, city_prof, g_bins, ob_bins, all_city=False):
         st, en = np.r_[0, cut], np.r_[cut, nb]
         dd = np.column_stack((lo[st], hi[en - 1])).ravel()
         out[k] = [np.round(dd, 1).tolist(), np.repeat(H[st], 2).tolist()]
+    return out
+
+
+# ------------------------------------------------------- many rays at once (threads)
+CHUNK_POINTS = 1_000_000   # ground look-ups per batch of rays: keeps memory small, and one batch per thread
+
+
+def ee_parallel():
+    """Earth Engine requests at the same time: config.ini [performance] ee_parallel."""
+    return max(1, int(los_settings.value("performance", "ee_parallel") or 1))
+
+
+def threads():
+    """Processor threads for the line of sight: config.ini [performance] threads, 0 = one per core (up to 8)."""
+    n = int(los_settings.value("performance", "threads") or 0)
+    return n if n > 0 else max(1, min(8, os.cpu_count() or 1))
+
+
+def run_parallel(fn, jobs, workers, done=None):
+    """fn(job) for every job, on up to `workers` threads, results in order. numpy works on big
+    arrays without holding Python's lock, so the batches really run at the same time.
+    done(n) is called in this thread as jobs finish (progress; it may raise to stop)."""
+    if workers <= 1 or len(jobs) <= 1:
+        out = []
+        for n, job in enumerate(jobs):
+            out.append(fn(job))
+            if done:
+                done(n + 1)
+        return out
+    name, values = P.name(), P.values()   # the precision is per thread: the workers get this request's
+
+    def call(job):
+        P._local.name, P._local.values = name, values
+        return fn(job)
+    with ThreadPoolExecutor(min(workers, len(jobs))) as ex:
+        futures = [ex.submit(call, job) for job in jobs]
+        try:
+            for n, f in enumerate(futures):
+                f.result()
+                if done:
+                    done(n + 1)
+        except BaseException:
+            for f in futures:
+                f.cancel()
+            raise
+        return [f.result() for f in futures]
+
+
+def _ray_index(counts):
+    """For element counts per ray: (ray of each element, its position within the ray)."""
+    counts = np.asarray(counts, np.int64)
+    ray = np.repeat(np.arange(len(counts)), counts)
+    pos = np.arange(counts.sum()) - np.repeat(np.cumsum(counts) - counts, counts)
+    return ray, pos
+
+
+def bins_of(Ds):
+    """n_bins() for many rays: (bins per ray, where each ray's bins start in one long array)."""
+    nb = np.maximum(1, np.ceil(np.asarray(Ds, float) / P["bin_m"] - 1e-9).astype(np.int64))
+    return nb, np.cumsum(nb) - nb
+
+
+def local_ground_bins_many(h0, tgs, Ds):
+    """local_ground_bins() for many rays at once, the same numbers: all rays' bins in a row."""
+    bm, w = P["bin_m"], P["los_half_w"]
+    Ds = np.asarray(Ds, float)
+    nb, starts = bins_of(Ds)
+    kx = 111320 * math.cos(math.radians(h0["lat"]))
+    tlon = np.array([t["lon"] for t in tgs], float)
+    tlat = np.array([t["lat"] for t in tgs], float)
+    Dm = np.maximum(Ds, 1e-9)
+    ux, uy = (tlon - h0["lon"]) * kx / Dm, (tlat - h0["lat"]) * 110574 / Dm
+    step = min(bm, 10.0)
+    nr = np.ceil((Ds + step) / step).astype(np.int64)   # len(np.arange(0, D + step, step))
+    ray, pos = _ray_index(nr)
+    r = pos * step
+    end = pos == nr[ray] - 1
+    r[end] = np.minimum(r[end], Ds[ray[end]])
+    offs = np.linspace(-w, w, 5)
+    rr = np.tile(r, len(offs))
+    ss = np.repeat(offs, len(r))
+    rx = np.tile(ray, len(offs))
+    x, y = rr * ux[rx] - ss * uy[rx], rr * uy[rx] + ss * ux[rx]
+    g = np.nan_to_num(ground_at(h0["lon"] + x / kx, h0["lat"] + y / 110574), nan=-np.inf)
+    out = np.full(int(nb.sum()), -np.inf)
+    last = nb[rx] - 1
+    np.maximum.at(out, np.minimum((rr / bm).astype(int), last) + starts[rx], g)
+    # a step at a bin end belongs to both bins
+    np.maximum.at(out, np.clip(np.ceil(rr / bm - 1e-9).astype(int) - 1, 0, last) + starts[rx], g)
+    return np.where(np.isfinite(out), out, np.nan)
+
+
+def build_profiles_many(h0, tgs, Ds, city_profs, g_all, ob_all, all_city=False):
+    """build_profiles() for many rays at once, the same numbers. g_all, ob_all: every ray's bins
+    in a row (NaN = no pixel). Returns one {name: [[d...], [H...]]} per ray."""
+    bm = P["bin_m"]
+    Ds = np.asarray(Ds, float)
+    n = len(Ds)
+    nb, starts = bins_of(Ds)
+    tot = int(nb.sum())
+    ray, k = _ray_index(nb)
+    lo = k * bm
+    hi = np.minimum(lo + bm, Ds[ray])
+    g = np.asarray(g_all, float)
+    known = np.maximum.reduceat(np.where(np.isnan(g), -np.inf, g), starts) if tot else np.zeros(0)
+    g = np.where(np.isnan(g), np.where(np.isfinite(known), known, 0.0)[ray], g)   # no pixel in a tiny step
+    ob = np.asarray(ob_all, float)
+    ob = np.where(np.isnan(ob), g, ob)
+    cm = np.full(tot, -np.inf)
+    have = [(r, p) for r, p in enumerate(city_profs) if p is not None and len(p[2])]
+    if have:
+        R = np.concatenate([np.full(len(p[2]), r) for r, p in have])
+        S = np.concatenate([np.asarray(p[0], float) for _, p in have])
+        E = np.concatenate([np.asarray(p[1], float) for _, p in have])
+        H = np.concatenate([np.asarray(p[2], float) for _, p in have])
+        last = nb[R] - 1
+        k0 = np.clip((S / bm).astype(int), 0, last)
+        k1 = np.clip(np.maximum(np.ceil(E / bm - 1e-9).astype(int) - 1, k0), 0, last)
+        cnt = k1 - k0 + 1
+        kk = np.repeat(k0 + starts[R], cnt) + (np.arange(cnt.sum()) - np.repeat(np.cumsum(cnt) - cnt, cnt))
+        np.maximum.at(cm, kk, np.repeat(H, cnt))
+    c = g + np.where(np.isfinite(cm), cm, np.nan)
+    cg = np.where(np.isnan(c), g, c)
+    if all_city:
+        cov = np.full(tot, 2)
+    elif CITY:
+        D = Ds[ray]
+        lon_d, lat_d = (np.array([t[key] for t in tgs], float) - h0[key] for key in ("lon", "lat"))
+        f = np.concatenate((lo, (lo + hi) / 2, hi)) / np.tile(D, 3)
+        cov3 = CITY.coverage_many(h0["lon"] + np.tile(lon_d[ray], 3) * f,
+                                  h0["lat"] + np.tile(lat_d[ray], 3) * f).reshape(3, -1)
+        cov = np.where((cov3 == 2).all(axis=0), 2, np.where((cov3 == 0).all(axis=0), 0, 1))
+    else:
+        cov = np.zeros(tot, int)
+    mx = np.maximum(np.maximum(ob, g), cg)
+    vals = {"ob": ob, "max": mx, "city": np.where(cov == 2, np.maximum(g, cg), np.where(cov == 1, mx, ob))}
+    out = [{} for _ in range(n)]
+    for name, H in vals.items():
+        H = np.round(H, 1)
+        cut = np.ones(tot, bool)
+        cut[1:] = np.diff(H) != 0
+        cut[starts] = True                       # a run never goes on into the next ray
+        st = np.flatnonzero(cut)
+        en = np.r_[st[1:], tot]
+        dd = np.round(np.column_stack((lo[st], hi[en - 1])).ravel(), 1).tolist()
+        hh = np.repeat(H[st], 2).tolist()
+        first = np.searchsorted(st, starts).tolist() + [len(st)]
+        for r in range(n):
+            a, b = 2 * first[r], 2 * first[r + 1]
+            out[r][name] = [dd[a:b], hh[a:b]]
+    return out
+
+
+def chunks_of(items, Ds_of=lambda it: it[1]):
+    """Rays in batches of about CHUNK_POINTS ground look-ups (5 across the strip every 5 m)."""
+    out, cur, size = [], [], 0
+    for it in items:
+        cur.append(it)
+        size += 5 * (int(Ds_of(it) / 5) + 2)
+        if size >= CHUNK_POINTS:
+            out.append(cur)
+            cur, size = [], 0
+    if cur:
+        out.append(cur)
     return out
 
 
@@ -748,6 +923,7 @@ def line_of_sight(text, fake=False, home=None, progress=None, alt_mode="auto", h
         ee_bins = {}
     t_ee = time.time() - t1
     t2 = time.time()
+    workers = threads()
     device = v["performance", "ray_device"]
     stats = {}
     city_profs = {}
@@ -762,32 +938,42 @@ def line_of_sight(text, fake=False, home=None, progress=None, alt_mode="auto", h
             stats["device"] = "processor (shapely, as 0.45)"
         else:
             got = rays.profiles(CITY, h0, [(pts[j]["lon"], pts[j]["lat"]) for j, _ in items], P["los_half_w"],
-                                device, v["performance", "gpu_name"], v["performance", "gpu_precision"], stats)
+                                device, v["performance", "gpu_name"], v["performance", "gpu_precision"], stats,
+                                threads=workers)
             city_profs = {j: g for (j, _), g in zip(items, got)}
         note("rays", len(items), len(items))
     t_rays = time.time() - t2
     t3 = time.time()
     prof = {"city": {}, "ob": {}, "max": {}}
-    suspects = []
-    for n, (j, D) in enumerate(items):
-        if n % 200 == 0:
-            note("profiles", n, len(items))
-        if j in local:
-            gb = local_ground_bins(h0, pts[j], D)
-            ob = np.full(len(gb), np.nan)
-        else:
-            ob, gb = ee_bins.get(j, (np.full(n_bins(D), np.nan), np.full(n_bins(D), np.nan)))
-        cp, s = city_profs.get(j, (None, None))
-        per = build_profiles(h0, pts[j], D, cp, gb, ob, all_city=j in local)
-        for k in prof:
-            prof[k][j] = per[k]
-        if s:
-            suspects.append(s)
+    suspects = [s for j, _ in items for s in [city_profs.get(j, (None, None))[1]] if s]
+
+    def batch(chunk):
+        """Profiles of one batch of rays, all local or all from Earth Engine (one thread)."""
+        Ds = [D for _, D in chunk]
+        tgs = [pts[j] for j, _ in chunk]
+        cps = [city_profs.get(j, (None, None))[0] for j, _ in chunk]
+        if chunk[0][0] in local:
+            gb = local_ground_bins_many(h0, tgs, Ds)
+            return build_profiles_many(h0, tgs, Ds, cps, gb, np.full(len(gb), np.nan), all_city=True)
+        none = [np.full(n_bins(D), np.nan) for D in Ds]
+        got = [ee_bins.get(j, (a, a)) for (j, _), a in zip(chunk, none)]
+        return build_profiles_many(h0, tgs, Ds, cps, np.concatenate([gd for _, gd in got]),
+                                   np.concatenate([ob for ob, _ in got]))
+    chunks = (chunks_of([it for it in items if it[0] in local])
+              + chunks_of([it for it in items if it[0] not in local]))
+    sizes = [len(c) for c in chunks]
+    note("profiles", 0, len(items))
+    results = run_parallel(batch, chunks, workers,
+                           done=lambda m: note("profiles", sum(sizes[:m]), len(items)))
+    for chunk, per_ray in zip(chunks, results):
+        for (j, _), per in zip(chunk, per_ray):
+            for k in prof:
+                prof[k][j] = per[k]
     t_prof = time.time() - t3
     ray_km = sum(D for _, D in items) / 1000
     print(f"Line of sight times: Earth Engine {t_ee:.0f} s, buildings {t_rays + t_prof:.1f} s "
           f"({len(items)} rays, {len(local)} with local ground, {len(ee_items)} to Earth Engine; "
-          f"{stats.get('device', 'no city data')}; preset {P.name()}"
+          f"{stats.get('device', 'no city data')}; {workers} thread{'s' if workers > 1 else ''}; preset {P.name()}"
           + (f", adaptive: {len(chosen)} rays instead of {info['uniform']}" if info.get("adaptive") else "") + ")")
     info.update(rays=len(chosen), local_rays=len(local), ee_rays=len(ee_items), device=stats.get("device"),
                 ray_km=round(ray_km, 2), bin_m=P["bin_m"], full_km=P["full_km"],

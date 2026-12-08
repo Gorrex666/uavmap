@@ -22,6 +22,8 @@ RANGES = {
     ("performance", "ray_device"): ("choice:auto|gpu|cpu|shapely", None, None),
     ("performance", "gpu_name"): ("text", None, None),
     ("performance", "gpu_precision"): ("choice:double|single", None, None),
+    ("performance", "threads"): ("num", 0, 32),
+    ("performance", "ee_parallel"): ("num", 1, 10),
     ("performance", "adaptive_rays"): ("yesno", None, None),
     ("performance", "adaptive_vertical_m"): ("num", 0.5, 5),
     ("performance", "adaptive_max_gap_m"): ("num", 10, 500),

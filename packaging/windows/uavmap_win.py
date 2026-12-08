@@ -114,9 +114,9 @@ def selftest():
     home = {"lat": -34.6125, "lon": -58.4120}
     targets = [(-58.3960 + k * 0.0003, -34.6000 - k * 0.0002) for k in range(20)]
     ref = [c.ray_profile(home, {"lon": x, "lat": y}, 15)[0] for x, y in targets]
-    for choice in ("cpu", "auto"):
+    for choice, threads in (("cpu", 1), ("cpu", 4), ("auto", 1)):
         st = {}
-        got = rays.profiles(c, home, targets, 15, choice, "", "double", st)
+        got = rays.profiles(c, home, targets, 15, choice, "", "double", st, threads=threads)
         for (a, _), b in zip(got, ref):
             assert sorted(np.round(a[2], 2)) == sorted(np.round(b[2], 2)), (choice, "different buildings")
         print(f"rays OK on {st['device']}" + (f" ({st['note']})" if st.get("note") else ""))

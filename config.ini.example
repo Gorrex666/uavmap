@@ -1,4 +1,4 @@
-# uavmap settings (layout 8). Notes on every setting: README at the end of this file.
+# uavmap settings (layout 9). Notes on every setting: README at the end of this file.
 # Edit a value and save (here, or in the config.ini box at the bottom of the page's left
 # panel): the app uses most settings at once, no restart. Updates never replace this file.
 
@@ -11,6 +11,8 @@ line_of_sight = yes
 ray_device = auto
 gpu_name =
 gpu_precision = double
+threads = 0
+ee_parallel = 4
 
 adaptive_rays = yes
 adaptive_vertical_m = 1
@@ -189,6 +191,14 @@ trace = yes
 #     single = 32-bit, faster on gaming cards; can differ by a few metres for walls running
 #     almost along the edge of the checked strip. A device without 64-bit uses single (the
 #     terminal says so).
+# threads = 0
+#     Processor threads for the line of sight (finding the buildings along the rays and the
+#     height profiles). 0 = one per processor core, up to 8. 1 = one at a time, as before.
+#     0-32.
+# ee_parallel = 4
+#     Earth Engine requests sent at the same time (line of sight outside the city data, and
+#     the route check). 1 = one at a time, as before. Lower it if Earth Engine says too many
+#     requests. 1-10.
 # adaptive_rays = yes
 #     yes = more rays where the view from home changes fast and buildings can reach the line
 #     (low, close, sideways flight), fewer where they cannot (high, far, straight away): the

@@ -278,7 +278,7 @@ colour = blue
 
     def test_a_layout_7_file_gets_both_icon_rates_and_keeps_animation_fps(self):
         import config_layout
-        seven = config_layout.render().replace("(layout 8)", "(layout 7)").replace(
+        seven = config_layout.render().replace(config_layout.MARK, "# uavmap settings (layout 7).").replace(
             "[adsb]\n", "[adsb]\nanimation_fps = 30\n", 1)
         seven = seven.replace("aircraft_icon_rate = 0\n", "", 1).replace("uav_icon_rate = 30\n", "", 1)
         self.config.write_text(seven, encoding="utf-8")

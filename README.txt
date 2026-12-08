@@ -93,7 +93,9 @@ SPEED
   Line of sight (since 0.5): all rays at once, on an OpenCL graphics card
   (NVIDIA, AMD or Intel), OpenCL on the processor, or plain processor maths;
   config.ini [performance] ray_device. The terminal says which at start
-  ("Rays: ..."). docs/GRAPHICS_CARD.md.
+  ("Rays: ..."). docs/GRAPHICS_CARD.md. On the processor it uses every core
+  (config.ini [performance] threads, 0 = one per core up to 8); Earth Engine
+  requests go 4 at a time (ee_parallel).
   Adaptive rays: seen from home, a high or far aircraft hardly moves, and
   buildings can only reach the first part of the line; a low or close one sweeps
   across the city. Rays are placed where the line moves more than 5 m sideways

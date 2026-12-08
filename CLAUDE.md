@@ -40,10 +40,14 @@ User docs: README.md (GitHub), README.txt (full manual), FIELD_INSTALL.txt.
   to Earth Engine (`query_route(only=...)`, `query_los_ee()` in chunks of `EE_CHUNK`, fixed bins). `make_rays()`:
   rays by distance, adaptive (danger reach: roof + Fresnel + 2 m vs the line; docs/v0.5/ADAPTIVE_RAYS.md).
   `build_profiles()` returns runs of equal height `[[d...], [H...]]` (result `"v": 2`; the page's `unpackLos()`
-  turns them into `{d, H}`). `estimate()` + `DATA/timing.json` for the page's time estimate.
+  turns them into `{d, H}`). The check uses `build_profiles_many()` / `local_ground_bins_many()`: the same numbers
+  for a batch of rays (`chunks_of()`), batches on threads (`run_parallel()`, `[performance] threads`; it passes the
+  thread-local precision `P` to the workers). Earth Engine chunks go `ee_parallel` at a time.
+  test/test_threads.py checks the batched results equal the one-ray functions. `estimate()` + `DATA/timing.json` for the page's time estimate.
 - `rays.py`: city buildings along all rays at once (0.5): packed outlines + grid index (`DATA/city_edges.npz`, per
   data stamp), Liang-Barsky clip per (ray, building), numpy or the OpenCL kernel (PyOpenCL, optional; any GPU or
   PoCL). Must give the same buildings as `City.ray_profile()` (shapely, kept as `ray_device = shapely`).
+  With numpy, `pairs()` groups and `clip_numpy()` batches run on `threads` threads.
 - `los_settings.py`: `[earthengine] inside_city`, `[performance]`, `[custom_preset]` from config.ini, re-read when
   the file changes; bad values are clamped / defaulted with a warning, never an error. `set_option()` writes one.
 - `build_city.py`: imports building data (.zip/.shp/.geojson(l), WGS84-compatible datums) into
