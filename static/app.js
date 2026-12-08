@@ -183,6 +183,7 @@ function homeGround() { return M.home ?? homeAlt(); }
 
 function show(m, fit = true) {
   M = m; onRoute = null; onGraph = null; EDIT = null;
+  missionMenu(m);
   if (armMark) armMark.remove();   // the analysis for the new home is in: its H marker replaces it
   M.homePt = m.home_pt || { lat: m.wps[0].lat, lon: m.wps[0].lon, src: 'WP1' };   // older saves
   $('fake').style.display = m.fake ? 'block' : 'none';
@@ -1134,8 +1135,20 @@ async function refreshSaved() {
   const list = await request('/api/missions');
   $('saved').replaceChildren(new Option(list.length ? 'choose…' : 'none yet', ''), ...list.map(m => new Option(m.label, m.id)));
 }
+// which mission of the file is checked (1 = the first): a file can hold several, each ending with
+// flag 165; the menu under the file chooser shows when it does
+let missionNo = 1;
 function post(url, mission, preset, home, extra = {}) {
-  return request(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mission, preset, home, ...extra }) });
+  return request(url, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ mission, preset, home, mission_no: missionNo, ...extra }) });
+}
+function missionMenu(m) {
+  const n = (m && m.missions) || 1;
+  missionNo = (m && m.mission) || 1;
+  $('missionrow').hidden = n < 2;
+  if (n < 2) return;
+  $('missionSel').replaceChildren(...Array.from({ length: n }, (_, k) => new Option(`Mission ${k + 1} of ${n}`, k + 1)));
+  $('missionSel').value = missionNo;
 }
 // what the page knows of the altitudes, sent with the line of sight: the server places the rays
 // for them (adaptive rays, docs/v0.5/ADAPTIVE_RAYS.md)
@@ -1194,10 +1207,12 @@ function reset(text) {
   say('banner', text);
 }
 // choosing a mission file analyzes it straight away (no need to press Analyze)
+$('missionSel').onchange = () => { missionNo = +$('missionSel').value; analyze(false); };
 $('file').onchange = async () => {
   if (!$('file').files[0]) return;
   $('text').value = await $('file').files[0].text();
   missionName = $('file').files[0].name;
+  missionNo = 1;
   analyze(false);
 };
 // home: null = mission file (mwp planned home) or WP1; else {lat, lon, src}
@@ -2099,7 +2114,7 @@ function replayShow(t) {
       return `<i class="${k}" style="left:${x}%"></i><span style="left:${x}%;color:${k === 'arm' ? '#ff8a80' : '#c5e1a5'}">${k}</span>`;
     }).join('');
     if (r.mission) fetch('/api/recording_mission?name=' + encodeURIComponent(r.file)).then(x => x.json()).then(m => {
-      if (m.mission && m.mission !== $('text').value) { $('file').value = ''; $('text').value = m.mission; analyze(false); }
+      if (m.mission && m.mission !== $('text').value) { $('file').value = ''; $('text').value = m.mission; missionNo = 1; analyze(false); }
     }).catch(() => {});
   }
 }
@@ -2175,10 +2190,14 @@ function wpDetails() {
   const doc = new DOMParser().parseFromString($('text').value, 'application/xml');
   if (doc.getElementsByTagName('parsererror').length) return [];
   const out = [];
+  let n = 1;   // a file can hold several missions, each ending with flag 165
   for (const el of doc.getElementsByTagName('*')) {
     if (el.localName.toLowerCase() !== 'missionitem') continue;
     const a = {};
     for (const at of el.attributes) a[at.name.toLowerCase()] = at.value;
+    const mine = n === missionNo;
+    if (parseFloat(a.flag) === 165) n++;
+    if (!mine) continue;
     const act = (a.action ?? 'WAYPOINT').toUpperCase();
     if (!(act in WP_TYPES)) continue;
     const lat = parseFloat(a.lat), lon = parseFloat(a.lon), alt = parseFloat(a.alt);
@@ -2232,7 +2251,7 @@ function editOp(op, done) {
   editChain = editChain.then(async () => {
     const t0 = performance.now();
     try {
-      const r = await postJson('/api/mission_edit', { mission: $('text').value, ...op });
+      const r = await postJson('/api/mission_edit', { mission: $('text').value, mission_no: missionNo, ...op });
       trace('edit_done', { ...what, took_ms: Math.round(performance.now() - t0), wps: r.wps.length });
       $('text').value = r.mission;
       ticket++;

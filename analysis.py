@@ -142,9 +142,33 @@ def attr(item, name):
         return math.nan
 
 
-def parse_mission(text):
-    wps = []
+def mission_items(text):
+    """Every <missionitem> tag with its mission number: a file can hold several missions, each
+    one ending with flag 165 (as mission_io.segments)."""
+    out, n = [], 1
     for item in re.findall(r"<missionitem\b[^>]*>", text, re.I):
+        out.append((n, item))
+        if attr(item, "flag") == 165:
+            n += 1
+    return out
+
+
+def mission_count(text):
+    """How many missions the file holds (the mission of its last item)."""
+    items = mission_items(text)
+    return items[-1][0] if items else 1
+
+
+def parse_mission(text, mission=1):
+    """Waypoints the route check uses (WAYPOINT, POSHOLD_TIME, LAND with a position) of one
+    mission of the file (1 = the first; most files hold one)."""
+    count = mission_count(text)
+    if not 1 <= mission <= count:
+        raise ValueError(f"This file holds {count} mission{'s' if count > 1 else ''}: there is no mission {mission}")
+    wps = []
+    for n, item in mission_items(text):
+        if n != mission:
+            continue
         a = re.search(r'action\s*=\s*"([^"]*)"', item, re.I)
         if a and not re.fullmatch("WAYPOINT|POSHOLD_TIME|LAND", a.group(1), re.I):
             continue
@@ -353,8 +377,8 @@ def city_on_line(wps, pts):
     return out
 
 
-def analyze(text, fake=False, home=None):
-    wps = parse_mission(text)
+def analyze(text, fake=False, home=None, mission=1):
+    wps = parse_mission(text, mission)
     home_pt = choose_home(text, wps, home)
     pts, total = sample_route(wps)
     n = len(pts)
@@ -381,7 +405,7 @@ def analyze(text, fake=False, home=None):
             "city_line": city_on_line(wps, pts),
             "corridor": CORRIDOR_M, "local_pts": len(local),
             "fake": fake, "preset": P.name(), "ground_src": GROUND,
-            "city": CITY.source if CITY else None}
+            "city": CITY.source if CITY else None, "mission": mission, "missions": mission_count(text)}
 
 
 # ------------------------------------------------------------- line of sight
@@ -883,7 +907,7 @@ def los_work(items):
     return sum(n_bins(D) for _, D in items)
 
 
-def line_of_sight(text, fake=False, home=None, progress=None, alt_mode="auto", home_alt=None, home_g=None):
+def line_of_sight(text, fake=False, home=None, progress=None, alt_mode="auto", home_alt=None, home_g=None, mission=1):
     """progress(stage, done, total) is called while it works (for the page); it may raise to
     stop the work. alt_mode / home_alt / home_g: the page's altitude mode, home altitude and
     ground at home (for adaptive rays; the ground file is used when they are missing)."""
@@ -891,7 +915,7 @@ def line_of_sight(text, fake=False, home=None, progress=None, alt_mode="auto", h
     note = progress or (lambda *a: None)
     v, warnings = los_settings.get()
     t0 = time.time()
-    wps = parse_mission(text)
+    wps = parse_mission(text, mission)
     pts, total = sample_route(wps)
     h0 = choose_home(text, wps, home)
     note("choosing rays", 0, 0)
@@ -1025,9 +1049,9 @@ def record_timing(info, n_ee):
             pass
 
 
-def estimate(text, home=None, alt_mode="auto", home_alt=None, home_g=None):
+def estimate(text, home=None, alt_mode="auto", home_alt=None, home_g=None, mission=1):
     """What a line-of-sight check of this mission would do, for the line under the menu."""
-    wps = parse_mission(text)
+    wps = parse_mission(text, mission)
     pts, total = sample_route(wps)
     h0 = choose_home(text, wps, home)
     hg = home_g if home_g is not None else home_ground(h0)
