@@ -22,7 +22,7 @@ User docs: README.md (GitHub), README.txt (full manual), FIELD_INSTALL.txt.
 - Line of sight engine: the self-test in
   `packaging/windows/uavmap_win.py` compares rays.py with shapely (run `selftest()` directly to check).
 - Checks: `python3 -m py_compile *.py test/*.py`, `sh -n *.sh`, `node --check static/app.js`,
-  the ADS-B tests (`python3 -m unittest discover -s test`, `node --test test/test_adsb_render.js`),
+  the tests (`python3 -m unittest discover -s test`, `node --test test/test_adsb_render.js test/test_page_los.js`),
   then start the app in demo mode.
 
 ## Layout
@@ -39,8 +39,8 @@ User docs: README.md (GitHub), README.txt (full manual), FIELD_INSTALL.txt.
   from the city ground file (`inside_city_local()`, `local_route()`, `local_ground_bins()`); only the rest goes
   to Earth Engine (`query_route(only=...)`, `query_los_ee()` in chunks of `EE_CHUNK`, fixed bins). `make_rays()`:
   rays by distance, adaptive (danger reach: roof + Fresnel + 2 m vs the line; docs/v0.5/ADAPTIVE_RAYS.md).
-  `build_profiles()` returns runs of equal height `[[d...], [H...]]` (result `"v": 2`; the page's `unpackLos()`
-  turns them into `{d, H}`). The check uses `build_profiles_many()` / `local_ground_bins_many()`: the same numbers
+  `build_profiles()` returns runs of equal height `[[d...], [H...]]` (result `"v": 2`; `"max"` is `0` where it equals
+  `"city"`; the page's `unpackLos()` keeps each as `{d, H}` Float64Arrays, radio results cached per ray in `rayCache()`). The check uses `build_profiles_many()` / `local_ground_bins_many()`: the same numbers
   for a batch of rays (`chunks_of()`), batches on threads (`run_parallel()`, `[performance] threads`; it passes the
   thread-local precision `P` to the workers). Earth Engine chunks go `ee_parallel` at a time.
   test/test_threads.py checks the batched results equal the one-ray functions. `estimate()` + `DATA/timing.json` for the page's time estimate.
