@@ -64,7 +64,7 @@ C. Keep this file open, or print it:
 
 3. TEST 2: THE APP LIVE (about 5 minutes)
 -------------------------------------------------------------------------
-3.1 Start uavmap (icon, or ./run_mid.sh in its folder).
+3.1 Start uavmap (icon, or ./run_auto.sh in its folder).
     Without internet the street map stays empty: the black background,
     city buildings and saved missions work.
 3.2 Left panel, "Telemetry from the radio":

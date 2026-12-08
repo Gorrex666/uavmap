@@ -46,23 +46,25 @@ BUILDING DATA (optional but much better inside a city)
   Where to get data: docs/BUILDING_DATA.md
 
 RUN (all use http://127.0.0.1:8766, one at a time)
-  ./run_mid.sh
+  ./run_auto.sh   (run_mid.sh still works: the same)
   Choose "Calculation precision" at the top of the panel. Changing it re-analyzes
-  the current mission. run_low.sh, run_high.sh, run_extreme.sh and run_custom.sh
-  only change which precision is selected when the page opens.
-  Every level: route samples every 2 m, a ray every 2 m (fewer where nothing
-  can get in the way: adaptive rays, below) and 5 m steps along each ray
-  (2 m rays since 0.524; before, 5 m: about 2.5x more rays and time). The levels differ by the route length they keep at that detail:
-    Low:     up to 5 km
-    Mid:     up to 10 km (default)
-    High:    up to 15 km
-    Extreme: up to 25 km (a graphics card helps)
+  the current mission. run_custom.sh opens with Custom selected.
+    Automatic (default): route samples every 2 m, a ray every 2 m (fewer where
+             nothing can get in the way: adaptive rays, below) and 5 m steps
+             along each ray, on the whole route whatever its length (up to
+             100 km): the number of rays follows the route length. Only a check
+             too big for memory (over 50 million steps along the rays) gets
+             rays further apart, just enough to fit; the line under the menu
+             and the result say so. Long routes take longer: see the time
+             estimate; a graphics card helps.
     Custom:  your own numbers, config.ini [custom_preset] (steps from 1 m; the
-             menu shows them). A check too big for memory (over 50 million
-             steps along the rays) is refused with a message.
-  A route longer than its level: rays and samples get further apart (smoothly);
-  the line under the menu says so in orange and names the level that keeps 5 m,
-  and the result says "below 5 m".
+             menu shows them). A check too big for memory is refused with a
+             message. A route longer than its full_km: rays and samples get
+             further apart (smoothly); the line under the menu says so in
+             orange, and the result says "below 5 m".
+  Low, Mid, High and Extreme (the same 2 m, up to 5/10/15/25 km)
+  are gone: Automatic does what each did, on any length. --preset LOW (and the
+  others) still work and open Automatic.
   The line under the menu: route length, how many rays, and the time it should
   take on this computer (learned from your last checks, timing.json).
   While it runs: what it is doing and about how long is left.
@@ -196,7 +198,7 @@ LIVE TELEMETRY (panel "Telemetry from the radio", remembered between starts)
   A home set with "Set home on map" is forgotten when the page is reloaded or the
   app restarts. If the app
   starts listening while already armed, home stays unknown: set it on the map.
-  Start with a given source: ./run_mid.sh --source usb   (or udp)
+  Start with a given source: ./run_auto.sh --source usb   (or udp)
 
 TRY IT AT THE DESK (no radio, no UAV): test/fake_flight.py pretends to be the radio
   1. Start the app. Telemetry from the radio = Radio over WiFi (UDP), port 14551

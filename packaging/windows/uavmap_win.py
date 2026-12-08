@@ -5,7 +5,7 @@
   uavmap.exe buildings.zip       install building data from a file (or drop it on the icon);
                                  the page does the same: Building data > Import file
   uavmap.exe --selftest          check the packaged libraries work (used by the build)
-  any other options go to app.py (--demo, --fake-obstacles, --preset HIGH ...); --no-browser
+  any other options go to app.py (--demo, --fake-obstacles, --preset CUSTOM ...); --no-browser
   does not open the browser.
 
 Settings and data live in %LOCALAPPDATA%\\uavmap (see paths.py).

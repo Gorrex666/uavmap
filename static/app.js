@@ -509,7 +509,8 @@ function extras(home, line) {
 function losNotes() {
   const i = LOS && LOS.info, out = [];
   if (!i) { if (LOS) out.push('Line of sight checked by an older version (below 5 m): Calculate now updates it.'); return out; }
-  if (i.below_5m) out.push(`Line of sight below 5 m: rays every ${i.step_m} m, steps of ${i.bin_m} m (route longer than the precision's ${i.full_km} km, or Custom). A higher precision keeps 5 m.`);
+  if (i.below_5m) out.push(`Line of sight below 5 m: rays every ${i.step_m} m, steps of ${i.bin_m} m (route longer than the precision's ${i.full_km} km, or Custom). Automatic keeps 2 m.`);
+  else if (i.widened) out.push(`Very long check: rays every ${i.step_m} m (not 2 m), so it stays within the work limit.`);
   if (i.alt_margin != null) {
     out.push(`Radio lines ("lost below", "full signal from") are exact down to ${i.alt_margin} m below the planned altitude; approximate lower down.`);
     const a = altBody();
@@ -1292,8 +1293,8 @@ $('saved').onchange = async () => {
   const m = await request('/api/mission/' + $('saved').value);
   LOS = unpackLos(m.los || null); losMsg = 'No saved line of sight: Calculate now works it out';
   $('text').value = m.text || '';
-  const OLD = { LITE: 'LOW', BALANCED: 'MID', PRECISE: 'HIGH' };   // saved before the rename
-  if (m.preset) $('presetSel').value = OLD[m.preset] || m.preset;
+  // saved with a fixed level (before Automatic): the menu shows Automatic
+  if (m.preset) $('presetSel').value = m.preset === 'CUSTOM' ? 'CUSTOM' : 'AUTO';
   show(m);
   losButton(); updateEstimate();
 };
@@ -1476,7 +1477,7 @@ function updateEstimate() {
     losEst = e;
     const esc = t => String(t).replace(/[<>&]/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;' })[c]);
     const parts = [`Route ${e.route_km} km, farthest point ${e.far_km} km from home.`];
-    const name = e.preset.charAt(0) + e.preset.slice(1).toLowerCase();
+    const name = e.preset === 'AUTO' ? 'Automatic' : e.preset.charAt(0) + e.preset.slice(1).toLowerCase();
     parts.push(e.adaptive ? `${name}: ${e.rays} rays (adaptive; ${e.uniform} at ${e.ray_step_m || 2} m), ${e.bin_m} m steps.`
       : `${name}: ${e.rays} rays every ${e.step_m} m, ${e.bin_m} m steps.`);
     const time = e.seconds == null ? 'Time: known after the first check on this computer.'
@@ -1486,12 +1487,13 @@ function updateEstimate() {
     html += cls ? `<span class="${cls}">${esc(time)}</span>` : esc(time);
     if (!e.los_on) html += ' <span class="warn">Line of sight is off: route check only.</span>';
     if (e.over_length) {
-      const keep = ['LOW', 'MID', 'HIGH', 'EXTREME'].find(n => presetInfo[n] && presetInfo[n].values.full_km >= e.route_km);
-      html += ` <span class="warn">Longer than ${e.full_km} km: rays every ${e.step_m} m.` + (keep ? ` ${keep.charAt(0) + keep.slice(1).toLowerCase()} keeps 5 m.` : '') + '</span>';
+      const keep = presetInfo.AUTO && presetInfo.AUTO.values.full_km >= e.route_km;
+      html += ` <span class="warn">Longer than ${e.full_km} km: rays every ${e.step_m} m.` + (keep ? ' Automatic keeps 2 m.' : '') + '</span>';
     } else if (e.below_5m) html += ` <span class="warn">Below 5 m (Custom settings).</span>`;
-    if (e.over_limit) html += ' <span class="bad">Too much work for one check: use larger steps or a lower level.</span>';
-    if (e.preset === 'EXTREME' && e.device && !/graphics card/.test(e.device) && e.seconds != null && e.seconds > 30)
-      html += ' <span class="warn">Extreme without a graphics card is slow.</span>';
+    else if (e.widened) html += ` <span class="warn">Very long check: rays every ${e.step_m} m (not 2 m) to stay within the work limit.</span>`;
+    if (e.over_limit) html += ' <span class="bad">Too much work for one check: use larger steps in config.ini [custom_preset], or Automatic.</span>';
+    if (e.device && !/graphics card/.test(e.device) && e.seconds != null && e.seconds > 30)
+      html += ' <span class="warn">A graphics card would make this faster (docs/GRAPHICS_CARD.md).</span>';
     (e.warnings || []).forEach(w => { html += ` <span class="warn">config.ini: ${esc(w)}</span>`; });
     box.innerHTML = html;
   }, 400);
@@ -1517,10 +1519,10 @@ request('/api/info').then(i => {
   presetInfo = i.preset_info || {};
   $('presetSel').replaceChildren(...i.presets.map(n => new Option((presetInfo[n] || {}).label || n, n)));
   $('presetSel').value = i.preset;
-  $('presetSel').title = 'Every level: a ray every 2 m (fewer where nothing can get in the way: adaptive rays) and '
-    + '5 m steps along each ray. Pick the one that covers your route length; longer routes on a lower level get rays further '
-    + 'apart. Custom uses config.ini [custom_preset]. The time depends on this computer, the graphics card and how many '
-    + 'buildings are near the route: see the estimate below.';
+  $('presetSel').title = 'Automatic: a ray every 2 m on the whole route, whatever its length (fewer where nothing can '
+    + 'get in the way: adaptive rays), and 5 m steps along each ray. Only a check too big for the work limit gets rays '
+    + 'further apart, and the line below says so. Custom uses config.ini [custom_preset]. The time depends on this '
+    + 'computer, the graphics card and how many buildings are near the route: see the estimate below.';
   losOn = i.los_on !== false; $('losOn').checked = losOn;
   updateEstimate();
   if (i.ee_problem) {   // Earth Engine can't be used: new missions won't be analyzed (docs/EARTH_ENGINE.md)

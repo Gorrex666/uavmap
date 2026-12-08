@@ -997,8 +997,9 @@ def main():
     p.add_argument("--port", type=int, default=8766)
     p.add_argument("--source", choices=["usb", "udp", "replay"],
                    help="telemetry source at start (default: the last one chosen in the page)")
-    p.add_argument("--preset", choices=list(analysis.PRESETS), default="MID",
-                   help="preset selected when the page opens (can be changed there)")
+    p.add_argument("--preset", choices=list(analysis.PRESETS) + list(analysis.OLD_NAMES), default="AUTO",
+                   type=str.upper, help="precision selected when the page opens (can be changed there): AUTO or "
+                   "CUSTOM; the old LOW, MID, HIGH and EXTREME open AUTO")
     p.add_argument("--no-los", action="store_true",
                    help="start with the line of sight off (route check only) for this run; config.ini is not changed")
     p.add_argument("--ground", choices=["fabdem", "copernicus"], default="fabdem",
@@ -1015,6 +1016,7 @@ def main():
         live_adsb = LiveFeed((lat, lon))
     elif not args.demo:
         live_adsb = LiveFeed()   # default: around config.ini [adsb] airport, read again on each poll
+    args.preset = analysis.OLD_NAMES.get(args.preset, args.preset)   # the page lists AUTO and CUSTOM
     analysis.configure(args.preset, args.ground)
     print(f"uavmap {VERSION}, data in {DATA}")
     print("ADS-B: " + adsb_startup_text())
