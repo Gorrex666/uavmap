@@ -477,12 +477,14 @@ class SourcesDefaultUpgradeTest(unittest.TestCase):
     def test_the_old_default_gets_the_third_network_a_chosen_list_stays(self):
         import config_layout
         old = config_layout.render().replace(config_layout.MARK, "# uavmap settings (layout 9).")
-        # airplanes.live closed its free API (Aug 2026): both old defaults become adsb.fi + adsb.lol
-        for line, expect in (("sources = adsb.fi, airplanes.live", "adsb.fi, adsb.lol"),
-                             ("sources = adsb.fi, airplanes.live, adsb.lol", "adsb.fi, adsb.lol"),
+        # airplanes.live closed its free API (Aug 2026); OpenSky added: every old default becomes the new one
+        new = "adsb.fi, adsb.lol, opensky"
+        for line, expect in (("sources = adsb.fi, airplanes.live", new),
+                             ("sources = adsb.fi, airplanes.live, adsb.lol", new),
+                             ("sources = adsb.fi, adsb.lol", new),
                              ("sources = adsb.fi", "adsb.fi"),
                              ("sources = airplanes.live, adsb.fi", "airplanes.live, adsb.fi")):
-            text = old.replace("sources = adsb.fi, adsb.lol", line)
+            text = old.replace("sources = adsb.fi, adsb.lol, opensky", line)
             import configparser
             cp = configparser.ConfigParser(interpolation=None)
             cp.read_string(config_layout.migrate(text))
@@ -575,4 +577,85 @@ class OldAnswerTest(unittest.TestCase):
             snap = feed.snapshot()
         self.assertEqual([a["id"] for a in snap["aircraft"]], ["aaa001"])
         self.assertEqual(snap["hidden"], {})
-        self.assertEqual(snap["source_counts"], {"adsb.fi": {"shown": 1, "only": 1}, "adsb.lol": None})
+        self.assertEqual(snap["source_counts"], {"adsb.fi": {"shown": 1, "only": 1}, "adsb.lol": None,
+                                                 "opensky": None})
+
+
+class OpenSkyTest(unittest.TestCase):
+    """OpenSky Network without an account: arrays in metres and m/s, 400 credits a day."""
+    NOW = 1_800_000_000
+
+    def state(self, **change):
+        s = ["e06a1b", "ARG1234 ", "Argentina", self.NOW - 4, self.NOW - 1, -58.40, -34.55, 600.0, False,
+             60.0, 135.0, -2.5, None, 640.0, "1234", False, 0, 3]
+        for i, v in change.items():
+            s[int(i[1:])] = v
+        return s
+
+    def test_its_rows_become_readsb_rows(self):
+        out = adsb_live.from_opensky({"time": self.NOW, "states": [
+            self.state(), self.state(_0="e06a1c", _8=True), self.state(_0="e06a1d", _6=None),
+            self.state(_0="e06a1e", _16=2, _17=8)]})
+        self.assertEqual(adsb_live.payload_time(out), self.NOW)
+        a, ground, heli = out["ac"]                   # the one without a position is dropped
+        self.assertEqual((a["hex"], a["lat"], a["lon"], a["seen_pos"]), ("e06a1b", -34.55, -58.40, 4))
+        self.assertAlmostEqual(a["alt_baro"] * 0.3048, 600)
+        self.assertAlmostEqual(a["alt_geom"] * 0.3048, 640)
+        self.assertAlmostEqual(a["gs"] * 0.514444, 60)
+        self.assertEqual((a["track"], a["category"], a["flight"]), (135.0, "A2", "ARG1234 "))
+        self.assertEqual(ground["alt_baro"], "ground")
+        self.assertNotIn("alt_geom", ground)
+        self.assertEqual((heli["category"], heli["type"]), ("A7", "mlat"))
+        self.assertEqual(adsb_live.from_opensky({"time": self.NOW, "states": None})["ac"], [])
+        with self.assertRaises(ValueError):
+            adsb_live.from_opensky({"states": []})
+
+    def test_its_aircraft_are_drawn_like_the_others(self):
+        payload = adsb_live.from_opensky({"time": self.NOW, "states": [self.state()]})
+        settings = dict(adsb_feed.DEFAULTS, display_radius_km="20")
+        shown = adsb_live.normalize(payload, (-34.5592, -58.4156), settings, self.NOW + 0.5)
+        self.assertEqual([a["id"] for a in shown], ["e06a1b"])
+        self.assertAlmostEqual(shown[0]["speed_mps"], 60, places=3)
+        self.assertEqual(shown[0]["altitude_source"], "gnss")
+
+    def test_it_is_asked_for_a_box_of_at_most_one_credit(self):
+        asked = []
+        link = adsb_live.Link()
+        link.get = lambda url, timeout, extra=None: (asked.append((url, extra)),
+                                                     json.dumps({"time": self.NOW, "states": []}).encode())[1]
+        with patch.dict(adsb_live._links, {"opensky": link}):
+            payload, _ = adsb_live.fetch_raw((-34.5592, -58.4156), dict(adsb_feed.DEFAULTS), "opensky")
+        self.assertEqual(payload, {"now": self.NOW, "ac": []})
+        url, extra = asked[0]
+        self.assertTrue(url.startswith("https://opensky-network.org/api/states/all?lamin=-34.6490&"), url)
+        self.assertIn("&extended=1", url)
+        self.assertIsNone(extra)                      # no key, no account
+        lamin, lomin, lamax, lomax = adsb_live.box((-34.5, -58.4), 2000)   # 250 nm and more: still 1 credit
+        self.assertLessEqual((lamax - lamin) * (lomax - lomin), 25.0001)
+
+    def test_it_spreads_what_is_left_until_midnight_utc(self):
+        headers = {"X-Rate-Limit-Remaining": "300"}.items()
+        headers = {k.lower(): v for k, v in headers}
+        with patch.object(adsb_live.time, "time", return_value=86400 * 20000 + 64800):   # 18:00 UTC
+            pace, limit = adsb_live.budget("opensky", adsb_feed.DEFAULTS, headers)
+        self.assertEqual(limit, 400)
+        self.assertAlmostEqual(pace, 21600 / 270)                         # 6 h left, 300 credits
+        self.assertEqual(adsb_live.budget("opensky", adsb_feed.DEFAULTS,
+                                          {"x-rate-limit-remaining": "399999"})[0], 10)   # never under 10 s
+
+    def test_a_429_waits_as_long_as_it_says(self):
+        headers = {"x-rate-limit-retry-after-seconds": "5000"}
+        error = HTTPError("u", 429, "Too Many", headers, None)
+        _, wait, snap = QuotaAndRefusalTest.poll(None, "opensky", dict(adsb_feed.DEFAULTS), error, headers)
+        self.assertEqual(wait, 5000)
+        self.assertEqual(snap["sources"]["opensky"], "rate_limited")
+        note = snap["source_notes"]["opensky"]
+        self.assertIn("400 requests a day used up", note)
+        self.assertNotIn("key", note)                 # OpenSky has no key here
+
+    def test_all_networks_poll_in_parallel(self):
+        started = []
+        with patch.object(adsb_live.LiveFeed, "poll", lambda self, name, stop, phase: started.append((name, phase))):
+            adsb_live.LiveFeed((0, 0)).run(Mock())
+        self.assertEqual(sorted(n for n, _ in started), ["adsb.fi", "adsb.lol", "airplanes.live", "opensky"])
+        self.assertEqual(sorted(p for _, p in started), [0, 0.25, 0.5, 0.75])

@@ -290,16 +290,17 @@ MAP AND GRAPH
   right of the window (☀ / ☾); remembered, and the instrument window follows it.
   The map background is chosen separately (layers button: black or streets).
   Aircraft (ADS-B): the round aircraft button above the theme button shows or
-  hides real aircraft around an airport, from adsb.fi and adsb.lol (on by
-  default; saved in config.ini [adsb] enabled; while off nothing is asked from
-  them). The networks are asked in parallel: adsb.fi once a second, adsb.lol as
-  often as its allowance lasts the day (500 requests a day without a key, about
-  every 3 min; a free key from https://www.adsb.lol/mmb in [adsb]
-  adsblol_api_key raises it). Each has its own volunteer receivers, so together
+  hides real aircraft around an airport, from adsb.fi, adsb.lol and the
+  OpenSky Network (on by default; saved in config.ini [adsb] enabled; while off
+  nothing is asked from them). The networks are asked in parallel: adsb.fi once
+  a second; adsb.lol and OpenSky as often as their allowance lasts until it
+  refills (adsb.lol: 500 requests a day without a key, about every 3 min; a free
+  key from https://www.adsb.lol/mmb in [adsb] adsblol_api_key raises it.
+  OpenSky, no account: 400 a day, about every 1-4 min, positions every 10 s). Each has its own volunteer receivers, so together
   they see more aircraft; an aircraft seen by several is shown once, with the
   newest position. Hover the status box: how many aircraft each network sends,
   how many only it does, and why one refuses or is paced. config.ini [adsb]
-  sources picks them (default "adsb.fi, adsb.lol"; airplanes.live answers only
+  sources picks them (default "adsb.fi, adsb.lol, opensky"; airplanes.live answers only
   computers that feed it data since August 2026: add it only if yours does).
   FlightRadar24 shows more: its own receivers, and estimated
   positions; also check max_altitude_m (3000: higher jets are hidden). Airport:

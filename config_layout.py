@@ -10,7 +10,7 @@ import textwrap
 
 import adsb_feed
 
-MARK = "# uavmap settings (layout 12)."
+MARK = "# uavmap settings (layout 13)."
 
 # (section, one-line summary for the map of the file, [group of (key, default, note), ...])
 # A blank line separates the groups of a section.
@@ -144,13 +144,16 @@ SECTIONS = [
         ("record_flights", "yes", "Save every flight (30 s before arming to 10 s after disarming) in the "
          "recordings folder, to replay it later (Telemetry from the radio > Replay)."),
     ]]),
-    ("adsb", "aircraft from adsb.fi and adsb.lol on the map (information only, not for avoiding traffic)", [[
+    ("adsb", "aircraft from adsb.fi, adsb.lol and OpenSky on the map (information only, not for avoiding traffic)", [[
         ("enabled", "yes", "Show real aircraft from free ADS-B networks (personal, non-commercial use). The "
          "aircraft button on the map changes this. no = nothing is asked from them. Information only: "
          "many aircraft and drones send no ADS-B."),
-        ("sources", "adsb.fi, adsb.lol", "Networks to ask, in parallel, comma separated: "
-         "adsb.fi, adsb.lol, airplanes.live. adsb.fi: free, no account. adsb.lol: 500 requests a day per "
-         "IP without a key, so it is asked about every 3 min (a key, below, lets it ask more often). "
+        ("sources", "adsb.fi, adsb.lol, opensky", "Networks to ask, in parallel, comma separated: "
+         "adsb.fi, adsb.lol, opensky, airplanes.live. adsb.fi: free, no account, every second. adsb.lol: "
+         "500 requests a day per IP without a key, so it is asked only as often as that lasts until its "
+         "daily reset (about every 3 min; a key, below, lets it ask more often). opensky: OpenSky Network, "
+         "no account, its own receivers: 400 requests a day per IP, spread the same way (about every "
+         "1-4 min), positions every 10 s; non-commercial use. "
          "airplanes.live: since August 2026 it answers only IPs that feed it data; add it only if you "
          "run a receiver that feeds it. Each has its own volunteer receivers, so "
          "together they see more aircraft; an aircraft seen by several is shown once (the newest position "
@@ -254,8 +257,9 @@ RENAMED = {("adsb", "animation_fps"): ("map", "aircraft_icon_rate")}
 # old defaults that changed: a file still holding the old default gets the new one when converted
 # (a value the user chose stays)
 # (old may be a tuple of old defaults)
-UPGRADED = {("adsb", "sources"): (("adsb.fi, airplanes.live", "adsb.fi, airplanes.live, adsb.lol"),
-                                  "adsb.fi, adsb.lol"),
+UPGRADED = {("adsb", "sources"): (("adsb.fi, airplanes.live", "adsb.fi, airplanes.live, adsb.lol",
+                                   "adsb.fi, adsb.lol"),
+                                  "adsb.fi, adsb.lol, opensky"),
             ("debug", "trace"): ("yes", "no")}
 
 
