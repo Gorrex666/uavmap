@@ -77,7 +77,7 @@ def selftest():
     import importlib
     for name in ("ee", "googleapiclient.discovery", "shapely", "shapefile", "PIL.Image", "numpy", "serial",
                  "app", "analysis", "ee_setup", "radio_feed", "mission_io", "mission_edit", "feed", "trace_log",
-                 "rays", "los_settings"):
+                 "rays", "los_settings", "areas"):
         importlib.import_module(name)
         print("import", name, "OK")
     import shapefile

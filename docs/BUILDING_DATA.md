@@ -60,6 +60,26 @@ the data you have*. The box then lists the datasets, highest first:
 - **Restore** brings back the data you had before the last change; its list comes back too if
   those datasets are still kept, else it becomes one dataset.
 
+## Downloaded areas (since 0.56)
+
+Outside your own building data the app asks Earth Engine for Open Buildings and ground heights,
+one request per batch of rays: on long flights that is most of the wait. A **downloaded area**
+keeps both images for a box on this computer (data folder, `areas/`), and checks inside it are
+worked out locally, from the same images, in seconds, and also offline.
+
+- **This mission's area**: home and the route, 500 m more on every side. **Draw a box**: drag
+  on the map (Esc cancels). The box, its size and the download size show first; **Download**
+  confirms. Up to 1,000 km² per area.
+- Open Buildings every 4 m (Earth Engine reads it at 2 m and keeps the highest value of each
+  4 m pixel, so a downloaded area is never lower than Earth Engine), ground heights every 25 m.
+- Rays and route samples inside an area skip Earth Engine; the rest still use it. The time
+  estimate under the precision menu counts them.
+- Areas downloaded with one ground model (FABDEM or Copernicus) are not used with the other.
+- **Downloaded areas on the map** (switch under *Map shows*, `config.ini [map] show_areas`) draws
+  them as dashed boxes with their names: hover a name for its details, click it to zoom.
+- To check an area against Earth Engine: `python3 areas.py compare MISSION_FILE` (the largest
+  differences on some rays); `python3 areas.py list` lists them.
+
 ## Where to get building data
 
 | Source | Coverage | Heights | Licence | Get it |

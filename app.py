@@ -312,6 +312,8 @@ class Handler(mwp_feed.Handler):
             try:
                 size = int(self.headers.get("Content-Length", 0))
                 body = json.loads(self.rfile.read(min(size, 10_000)))
+                if "show_areas" in body:   # the "Downloaded areas on the map" switch
+                    return self.reply(radio_feed.set_show_areas(body["show_areas"]))
                 return self.reply(radio_feed.set_building_layers(body.get("building_layers")))
             except (ValueError, TypeError, AttributeError) as e:
                 return self.reply({"error": str(e)[:200]}, 400)

@@ -34,7 +34,8 @@ FINE_M = 2.0       # read at this pixel size, the highest value of each STEP_M p
 SAMPLE_M = 0.7 * STEP_M   # sample spacing inside a strip: below one pixel, so no pixel is skipped
 SCALE = 10         # obstacle stored in decimetres
 NODATA = -32768
-TILE = 2048        # pixels per side of one download request (int16: 8 MB; Earth Engine allows 48 MB)
+TILE = 1024        # pixels per side of one download request: 4 km, 2 MB as int16 (Earth Engine allows
+                   # 48 MB); small enough that reading it at 2 m stays well inside Earth Engine's limits
 MAX_KM2 = 1000     # largest area (30 x 33 km): about 125 MB on disk before compression
 MIN_KM2 = 0.01
 KX, KY = 111320.0, 110574.0   # metres per degree of longitude (x cos lat) and of latitude, as analysis.py

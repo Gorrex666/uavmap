@@ -61,6 +61,14 @@ User docs: README.md (GitHub), README.txt (full manual), FIELD_INSTALL.txt.
   `city.py`: queries on it and map tiles (one read-only connection per thread, closed by `weakref.finalize` when
   the thread ends: each web request is a thread). `app.py` `swap_city()` installs new data while running
   (closes the old file first: Windows cannot replace an open file). Page: Building data box.
+- `areas.py`: downloaded areas: Earth Engine's obstacle (Open Buildings on the surface model, read at `FINE_M` 2 m,
+  highest of each `STEP_M` 4 m pixel kept: never lower than Earth Engine) and ground for a box, `computePixels` tiles
+  through `ee_call()`, kept in `DATA/areas/<id>.npz` + `.json` (`MAX_KM2`). `los()` / `route()` sample them like
+  Earth Engine (every `SAMPLE_M`, below one pixel: no pixel skipped), so `analysis.line_of_sight()` / `analyze()` /
+  `estimate()` send only what no area holds to Earth Engine; an area is used only with the ground model it was
+  downloaded with. `/api/areas` (estimate, download job, cancel, remove); page: Building data box, switch
+  `[map] show_areas` (overlay; labels take the mouse, the boxes do not). test/test_areas.py checks every pixel
+  Earth Engine would count is read and nothing farther than one pixel; `python3 areas.py compare MISSION`.
 - `mission_io.py`: lossless read/write of INAV/mwp `.mission` files; `mission_edit.py`: waypoint edits through it.
   A file can hold several missions (each ends with flag 165): one is checked and edited at a time
   (`mission_no` in the requests, `analysis.mission_items()` / `parse_mission(text, mission)`; the page's mission menu).
@@ -71,7 +79,7 @@ User docs: README.md (GitHub), README.txt (full manual), FIELD_INSTALL.txt.
 - `feed.py`: shared live UAV state, `/latest` and `/stream` (SSE)
 - `adsb_feed.py` (settings, fictional aircraft for `--adsb-demo`, airport lookup in `airports.csv`),
   `adsb_live.py` (adsb.fi, airplanes.live, adsb.lol and OpenSky polled in parallel, one thread each, `[adsb] sources`;
-  raw answers merged by hex, newest `seen_pos` wins, then one `normalize()`; per-network counts in the status box; default sources `adsb.fi, adsb.lol`: airplanes.live answers feeder IPs only since Aug 2026 (403 = `refused`, retried every 30 min); adsb.lol allows 500 requests a day per IP without a key, so `budget()` paces it from its x-ratelimit headers or `DAILY`, `[adsb] adsblol_api_key` is sent as x-api-key to it only and never to the page; OpenSky (`opensky`, no account) answers a box in its own array format, turned into readsb rows by `from_opensky()` (`CONVERT`), 400 credits a day: paced by `budget()` from X-Rate-Limit-Remaining until 00:00 UTC, never under 10 s (`MIN_INTERVAL`); `source_notes` explain them in the status box), `adsb_diagnostics.py` (optional CSV logs): served at `/api/adsb`; page side
+  raw answers merged by hex, newest `seen_pos` wins, then one `normalize()`; per-network counts in the status box; default sources `adsb.fi, adsb.lol, opensky`: airplanes.live answers feeder IPs only since Aug 2026 (403 = `refused`, retried every 30 min); adsb.lol allows 500 requests a day per IP without a key, so `budget()` paces it from its x-ratelimit headers or `DAILY`, `[adsb] adsblol_api_key` is sent as x-api-key to it only and never to the page; OpenSky (`opensky`, no account) answers a box in its own array format, turned into readsb rows by `from_opensky()` (`CONVERT`), 400 credits a day: paced by `budget()` from X-Rate-Limit-Remaining until 00:00 UTC, never under 10 s (`MIN_INTERVAL`); `source_notes` explain them in the status box), `adsb_diagnostics.py` (optional CSV logs): served at `/api/adsb`; page side
   `static/adsb*.js`. Without `--demo` the default is live around `config.ini [adsb] airport` (ICAO
   or IATA, default SABE); `--adsb-live LAT LON` is a fixed point; plain `--demo` has no aircraft. The map's
   aircraft button POSTs `/api/adsb` and saves `[adsb] enabled`; off = no requests to adsb.fi. Live markers are
@@ -90,7 +98,10 @@ User docs: README.md (GitHub), README.txt (full manual), FIELD_INSTALL.txt.
 - `paths.py`: `APP` (code, static) and `DATA` (everything the app writes). Never use `__file__` for data:
   the Windows build keeps data in `%LOCALAPPDATA%\uavmap`. `version.py`: the version number.
 - `packaging/windows/`: `uavmap_win.py` (entry of uavmap.exe: browser, project ID, `--sign-in`,
-  `--selftest`, building file drop), PyInstaller spec, Inno Setup script, icon
+  `--selftest`, building file drop), PyInstaller spec, Inno Setup script, icon. Uninstalling removes everything
+  uavmap made (the user's choice): stops uavmap.exe, deletes `%LOCALAPPDATA%\uavmap` and `%TEMP%\uavmap-*`, the
+  program folder only when it is named uavmap (never a folder the user picked), and after a question (none when
+  silent) the Earth Engine sign-in. release.yml tests both cases. Updates keep the data.
 - `.github/workflows/checks.yml`: the checks above on every pull request and push to main (Linux: everything
   plus the Windows self-test's library/city/rays part; Windows: the Python tests).
 - `.github/workflows/release.yml`: builds and publishes releases (see Releases below)

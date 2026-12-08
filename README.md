@@ -69,6 +69,9 @@ details: [docs/EARTH_ENGINE.md](docs/EARTH_ENGINE.md).
 - **Building data** box in the page: **Import file…** (Buenos Aires: `tejido.zip`, see
   [docs/BUILDING_DATA.md](docs/BUILDING_DATA.md)), instead of or added below the data you have
   (several datasets, highest first, arrows to reorder), or **Remove**.
+  **Downloaded areas**: Open Buildings and ground heights for a box (*This mission's area* or
+  *Draw a box*), downloaded once and kept on this computer, so checks there need no Earth Engine
+  (long flights in seconds, and offline). The switch *Downloaded areas on the map* draws them.
 - **Calculation precision** menu: the line under it shows the route length, the rays and the
   time it should take on this computer. The **Line of sight** box turns the rays off (route
   check only); **Calculate now** works them out later.

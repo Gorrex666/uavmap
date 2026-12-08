@@ -199,6 +199,20 @@
  body.light #savebar{background:#fff;border-top-color:#ccc}
  @media (max-width:760px){body{grid-template:auto 55vh 230px/1fr;height:auto} aside{grid-row:auto;border:0} #mapbox,#chart{grid-column:auto}
   body.collapsed{grid-template:55vh 230px/1fr}}
+#mapsec{border-top:1px solid #333;margin-top:6px;padding-top:6px;display:flex;flex-direction:column;gap:5px;align-items:flex-start}
+#areasum{color:#9e9e9e;font-size:12px} #arealist .ds.hl span{color:#26a69a}
+button.sw{display:flex;gap:8px;align-items:center;border-radius:14px;padding:3px 12px 3px 5px}
+button.sw .knob{width:28px;height:16px;border-radius:8px;background:#555;position:relative;flex:none}
+button.sw .knob span{position:absolute;left:2px;top:2px;width:12px;height:12px;border-radius:6px;background:#bdbdbd;transition:left .15s}
+button.sw[aria-pressed=true]{background:#183b37;border-color:#26a69a}
+button.sw[aria-pressed=true] .knob{background:#26a69a} button.sw[aria-pressed=true] .knob span{left:14px;background:#fff}
+.arealabel{background:rgba(0,0,0,.72);color:#26a69a;padding:1px 6px;border-radius:3px;font:12px system-ui,sans-serif;white-space:nowrap;cursor:pointer}
+.arealabel.unused{color:#bdbdbd}
+.arealegend{background:rgba(24,24,24,.92);border:1px solid #333;border-radius:4px;padding:4px 8px;color:#bdbdbd;font:12px system-ui,sans-serif;display:flex;gap:12px}
+.arealegend i{display:inline-block;width:14px;height:9px;margin-right:5px;vertical-align:-1px;border:1.5px dashed #26a69a;background:rgba(38,166,154,.3)}
+.arealegend i.unused{border-color:#9e9e9e;background:none}
+body.light #mapsec{border-color:#cfd8dc} body.light button.sw[aria-pressed=true]{background:#e0f2f1;border-color:#26a69a}
+body.light .arealegend{background:rgba(255,255,255,.92);border-color:#ccc;color:#424242}
 #bldlist .ds,#arealist .ds{display:flex;gap:4px;align-items:center;color:#9e9e9e;font-size:12px} #bldlist .ds span,#arealist .ds span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap} #bldlist button,#arealist button{padding:0 5px}
  .losest{font-size:12px;color:#9e9e9e;margin:2px 0 4px;line-height:1.35} .losest .warn{color:#ffa726} .losest .bad{color:#ef5350}
  body.light .losest{color:#616161} body.light .losest .warn{color:#e65100} body.light .losest .bad{color:#c62828}
@@ -272,11 +286,15 @@
    <div id="areajob" style="color:#9e9e9e;white-space:pre-line"></div>
    <button id="areastop" style="display:none" title="Stop the download (nothing is kept)">Stop</button>
   </div>
-  <div style="margin-top:4px">Map shows <select id="maplayers" style="width:auto" title="Saved in config.ini [map] building_layers">
+  <div id="mapsec">
+  <div>Map shows <select id="maplayers" style="width:auto" title="Saved in config.ini [map] building_layers">
    <option value="city, openbuildings">city data, Open Buildings outside</option>
    <option value="openbuildings">Open Buildings only</option>
    <option value="city">city data only</option>
    <option value="all">both, on top of each other</option></select></div>
+   <button type="button" id="areashow" class="sw" aria-pressed="false" title="Draw the downloaded areas on the map (saved in config.ini [map] show_areas)"><span class="knob"><span></span></span>Downloaded areas on the map</button>
+   <div id="areasum"></div>
+  </div>
   <div id="bldjob" style="color:#9e9e9e;white-space:pre-line"></div>
  </div>
  <div class="prec" id="cfgbox"><b>config.ini</b> <span id="cfgstat" style="color:#9e9e9e"></span>

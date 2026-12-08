@@ -1956,22 +1956,78 @@ $('maplayers').onchange = () => bldPost('/api/map_layers', { building_layers: $(
 bldRefresh();
 
 // ---- Downloaded areas (Building data box): Open Buildings + ground for a box, kept on this computer ----
-const areaLayer = L.layerGroup().addTo(map);   // outlines of the downloaded areas
-layerControl.addOverlay(areaLayer, 'Downloaded areas (outlines)');
+// The areas are drawn on the map when the switch "Downloaded areas on the map" is on (config.ini [map]
+// show_areas), and always while a new box is being chosen. The boxes do not take the mouse (they would
+// cover the route's hover and clicks); each area's name label does: details, and its row in the list.
+const areaLayer = L.layerGroup();      // the downloaded areas: dashed boxes and name labels
+const areaJobLayer = L.layerGroup().addTo(map);   // the box being downloaded
 const AREA_PAD_M = 500;   // "This mission's area": this much more on every side of home and the route
-let areaBox = null, areaPending = null, areaPoll = null, areaWas = null;
+let areaBox = null, areaPending = null, areaPoll = null, areaWas = null, areaDrawing = false;
+let areasShown = false, areaShownAt = 0, areaList = [], areaRects = {};
+const AreaLegend = L.Control.extend({
+  options: { position: 'bottomleft' },
+  onAdd() {
+    const d = L.DomUtil.create('div', 'arealegend');
+    d.innerHTML = '<span><i></i>downloaded: checks here are local</span><span class="unusedkey"><i class="unused"></i>other ground model: not used</span>';
+    return d;
+  },
+});
+const areaLegend = new AreaLegend();
+const areaEsc = t => String(t).replace(/[<>&"]/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' })[c]);
+function areaVisible() {   // the overlay and its legend: switch on, or a box being chosen or downloaded
+  const show = areasShown || areaDrawing || areaBox !== null || areaWas === 'running';
+  if (show && !map.hasLayer(areaLayer)) areaLayer.addTo(map);
+  if (!show && map.hasLayer(areaLayer)) areaLayer.remove();
+  const legend = show && areaList.length > 0;
+  if (legend && !areaLegend._map) areaLegend.addTo(map);
+  if (!legend && areaLegend._map) areaLegend.remove();
+  if (legend) areaLegend.getContainer().querySelector('.unusedkey').style.display = areaList.some(a => !a.used) ? '' : 'none';
+  $('areashow').setAttribute('aria-pressed', areasShown ? 'true' : 'false');
+}
+function areaHighlight(id, on) {   // a row hovered, or its label on the map: the box and the row stand out
+  const r = areaRects[id];
+  if (r) r.setStyle({ weight: on ? 3.5 : 2 });
+  const row = document.querySelector(`#arealist .ds[data-id="${id}"]`);
+  if (row) row.classList.toggle('hl', on);
+}
+function areaDraw(ground) {
+  areaLayer.clearLayers();
+  areaRects = {};
+  for (const a of areaList) {
+    const [w, so, e, n] = a.bbox, b = L.latLngBounds([so, w], [n, e]);
+    const col = a.used ? '#26a69a' : '#9e9e9e';
+    areaRects[a.id] = L.rectangle(b, { color: col, weight: 2, dashArray: a.used ? '8 5' : '3 4', fill: true,
+                                       fillColor: col, fillOpacity: a.used ? 0.13 : 0.08, interactive: false }).addTo(areaLayer);
+    const label = L.marker([n, w], { keyboard: false, zIndexOffset: -100, icon: L.divIcon({
+      className: '', iconSize: null, iconAnchor: [-4, -4],
+      html: `<div class="arealabel${a.used ? '' : ' unused'}">${areaEsc(a.name)} · ${a.used ? a.km2 + ' km²' : 'not used'}</div>` }) });
+    label.bindTooltip(`<b>${areaEsc(a.name)}</b><br>${a.km2} km² · ${a.mb >= 0.1 ? a.mb : '<0.1'} MB · downloaded ${areaEsc(a.created)}`
+      + `<br>Open Buildings every 4 m, ${areaEsc(a.ground)} ground` + (a.used ? '' : `<br>Not used: the app now uses ${areaEsc(ground)} ground`),
+      { direction: 'bottom', offset: [0, 8] });
+    label.on('mouseover', () => areaHighlight(a.id, true));
+    label.on('mouseout', () => areaHighlight(a.id, false));
+    label.on('click', () => map.fitBounds(b, { padding: [20, 20] }));
+    label.addTo(areaLayer);
+  }
+}
 const areaPostJson = body => request('/api/areas', { method: 'POST', headers: { 'Content-Type': 'application/json' },
                                                      body: JSON.stringify(body) });
 async function areaRefresh() {
   let s;
   try { s = await request('/api/areas'); } catch (e) { return; }
   const j = s.job, busy = j.state === 'running';
-  areaLayer.clearLayers();
+  areaList = s.areas;
+  areaDraw(s.ground);
+  const km2 = areaList.reduce((t, a) => t + a.km2, 0), mb = areaList.reduce((t, a) => t + (a.mb || 0), 0);
+  $('areasum').textContent = areaList.length
+    ? `${areaList.length} area${areaList.length > 1 ? 's' : ''} · ${Math.round(km2).toLocaleString()} km² · `
+      + `${mb >= 1 ? Math.round(mb) : mb >= 0.1 ? mb.toFixed(1) : '<0.1'} MB on this computer`
+    : 'None on this computer yet.';
   $('arealist').replaceChildren(...s.areas.map(a => {
     const [w, so, e, n] = a.bbox, b = L.latLngBounds([so, w], [n, e]);
-    L.rectangle(b, { color: a.used ? '#26a69a' : '#757575', weight: 1, dashArray: '4 4', fill: false, interactive: false })
-      .addTo(areaLayer);
-    const row = document.createElement('div'); row.className = 'ds';
+    const row = document.createElement('div'); row.className = 'ds'; row.dataset.id = a.id;
+    row.onmouseenter = () => areaHighlight(a.id, true);
+    row.onmouseleave = () => areaHighlight(a.id, false);
     const name = document.createElement('span');
     name.textContent = `${a.name} · ${a.km2} km² · ${a.mb >= 0.1 ? a.mb : "<0.1"} MB` + (a.used ? '' : ` · not used (${a.ground} ground)`);
     name.title = `${a.name}: downloaded ${a.created}, ${a.km2} km², ${a.mb} MB on disk, ground from ${a.ground}`
@@ -1999,18 +2055,25 @@ async function areaRefresh() {
     updateEstimate();
   }
   $('areajob').style.color = j.state === 'error' && !busy ? '#ff8a80' : '#9e9e9e';
+  areaJobLayer.clearLayers();
   if (busy && j.bbox) {
     const [w, so, e, n] = j.bbox;
-    L.rectangle([[so, w], [n, e]], { color: '#ffa726', weight: 2, dashArray: '6 4', fill: false, interactive: false }).addTo(areaLayer);
+    L.rectangle([[so, w], [n, e]], { color: '#ffa726', weight: 2, dashArray: '6 4', fill: false, interactive: false }).addTo(areaJobLayer);
   }
   areaWas = j.state;
+  areaVisible();
   clearTimeout(areaPoll);
   if (busy) areaPoll = setTimeout(areaRefresh, 1000);
 }
-function areaClearBox() { if (areaBox) { areaBox.remove(); areaBox = null; } areaPending = null; $('areaform').style.display = 'none'; }
+function areaClearBox() {
+  if (areaBox) { areaBox.remove(); areaBox = null; }
+  areaPending = null; $('areaform').style.display = 'none';
+  areaVisible();
+}
 async function areaChoose(b, name) {   // show the box and what downloading it means; Download confirms
   areaClearBox();
   areaBox = L.rectangle(b, { color: '#ffa726', weight: 2, dashArray: '6 4', fill: false, interactive: false }).addTo(map);
+  areaVisible();   // the areas you have, next to the new box
   const bbox = [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()];
   let e;
   try { e = await areaPostJson({ op: 'estimate', bbox }); }
@@ -2034,6 +2097,7 @@ $('areamission').onclick = () => {
 };
 $('areadraw').onclick = () => {   // drag a box on the map; the map does not pan meanwhile
   areaClearBox();
+  areaDrawing = true; areaVisible();
   map.dragging.disable();
   map.getContainer().style.cursor = 'crosshair';
   $('areajob').textContent = 'Drag a box on the map (Esc: cancel).';
@@ -2046,6 +2110,7 @@ $('areadraw').onclick = () => {   // drag a box on the map; the map does not pan
     window.removeEventListener('pointerup', up, true); document.removeEventListener('keydown', esc);
     map.dragging.enable(); el.style.cursor = '';
     if (rect) rect.remove();
+    areaDrawing = false; areaVisible();
   };
   const down = ev => {
     if (ev.button !== 0 || ev.target.closest('.leaflet-control')) return;   // the map's own buttons still work
@@ -2076,6 +2141,16 @@ $('areago').onclick = async () => {
 };
 $('areaback').onclick = () => { areaClearBox(); $('areajob').textContent = ''; };
 $('areastop').onclick = async () => { try { await areaPostJson({ op: 'cancel' }); } catch (e) { /* refreshed below */ } areaRefresh(); };
+$('areashow').onclick = async () => {   // the switch: saved in config.ini [map] show_areas
+  areasShown = !areasShown; areaShownAt = Date.now(); areaVisible();
+  try { await request('/api/map_layers', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                                           body: JSON.stringify({ show_areas: areasShown }) }); }
+  catch (e) { $('areajob').textContent = 'Not saved: ' + e.message; }
+};
+function areaShowFromConfig(v) {   // config.ini, every 2 s; a click just now wins until it is saved
+  if (typeof v !== 'boolean' || Date.now() - areaShownAt < 4000 || v === areasShown) return;
+  areasShown = v; areaVisible();
+}
 areaRefresh();
 function setLegend() {
   const city = hasCity && map.hasLayer(cityLayer);
@@ -2174,6 +2249,7 @@ function telShow(t) {
   if (t.config && t.config.waypoint_max_rate >= 1) liveParts.next.ms = 1000 / t.config.waypoint_max_rate;
   if (t.config && typeof t.config.trace === 'boolean') TRACE.on = t.config.trace;
   if (t.config) setBuildingOrder(t.config.building_layers);
+  if (t.config) areaShowFromConfig(t.config.show_areas);
   if (t.config && t.config.building_layers && document.activeElement !== $('maplayers')) {
     const v = t.config.building_layers.join(', ');
     $('maplayers').value = [...$('maplayers').options].some(o => o.value === v) ? v : $('maplayers').value;

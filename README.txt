@@ -40,7 +40,21 @@ BUILDING DATA (optional but much better inside a city)
                             to minutes). Command line: build_city.py FILE --add,
                             build_city.py --list
     Remove                  back to Open Buildings everywhere
+    Downloaded areas        Open Buildings heights and ground heights for a box,
+                            downloaded once from Earth Engine and kept on this
+                            computer (data folder, areas/): route checks and line
+                            of sight inside it need no Earth Engine (long flights:
+                            seconds instead of minutes; also offline). "This
+                            mission's area" = home and route + 500 m; "Draw a box"
+                            = drag on the map (Esc cancels). Size, MB and name are
+                            shown first; Download confirms. Up to 1,000 km² each;
+                            x removes one. Kept until removed (Windows: also gone
+                            when uavmap is uninstalled). Check one against Earth
+                            Engine: python3 areas.py compare MISSION_FILE
     Map shows               what the map draws where both have buildings
+    Downloaded areas on the map   switch: draws them as dashed boxes with their
+                            names (hover a name: details; click: zoom to it).
+                            config.ini [map] show_areas
   Map tiles, ground heights and missions update by themselves, no restart.
   Buenos Aires: the installer offers it; later download tejido.zip and Import file.
   Where to get data: docs/BUILDING_DATA.md
