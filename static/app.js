@@ -1173,7 +1173,7 @@ async function calcLos() {
   losMsg = 'Calculating line of sight…'; LOS = null; render();
   losPillStart(mine);
   let err = null, r = null;
-  try { r = unpackLos(await post('/api/los', $('text').value, $('presetSel').value, homeOverride, altBody())); }
+  try { r = unpackLos(await post('/api/los', $('text').value, $('presetSel').value, homeOverride, { ...altBody(), page: TRACE.page })); }
   catch (e) { err = e.message; }
   losPillEnd(mine, err);
   if (mine !== ticket) return;
@@ -1224,7 +1224,7 @@ async function analyze(keep = false, why = 'home') {
   const draft = keep && why === 'edit';
   if (losOn) {
     losPillStart(mine);
-    post('/api/los', text, preset, home, { ...altBody(), draft }).then(r => { newLos = unpackLos(r); }, e => { losErr = e.message; }).then(() => {
+    post('/api/los', text, preset, home, { ...altBody(), draft, page: TRACE.page }).then(r => { newLos = unpackLos(r); }, e => { losErr = e.message; }).then(() => {
       losPillEnd(mine, losErr);
       if (mine !== ticket || !shown) return;   // not shown yet: picked up below
       LOS = newLos; if (losErr) losMsg = 'Line of sight failed: ' + losErr;

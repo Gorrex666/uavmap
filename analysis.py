@@ -42,6 +42,10 @@ PRESETS = {
 WORK_LIMIT = 50_000_000   # rays x steps along them: more is refused (memory and the page)
 
 
+class Stopped(Exception):
+    """Raised by a progress callback: a newer check replaced this one (the work stops)."""
+
+
 def preset_values(name):
     """Every value of a preset as used now (Custom and adaptive settings from config.ini)."""
     v, _ = los_settings.get()
@@ -939,7 +943,7 @@ def line_of_sight(text, fake=False, home=None, progress=None, alt_mode="auto", h
         else:
             got = rays.profiles(CITY, h0, [(pts[j]["lon"], pts[j]["lat"]) for j, _ in items], P["los_half_w"],
                                 device, v["performance", "gpu_name"], v["performance", "gpu_precision"], stats,
-                                threads=workers)
+                                threads=workers, tick=lambda: note("rays", 0, len(items)))
             city_profs = {j: g for (j, _), g in zip(items, got)}
         note("rays", len(items), len(items))
     t_rays = time.time() - t2
