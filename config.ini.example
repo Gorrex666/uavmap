@@ -1,4 +1,4 @@
-# uavmap settings (layout 7). Notes on every setting: README at the end of this file.
+# uavmap settings (layout 8). Notes on every setting: README at the end of this file.
 # Edit a value and save (here, or in the config.ini box at the bottom of the page's left
 # panel): the app uses most settings at once, no restart. Updates never replace this file.
 
@@ -32,6 +32,9 @@ adaptive_alt_margin_m = 50
 
 [map]
 building_layers = city, openbuildings
+
+aircraft_icon_rate = 0
+uav_icon_rate = 30
 
 [waypoints]
 altitude_mode = asl
@@ -80,7 +83,6 @@ stale_after_ms = 5000
 expire_after_ms = 15000
 
 animate_aircraft = yes
-animation_fps = 0
 smoothing_ms = 1000
 aircraft_position_lead_ms = 330
 
@@ -241,6 +243,15 @@ trace = yes
 #     Examples: 'city, openbuildings' (default), 'openbuildings', 'city', 'all' (both, city
 #     on top). Only changes what the map draws: the route check uses 'Buildings:' in the
 #     page.
+# aircraft_icon_rate = 0
+#     How many times a second the aircraft icons (ADS-B) are moved on the map while they
+#     glide between reports. 0 = every screen refresh (smoothest, 60 on most screens); a
+#     number caps it, for slow computers (30 = every second frame on a 60 Hz screen). 0-240.
+#     Was [adsb] animation_fps.
+# uav_icon_rate = 30
+#     Upper limit, times a second, for moving your drone's icon on the map. It moves on each
+#     new GPS position, so this only matters if the GPS sends more than this. The clearance
+#     box and the graph have their own limit: [telemetry] map_max_rate. 1-60.
 #
 # ---- [waypoints] -------------------------------------------------------------------------
 # Waypoint editor and the .mission files it saves.
@@ -266,8 +277,8 @@ trace = yes
 #     Upper limit for the distance to the next waypoint and the approach scope, times a
 #     second. 1-60.
 # map_max_rate = 10
-#     Upper limit for the UAV on the map, the clearance box and the graph (the heaviest
-#     part: lower = less work), times a second. 1-60.
+#     Upper limit for the clearance box and the graph (the heaviest part: lower = less
+#     work), times a second. The drone icon on the map: [map] uav_icon_rate. 1-60.
 #
 # ---- [horizon] ---------------------------------------------------------------------------
 # Telemetry panel.
@@ -359,9 +370,6 @@ trace = yes
 # animate_aircraft = yes
 #     Live mode: between answers, glide each aircraft along its track at its reported ground
 #     speed. no = it jumps at each answer. The A button changes this.
-# animation_fps = 0
-#     Redraws a second for the glide. 0 = every screen refresh (smoothest); a number caps
-#     it, for slow computers (30 = every second frame on a 60 Hz screen).
 # smoothing_ms = 1000
 #     When a new report puts a gliding aircraft somewhere else than the glide had it (a
 #     turn, a speed change, the two networks' timing), the difference is blended out over

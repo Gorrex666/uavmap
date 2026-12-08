@@ -150,7 +150,7 @@ class SeparateSettingsTest(unittest.TestCase):
         written = config.read_text(encoding="utf-8")   # now in the new layout: kept, same values
         self.assertIn("prediction_enabled = off\nprediction_delay_ms = 1500\n", written)
         self.assertEqual((settings["prediction_enabled"], settings["prediction_delay_ms"]), ("off", "1500"))
-        self.assertEqual((settings["animate_aircraft"], settings["animation_fps"]), ("yes", "0"))
+        self.assertEqual((settings["animate_aircraft"], settings["aircraft_icon_rate"]), ("yes", "0"))
 
 
 class AnimateButtonTest(unittest.TestCase):
@@ -275,6 +275,35 @@ colour = blue
         self.rf.config()
         self.assertEqual(self.config.read_text(encoding="utf-8"), text)
         self.assertFalse((self.dir / "config.ini.bak2").exists())
+
+    def test_a_layout_7_file_gets_both_icon_rates_and_keeps_animation_fps(self):
+        import config_layout
+        seven = config_layout.render().replace("(layout 8)", "(layout 7)").replace(
+            "[adsb]\n", "[adsb]\nanimation_fps = 30\n", 1)
+        seven = seven.replace("aircraft_icon_rate = 0\n", "", 1).replace("uav_icon_rate = 30\n", "", 1)
+        self.config.write_text(seven, encoding="utf-8")
+        values = self.rf.config()
+        text = self.config.read_text(encoding="utf-8")
+        self.assertTrue(config_layout.is_current(text))
+        parser = configparser.ConfigParser(interpolation=None)
+        parser.read_string(text)
+        self.assertEqual(parser["map"]["aircraft_icon_rate"], "30")   # the old animation_fps value
+        self.assertEqual(parser["map"]["uav_icon_rate"], "30")        # new: the default
+        self.assertFalse(parser.has_option("adsb", "animation_fps"))  # moved, not kept twice
+        self.assertEqual(adsb_feed.config()["aircraft_icon_rate"], "30")
+        self.assertEqual(values["uav_icon_rate"], 30)
+
+    def test_uav_icon_rate_is_read_and_checked(self):
+        self.rf.config()
+        text = self.config.read_text(encoding="utf-8")
+        self.config.write_text(text.replace("uav_icon_rate = 30", "uav_icon_rate = 12"), encoding="utf-8")
+        self.rf._config["mtime"] = None
+        self.assertEqual(self.rf.config()["uav_icon_rate"], 12)
+        self.config.write_text(text.replace("uav_icon_rate = 30", "uav_icon_rate = 0"), encoding="utf-8")
+        self.rf._config["mtime"] = None
+        self.rf.config()
+        self.assertIn("uav_icon_rate", self.rf._config["error"])   # a wrong value keeps the last good one
+        self.assertEqual(self.rf._config["values"]["uav_icon_rate"], 12)
 
     def test_buttons_still_write_their_line(self):
         self.rf.config()

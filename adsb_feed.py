@@ -46,7 +46,7 @@ DEFAULTS = {
     "prediction_enabled": "off",
     "prediction_delay_ms": "1500",
     "animate_aircraft": "yes",
-    "animation_fps": "0",
+    "aircraft_icon_rate": "0",   # read from [map] (was [adsb] animation_fps)
     "smoothing_ms": "1000",
     "aircraft_position_lead_ms": "330",
 
@@ -224,6 +224,11 @@ def config():
         for key in DEFAULTS:
             if parser.has_option("adsb", key):
                 settings[key] = parser.get("adsb", key)
+    # the aircraft icon rate lives in [map], next to the drone's (an older file: [adsb] animation_fps)
+    if parser.has_option("map", "aircraft_icon_rate"):
+        settings["aircraft_icon_rate"] = parser.get("map", "aircraft_icon_rate")
+    elif parser.has_option("adsb", "animation_fps"):
+        settings["aircraft_icon_rate"] = parser.get("adsb", "animation_fps")
 
     return settings
 

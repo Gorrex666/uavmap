@@ -56,7 +56,8 @@ User docs: README.md (GitHub), README.txt (full manual), FIELD_INSTALL.txt.
 - `mission_io.py`: lossless read/write of INAV/mwp `.mission` files; `mission_edit.py`: waypoint edits through it
 - `radio_feed.py`: CRSF reader (USB serial or UDP); reads config.ini (`config()`, which also converts an older
   file once). `config_layout.py`: every setting, its default and its note; `render()` is the default config.ini
-  (settings first, README at the end; config.ini.example is a copy). A new setting goes there.
+  (settings first, README at the end; config.ini.example is a copy). A new setting goes there; bump `MARK`
+  (layout N) so existing files get it listed once (renamed settings: `RENAMED`, their value carried over).
 - `feed.py`: shared live UAV state, `/latest` and `/stream` (SSE)
 - `adsb_feed.py` (settings, fictional aircraft for `--adsb-demo`, airport lookup in `airports.csv`),
   `adsb_live.py` (adsb.fi and airplanes.live polled in parallel, one thread each, `[adsb] sources`;
@@ -65,7 +66,8 @@ User docs: README.md (GitHub), README.txt (full manual), FIELD_INSTALL.txt.
   or IATA, default SABE); `--adsb-live LAT LON` is a fixed point; plain `--demo` has no aircraft. The map's
   aircraft button POSTs `/api/adsb` and saves `[adsb] enabled`; off = no requests to adsb.fi. Live markers are
   moved between updates by dead reckoning (ground speed + track, `predict()` in `static/adsb.js`, every screen frame):
-  settings `animate_aircraft`, `animation_fps`. `prediction_enabled` / `prediction_delay_ms` belong to the user's
+  settings `animate_aircraft`, `[map] aircraft_icon_rate` (was `animation_fps`), `smoothing_ms` (a new report is
+  blended in, `glide()`). The drone icon: `liveUav()` in app.js, `[map] uav_icon_rate`. `prediction_enabled` / `prediction_delay_ms` belong to the user's
   own real-time-position feature: never reuse or rewrite them. Label bearing: from the drone (`ADSB.setOrigin()`,
   called from `placeUav()` in app.js), not from the airport.
 - `demo/`: the demo flight (`demo_flight.mission` and its recording `demo_flight.jsonl`, made with

@@ -767,10 +767,11 @@ function locate() {
   r.color = clr < 0 ? '#b71c1c' : clr - err < margin ? '#e65100' : '#1b5e20';
   return r;
 }
-// map part: aircraft on the map, clearance box, UAV on the graph
+// the drone icon on the map: cheap, so its own limit (config.ini [map] uav_icon_rate)
+function liveUav() { placeUav(uav, problem(uav)); }
+// map part: clearance box, UAV on the graph
 function liveMap() {
   const r = locate();
-  placeUav(uav, r.bad);
   onRoute = r.onRoute; onGraph = r.onGraph;
   say('live', r.text, r.color); draw();
 }
@@ -830,7 +831,7 @@ function showTarget(a) {
   if (panelChannel) panelChannel.postMessage({ target: a });
 }
 if (panelChannel) panelChannel.onmessage = e => { if (e.data && e.data.hello) panelChannel.postMessage({ target: panelTarget }); };
-function live() { located = null; liveMap(); liveNext(); }   // everything now (settings changed, 1 s check)
+function live() { located = null; liveUav(); liveMap(); liveNext(); }   // everything now (settings changed, 1 s check)
 
 // The graph has two layers: the fixed part (grid, buildings, alert level, plan, numbers,
 // peaks, radio dots) is drawn once into a stored picture and only redrawn when the
@@ -1902,15 +1903,17 @@ tpPlace();
 tpanel.update(null);
 
 // On each new GPS position, so they follow the link's speed by themselves, each with its own
-// upper limit (config.ini [telemetry]): the map part (aircraft, clearance, graph; map_max_rate)
-// and the next-waypoint part (distance, approach scope; waypoint_max_rate). Each costs the
-// browser about 6 ms of drawing on a slow notebook. The telemetry panel updates on every message.
+// upper limit (config.ini): the drone icon ([map] uav_icon_rate), the map part (clearance,
+// graph; [telemetry] map_max_rate) and the next-waypoint part (distance, approach scope;
+// waypoint_max_rate). The last two cost the browser about 6 ms of drawing each on a slow
+// notebook. The telemetry panel updates on every message.
 const liveParts = {
+  uav: { ms: 1000 / 30, timer: null, last: 0, run: liveUav },
   map: { ms: 1000 / 10, timer: null, last: 0, run: liveMap },
   next: { ms: 1000 / 30, timer: null, last: 0, run: liveNext },
 };
-function liveSoon() {
-  for (const part of Object.values(liveParts)) {
+function liveSoon(parts = Object.values(liveParts)) {
+  for (const part of parts) {
     if (part.timer) continue;
     const wait = Math.max(0, part.ms - (Date.now() - part.last));
     part.timer = setTimeout(() => { part.timer = null; part.last = Date.now(); part.run(); }, wait);
@@ -1926,7 +1929,8 @@ feed.onmessage = e => {
   followUavHome();
 };
 feed.onerror = () => { uav = null; tpanel.update(uav); live(); };
-setInterval(() => { live(); tpanel.update(uav); }, 1000);   // so a silent feed turns STALE
+// so a silent feed turns STALE (the drone icon keeps its own limit: uav_icon_rate)
+setInterval(() => { located = null; liveSoon([liveParts.uav]); liveMap(); liveNext(); tpanel.update(uav); }, 1000);
 refreshSaved();
 
 // ---- telemetry from the radio (USB or WiFi) ----
@@ -1940,6 +1944,7 @@ function telShow(t) {
   tpanel.setInvert(t.config);
   if (t.config && isFinite(t.config.recheck_delay_s)) recheckDelayMs = 1000 * t.config.recheck_delay_s;
   if (t.config && t.config.map_max_rate >= 1) liveParts.map.ms = 1000 / t.config.map_max_rate;
+  if (t.config && t.config.uav_icon_rate >= 1) liveParts.uav.ms = 1000 / t.config.uav_icon_rate;
   if (t.config && 'altitude_marker' in t.config) Object.assign(markerCfg, { on: !!t.config.altitude_marker, mode: t.config.marker_mode || 'normal',
     awayM: t.config.marker_switch_after_m, early: !!t.config.marker_switch_early, jitterM: t.config.marker_gps_jitter_m });
   if (t.config && t.config.waypoint_max_rate >= 1) liveParts.next.ms = 1000 / t.config.waypoint_max_rate;

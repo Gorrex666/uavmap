@@ -416,14 +416,14 @@ window.ADSB = (() => {
     function animate() {
         stopAnimation();
         if (!motion.size) return;
-        // Every screen frame by default (animation_fps = 0): the aircraft moves a little on
+        // Every screen frame by default (config.ini [map] aircraft_icon_rate = 0): the aircraft moves a little on
         // each refresh. A lower rate held each position for 2 or more frames: a stutter.
         // Positions use the frame's own time, so the steps stay even.
         const frame = (frameTime) => {
             animation = null;
             const now = Number.isFinite(frameTime) ? frameTime : performance.now();
             const [first] = motion.values();
-            const cap = number(first.settings.animation_fps, 0);
+            const cap = number(first.settings.aircraft_icon_rate, 0);
             const fps = cap > 0 ? Math.max(1, Math.min(240, cap)) : 0;
             if (!fps || now - lastFrame >= 1000 / fps - 2) {
                 lastFrame = now;
