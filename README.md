@@ -7,8 +7,8 @@ Mission planner and live telemetry map for ELRS radios, tested with Buenos Aires
   line of sight and an estimated radio link quality from home.
 - **Live telemetry straight from the radio** (EdgeTX / ELRS, USB or WiFi): the UAV on the
   map and a flight panel.
-- **Line of sight with a ray every 2 m** along the whole route (presets by route length: Low 5 km, Mid 10 km,
-  High 15 km, Extreme 25 km, or Custom), with **adaptive rays** (dense where the view from home
+- **Line of sight with a ray every 2 m** along the whole route, whatever its length (**Automatic**
+  precision, or Custom), with **adaptive rays** (dense where the view from home
   changes fast, sparse where nothing can get in the way) and an optional **graphics card**
   (NVIDIA, AMD or Intel, through OpenCL). Inside the city data it needs **no Earth Engine** and
   works offline.

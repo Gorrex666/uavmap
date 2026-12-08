@@ -8,7 +8,9 @@ Buildings come from two sources, both returned so the page can switch:
 Obstacles are checked along a continuous strip, so there are no gaps.
 
 0.5: every precision works at 5 m (rays, steps along each ray, route samples); the presets
-differ by the route length they keep at full detail. Inside the city data the ground comes
+differ by the route length they keep at full detail. Now one Automatic precision keeps 2 m
+rays on any route length (only a route too big for the work limit gets rays further apart);
+Custom stays. The old names (Low, Mid, High, Extreme) open Automatic. Inside the city data the ground comes
 from the local ground file (config.ini [earthengine] inside_city = local), so city flights
 need no Earth Engine. Rays are placed where the view from home changes (adaptive rays,
 docs/v0.5/ADAPTIVE_RAYS.md) and worked out by rays.py (numpy or OpenCL).
@@ -25,14 +27,14 @@ import numpy as np
 import los_settings
 from paths import DATA
 
-# Every preset (0.524): a ray every 2 m on 2 m route samples (rays sit on samples), 5 m steps
-# along each ray; full detail up to full_km
+# A ray every 2 m on 2 m route samples (rays sit on samples), 5 m steps along each ray.
+# Automatic: on any route length (up to AUTO_KM; adaptive rays drop the ones that cannot
+# matter); the number of rays follows the route length. Only a check bigger than WORK_LIMIT
+# gets rays further apart, just enough to fit (fit_work), and the page says so.
 FIXED = dict(step_m=2.0, los_step_m=2.0, bin_m=5.0, los_half_w=15.0, scale=2, los_scale=2)
+AUTO_KM = 100
 PRESETS = {
-    "LOW": dict(FIXED, full_km=5),
-    "MID": dict(FIXED, full_km=10),
-    "HIGH": dict(FIXED, full_km=15),
-    "EXTREME": dict(FIXED, full_km=25),
+    "AUTO": dict(FIXED, full_km=AUTO_KM, fit_work=True),
     "CUSTOM": dict(FIXED, full_km=10),   # from config.ini [custom_preset] on every check
 }
 WORK_LIMIT = 50_000_000   # rays x steps along them: more is refused (memory and the page)
@@ -52,6 +54,7 @@ def preset_values(name):
     else:
         out = dict(PRESETS[name])
         src = "performance"
+    out.setdefault("fit_work", False)
     out.update(adaptive=v[src, "adaptive_rays"], adaptive_vertical_m=v[src, "adaptive_vertical_m"],
                adaptive_max_gap_m=v[src, "adaptive_max_gap_m"], adaptive_alt_margin_m=v[src, "adaptive_alt_margin_m"])
     out["max_pts"] = int(math.ceil(out["full_km"] * 1000 / out["step_m"]))
@@ -66,8 +69,7 @@ def preset_label(name, values=None):
         fine = max(v["los_step_m"], v["bin_m"], v["step_m"])
         txt = f"Custom: {v['los_step_m']:g} m rays, {v['bin_m']:g} m steps, up to {v['full_km']:g} km"
         return txt + (" (below 5 m)" if fine > 5 else "")
-    extra = {"MID": " (default)", "EXTREME": " (graphics card recommended)"}.get(name, "")
-    return f"{name.title()}: {v['los_step_m']:g} m rays up to {v['full_km']:g} km{extra}"
+    return f"Automatic: {v['los_step_m']:g} m rays on the whole route (default)"
 
 
 class _Preset:
@@ -76,7 +78,7 @@ class _Preset:
     _local = threading.local()
 
     def name(self):
-        return getattr(self._local, "name", "MID")
+        return getattr(self._local, "name", "AUTO")
 
     def values(self):
         v = getattr(self._local, "values", None)
@@ -89,7 +91,8 @@ class _Preset:
 
 
 P = _Preset()
-OLD_NAMES = {"LITE": "LOW", "BALANCED": "MID", "PRECISE": "HIGH"}   # missions saved before the rename
+# missions saved and scripts written before: every fixed level is Automatic now
+OLD_NAMES = {n: "AUTO" for n in ("LOW", "MID", "HIGH", "EXTREME", "LITE", "BALANCED", "PRECISE")}
 GROUND = "fabdem"   # or "copernicus"
 TILE_SCALE = 4
 CORRIDOR_M = 20   # alerts: anything this close to the route counts
@@ -113,7 +116,7 @@ def set_preset(preset):
     P._local.values = preset_values(preset)
 
 
-def configure(preset="MID", ground="fabdem"):
+def configure(preset="AUTO", ground="fabdem"):
     global GROUND, CITY
     GROUND = ground
     set_preset(preset)
@@ -459,14 +462,32 @@ def danger_reach(grid, xy, A, B):
     return out
 
 
+def ray_lengths(h0, pts):
+    """Distance from home to every route sample, metres (as ray_geom)."""
+    kx = 111320 * math.cos(math.radians(h0["lat"]))
+    lon = np.array([p["lon"] for p in pts])
+    lat = np.array([p["lat"] for p in pts])
+    return np.hypot((lon - h0["lon"]) * kx, (lat - h0["lat"]) * 110574)
+
+
+def rays_work(Dall, rays_):
+    """Steps along these rays (as los_work), for the work limit."""
+    D = Dall[np.asarray(rays_, int)]
+    D = D[D > 2 * LOS_IGNORE_M]
+    return int(np.maximum(1, np.ceil(D / P["bin_m"] - 1e-9)).sum())
+
+
 def make_rays(h0, pts, total, A=None, plan=None):
     """Route samples that get a line-of-sight ray, and how they were chosen.
     Uniform: one every los_step_m (wider when the route is longer than the preset's length,
-    smoothly). Adaptive: where the view from home changes enough (ADAPTIVE_RAYS.md)."""
+    smoothly). Adaptive: where the view from home changes enough (ADAPTIVE_RAYS.md).
+    Automatic (fit_work): rays spread only as much as needed to stay within WORK_LIMIT."""
     if not pts:
         return [], {"adaptive": False, "factor": 1.0, "step_m": P["los_step_m"], "uniform": 0}
     from city import Local
     G, cap = P["los_step_m"], P["los_max_rays"]
+    fit = P["fit_work"]
+    Dall = ray_lengths(h0, pts) if fit else None
     d = np.array([p["d"] for p in pts])
     must = {0, len(pts) - 1} | {i for i, p in enumerate(pts) if p["t"] == 1}   # every waypoint
     uniform = int(total // G) + 1
@@ -482,8 +503,7 @@ def make_rays(h0, pts, total, A=None, plan=None):
         D = np.maximum(np.hypot(xy[:, 0], xy[:, 1]), 1.0)
         slope = (B - A) / D
         W = P["los_half_w"]
-        f = 1.0
-        for _ in range(8):
+        def select(f):
             gl, gv, smax = G * f, P["adaptive_vertical_m"] * f, max(P["adaptive_max_gap_m"] * f, G * f)
             rays_, last = [0], 0
             for j in range(1, len(pts)):
@@ -499,19 +519,56 @@ def make_rays(h0, pts, total, A=None, plan=None):
                 elif j in must:
                     rays_.append(j)
                     last = j
-            rays_ = sorted(set(rays_) | must)
-            if len(rays_) <= cap * 1.02 or f > 1e4:
+            return sorted(set(rays_) | must)
+
+        def fits(rays_):
+            return len(rays_) <= cap * 1.02 and (not fit or rays_work(Dall, rays_) <= WORK_LIMIT)
+
+        f, low = 1.0, None
+        for _ in range(8):
+            rays_ = select(f)
+            if fits(rays_) or f > 1e4:
                 break
-            f *= len(rays_) / cap * 1.05
-        info.update(adaptive=True, factor=round(f, 3), step_m=round(G * f, 2))
+            low = f
+            over = rays_work(Dall, rays_) / WORK_LIMIT if fit else 0
+            f *= max(len(rays_) / cap, over) * 1.05
+        if low is not None and fit and f <= 1e4:
+            # the steps above overshoot (adaptive rays do not thin out evenly): narrow it down, so
+            # the rays are only as far apart as the work limit needs
+            high, best = f, rays_
+            for _ in range(6):
+                mid = (low + high) / 2
+                got = select(mid)
+                if fits(got):
+                    high, best = mid, got
+                else:
+                    low = mid
+            f, rays_ = high, best
+        info.update(adaptive=True, factor=round(f, 3), step_m=round(G * f, 2), widened=bool(fit and f > 1.0001))
         return rays_, info
     spacing = max(G, total / cap) if cap else G
-    want = np.arange(0, total + 1e-9, spacing)
-    near_idx = np.clip(np.searchsorted(d, want), 0, len(pts) - 1)
-    prev = np.clip(near_idx - 1, 0, len(pts) - 1)
-    pick = np.where(np.abs(d[prev] - want) < np.abs(d[near_idx] - want), prev, near_idx)
-    rays_ = sorted(set(pick.tolist()) | must)
-    info.update(adaptive=False, factor=round(spacing / G, 3), step_m=round(spacing, 2))
+
+    def pick_at(spacing):
+        want = np.arange(0, total + 1e-9, spacing)
+        near_idx = np.clip(np.searchsorted(d, want), 0, len(pts) - 1)
+        prev = np.clip(near_idx - 1, 0, len(pts) - 1)
+        pick = np.where(np.abs(d[prev] - want) < np.abs(d[near_idx] - want), prev, near_idx)
+        return sorted(set(pick.tolist()) | must)
+    rays_ = pick_at(spacing)
+    if fit and rays_work(Dall, rays_) > WORK_LIMIT:
+        low = high = spacing
+        while rays_work(Dall, pick_at(high)) > WORK_LIMIT and high < total + G:
+            low, high = high, high * 1.5
+        for _ in range(8):   # the smallest spacing (within ~1 %) that fits the work limit
+            mid = (low + high) / 2
+            if rays_work(Dall, pick_at(mid)) <= WORK_LIMIT:
+                high = mid
+            else:
+                low = mid
+        spacing = high
+        rays_ = pick_at(spacing)
+    info.update(adaptive=False, factor=round(spacing / G, 3), step_m=round(spacing, 2),
+                widened=bool(fit and spacing > G * 1.0001))
     return rays_, info
 
 
@@ -806,6 +863,7 @@ def estimate(text, home=None, alt_mode="auto", home_alt=None, home_g=None):
             "adaptive": info.get("adaptive", False), "step_m": info["step_m"], "bin_m": P["bin_m"],
             "full_km": P["full_km"], "below_5m": bool(info["step_m"] > 5 + 1e-6 or P["bin_m"] > 5 + 1e-6),
             "over_length": bool(total / 1000 > P["full_km"] + 1e-9), "local_rays": int(local),
+            "widened": bool(info.get("widened")),
             "ee_rays": len(items) - int(local), "seconds": None if secs is None else round(secs, 1),
             "device": dev, "work": work, "over_limit": work > WORK_LIMIT,
             "warnings": los_settings.get()[1], "los_on": los_settings.value("performance", "line_of_sight"),

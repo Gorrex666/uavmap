@@ -1,6 +1,6 @@
 #!/bin/sh
 # Creates a "uavmap" icon on the desktop and in the menu.
-# Clicking it opens a terminal running ./run_mid.sh in this folder.
+# Clicking it opens a terminal running ./run_auto.sh in this folder.
 # Run once:  sh install_launcher.sh
 set -e
 DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -20,7 +20,7 @@ if up; then   # already running (e.g. second click): just show the page
 fi
 ( i=0; while [ $i -lt 600 ] && ! up; do sleep 0.5; i=$((i+1)); done
   up && xdg-open "$URL" >/dev/null 2>&1 ) &
-./run_mid.sh
+./run_auto.sh
 echo
 echo "The app has stopped. Press Enter to close this window."
 read dummy

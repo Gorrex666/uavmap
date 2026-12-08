@@ -13,7 +13,7 @@ User docs: README.md (GitHub), README.txt (full manual), FIELD_INSTALL.txt.
 - Setup: `python3 -m venv .venv && .venv/bin/pip install earthengine-api shapely pyshp pillow numpy`
   (optional: `pyopencl`, line of sight on a graphics card; `pyopencl[pocl]` = OpenCL on the processor)
 - No accounts, no radio: `.venv/bin/python app.py --fake-obstacles --demo`, then open http://127.0.0.1:8766
-- Real data: `./run_mid.sh` (also run_low / run_high / run_extreme / run_custom). The Earth Engine project ID comes from
+- Real data: `./run_auto.sh` (also run_custom; run_mid.sh is kept for old desktop icons and runs run_auto.sh). The Earth Engine project ID comes from
   `--project`, `UAVMAP_PROJECT`, `config.ini [earthengine] project` or the old `project_id.txt`
   (all git-ignored; never commit an ID). `ee_setup.py` resolves it, explains Earth Engine errors
   and checks every dataset (`python3 ee_setup.py`).
@@ -30,9 +30,10 @@ User docs: README.md (GitHub), README.txt (full manual), FIELD_INSTALL.txt.
 - `app.py`: HTTP server and `/api/*` routes, start-up, Earth Engine init (through `ee_setup.py`)
 - `ee_setup.py`: Earth Engine project ID (config.ini), plain error messages, dataset check; used by
   app.py, 1install.sh and the Windows launcher. Add new Earth Engine datasets to its DATASETS list.
-- `analysis.py`: mission parsing, route sampling, obstacle and line-of-sight checks. PRESETS (LOW/MID/HIGH/EXTREME/
-  CUSTOM): 2 m route samples and rays, 5 m `bin_m` steps along rays (0.524; was all 5 m), differing by
-  `full_km` (route length kept at that detail);
+- `analysis.py`: mission parsing, route sampling, obstacle and line-of-sight checks. PRESETS AUTO and CUSTOM:
+  2 m route samples and rays, 5 m `bin_m` steps along rays. AUTO keeps that on any route (`full_km` = `AUTO_KM`,
+  100); `fit_work`: `make_rays()` spreads rays just enough to stay within `WORK_LIMIT` (info `widened`) instead
+  of refusing. The old LOW/MID/HIGH/EXTREME (and LITE...) map to AUTO (`OLD_NAMES`);
   CUSTOM and the adaptive settings come from config.ini on every check (`preset_values()`, `P.values()`; pass
   the values, never just the name, to anything in another process). Inside full city coverage the ground comes
   from the city ground file (`inside_city_local()`, `local_route()`, `local_ground_bins()`); only the rest goes
