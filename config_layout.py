@@ -165,6 +165,10 @@ SECTIONS = [
          "reported ground speed. no = it jumps at each answer. The A button changes this."),
         ("animation_fps", "0", "Redraws a second for the glide. 0 = every screen refresh (smoothest); a "
          "number caps it, for slow computers (30 = every second frame on a 60 Hz screen)."),
+        ("smoothing_ms", "1000", "When a new report puts a gliding aircraft somewhere else than the glide had it "
+         "(a turn, a speed change, the two networks' timing), the difference is blended out over this many ms "
+         "instead of the icon jumping there. 0 = jump at once (as before). A difference over 1 km always "
+         "jumps. 0-5000."),
         ("aircraft_position_lead_ms", "330", "At map zoom 17 and above, draw a small cyan diamond this many ms "
          "ahead of the displayed aircraft, along its reported ground track. 0 hides the diamond. The default comes "
          "from a display latency test with animation on. Only fresh airborne positions with speed and track get a diamond."),

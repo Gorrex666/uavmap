@@ -4,6 +4,7 @@ Mission check and live telemetry map for INAV aircraft, for Windows 10 and 11 (6
 
 ### New in VERSION
 
+- **Aircraft no longer jump while gliding.** A new report usually puts an aircraft a few metres (sometimes tens) from where its glide had it: a turn, a speed change, the two networks' timing. The icon used to jump there, sometimes backwards; now the difference is blended out over one second (`config.ini [adsb] smoothing_ms`, 0 = jump as before; a difference over 1 km still jumps). In a test with a turning aircraft and noisy reports, the biggest move in one screen frame went from 44 m to 2 m, and no frame moves backwards.
 - **Aircraft update about every second again**, also with the real networks' answer time: each network is asked every second counted from the start of each request (was: a second after each answer, so a 0.6 s answer made it 1.6 s). The connection to each network stays open between requests (no new encrypted connection each time) and answers come compressed. adsb.fi and airplanes.live are asked half a second apart, so the map gets a new answer about twice a second. The status box (hover it) shows how long each network takes to answer.
 - The ADS-B position estimate diamond appears at map zoom level 17 and above. It still leads the displayed aircraft by 330 ms by default.
 

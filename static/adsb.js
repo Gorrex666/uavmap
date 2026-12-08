@@ -16,6 +16,9 @@ window.ADSB = (() => {
     const markers = new Map();
     const leadMarkers = new Map();
     const motion = new Map();   // id -> what the animation needs to move that marker
+    // id -> the report being glided and the correction still being blended in (smoothing_ms)
+    const glides = new Map();
+    const SNAP_M = 1000;        // a correction this large is a real jump: no blending
 
     const SYMBOLS = {
         ...window.ADSB_ICONS,
@@ -294,6 +297,62 @@ window.ADSB = (() => {
         return { ...project(a, track, speed * Math.max(0, age) / 1000), moving: true };
     }
 
+    // The page asks the app 4 times a second, but a new report comes about once a second.
+    // A new report usually puts the aircraft a few metres (sometimes tens) from where the glide
+    // had it: turns, speed changes, the two networks' timing. Instead of jumping there, the
+    // difference is blended out over smoothing_ms (smoothstep: no jump in position or speed).
+    function fade(elapsed, ms) {
+        if (!(ms > 0) || elapsed >= ms) return 0;
+        const s = Math.max(0, elapsed) / ms;
+        return 1 - s * s * (3 - 2 * s);
+    }
+
+    // where the marker is drawn: the glide, plus what is left of the last correction
+    function position(m, now) {
+        const p = predict(m.a, m.measuredSince, now, m.settings);
+        if (!p.moving || !m.fix) return p;
+        const w = fade(now - m.fix.start, m.fix.ms);
+        if (w <= 0) {
+            m.fix = null;
+            return p;
+        }
+        return { lat: p.lat + m.fix.lat * w, lon: p.lon + m.fix.lon * w, moving: true };
+    }
+
+    function metres(a, b) {
+        const k = Math.PI / 180;
+        const x = ((b.lon - a.lon + 540) % 360 - 180) * Math.cos((a.lat + b.lat) / 2 * k);
+        return 6371000 * k * Math.hypot(x, b.lat - a.lat);
+    }
+
+    // m for a live aircraft: the same report keeps its first time base (no small re-basing on
+    // every poll); a new one starts a correction from where the marker is now
+    function glide(m, now) {
+        const a = m.a;
+        const key = [a.lat, a.lon, a.track, a.speed_mps].join(",");
+        const before = glides.get(a.id);
+        if (before && before.key === key) {
+            m.a = { ...a, age_ms: before.age_ms };
+            m.measuredSince = before.measuredSince;
+            m.fix = before.fix;
+        } else {
+            m.fix = null;
+            const smoothing = Math.max(0, Math.min(5000, number(m.settings.smoothing_ms, 1000)));
+            const target = predict(a, m.measuredSince, now, m.settings);
+            if (before && smoothing > 0 && target.moving) {
+                const was = position({ ...before, settings: m.settings }, now);
+                const off = metres(was, target);
+                if (off > 0.01 && off < SNAP_M) {
+                    m.fix = { lat: was.lat - target.lat, lon: (was.lon - target.lon + 540) % 360 - 180,
+                              start: now, ms: smoothing };
+                }
+            }
+        }
+        glides.set(a.id, { key, a: m.a, age_ms: m.a.age_ms, measuredSince: m.measuredSince,
+                           get fix() { return m.fix; } });
+        return m;
+    }
+
     function project(position, track, distance) {
         const d = distance / 6371000;   // metres -> radians on the Earth
         const t = track * Math.PI / 180;
@@ -337,7 +396,7 @@ window.ADSB = (() => {
     }
 
     function place(marker, m, now) {
-        const p = predict(m.a, m.measuredSince, now, m.settings);
+        const p = position(m, now);
         if (m.lead) m.lead.setLatLng(leadCoordinates(m.a, p, m.leadMs));
         const shown = labelled(m.a, p);
         const previous = marker.getLatLng();
@@ -429,7 +488,10 @@ window.ADSB = (() => {
             seen.add(a.id);
 
             const m = { a, measuredSince, settings, leadMs };
-            const p = live ? predict(a, measuredSince, now, settings) : { lat: a.lat, lon: a.lon };
+            const animated = live && bool(settings.animate_aircraft ?? "yes");
+            if (animated) glide(m, now);
+            else glides.delete(a.id);
+            const p = live ? position(m, now) : { lat: a.lat, lon: a.lon };
             const appearance = icon(labelled(a, p), settings);
             let marker = markers.get(a.id);
             if (p.moving) motion.set(a.id, m);
@@ -482,6 +544,7 @@ window.ADSB = (() => {
             if (!seen.has(id)) {
                 layer.removeLayer(marker);
                 markers.delete(id);
+                glides.delete(id);
                 removeLead(id);
             }
         }
@@ -559,6 +622,7 @@ window.ADSB = (() => {
         if (layer) layer.clearLayers();
         markers.clear();
         leadMarkers.clear();
+        glides.clear();
 
         if (status) {
             status.style.display = "none";
