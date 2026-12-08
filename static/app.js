@@ -38,7 +38,6 @@ setInterval(() => {
 }, 2000);
 window.addEventListener('pagehide', () => traceSend(true));
 trace('page_load', { agent: navigator.userAgent.slice(0, 120) });
-const COL = ['#00c853', '#fb8c00', '#d50000'];
 const ROUTE_COL = ['#f5f5f5', '#ffa726', '#ff5252'], ROUTE_W = 2;   // map route: OK white, caution, unsafe (+ 1 px dark edge each side)
 // home: helipad (dark disc, white ring with dark edge, white H), same family as the UAV icon
 const HOME_SVG = `<svg width="28" height="28" viewBox="-14 -14 28 28" style="display:block">`
@@ -66,7 +65,6 @@ function peakSvg(n, size = 22) {   // numbered triangle, centred on its point
     + `<path d="M0 -11 L10.5 8 L-10.5 8 Z" fill="${PEAK_COL}" stroke="#000" stroke-width="1.8" stroke-linejoin="round"/>`
     + `<text x="0" y="5.5" text-anchor="middle" fill="#fff" style="font:bold 10px sans-serif">${n}</text></svg>`;
 }
-const peakTop = p => (p.lineTop !== undefined && p.lineTop !== null ? p.lineTop : p.obs);
 // ---- themes: dark (default) and light, switched with the button at the bottom right ----
 let LIGHT = false;
 try { LIGHT = localStorage.getItem('uavmap-theme') === 'light'; } catch (e) { /* no storage */ }
@@ -80,7 +78,6 @@ const THEMES = {
 };
 const TH = () => THEMES[LIGHT ? 'light' : 'dark'];
 let PLAN_COL = TH().plan;   // planned flight line on the graph (light enough for the dark background)
-const LINK_DOT_PX = 10;   // radio dots on the graph: one every this many pixels at most
 const LINK_COL = ['#42a5f5', '#ffa726', '#ff1744'], LINK_TXT = ['OK', 'WEAK', 'LOST'];   // OK blue, weak amber, lost red
 // link shown as estimated % of packets received, from the dB margin, assuming Rayleigh
 // fading (cautious): 20 dB ~ 99 %, 10 dB ~ 90 % (OK/weak), 0 dB ~ 37 % (weak/lost)
@@ -1158,11 +1155,21 @@ function altBody() {
 }
 // Each ray's profile, kept as two typed arrays {d, H} (8 bytes a number; an object per point took
 // about 6x the memory: a 16 km route used 390 MB). 0.5 sends [distances, heights] (runs of equal
-// height), "max" as 0 where it is the same as "city"; older saves have [{d, H}, ...] lists, and the
-// oldest one profile table without sources.
+// height: start and end of each, its height twice), later versions ("v": 3) [boundaries, heights] in
+// whole decimetres (each run's start then the ray's end, one height per run: half the numbers),
+// "max" (and in v3 "ob") as 0 where it is the same as "city"; older saves have [{d, H}, ...] lists,
+// and the oldest one profile table without sources.
 function compactProf(x) {
   if (!x) return EMPTY_PROF;
   if (x.d instanceof Float64Array) return x;
+  if (Array.isArray(x) && x.length === 2 && Array.isArray(x[0]) && Array.isArray(x[1])
+      && x[0].length === x[1].length + 1) {   // "v": 3: run boundaries (one more), one height per run, in dm
+    const [b, h] = x, n = h.length, d = new Float64Array(2 * n), H = new Float64Array(2 * n);
+    for (let k = 0; k < n; k++) {
+      d[2 * k] = b[k] / 10; d[2 * k + 1] = b[k + 1] / 10; H[2 * k] = H[2 * k + 1] = h[k] / 10;
+    }
+    return { d, H };
+  }
   if (Array.isArray(x) && x.length === 2 && Array.isArray(x[0]) && Array.isArray(x[1]))
     return { d: Float64Array.from(x[0]), H: Float64Array.from(x[1]) };
   if (Array.isArray(x)) return { d: Float64Array.from(x, p => p.d), H: Float64Array.from(x, p => p.H) };
@@ -1174,8 +1181,10 @@ function unpackLos(r) {
   const table = t => { const out = {}; for (const [j, x] of Object.entries(t)) out[j] = compactProf(x); return out; };
   if (!Object.keys(r.prof).some(k => SRC.includes(k))) { r.prof = table(r.prof); return r; }   // oldest saves
   for (const src of SRC) if (r.prof[src]) r.prof[src] = table(r.prof[src]);
-  if (r.prof.max && r.prof.city) {   // 0 = same as city (sent once)
-    for (const j of Object.keys(r.prof.max)) if (r.prof.max[j] === EMPTY_PROF && r.prof.city[j]) r.prof.max[j] = r.prof.city[j];
+  // 0 = same as city (sent once): "max" since 0.5, "ob" too since "v": 3
+  for (const src of r.v >= 3 ? ['max', 'ob'] : ['max']) {
+    const t = r.prof[src];
+    if (t && r.prof.city) for (const j of Object.keys(t)) if (t[j] === EMPTY_PROF && r.prof.city[j]) t[j] = r.prof.city[j];
   }
   return r;
 }
@@ -1405,12 +1414,6 @@ $('chart').onclick = e => {
 function sampleAt(e) {
   const W = $('chart').clientWidth, d = Math.max(0, Math.min(1, (e.offsetX - GX) / (W - GX - GR))) * M.total;
   return M.pts.reduce((a, b) => (Math.abs(b.d - d) < Math.abs(a.d - d) ? b : a));
-}
-function srcName(p) {
-  const s = source();
-  if (p.ob === undefined || s === 'ob' || !p.cov) return 'Open Buildings';
-  if (s === 'city' && p.cov === 2) return 'city data';
-  return 'highest of city and Open Buildings';
 }
 // hover tip: a header and label / value rows (compact; heights in m ASL like the graph)
 function tipLines(p) {

@@ -29,7 +29,6 @@ from pathlib import Path
 
 import feed
 from paths import APP, DATA, WINDOWS
-from ee_setup import section as ee_section   # config.ini [earthengine]
 
 SETTINGS_FILE = DATA / "telemetry_settings.json"
 DEFAULTS = {"source": "usb", "usb_dev": "COM3" if WINDOWS else "/dev/ttyACM0", "udp_port": 14550,
@@ -111,8 +110,8 @@ class Decoder:
             handler = HANDLERS.get(kind)
             if handler:
                 handler(self, p, now)
-        except struct.error:
-            pass   # short frame: ignore
+        except (struct.error, IndexError):
+            pass   # short frame: ignore (a short battery frame used to stop telemetry until restart)
 
     def tick(self, now):
         """Called about once a second, also when nothing arrives."""
@@ -570,10 +569,16 @@ DEC = Decoder()   # kept across reconnects (arm state, first arm); new on source
 def worker():
     while True:
         my_gen = gen
-        if settings["source"] == "replay":
-            run_replay(my_gen)
-            continue
-        run(my_gen)
+        try:
+            if settings["source"] == "replay":
+                run_replay(my_gen)
+                continue
+            run(my_gen)
+        except Exception:   # a bug must not stop telemetry for the rest of the session
+            import traceback
+            traceback.print_exc()
+            status.update(open=False, error="telemetry reader error (see the terminal): trying again")
+            time.sleep(1)
         if gen == my_gen:   # device lost: report it and try again
             feed.publish(connected=False)
 

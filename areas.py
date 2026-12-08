@@ -435,7 +435,6 @@ def download(bbox, name, progress=None):
     """Fetch both grids for the box from Earth Engine and save them. Returns the new area's id."""
     import ee
     import analysis
-    global _metas
     bbox = check_bbox(bbox)
     lon0, lat1, dlon, dlat, width, height = ob_grid(bbox)
     glon0, glat1, gstep, gw, gh = g_grid(bbox)

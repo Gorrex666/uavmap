@@ -95,7 +95,11 @@ class EEBusyTest(unittest.TestCase):
                 "HttpError 429 when requesting x returned \"Quota exceeded for quota metric\""]
         not_busy = ['<HttpError 403 when requesting https://x/projects/my-project-4291/value:compute returned "Permission denied">',
                     "Image.load: Asset projects/sat-io/open-datasets/FABDEM429 not found",
-                    "Computation timed out."]
+                    "Computation timed out.",
+                    # a daily limit: waiting minutes does not help
+                    "<HttpError 429 when requesting x returned \"Your usage exceeded the custom quota for "
+                    "'earthengine.googleapis.com/daily_eecu_usage_time', which can be adjusted by your "
+                    "administrator\">"]
         for text in busy:
             self.assertTrue(analysis.ee_busy(Exception(text)), text)
         for text in not_busy:
@@ -104,6 +108,9 @@ class EEBusyTest(unittest.TestCase):
         class HttpError(Exception):
             resp = type("R", (), {"status": 429})()
         self.assertTrue(analysis.ee_busy(HttpError("no words")))
+        self.assertFalse(analysis.ee_busy(HttpError("Quota exceeded: EECU-time per day")))
+        import ee_setup
+        self.assertIn("daily Earth Engine limit", ee_setup.explain(Exception(not_busy[-1]), "p1"))
 
     def test_a_chunk_that_stays_busy_is_split(self):
         asked = []

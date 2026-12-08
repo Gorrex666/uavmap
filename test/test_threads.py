@@ -79,6 +79,15 @@ class BatchTest(unittest.TestCase):
             one = [analysis.build_profiles(H0, t, D, p, gg, oo, all_city=all_city)
                    for (t, D, p), gg, oo in zip(rays, g, ob)]
             self.assertEqual(json.dumps(many), json.dumps(one), all_city)
+            # as text ("v": 3, what the check keeps): the same runs in half the numbers
+            text = analysis.build_profiles_many(H0, [t for t, _, _ in rays], [D for _, D, _ in rays],
+                                                [p for _, _, p in rays], np.concatenate(g), np.concatenate(ob),
+                                                all_city=all_city, as_json=True)
+            self.assertTrue(all(isinstance(v, analysis.RawJSON) for per in text for v in per.values()))
+            self.assertEqual([{k: analysis.v3_to_v2(v) for k, v in per.items()} for per in text], many, all_city)
+            v3 = sum(len(v) for per in text for v in per.values())
+            v2 = sum(len(json.dumps(v, separators=(",", ":"))) for per in many for v in per.values())
+            self.assertLess(v3, 0.6 * v2)
 
     def test_worker_threads_use_this_requests_precision(self):
         custom = dict(los_settings.parse("")[0])

@@ -173,6 +173,10 @@ def explain(e, p=None):
             or ("api" in low and "disabled" in low)):
         return (f"The Earth Engine API is off in {proj}. Turn it on: Cloud console > APIs & Services "
                 "> Library > 'Google Earth Engine API' > Enable (wait a minute, then try again).")
+    if "daily_eecu" in low or ("quota" in low and ("per day" in low or "daily" in low)):
+        return (f"{proj.capitalize()} has used up its daily Earth Engine limit. It resets tomorrow, or raise "
+                "it: Cloud console > Quotas & System Limits > 'Earth Engine compute time (EECU-time) per day'. "
+                "Downloaded areas and saved missions still work.")
     if "computation timed out" in low or "too many concurrent" in low or "quota" in low:
         return (f"Earth Engine was too busy or the request too big ({m[:120]}). Try again, "
                 "or choose a lower precision.")
