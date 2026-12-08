@@ -1,0 +1,76 @@
+# The checks from CLAUDE.md "Run and test", on every pull request and every push to main:
+# Linux (compile, shell syntax, page syntax, Python and page tests, the app in demo mode) and
+# Windows (Python tests: file locking and paths differ there). Releases: release.yml.
+name: checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Libraries
+        run: |
+          python -m venv .venv
+          .venv/bin/pip install -q earthengine-api shapely pyshp pillow numpy pyserial
+      - name: Compile and syntax
+        run: |
+          .venv/bin/python -m py_compile *.py test/*.py packaging/windows/*.py
+          for f in *.sh; do sh -n "$f"; done
+          for f in static/*.js; do case "$f" in *leaflet*) ;; *) node --check "$f";; esac; done
+      - name: Python tests
+        run: .venv/bin/python -m unittest discover -s test
+      - name: Page tests
+        run: node --test test/test_adsb_render.js test/test_page_los.js
+      - name: Self-test (libraries, city data, drawing, line of sight engine vs shapely)
+        run: |
+          cd packaging/windows
+          ../../.venv/bin/python -c "import sys; sys.path[:0] = ['../..', '.']; import uavmap_win; uavmap_win.selftest()"
+      - name: App in demo mode
+        run: |
+          export UAVMAP_DATA="$RUNNER_TEMP/uavmap-data"
+          (.venv/bin/python app.py --fake-obstacles --demo --port 8766 > app.log 2>&1 &)
+          ok=0
+          for i in $(seq 30); do curl -fs http://127.0.0.1:8766/api/info > /dev/null && { ok=1; break; }; sleep 1; done
+          curl -fsS -o /dev/null http://127.0.0.1:8766/
+          curl -fsS -o /dev/null http://127.0.0.1:8766/app.js
+          curl -fsS -o /dev/null http://127.0.0.1:8766/api/adsb
+          cat app.log
+          [ $ok = 1 ]
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Libraries
+        run: pip install -q earthengine-api shapely pyshp pillow numpy pyserial
+      - name: Python tests
+        run: |
+          python -m unittest discover -s test
+          if ($LASTEXITCODE -ne 0) { throw "tests failed" }
