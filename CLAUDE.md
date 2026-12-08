@@ -56,7 +56,8 @@ User docs: README.md (GitHub), README.txt (full manual), FIELD_INSTALL.txt.
   Several datasets: one database each in `DATA/city_sources/` (+ `list.json`, highest first), merged into
   `city_buildings.sqlite` by `merge()` (per coverage square the highest wins; at its edge lower ones fill gaps
   without overlapping). `build(mode="add")`, `rebuild(order)`, `adopt_current()` (pre-0.5 data becomes dataset 1).
-  `city.py`: queries on it and map tiles. `app.py` `swap_city()` installs new data while running
+  `city.py`: queries on it and map tiles (one read-only connection per thread, closed by `weakref.finalize` when
+  the thread ends: each web request is a thread). `app.py` `swap_city()` installs new data while running
   (closes the old file first: Windows cannot replace an open file). Page: Building data box.
 - `mission_io.py`: lossless read/write of INAV/mwp `.mission` files; `mission_edit.py`: waypoint edits through it
 - `radio_feed.py`: CRSF reader (USB serial or UDP); reads config.ini (`config()`, which also converts an older
