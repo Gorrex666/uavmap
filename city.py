@@ -11,6 +11,7 @@ import io
 import os
 import sqlite3
 import threading
+import weakref
 import zlib
 from functools import lru_cache
 from pathlib import Path
@@ -38,11 +39,20 @@ class Local:
         return ((lon - self.lon0) * self.kx, (lat - self.lat0) * self.ky)
 
 
+class _Holder:
+    """Holds one thread's connection. When the thread ends, Python drops its thread-local data,
+    this goes with it and the connection is closed (weakref.finalize): the web server starts a
+    new thread for every request, and their connections used to stay open until the app ran out
+    of files (about 1,000 building look-ups with Linux's usual limit)."""
+    __slots__ = ("db", "__weakref__")
+
+
 class City:
     def __init__(self, path=PATH):
         self.path = path
         self.local = threading.local()   # one read-only connection per thread: no waiting
-        self._conns = []                 # all of them, so close() can release the file
+        self._conns = {}                 # the open ones, so close() can release the file
+        self._conns_lock = threading.Lock()
         meta = dict(self.conn().execute("SELECT k, v FROM meta"))
         self.source = meta["source"]
         # changes when the data is rebuilt: saved tiles and analysed missions are then redone.
@@ -59,21 +69,42 @@ class City:
         self.ground = None   # Ground grid, so heights can be shown above sea level
 
     def conn(self):
-        c = getattr(self.local, "db", None)
-        if c is None:
-            # check_same_thread off only so close() may close it from another thread
-            c = self.local.db = sqlite3.connect(f"file:{self.path}?mode=ro", uri=True, check_same_thread=False)
-            self._conns.append(c)
-        return c
+        h = getattr(self.local, "holder", None)
+        if h is None:
+            # check_same_thread off only so close() (and the clean-up below) may close it from
+            # another thread
+            c = sqlite3.connect(f"file:{self.path}?mode=ro", uri=True, check_same_thread=False)
+            h = self.local.holder = _Holder()
+            h.db = c
+            with self._conns_lock:
+                self._conns[id(h)] = c
+            weakref.finalize(h, City._release, self._conns, self._conns_lock, id(h), c)
+        return h.db
+
+    @staticmethod
+    def _release(conns, lock, key, c):
+        """The thread that used this connection has ended (or close() replaced the thread data)."""
+        with lock:
+            conns.pop(key, None)
+        try:
+            c.close()
+        except sqlite3.Error:
+            pass
+
+    def open_connections(self):
+        with self._conns_lock:
+            return len(self._conns)
 
     def close(self):
         """Release the file (Windows cannot replace a file that is open)."""
-        for c in self._conns:
+        with self._conns_lock:
+            conns = list(self._conns.values())
+            self._conns.clear()
+        for c in conns:
             try:
                 c.close()
             except sqlite3.Error:
                 pass
-        self._conns.clear()
         self.local = threading.local()
 
     def rows(self, lon0, lat0, lon1, lat1):
