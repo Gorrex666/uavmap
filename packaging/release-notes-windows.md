@@ -4,6 +4,14 @@ Mission check and live telemetry map for INAV aircraft, for Windows 10 and 11 (6
 
 ### New in VERSION
 
+- **Long routes: far less memory, and faster.** The line of sight of a 25 km route used 4.7 GB of memory, and on a 50 km route the app was closed for running out of it. Now 25 km takes about 0.9 GB and 50 km about 1.3 GB. Results are also kept and sent in a smaller form (half the numbers): building the height profiles takes about a quarter of the time (25 km: 21 s -> 5 s) and the page gets half the data or less (25 km, outside the city data: 438 -> 92 MB). Measured with made-up heights. Results are the same as before, and missions saved by older versions still open.
+- **Fixed: a saved mission opened without its line of sight** (since 0.5). The line of sight was saved, but the page said "No saved line of sight" and Calculate now had to load it again. Now it opens with the mission.
+- **Fixed: telemetry could stop until the app was restarted.** One battery message from the radio that was a byte short stopped the telemetry reader. Short messages are now skipped, and after any error the reader starts again.
+- **Earth Engine daily limit:** if your Cloud project has a daily Earth Engine limit (Cloud console, Quotas & System Limits), the app no longer spends about 8 minutes trying again once it is used up: it says so at once. It resets the next day, or raise it there.
+- Windows: a check could fail when an old draft was cleaned up while it was being sent to the page.
+
+### New in 0.56
+
 - **Downloaded areas: long flights without the Earth Engine wait.** Building data box, *Downloaded areas*: **This mission's area** (home and route + 500 m) or **Draw a box** (drag on the map) downloads Open Buildings and ground heights for that box once, and keeps them on this computer. Route checks and line of sight inside it are then worked out locally: 2,000 rays of 6 km in about 2 s instead of minutes of Earth Engine, and offline too. Up to 1,000 km² per area; the size and download size show before you confirm; ✕ removes one. Earth Engine reads Open Buildings at 2 m and keeps the highest value of each 4 m pixel, so an area is never lower than Earth Engine. `python3 areas.py compare MISSION_FILE` compares one with Earth Engine.
 - **Downloaded areas on the map**: a switch under *Map shows* (`config.ini [map] show_areas`, off by default) draws them as dashed boxes with their names; hover a name for its details, click it to zoom. While choosing a new box they always show.
 - **Uninstalling now removes everything** uavmap made: the program, the data folder (`%LOCALAPPDATA%\uavmap`: settings, city data, missions, recordings, downloaded areas), temporary files, and, if you say yes, the Earth Engine sign-in. Back up `%LOCALAPPDATA%\uavmap` first if you want to keep any of it. Updating keeps it all, as before.
