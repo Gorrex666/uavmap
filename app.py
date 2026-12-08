@@ -31,7 +31,7 @@ import los_settings
 import feed as mwp_feed   # shared live state + /latest and /stream
 import radio_feed
 import adsb_feed
-from adsb_live import LiveFeed
+from adsb_live import LiveFeed, sources
 from adsb_diagnostics import diagnostics
 import trace_log
 
@@ -1102,11 +1102,11 @@ def adsb_startup_text():
     elif not live_adsb:
         return "off in demo mode (add --adsb-demo for fictional aircraft)"
     elif args.adsb_live:
-        mode = "live from adsb.fi around %.4f, %.4f" % tuple(args.adsb_live)
+        mode = "live (%s) around %.4f, %.4f" % ((", ".join(sources(settings)),) + tuple(args.adsb_live))
     else:
         code = settings["airport"].strip().upper()
         found = adsb_feed.airport(code)
-        mode = (f"live from adsb.fi around {code} ({found[2]})" if found
+        mode = (f"live ({', '.join(sources(settings))}) around {code} ({found[2]})" if found
                 else f"unknown airport code '{code}' in config.ini [adsb] airport: no aircraft until it is fixed")
     return mode + ("" if adsb_feed.enabled(settings) else "; now switched off (map button or config.ini [adsb] enabled)")
 

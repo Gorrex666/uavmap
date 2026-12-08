@@ -10,7 +10,7 @@ import textwrap
 
 import adsb_feed
 
-MARK = "# uavmap settings (layout 9)."
+MARK = "# uavmap settings (layout 10)."
 
 # (section, one-line summary for the map of the file, [group of (key, default, note), ...])
 # A blank line separates the groups of a section.
@@ -144,18 +144,20 @@ SECTIONS = [
         ("record_flights", "yes", "Save every flight (30 s before arming to 10 s after disarming) in the "
          "recordings folder, to replay it later (Telemetry from the radio > Replay)."),
     ]]),
-    ("adsb", "aircraft from adsb.fi and airplanes.live on the map (information only, not for avoiding traffic)", [[
+    ("adsb", "aircraft from adsb.fi, airplanes.live and adsb.lol on the map (information only, not for avoiding traffic)", [[
         ("enabled", "yes", "Show real aircraft from free ADS-B networks (personal, non-commercial use). The "
          "aircraft button on the map changes this. no = nothing is asked from them. Information only: "
          "many aircraft and drones send no ADS-B."),
-        ("sources", "adsb.fi, airplanes.live", "Networks to ask, in parallel, comma separated: adsb.fi, "
-         "airplanes.live. Each has its own receivers, so together they see more aircraft; an aircraft "
-         "seen by both is shown once (the newest position wins)."),
+        ("sources", "adsb.fi, airplanes.live, adsb.lol", "Networks to ask, in parallel, comma separated: "
+         "adsb.fi, airplanes.live, adsb.lol (all free, no account). Each has its own volunteer receivers, so "
+         "together they see more aircraft; an aircraft seen by several is shown once (the newest position "
+         "wins). Hover the status box on the map: how many aircraft each one sends, and how many only it "
+         "does. FlightRadar24 sees more: its own receivers, and estimated positions."),
         ("airport", "SABE", "Where to look: ICAO (4 letters, SABE = Aeroparque, SAEZ = Ezeiza) or IATA "
          "(3 letters, AEP, EZE) code, from airports.csv. app.py --adsb-live LAT LON uses a fixed point "
          "instead."),
         ("fetch_radius_km", "10", "How far around the airport each network is asked, in km (sent rounded up to "
-         "whole nautical miles). Keep it equal to display_radius_km."),
+         "whole nautical miles; never less than display_radius_km). Up to 460."),
         ("display_radius_km", "10", "How far around the airport aircraft are drawn, in km."),
         ("max_altitude_m", "3000", "Aircraft higher than this, in metres above sea level, are hidden."),
         ("hide_ground_aircraft", "yes", "yes = hide aircraft on the ground (taxiing or parked)."),
@@ -242,6 +244,9 @@ SECTIONS = [
 KNOWN = {name: [key for group in groups for key, _, _ in group] for name, _, groups in SECTIONS}
 # settings that moved or got a new name: (old section, old key) -> (section, key); the value is kept
 RENAMED = {("adsb", "animation_fps"): ("map", "aircraft_icon_rate")}
+# old defaults that changed: a file still holding the old default gets the new one when converted
+# (a value the user chose stays)
+UPGRADED = {("adsb", "sources"): ("adsb.fi, airplanes.live", "adsb.fi, airplanes.live, adsb.lol")}
 
 
 def defaults():
@@ -326,6 +331,10 @@ def migrate(text):
                 (k, v) for k, v in items if k.lower() not in known and (name.lower(), k.lower()) not in RENAMED)
         else:
             extra_sections.append((name, items))
+    for (sec, key), (old, new) in UPGRADED.items():
+        v = values.get(sec, {}).get(key)
+        if v is not None and [x.strip().lower() for x in v.split(",")] == [x.strip() for x in old.split(",")]:
+            values[sec][key] = new
     for (old_sec, old_key), (sec, key) in RENAMED.items():
         if cp.has_section(old_sec):
             old = next((v for k, v in cp[old_sec].items() if k.lower() == old_key), None)

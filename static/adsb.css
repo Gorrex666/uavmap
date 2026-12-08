@@ -3,6 +3,11 @@
     background: transparent;
     border: none;
     pointer-events: none;
+    /* The marker moves by fractions of a pixel (a smooth glide). Text is drawn on whole pixels, so
+       the label stepped a pixel at a time against the gliding icon: the numbers seemed to jump,
+       most at low zoom where aircraft move slowly. As its own layer, the marker (icon and label)
+       is drawn once and moved as one picture. */
+    will-change: transform;
 }
 
 .adsb-symbol {

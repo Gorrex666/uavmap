@@ -408,7 +408,7 @@ class TwoSourcesTest(unittest.TestCase):
         def fake(center, settings, provider):
             asked.append(provider)
             return dict(now=now, ac=answers[provider]), now
-        with patch.object(adsb_feed, "config", return_value=adsb_feed.DEFAULTS.copy()), \
+        with patch.object(adsb_feed, "config", return_value=dict(adsb_feed.DEFAULTS, sources="adsb.fi, airplanes.live")), \
              patch.object(adsb_live, "fetch_raw", side_effect=fake):
             for name in ("adsb.fi", "airplanes.live"):
                 feed.poll(name, Mock(is_set=Mock(side_effect=[False, True])))
@@ -425,7 +425,7 @@ class TwoSourcesTest(unittest.TestCase):
         now = adsb_live.time.time()
         feed = adsb_live.LiveFeed((0, 0))
         row = dict(hex="abc012", lat=0, lon=0.01, alt_baro=1000, seen_pos=0.2)
-        with patch.object(adsb_feed, "config", return_value=adsb_feed.DEFAULTS.copy()), \
+        with patch.object(adsb_feed, "config", return_value=dict(adsb_feed.DEFAULTS, sources="adsb.fi, airplanes.live")), \
              patch.object(adsb_live, "fetch_raw", side_effect=[OSError("down"), (dict(now=now, ac=[row]), now)]):
             feed.poll("adsb.fi", Mock(is_set=Mock(side_effect=[False, True])))
             feed.poll("airplanes.live", Mock(is_set=Mock(side_effect=[False, True])))
@@ -442,3 +442,44 @@ class TwoSourcesTest(unittest.TestCase):
             feed.poll("airplanes.live", Mock(is_set=Mock(side_effect=[False, True])))
             fetch.assert_not_called()
             self.assertEqual(feed.snapshot()["sources"], {"adsb.fi": "waiting"})
+
+
+class CountsAndRadiusTest(unittest.TestCase):
+    def test_the_status_box_gets_what_each_network_sends(self):
+        now = adsb_live.time.time()
+        row = dict(lat=0, lon=0.01, alt_baro=1000, track=90, seen_pos=0.5)
+        answers = {"adsb.fi": [dict(row, hex="aaa001"), dict(row, hex="aaa002")],
+                   "airplanes.live": [dict(row, hex="aaa002")],
+                   "adsb.lol": [dict(row, hex="aaa002"), dict(row, hex="aaa003"),
+                                dict(row, hex="aaa004", alt_baro=40000)]}   # too high: hidden, not counted
+        feed = adsb_live.LiveFeed((0, 0))
+        with patch.object(adsb_feed, "config", return_value=adsb_feed.DEFAULTS.copy()), \
+             patch.object(adsb_live, "fetch_raw", side_effect=lambda c, s, n: (dict(now=now, ac=answers[n]), now)):
+            for name in answers:
+                feed.poll(name, Mock(is_set=Mock(side_effect=[False, True])))
+            snap = feed.snapshot()
+        self.assertEqual(len(snap["aircraft"]), 3)
+        self.assertEqual(snap["source_counts"], {"adsb.fi": {"shown": 2, "only": 1},
+                                                 "airplanes.live": {"shown": 1, "only": 0},
+                                                 "adsb.lol": {"shown": 2, "only": 1}})
+
+    def test_never_asks_for_less_than_is_drawn(self):
+        settings = dict(adsb_feed.DEFAULTS, fetch_radius_km="10", display_radius_km="100")
+        asked = []
+        link = Mock(get=Mock(side_effect=lambda url, timeout: asked.append(url) or json.dumps(dict(now=1, ac=[])).encode()))
+        with patch.dict(adsb_live._links, {"adsb.fi": link}):
+            adsb_live.fetch_raw((0, 0), settings, "adsb.fi")
+        self.assertTrue(asked[0].endswith("/dist/54"), asked[0])   # 100 km = 54 NM, not 10 km
+
+
+class SourcesDefaultUpgradeTest(unittest.TestCase):
+    def test_the_old_default_gets_the_third_network_a_chosen_list_stays(self):
+        import config_layout
+        old = config_layout.render().replace(config_layout.MARK, "# uavmap settings (layout 9).")
+        for line, expect in (("sources = adsb.fi, airplanes.live", "adsb.fi, airplanes.live, adsb.lol"),
+                             ("sources = adsb.fi", "adsb.fi")):
+            text = old.replace("sources = adsb.fi, airplanes.live, adsb.lol", line)
+            import configparser
+            cp = configparser.ConfigParser(interpolation=None)
+            cp.read_string(config_layout.migrate(text))
+            self.assertEqual(cp["adsb"]["sources"], expect)

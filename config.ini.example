@@ -1,4 +1,4 @@
-# uavmap settings (layout 9). Notes on every setting: README at the end of this file.
+# uavmap settings (layout 10). Notes on every setting: README at the end of this file.
 # Edit a value and save (here, or in the config.ini box at the bottom of the page's left
 # panel): the app uses most settings at once, no restart. Updates never replace this file.
 
@@ -70,7 +70,7 @@ record_flights = yes
 
 [adsb]
 enabled = yes
-sources = adsb.fi, airplanes.live
+sources = adsb.fi, airplanes.live, adsb.lol
 airport = SABE
 fetch_radius_km = 10
 display_radius_km = 10
@@ -146,7 +146,7 @@ trace = yes
 #   [horizon]     telemetry panel
 #   [battery]     the battery pack (colour of the battery box)
 #   [recording]   flight recordings
-#   [adsb]        aircraft from adsb.fi and airplanes.live on the map (information only, not for avoiding traffic)
+#   [adsb]        aircraft from adsb.fi, airplanes.live and adsb.lol on the map (information only, not for avoiding traffic)
 #   [debug]       tracing problems
 #
 # Values: yes/no (also on/off, true/false); numbers without units (the unit is in the note);
@@ -337,22 +337,24 @@ trace = yes
 #     folder, to replay it later (Telemetry from the radio > Replay).
 #
 # ---- [adsb] ------------------------------------------------------------------------------
-# Aircraft from adsb.fi and airplanes.live on the map (information only, not for avoiding traffic).
+# Aircraft from adsb.fi, airplanes.live and adsb.lol on the map (information only, not for avoiding traffic).
 # enabled = yes
 #     Show real aircraft from free ADS-B networks (personal, non-commercial use). The
 #     aircraft button on the map changes this. no = nothing is asked from them. Information
 #     only: many aircraft and drones send no ADS-B.
-# sources = adsb.fi, airplanes.live
-#     Networks to ask, in parallel, comma separated: adsb.fi, airplanes.live. Each has its
-#     own receivers, so together they see more aircraft; an aircraft seen by both is shown
-#     once (the newest position wins).
+# sources = adsb.fi, airplanes.live, adsb.lol
+#     Networks to ask, in parallel, comma separated: adsb.fi, airplanes.live, adsb.lol (all
+#     free, no account). Each has its own volunteer receivers, so together they see more
+#     aircraft; an aircraft seen by several is shown once (the newest position wins). Hover
+#     the status box on the map: how many aircraft each one sends, and how many only it
+#     does. FlightRadar24 sees more: its own receivers, and estimated positions.
 # airport = SABE
 #     Where to look: ICAO (4 letters, SABE = Aeroparque, SAEZ = Ezeiza) or IATA (3 letters,
 #     AEP, EZE) code, from airports.csv. app.py --adsb-live LAT LON uses a fixed point
 #     instead.
 # fetch_radius_km = 10
 #     How far around the airport each network is asked, in km (sent rounded up to whole
-#     nautical miles). Keep it equal to display_radius_km.
+#     nautical miles; never less than display_radius_km). Up to 460.
 # display_radius_km = 10
 #     How far around the airport aircraft are drawn, in km.
 # max_altitude_m = 3000
