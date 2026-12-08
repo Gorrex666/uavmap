@@ -89,6 +89,22 @@ class EEBusyTest(unittest.TestCase):
         self.assertLessEqual(peak[0], 3)             # 2, growing by one after 3 successes
         self.assertGreaterEqual(peak[0], 2)
 
+    def test_429_only_as_a_status(self):
+        busy = ["Too many concurrent aggregations.",
+                '<HttpError 429 when requesting https://x/value:compute returned "Too many concurrent aggregations.">',
+                "HttpError 429 when requesting x returned \"Quota exceeded for quota metric\""]
+        not_busy = ['<HttpError 403 when requesting https://x/projects/my-project-4291/value:compute returned "Permission denied">',
+                    "Image.load: Asset projects/sat-io/open-datasets/FABDEM429 not found",
+                    "Computation timed out."]
+        for text in busy:
+            self.assertTrue(analysis.ee_busy(Exception(text)), text)
+        for text in not_busy:
+            self.assertFalse(analysis.ee_busy(Exception(text)), text)
+
+        class HttpError(Exception):
+            resp = type("R", (), {"status": 429})()
+        self.assertTrue(analysis.ee_busy(HttpError("no words")))
+
     def test_a_chunk_that_stays_busy_is_split(self):
         asked = []
 
