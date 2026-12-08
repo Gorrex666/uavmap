@@ -902,7 +902,6 @@ def config():
                 return dict(_config["values"])
             first = _config["mtime"] is None
             _config["mtime"], _config["error"] = mtime, None
-            print("config.ini:", _config["values"])
             if (not first and port is not None and port != _config.get("port_applied")
                     and port != settings["udp_port"]):
                 threading.Thread(target=_apply_config_port, args=(port,), daemon=True).start()
