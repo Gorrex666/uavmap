@@ -16,7 +16,7 @@ class SourcesTest(unittest.TestCase):
         return {**adsb_feed.DEFAULTS, **extra}
 
     def test_sources_setting(self):
-        self.assertEqual(adsb_live.sources(self.settings()), ["adsb.fi", "airplanes.live"])
+        self.assertEqual(adsb_live.sources(self.settings()), ["adsb.fi", "airplanes.live", "adsb.lol"])
         self.assertEqual(adsb_live.sources({"sources": " Airplanes.live "}), ["airplanes.live"])
         self.assertEqual(adsb_live.sources({"sources": "nonsense"}), ["adsb.fi"])
         self.assertEqual(adsb_live.sources({"sources": "adsb.fi, adsb.fi"}), ["adsb.fi"])
@@ -26,6 +26,8 @@ class SourcesTest(unittest.TestCase):
         al = adsb_live.PROVIDERS["airplanes.live"].format(lat=-34.5, lon=-58.4, nm=6)
         self.assertEqual(fi, "https://opendata.adsb.fi/api/v3/lat/-34.500000/lon/-58.400000/dist/6")
         self.assertEqual(al, "https://api.airplanes.live/v2/point/-34.500000/-58.400000/6")
+        lol = adsb_live.PROVIDERS["adsb.lol"].format(lat=-34.5, lon=-58.4, nm=6)
+        self.assertEqual(lol, "https://api.adsb.lol/v2/lat/-34.500000/lon/-58.400000/dist/6")
 
     def test_duplicate_is_shown_once_with_the_newest_position(self):
         now = 1_000_000.0

@@ -290,12 +290,15 @@ MAP AND GRAPH
   right of the window (☀ / ☾); remembered, and the instrument window follows it.
   The map background is chosen separately (layers button: black or streets).
   Aircraft (ADS-B): the round aircraft button above the theme button shows or
-  hides real aircraft around an airport, from adsb.fi and airplanes.live (on by
-  default; saved in config.ini [adsb] enabled; while off nothing is asked from
-  them). Both networks are asked in parallel, each once a second: each has its
-  own receivers, so together they see more aircraft; an aircraft seen by both is
-  shown once, with the newest position. config.ini [adsb] sources picks them
-  (default "adsb.fi, airplanes.live"). Airport:
+  hides real aircraft around an airport, from adsb.fi, airplanes.live and
+  adsb.lol (on by default; saved in config.ini [adsb] enabled; while off nothing
+  is asked from them). The networks are asked in parallel, each once a second:
+  each has its own volunteer receivers, so together they see more aircraft; an
+  aircraft seen by several is shown once, with the newest position. Hover the
+  status box: how many aircraft each network sends, and how many only it does.
+  config.ini [adsb] sources picks them (default "adsb.fi, airplanes.live,
+  adsb.lol"). FlightRadar24 shows more: its own receivers, and estimated
+  positions; also check max_altitude_m (3000: higher jets are hidden). Airport:
   config.ini [adsb] airport, an ICAO or IATA code (default SABE, Aeroparque;
   SAEZ or EZE for Ezeiza; list in airports.csv), picked up without restart. Shown: within
   10 km, below 3000 m, not on the ground; old positions dim, then disappear.

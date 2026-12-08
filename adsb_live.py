@@ -1,6 +1,7 @@
 """Point queries around an airport (or a fixed point) for the informational map overlay.
 
-Several free networks are asked in parallel (config.ini [adsb] sources: adsb.fi, airplanes.live),
+Several free networks are asked in parallel (config.ini [adsb] sources: adsb.fi, airplanes.live,
+adsb.lol; each has its own volunteer receivers, so together they see more aircraft),
 each on its own thread with its own rate limit and back-off. Their raw reports are merged by
 aircraft address, keeping the newest position, before the filters run: an aircraft seen by both
 networks is drawn and counted once.
@@ -9,7 +10,8 @@ Speed: each network is asked every live_refresh_ms counted from the START of eac
 request (was: from each answer, so a 0.6 s answer made it one update every 1.6 s), one request at
 a time, so never more than one a second. The connection is kept open between requests (saves the
 TCP and TLS set-up, about three round trips to Europe), answers come gzipped, and the second
-network starts half an interval after the first, so the merged picture changes twice a second."""
+networks start a share of the interval apart (three: every third of a second), so the merged
+picture changes several times a second."""
 import json
 import math
 import re
@@ -30,6 +32,7 @@ API = "https://opendata.adsb.fi/api/v3"
 PROVIDERS = {
     "adsb.fi": API + "/lat/{lat:.6f}/lon/{lon:.6f}/dist/{nm}",
     "airplanes.live": "https://api.airplanes.live/v2/point/{lat:.6f}/{lon:.6f}/{nm}",
+    "adsb.lol": "https://api.adsb.lol/v2/lat/{lat:.6f}/lon/{lon:.6f}/dist/{nm}",   # free, no key (ODbL)
 }
 MAX_BYTES = 2 * 1024 * 1024
 
@@ -257,7 +260,9 @@ _links = {name: Link() for name in PROVIDERS}
 def fetch_raw(center, settings, provider="adsb.fi"):
     """One network's answer: (payload, wall time received). Raises on errors."""
     lat, lon = center
-    radius_km = config_number(settings["fetch_radius_km"], 10, 0.1)
+    # never ask for less than is drawn: a display radius raised alone used to show only the fetch radius
+    radius_km = max(config_number(settings["fetch_radius_km"], 10, 0.1),
+                    config_number(settings["display_radius_km"], 10, 0.1))
     radius_nm = min(250, math.ceil(radius_km / 1.852))
     timeout = min(10, config_number(settings["timeout_ms"], 3000, 500) / 1000)
     body = _links[provider].get(PROVIDERS[provider].format(lat=lat, lon=lon, nm=radius_nm), timeout)
@@ -299,6 +304,7 @@ class LiveFeed:
         self.answers = {}    # network -> (payload, wall time received, center)
         self.statuses = {}   # network -> connected / waiting / rate_limited / unavailable
         self.answer_ms = {}  # network -> how long its last answer took, ms (status box)
+        self.counts = {}     # network -> aircraft it sends that are shown, and how many only it sends
 
     def place(self, settings):
         """(center, airport): where to look. center is None for an unknown airport code."""
@@ -399,6 +405,12 @@ class LiveFeed:
             return
         self.aircraft, self.received = aircraft, time.monotonic()
         self.fetched_center, self.hidden = center, hidden
+        # what each network adds: aircraft it sends that are shown, and how many only it sends
+        shown = {a["id"] for a in aircraft}
+        ids = {n: {str(r.get("hex", "")).lower() for r in p.get("ac", []) if isinstance(r, dict)} & shown
+               for n, (p, t, c) in self.answers.items() if n in names and c == center}
+        self.counts = {n: {"shown": len(s), "only": len(s - set().union(*(o for m, o in ids.items() if m != n)))}
+                       for n, s in ids.items()}
 
     def snapshot(self):
         settings = adsb_feed.config()
@@ -410,6 +422,7 @@ class LiveFeed:
             with self.lock:
                 state["sources"] = {n: self.statuses.get(n, "waiting") for n in names}
                 state["answer_ms"] = {n: self.answer_ms.get(n) for n in names}
+                state["source_counts"] = {n: self.counts.get(n) for n in names}
             center, state["airport"] = self.place(settings)
             state["center"] = center
             with self.lock:
