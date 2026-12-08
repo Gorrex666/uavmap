@@ -10,7 +10,7 @@ import textwrap
 
 import adsb_feed
 
-MARK = "# uavmap settings (layout 13)."
+MARK = "# uavmap settings (layout 14)."
 
 # (section, one-line summary for the map of the file, [group of (key, default, note), ...])
 # A blank line separates the groups of a section.
@@ -85,6 +85,10 @@ SECTIONS = [
          "(Buenos Aires Tejido Urbano or what you imported); openbuildings = Google Open Buildings 2.5D "
          "(everywhere). Examples: 'city, openbuildings' (default), 'openbuildings', 'city', 'all' (both, "
          "city on top). Only changes what the map draws: the route check uses 'Buildings:' in the page."),
+        ("show_areas", "no", "yes = the map shows the downloaded areas (Building data box: Open Buildings and "
+         "ground heights kept on this computer, so checks there need no Earth Engine) as dashed boxes with their "
+         "names. Also the switch 'Downloaded areas on the map' under Map shows. While a new box is being chosen "
+         "they are shown either way."),
     ], [
         ("aircraft_icon_rate", "0", "How many times a second the aircraft icons (ADS-B) are moved on the map while "
          "they glide between reports. 0 = every screen refresh (smoothest, 60 on most screens); a number caps it, "

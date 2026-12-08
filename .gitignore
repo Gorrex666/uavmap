@@ -21,6 +21,7 @@ city_edges.tmp.npz
 city_sources/
 timing.json
 city_tiles/
+areas/
 *.tmp
 
 # Your flights and logs

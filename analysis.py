@@ -387,6 +387,13 @@ def analyze(text, fake=False, home=None, mission=1):
     rest = [i for i in range(n) if i not in local]
     ob, g, line = [None] * n, [None] * n, [None] * n
     home_g = home_ground(home_pt)
+    in_area = {}
+    if not fake:   # downloaded areas (areas.py): worked out here instead of by Earth Engine
+        import areas
+        in_area = areas.route(pts, rest, CORRIDOR_M, LINE_M, GROUND)
+        rest = [i for i in rest if i not in in_area]
+        if home_g is None:
+            home_g = areas.ground_at_point(home_pt["lon"], home_pt["lat"], GROUND)
     if fake:
         rnd = random.Random(1)
         for i in rest:
@@ -397,6 +404,8 @@ def analyze(text, fake=False, home=None, mission=1):
     elif rest or home_g is None:
         ob, g, line, ee_home = query_route(home_pt, pts, rest)
         home_g = home_g if home_g is not None else ee_home
+    for i, (o, gr, ol) in in_area.items():
+        ob[i], g[i], line[i] = o, gr, ol
     for i, gr in local.items():   # Open Buildings is not checked inside the city here
         g[i] = gr
     for p, o, gr, ol in zip(pts, ob, g, line):
@@ -404,7 +413,7 @@ def analyze(text, fake=False, home=None, mission=1):
     add_city(pts)
     return {"wps": wps, "pts": pts, "total": total, "home": home_g, "home_pt": home_pt,
             "city_line": city_on_line(wps, pts),
-            "corridor": CORRIDOR_M, "local_pts": len(local),
+            "corridor": CORRIDOR_M, "local_pts": len(local), "area_pts": len(in_area),
             "fake": fake, "preset": P.name(), "ground_src": GROUND,
             "city": CITY.source if CITY else None, "mission": mission, "missions": mission_count(text)}
 
@@ -1029,6 +1038,16 @@ def line_of_sight(text, fake=False, home=None, progress=None, alt_mode="auto", h
         local = {j for j, D in items if ray_full_city(h0, pts[j], D)}
     ee_items = [(j, D) for j, D in items if j not in local]
     t1 = time.time()
+    area_bins = {}
+    if not fake and ee_items:   # rays inside a downloaded area (areas.py): no Earth Engine for them
+        import areas
+        note("downloaded area", 0, len(ee_items))
+        # progress after each batch: also where a newer check from the same page stops this one
+        area_bins = areas.los(h0, pts, ee_items, P["bin_m"], P["los_half_w"], GROUND,
+                              run_parallel, threads(), progress=lambda d, t: note("downloaded area", d, t))
+        ee_items = [(j, D) for j, D in ee_items if j not in area_bins]
+    t_area = time.time() - t1
+    t1 = time.time()
     if fake:
         rnd = random.Random(2)
         ee_bins = {}
@@ -1040,6 +1059,7 @@ def line_of_sight(text, fake=False, home=None, progress=None, alt_mode="auto", h
         ee_bins = query_los_ee(h0, pts, ee_items, note)
     else:
         ee_bins = {}
+    ee_bins.update(area_bins)
     t_ee = time.time() - t1
     t2 = time.time()
     workers = threads()
@@ -1093,15 +1113,18 @@ def line_of_sight(text, fake=False, home=None, progress=None, alt_mode="auto", h
     t_prof = time.time() - t3
     ray_km = sum(D for _, D in items) / 1000
     print(f"Line of sight times: Earth Engine {t_ee:.0f} s, buildings {t_rays + t_prof:.1f} s "
-          f"({len(items)} rays, {len(local)} with local ground, {len(ee_items)} to Earth Engine; "
+          f"({len(items)} rays, {len(local)} with local ground, {len(area_bins)} in downloaded areas "
+          f"({t_area:.1f} s), {len(ee_items)} to Earth Engine; "
           f"{stats.get('device', 'no city data')}; {workers} thread{'s' if workers > 1 else ''}; preset {P.name()}"
           + (f", adaptive: {len(chosen)} rays instead of {info['uniform']}" if info.get("adaptive") else "") + ")")
-    info.update(rays=len(chosen), local_rays=len(local), ee_rays=len(ee_items), device=stats.get("device"),
+    info.update(rays=len(chosen), local_rays=len(local), area_rays=len(area_bins), ee_rays=len(ee_items),
+                device=stats.get("device"),
                 ray_km=round(ray_km, 2), bin_m=P["bin_m"], full_km=P["full_km"],
                 below_5m=bool(info.get("step_m", 5) > 5.0 + 1e-6 or P["bin_m"] > 5 + 1e-6),
                 alt_margin=P["adaptive_alt_margin_m"] if info.get("adaptive") else None,
                 alt={"alt_mode": alt_mode, "home_alt": home_alt}, warnings=warnings,
-                seconds={"choose": round(t_choose, 2), "ee": round(t_ee, 2), "rays": round(t_rays, 2),
+                seconds={"choose": round(t_choose, 2), "ee": round(t_ee, 2), "area": round(t_area, 2),
+                         "rays": round(t_rays, 2),
                          "profiles": round(t_prof, 2), "total": round(time.time() - t0, 2)})
     record_timing(info, len(ee_items))
     return {"v": 2, "rays": chosen, "prof": prof, "home_pt": h0,
@@ -1152,8 +1175,15 @@ def estimate(text, home=None, alt_mode="auto", home_alt=None, home_g=None, missi
     items = [(j, D) for j, D in items if D > 2 * LOS_IGNORE_M]
     far = max((D for _, D in items), default=0)
     local = 0
+    loc = set()
     if inside_city_local():
-        local = sum(ray_full_city(h0, pts[j], D) for j, D in items)
+        loc = {j for j, D in items if ray_full_city(h0, pts[j], D)}
+        local = len(loc)
+    import areas   # rays inside a downloaded area: no Earth Engine, about as fast as local ones
+    rest = [(j, D) for j, D in items if j not in loc]
+    who = areas.owner(areas.ray_boxes(h0, [pts[j] for j, _ in rest], P["los_half_w"] + areas.STEP_M), GROUND) \
+        if rest else []
+    in_area = sum(a is not None for a in who)
     ray_km = sum(D for _, D in items) / 1000
     t = _timing()
     dev = t.get("last_device")
@@ -1161,7 +1191,7 @@ def estimate(text, home=None, alt_mode="auto", home_alt=None, home_g=None, missi
     secs = None
     if rec.get("local"):
         secs = float(np.median(rec["local"])) * ray_km
-        n_ee = len(items) - local
+        n_ee = len(items) - local - in_area
         if n_ee:
             secs = secs + float(np.median(rec["ee"])) * n_ee if rec.get("ee") else None
     work = los_work(items)
@@ -1171,7 +1201,8 @@ def estimate(text, home=None, alt_mode="auto", home_alt=None, home_g=None, missi
             "full_km": P["full_km"], "below_5m": bool(info["step_m"] > 5 + 1e-6 or P["bin_m"] > 5 + 1e-6),
             "over_length": bool(total / 1000 > P["full_km"] + 1e-9), "local_rays": int(local),
             "widened": bool(info.get("widened")),
-            "ee_rays": len(items) - int(local), "seconds": None if secs is None else round(secs, 1),
+            "area_rays": int(in_area),
+            "ee_rays": len(items) - int(local) - int(in_area), "seconds": None if secs is None else round(secs, 1),
             "device": dev, "work": work, "over_limit": work > WORK_LIMIT,
             "warnings": los_settings.get()[1], "los_on": los_settings.value("performance", "line_of_sight"),
             "alt_margin": P["adaptive_alt_margin_m"] if info.get("adaptive") else None}

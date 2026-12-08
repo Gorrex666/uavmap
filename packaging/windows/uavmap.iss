@@ -3,9 +3,10 @@
 ;   ISCC.exe /DAppVersion=0.1 packaging\windows\uavmap.iss
 ; Installs for the current user only (no administrator rights, no UAC prompt).
 ; Settings, city data, tiles, missions, recordings and downloaded areas live in %LOCALAPPDATA%\uavmap.
-; Uninstalling removes EVERYTHING the program made: the program folder, that whole data folder,
-; its temporary folders and, when the user says yes (always when silent), the Earth Engine
-; sign-in. An update keeps the data: installing a new version over the old one does not run
+; Uninstalling removes EVERYTHING the program made: the program folder (only when it is a folder
+; of its own named uavmap: never a folder the user picked that holds other things), that whole
+; data folder, its temporary folders and, when the user says yes (always when silent), the Earth
+; Engine sign-in. An update keeps the data: installing a new version over the old one does not run
 ; the uninstaller.
 
 #ifndef AppVersion
@@ -50,8 +51,6 @@ Filename: "{sys}\taskkill.exe"; Parameters: "/F /T /IM uavmap.exe"; Flags: runhi
 [UninstallDelete]
 ; everything uavmap wrote: settings, city data, tiles, missions, recordings, logs, downloaded areas
 Type: filesandordirs; Name: "{localappdata}\uavmap"
-; anything left in the program folder (files written there after installing)
-Type: filesandordirs; Name: "{app}"
 ; temporary folders of building imports and self-tests
 Type: filesandordirs; Name: "{%TEMP}\uavmap-*"
 
@@ -65,21 +64,30 @@ Name: "{autodesktop}\uavmap"; Filename: "{app}\uavmap.exe"; Tasks: desktopicon
 Filename: "{app}\uavmap.exe"; Description: "Start uavmap"; Flags: nowait postinstall skipifsilent
 
 [Code]
-// The Earth Engine sign-in (uavmap --sign-in) is kept by the Earth Engine library in
-// %USERPROFILE%\.config\earthengine, where other programs that use Earth Engine read it too:
-// asked before it goes (removed without asking in a silent uninstall).
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   Dir: String;
+  Remove: Boolean;
 begin
   if CurUninstallStep = usPostUninstall then
   begin
+    // Anything left in the program folder, but only in a folder of its own: the installer lets
+    // the user type any folder, and one that holds other things must never be emptied.
+    Dir := RemoveBackslashUnlessRoot(ExpandConstant('{app}'));
+    if (CompareText(ExtractFileName(Dir), 'uavmap') = 0) and DirExists(Dir) then
+      DelTree(Dir, True, True, True);
+    // The Earth Engine sign-in (uavmap --sign-in) is kept by the Earth Engine library in
+    // %USERPROFILE%\.config\earthengine, where other programs that use Earth Engine read it too:
+    // asked before it goes; a silent uninstall removes it without asking (no message box).
     Dir := ExpandConstant('{%USERPROFILE}\.config\earthengine');
     if DirExists(Dir) then
     begin
-      if UninstallSilent or (MsgBox('Also remove the Earth Engine sign-in (' + Dir + ')?' + #13#10#13#10 +
+      Remove := UninstallSilent;
+      if not Remove then
+        Remove := MsgBox('Also remove the Earth Engine sign-in (' + Dir + ')?' + #13#10#13#10 +
           'Other programs on this computer that use Earth Engine would then need to sign in again.',
-          mbConfirmation, MB_YESNO) = IDYES) then
+          mbConfirmation, MB_YESNO) = IDYES;
+      if Remove then
         DelTree(Dir, True, True, True);
     end;
   end;

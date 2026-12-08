@@ -705,7 +705,7 @@ ALTITUDE_MODES = ("asl", "relative", "keep")   # [waypoints] altitude_mode, asl 
 _config = {"mtime": None, "values": {"invert_pitch": True, "invert_roll": False, "record_flights": True,
                                      "altitude_mode": "asl", "udp_port": None, "recheck_delay_s": 3.0,
                                      "trace": False, "panel_style": "pfd",
-                                     "building_layers": ["city", "openbuildings"],
+                                     "building_layers": ["city", "openbuildings"], "show_areas": False,
                                      "cells_series": 6, "cells_parallel": 2, "cell_mohm": 16.0,
                                      "hud_max_rate": 30.0, "waypoint_max_rate": 30.0, "map_max_rate": 10.0,
                                      "uav_icon_rate": 30.0,
@@ -715,18 +715,14 @@ _config = {"mtime": None, "values": {"invert_pitch": True, "invert_roll": False,
            "error": None}
 
 
-def set_building_layers(value):
-    """The page's "Map shows" choice: rewrite only the building_layers line of config.ini
-    (comments and other settings stay as they are)."""
-    layers = [v.strip().lower() for v in str(value or "").split(",") if v.strip()]
-    if (not layers or len(set(layers)) != len(layers)
-            or not (layers == ["all"] or set(layers) <= {"city", "openbuildings"})):
-        raise ValueError("use city and/or openbuildings, in order, or all")
+def _set_map_line(key, value):
+    """Rewrite only the `key = value` line of config.ini [map] (comments and other settings stay)."""
     config()   # creates config.ini if it is missing
     text = CONFIG_FILE.read_text()
-    line = f"building_layers = {', '.join(layers)}"
-    if re.search(r"(?m)^building_layers\s*=.*$", text):
-        text = re.sub(r"(?m)^building_layers\s*=.*$", line, text, count=1)
+    line = f"{key} = {value}"
+    pattern = rf"(?m)^{key}\s*=.*$"
+    if re.search(pattern, text):
+        text = re.sub(pattern, line, text, count=1)
     elif re.search(r"(?m)^\[map\]\s*$", text):
         text = re.sub(r"(?m)^\[map\]\s*$", "[map]\n" + line, text, count=1)
     else:
@@ -734,7 +730,24 @@ def set_building_layers(value):
     tmp = CONFIG_FILE.with_name(CONFIG_FILE.name + ".tmp")
     tmp.write_text(text)
     tmp.replace(CONFIG_FILE)
+
+
+def set_building_layers(value):
+    """The page's "Map shows" choice: config.ini [map] building_layers."""
+    layers = [v.strip().lower() for v in str(value or "").split(",") if v.strip()]
+    if (not layers or len(set(layers)) != len(layers)
+            or not (layers == ["all"] or set(layers) <= {"city", "openbuildings"})):
+        raise ValueError("use city and/or openbuildings, in order, or all")
+    _set_map_line("building_layers", ", ".join(layers))
     return {"ok": True, "building_layers": layers}
+
+
+def set_show_areas(value):
+    """The page's "Downloaded areas on the map" switch: config.ini [map] show_areas."""
+    if not isinstance(value, bool):
+        raise ValueError("show_areas must be true or false")
+    _set_map_line("show_areas", "yes" if value else "no")
+    return {"ok": True, "show_areas": value}
 
 
 def config_text():
@@ -856,6 +869,7 @@ def config():
                 "marker_gps_jitter_m": cp.getfloat("horizon", "marker_gps_jitter_m", fallback=5.0),
                 "building_layers": [v.strip().lower() for v in cp.get(
                     "map", "building_layers", fallback="city, openbuildings").split(",") if v.strip()],
+                "show_areas": cp.getboolean("map", "show_areas", fallback=False),
                 "cells_series": cp.getint("battery", "cells_series", fallback=6),
                 "cells_parallel": cp.getint("battery", "cells_parallel", fallback=2),
                 "cell_mohm": cp.getfloat("battery", "cell_mohm", fallback=16.0),

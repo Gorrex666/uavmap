@@ -26,6 +26,7 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 import analysis
+import areas
 import ee_setup
 import los_settings
 import feed as mwp_feed   # shared live state + /latest and /stream
@@ -154,6 +155,8 @@ class Handler(mwp_feed.Handler):
             self.wfile.write(body)
         elif self.path == "/api/buildings":
             self.reply(buildings_status())
+        elif self.path == "/api/areas":
+            self.reply(areas_status())
         elif self.path == "/api/city_cover":
             self.reply(city_cover())
         elif self.path.startswith("/api/city_at?"):
@@ -227,11 +230,18 @@ class Handler(mwp_feed.Handler):
                               "/api/telemetry", "/api/replay", "/api/demo_flight",
                               "/api/mission_edit", "/api/mission_export", "/api/trace",
                               "/api/buildings/download", "/api/buildings/remove", "/api/buildings/restore",
-                              "/api/buildings/build", "/api/buildings/cancel", "/api/buildings/order", "/api/map_layers", "/api/adsb", "/api/config")
+                              "/api/buildings/build", "/api/buildings/cancel", "/api/buildings/order", "/api/map_layers", "/api/adsb", "/api/config",
+                              "/api/areas")
                 or self.headers.get("Content-Type") != "application/json"):
             return self.send_error(404)
         if self.path == "/api/buildings/download":
             return self.reply(*buildings_start("download", None))
+        if self.path == "/api/areas":
+            try:
+                size = int(self.headers.get("Content-Length", 0))
+                return self.reply(*areas_post(json.loads(self.rfile.read(min(size, 10_000)))))
+            except (ValueError, TypeError, AttributeError) as e:
+                return self.reply({"error": str(e)[:300]}, 400)
         if self.path == "/api/buildings/remove":
             return self.reply(*buildings_remove())
         if self.path == "/api/buildings/restore":
@@ -302,6 +312,8 @@ class Handler(mwp_feed.Handler):
             try:
                 size = int(self.headers.get("Content-Length", 0))
                 body = json.loads(self.rfile.read(min(size, 10_000)))
+                if "show_areas" in body:   # the "Downloaded areas on the map" switch
+                    return self.reply(radio_feed.set_show_areas(body["show_areas"]))
                 return self.reply(radio_feed.set_building_layers(body.get("building_layers")))
             except (ValueError, TypeError, AttributeError) as e:
                 return self.reply({"error": str(e)[:200]}, 400)
@@ -569,7 +581,8 @@ def compute(path, body):
         if result is not None and "rays" not in result:
             result = None
     if result is None:
-        if not args.fake_obstacles and not analysis.inside_city_local() and (EE["problem"] or ee_changed()):
+        if (not args.fake_obstacles and not analysis.inside_city_local() and not areas.holds(wps, hp, analysis.GROUND)
+                and (EE["problem"] or ee_changed())):
             # try again: the internet may be back, the sign-in done or config.ini changed meanwhile
             ee_test()
             if EE["problem"]:
@@ -1081,6 +1094,38 @@ def load_ground(ee_ok):
 
 
 EE = {"project": None, "problem": None}   # Earth Engine state, shown in the page when it fails
+
+
+def areas_status():
+    """Downloaded areas (areas.py) for the Building data box."""
+    return {"areas": [dict(m, used=m.get("ground") == analysis.GROUND) for m in areas.metas()],
+            "job": areas.job(), "ground": analysis.GROUND, "max_km2": areas.MAX_KM2,
+            "fake": bool(args.fake_obstacles)}
+
+
+def areas_post(body):
+    """{op: estimate | download | cancel | remove, bbox: [w, s, e, n], name, id}."""
+    op = body.get("op")
+    if op == "estimate":
+        return areas.estimate(body.get("bbox")), 200
+    if op == "download":
+        if args.fake_obstacles:
+            raise ValueError("not with --fake-obstacles (made-up data: nothing to download)")
+        if EE["problem"] or ee_changed():
+            ee_test()
+        if EE["problem"]:
+            raise ValueError("Earth Engine is not working: " + EE["problem"])
+        est = areas.start(body.get("bbox"), body.get("name"))
+        print(f"Downloading area \"{areas.job()['name']}\": {est['km2']} km², about {est['mb']} MB, "
+              f"{est['requests']} Earth Engine requests")
+        return est, 200
+    if op == "cancel":
+        areas.cancel()
+        return {"ok": True}, 200
+    if op == "remove":
+        areas.remove(body.get("id"))
+        return {"ok": True}, 200
+    raise ValueError("unknown operation")
 ee_lock = threading.Lock()
 
 

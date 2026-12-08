@@ -142,10 +142,24 @@ jobs:
           New-Item -ItemType Directory -Force "$env:TEMP\uavmap-import-test" | Out-Null
           Start-Process -FilePath "$app\unins000.exe" -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -Wait
           # the uninstaller copies itself to a temporary folder and runs from there: wait for it
-          for ($i = 0; $i -lt 60 -and ((Test-Path $app) -or (Test-Path $data)); $i++) { Start-Sleep 1 }
-          foreach ($p in @($app, $data, $ee, "$env:TEMP\uavmap-import-test")) {
+          $all = @($app, $data, $ee, "$env:TEMP\uavmap-import-test")
+          for ($i = 0; $i -lt 90 -and @($all | Where-Object { Test-Path $_ }).Count -gt 0; $i++) { Start-Sleep 1 }
+          foreach ($p in $all) {
             if (Test-Path $p) { Get-ChildItem -Recurse $p | Out-Host; throw "not removed: $p" }
           }
+      - name: "Uninstall test: a folder the user picked keeps their other files"
+        run: |
+          $setup = Get-ChildItem Output\uavmap-*-windows-setup.exe | Select-Object -First 1
+          $dir = "$env:TEMP\pickedfolder"
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          Set-Content "$dir\keep.txt" "not uavmap's"
+          Start-Process -FilePath $setup.FullName -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/CURRENTUSER","/NORESTART","/DIR=$dir" -Wait
+          if (-not (Test-Path "$dir\uavmap.exe")) { throw "not installed in $dir" }
+          Start-Process -FilePath "$dir\unins000.exe" -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -Wait
+          for ($i = 0; $i -lt 90 -and ((Test-Path "$dir\uavmap.exe") -or (Test-Path "$env:LOCALAPPDATA\uavmap")); $i++) { Start-Sleep 1 }
+          Start-Sleep 3
+          if (Test-Path "$dir\uavmap.exe") { throw "not uninstalled from $dir" }
+          if (-not (Test-Path "$dir\keep.txt")) { throw "the uninstaller deleted a file that is not uavmap's" }
       - uses: actions/upload-artifact@v4
         with:
           name: uavmap-windows
