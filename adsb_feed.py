@@ -14,7 +14,8 @@ from paths import APP, DATA
 DEFAULTS = {
     "enabled": "yes",
     "airport": "SABE",
-    "sources": "adsb.fi, airplanes.live, adsb.lol",
+    "sources": "adsb.fi, adsb.lol",
+    "adsblol_api_key": "",
     "refresh_ms": "250",
     "live_refresh_ms": "1000",
     "timeout_ms": "3000",
@@ -363,7 +364,7 @@ def overlay_state(settings, source, *, active, demo=False):
         "demo": demo,
         "active": active,
         "settings": {key: value for key, value in settings.items()
-                     if not key.startswith("diagnostic_")},
+                     if not key.startswith("diagnostic_") and not key.endswith("_api_key")},
     }
 
 

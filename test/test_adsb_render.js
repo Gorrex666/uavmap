@@ -410,3 +410,19 @@ test("a correction of more than a kilometre is a real jump: no blending", () => 
     ADSB.render(data({ ...plane, lon: 0.03 }), 500);   // 3.3 km away
     assert.ok(Math.abs(marker.getLatLng().lng - 0.03) < 1e-6, marker.getLatLng().lng);
 });
+
+test("the status box says why a network refuses and how adsb.lol is paced", () => {
+    const { ADSB, status } = setup();
+    ADSB.render({
+        source: "adsb.fi + airplanes.live + adsb.lol", live: true, active: true, status: "connected",
+        center: [-34.56, -58.42], airport: { code: "SABE", name: "Aeroparque" },
+        settings: { display_radius_km: "100", show_connection_status: "yes" },
+        sources: { "adsb.fi": "connected", "airplanes.live": "refused", "adsb.lol": "rate_limited" },
+        answer_ms: { "adsb.fi": 300 },
+        source_notes: { "airplanes.live": "only answers feeders' IPs, see airplanes.live/get-started",
+                        "adsb.lol": "500 requests a day used up, next try in 83 min; a free key raises it" },
+        aircraft: []
+    });
+    assert.match(status.title, /airplanes.live: refused \(403\) \(only answers feeders' IPs/);
+    assert.match(status.title, /adsb.lol: limiting requests \(500 requests a day used up, next try in 83 min/);
+});

@@ -10,7 +10,7 @@ import textwrap
 
 import adsb_feed
 
-MARK = "# uavmap settings (layout 11)."
+MARK = "# uavmap settings (layout 12)."
 
 # (section, one-line summary for the map of the file, [group of (key, default, note), ...])
 # A blank line separates the groups of a section.
@@ -144,15 +144,21 @@ SECTIONS = [
         ("record_flights", "yes", "Save every flight (30 s before arming to 10 s after disarming) in the "
          "recordings folder, to replay it later (Telemetry from the radio > Replay)."),
     ]]),
-    ("adsb", "aircraft from adsb.fi, airplanes.live and adsb.lol on the map (information only, not for avoiding traffic)", [[
+    ("adsb", "aircraft from adsb.fi and adsb.lol on the map (information only, not for avoiding traffic)", [[
         ("enabled", "yes", "Show real aircraft from free ADS-B networks (personal, non-commercial use). The "
          "aircraft button on the map changes this. no = nothing is asked from them. Information only: "
          "many aircraft and drones send no ADS-B."),
-        ("sources", "adsb.fi, airplanes.live, adsb.lol", "Networks to ask, in parallel, comma separated: "
-         "adsb.fi, airplanes.live, adsb.lol (all free, no account). Each has its own volunteer receivers, so "
+        ("sources", "adsb.fi, adsb.lol", "Networks to ask, in parallel, comma separated: "
+         "adsb.fi, adsb.lol, airplanes.live. adsb.fi: free, no account. adsb.lol: 500 requests a day per "
+         "IP without a key, so it is asked about every 3 min (a key, below, lets it ask more often). "
+         "airplanes.live: since August 2026 it answers only IPs that feed it data; add it only if you "
+         "run a receiver that feeds it. Each has its own volunteer receivers, so "
          "together they see more aircraft; an aircraft seen by several is shown once (the newest position "
          "wins). Hover the status box on the map: how many aircraft each one sends, and how many only it "
          "does. FlightRadar24 sees more: its own receivers, and estimated positions."),
+        ("adsblol_api_key", "", "Free adsb.lol API key (https://www.adsb.lol/mmb), sent only to adsb.lol: "
+         "1,000 requests a day (ad hoc key) or 7,200 (feeders, about one every 12 s) instead of 500. Empty "
+         "= no key. adsb.lol is always paced to what its answers say is left for the day."),
         ("airport", "SABE", "Where to look: ICAO (4 letters, SABE = Aeroparque, SAEZ = Ezeiza) or IATA "
          "(3 letters, AEP, EZE) code, from airports.csv. app.py --adsb-live LAT LON uses a fixed point "
          "instead."),
@@ -247,7 +253,9 @@ KNOWN = {name: [key for group in groups for key, _, _ in group] for name, _, gro
 RENAMED = {("adsb", "animation_fps"): ("map", "aircraft_icon_rate")}
 # old defaults that changed: a file still holding the old default gets the new one when converted
 # (a value the user chose stays)
-UPGRADED = {("adsb", "sources"): ("adsb.fi, airplanes.live", "adsb.fi, airplanes.live, adsb.lol"),
+# (old may be a tuple of old defaults)
+UPGRADED = {("adsb", "sources"): (("adsb.fi, airplanes.live", "adsb.fi, airplanes.live, adsb.lol"),
+                                  "adsb.fi, adsb.lol"),
             ("debug", "trace"): ("yes", "no")}
 
 
@@ -335,7 +343,9 @@ def migrate(text):
             extra_sections.append((name, items))
     for (sec, key), (old, new) in UPGRADED.items():
         v = values.get(sec, {}).get(key)
-        if v is not None and [x.strip().lower() for x in v.split(",")] == [x.strip() for x in old.split(",")]:
+        olds = old if isinstance(old, tuple) else (old,)
+        if v is not None and any([x.strip().lower() for x in v.split(",")] == [x.strip() for x in o.split(",")]
+                                 for o in olds):
             values[sec][key] = new
     for (old_sec, old_key), (sec, key) in RENAMED.items():
         if cp.has_section(old_sec):
