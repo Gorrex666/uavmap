@@ -10,7 +10,7 @@ import textwrap
 
 import adsb_feed
 
-MARK = "# uavmap settings (layout 7)."
+MARK = "# uavmap settings (layout 8)."
 
 # (section, one-line summary for the map of the file, [group of (key, default, note), ...])
 # A blank line separates the groups of a section.
@@ -78,6 +78,13 @@ SECTIONS = [
          "(Buenos Aires Tejido Urbano or what you imported); openbuildings = Google Open Buildings 2.5D "
          "(everywhere). Examples: 'city, openbuildings' (default), 'openbuildings', 'city', 'all' (both, "
          "city on top). Only changes what the map draws: the route check uses 'Buildings:' in the page."),
+    ], [
+        ("aircraft_icon_rate", "0", "How many times a second the aircraft icons (ADS-B) are moved on the map while "
+         "they glide between reports. 0 = every screen refresh (smoothest, 60 on most screens); a number caps it, "
+         "for slow computers (30 = every second frame on a 60 Hz screen). 0-240. Was [adsb] animation_fps."),
+        ("uav_icon_rate", "30", "Upper limit, times a second, for moving your drone's icon on the map. It moves on "
+         "each new GPS position, so this only matters if the GPS sends more than this. The clearance box and the "
+         "graph have their own limit: [telemetry] map_max_rate. 1-60."),
     ]]),
     ("waypoints", "waypoint editor and the .mission files it saves", [[
         ("altitude_mode", "asl", "Altitude mode written to the .mission files the editor saves "
@@ -96,8 +103,8 @@ SECTIONS = [
          "slow computer struggles. 1-60."),
         ("waypoint_max_rate", "30", "Upper limit for the distance to the next waypoint and the approach "
          "scope, times a second. 1-60."),
-        ("map_max_rate", "10", "Upper limit for the UAV on the map, the clearance box and the graph "
-         "(the heaviest part: lower = less work), times a second. 1-60."),
+        ("map_max_rate", "10", "Upper limit for the clearance box and the graph (the heaviest part: lower = "
+         "less work), times a second. The drone icon on the map: [map] uav_icon_rate. 1-60."),
     ]]),
     ("horizon", "telemetry panel", [[
         ("invert_pitch", "yes", "yes = flip pitch. INAV sends pitch with the opposite sign (checked on the "
@@ -163,8 +170,6 @@ SECTIONS = [
     ], [
         ("animate_aircraft", "yes", "Live mode: between answers, glide each aircraft along its track at its "
          "reported ground speed. no = it jumps at each answer. The A button changes this."),
-        ("animation_fps", "0", "Redraws a second for the glide. 0 = every screen refresh (smoothest); a "
-         "number caps it, for slow computers (30 = every second frame on a 60 Hz screen)."),
         ("smoothing_ms", "1000", "When a new report puts a gliding aircraft somewhere else than the glide had it "
          "(a turn, a speed change, the two networks' timing), the difference is blended out over this many ms "
          "instead of the icon jumping there. 0 = jump at once (as before). A difference over 1 km always "
@@ -230,6 +235,8 @@ SECTIONS = [
 ]
 
 KNOWN = {name: [key for group in groups for key, _, _ in group] for name, _, groups in SECTIONS}
+# settings that moved or got a new name: (old section, old key) -> (section, key); the value is kept
+RENAMED = {("adsb", "animation_fps"): ("map", "aircraft_icon_rate")}
 
 
 def defaults():
@@ -310,11 +317,18 @@ def migrate(text):
         if name.lower() in KNOWN:
             known = KNOWN[name.lower()]
             values.setdefault(name.lower(), {}).update((k.lower(), v) for k, v in items if k.lower() in known)
-            extras.setdefault(name.lower(), []).extend((k, v) for k, v in items if k.lower() not in known)
+            extras.setdefault(name.lower(), []).extend(
+                (k, v) for k, v in items if k.lower() not in known and (name.lower(), k.lower()) not in RENAMED)
         else:
             extra_sections.append((name, items))
+    for (old_sec, old_key), (sec, key) in RENAMED.items():
+        if cp.has_section(old_sec):
+            old = next((v for k, v in cp[old_sec].items() if k.lower() == old_key), None)
+            if old is not None and key not in values.get(sec, {}):
+                values.setdefault(sec, {})[key] = old
     return render(values, extras, extra_sections)
 
 
 assert defaults()["adsb"] == {k: v for k, v in adsb_feed.DEFAULTS.items() if k in KNOWN["adsb"]}, \
     "config_layout [adsb] defaults differ from adsb_feed.DEFAULTS"
+assert defaults()["map"]["aircraft_icon_rate"] == adsb_feed.DEFAULTS["aircraft_icon_rate"]

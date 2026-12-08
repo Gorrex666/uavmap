@@ -708,6 +708,7 @@ _config = {"mtime": None, "values": {"invert_pitch": True, "invert_roll": False,
                                      "building_layers": ["city", "openbuildings"],
                                      "cells_series": 6, "cells_parallel": 2, "cell_mohm": 16.0,
                                      "hud_max_rate": 30.0, "waypoint_max_rate": 30.0, "map_max_rate": 10.0,
+                                     "uav_icon_rate": 30.0,
                                      "altitude_marker": True, "marker_mode": "normal",
                                      "marker_switch_after_m": 150.0,
                                      "marker_switch_early": True, "marker_gps_jitter_m": 5.0},
@@ -860,7 +861,8 @@ def config():
                 "cell_mohm": cp.getfloat("battery", "cell_mohm", fallback=16.0),
                 "hud_max_rate": cp.getfloat("telemetry", "hud_max_rate", fallback=30.0),
                 "waypoint_max_rate": cp.getfloat("telemetry", "waypoint_max_rate", fallback=30.0),
-                "map_max_rate": cp.getfloat("telemetry", "map_max_rate", fallback=10.0)}
+                "map_max_rate": cp.getfloat("telemetry", "map_max_rate", fallback=10.0),
+                "uav_icon_rate": cp.getfloat("map", "uav_icon_rate", fallback=30.0)}
             # check everything first: a wrong value keeps the last good settings
             if not 0 <= vals["recheck_delay_s"] <= 600:
                 raise ValueError(f"recheck_delay_s = {vals['recheck_delay_s']:g} must be 0-600 seconds")
@@ -878,7 +880,7 @@ def config():
                 raise ValueError(f"cells_parallel = {vals['cells_parallel']} must be 1-20")
             if not 0 <= vals["cell_mohm"] <= 500:
                 raise ValueError(f"cell_mohm = {vals['cell_mohm']:g} must be 0-500")
-            for k in ("hud_max_rate", "waypoint_max_rate", "map_max_rate"):
+            for k in ("hud_max_rate", "waypoint_max_rate", "map_max_rate", "uav_icon_rate"):
                 if not 1 <= vals[k] <= 60:
                     raise ValueError(f"{k} = {vals[k]:g} must be 1-60 times a second")
             if not 10 <= vals["marker_switch_after_m"] <= 5000:

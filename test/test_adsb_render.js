@@ -206,7 +206,7 @@ test("live status names the airport and explains an unknown code", () => {
 
 test("live aircraft move along their track between updates (dead reckoning)", () => {
     const { ADSB, markers, advance } = setup();
-    const settings = { refresh_ms: "60000", animate_aircraft: "yes", animation_fps: "30", show_bearing: "yes" };
+    const settings = { refresh_ms: "60000", animate_aircraft: "yes", aircraft_icon_rate: "30", show_bearing: "yes" };
     const plane = { id: "a1", lat: 0, lon: 0, altitude_m: 300, track: 90, speed_mps: 100,
                     bearing: 90, age_ms: 1000, quality: "fresh", stale_in_ms: 4000, expire_in_ms: 14000 };
     const data = { source: "adsb.fi", active: true, status: "connected", center: [0, -0.01],

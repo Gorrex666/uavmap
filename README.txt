@@ -168,7 +168,8 @@ LIVE TELEMETRY (panel "Telemetry from the radio", remembered between starts)
   GPS position. Faster telemetry (ELRS packet rate, telemetry ratio) = faster
   updates, nothing to set. Upper limits (times a second), config.ini
   [telemetry]: hud_max_rate 30, waypoint_max_rate 30 (distance and scope),
-  map_max_rate 10 (aircraft on the map, clearance, graph: the heaviest part).
+  map_max_rate 10 (clearance, graph: the heaviest part); [map] uav_icon_rate 30
+  (your drone's icon on the map).
   Battery, link and vario go with the next update. Hover the horizon to see
   the current rate.
   Horizon direction: config.ini in this folder (created at the first start), section
@@ -310,9 +311,11 @@ MAP AND GRAPH
   equal), max_altitude_m, hide_ground_aircraft = no.
   Between updates (every second) each aircraft moves along its track at its
   reported ground speed, redrawn on every screen refresh. That is a
-  prediction: a turning aircraft is put right at the next update. config.ini
+  prediction: a turning aircraft is put right at the next update, blended in
+  over a second ([adsb] smoothing_ms) so the icon does not jump. config.ini
   [adsb] animate_aircraft = no shows only reported positions;
-  animation_fps = 30 (for example) caps the redraws for a slow computer.
+  [map] aircraft_icon_rate = 30 (for example) caps the redraws for a slow
+  computer (0 = every screen refresh).
   Information only: many aircraft and drones send no ADS-B. adsb.fi and
   airplanes.live data are for personal, non-commercial use. FlightRadar24 shows
   more: it has its own receivers and adds estimated positions. Every setting is in config.ini [adsb], with a
