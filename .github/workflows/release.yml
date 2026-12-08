@@ -129,6 +129,23 @@ jobs:
           if (-not (Test-Path $exe)) { throw "not installed at $exe" }
           & $exe --selftest
           if ($LASTEXITCODE -ne 0) { throw "installed selftest failed" }
+      - name: "Uninstall test (silent): removes everything"
+        run: |
+          $data = "$env:LOCALAPPDATA\uavmap"
+          $app = "$env:LOCALAPPDATA\Programs\uavmap"
+          $ee = "$env:USERPROFILE\.config\earthengine"
+          New-Item -ItemType Directory -Force "$data\areas", "$data\missions", $ee | Out-Null
+          Set-Content "$data\config.ini" "[adsb]"
+          Set-Content "$data\areas\x.npz" "x"
+          Set-Content "$ee\credentials" "{}"
+          Set-Content "$app\left_behind.txt" "x"
+          New-Item -ItemType Directory -Force "$env:TEMP\uavmap-import-test" | Out-Null
+          Start-Process -FilePath "$app\unins000.exe" -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -Wait
+          # the uninstaller copies itself to a temporary folder and runs from there: wait for it
+          for ($i = 0; $i -lt 60 -and ((Test-Path $app) -or (Test-Path $data)); $i++) { Start-Sleep 1 }
+          foreach ($p in @($app, $data, $ee, "$env:TEMP\uavmap-import-test")) {
+            if (Test-Path $p) { Get-ChildItem -Recurse $p | Out-Host; throw "not removed: $p" }
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: uavmap-windows
