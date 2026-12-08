@@ -65,8 +65,8 @@ live_adsb = None
 TILES = None      # process pool drawing map tiles (keeps the server responsive)
 PRE = None        # one low-priority process pre-drawing zoomed-out tiles
 GROUND_FILE = None
-files = threading.Lock()
-RESULT_VERSION = 4   # bump when results gain new data, so old saved ones are recalculated   # cache file writes (analyses themselves run in parallel)
+files = threading.Lock()   # cache file writes (analyses themselves run in parallel)
+RESULT_VERSION = 4   # bump when results gain new data, so old saved ones are recalculated
 current = None   # last analyzed mission, used by the demo flight
 los_progress = {"stage": None, "done": 0, "total": 0, "started": None, "stage_started": None,
                 "owner": None}   # shown in the page; owner: the request it is about
@@ -616,10 +616,13 @@ def prune_drafts(keep=KEEP_DRAFTS):
             except OSError:
                 pass
         for _, f in sorted(found, key=lambda x: -x[0])[keep:]:
-            f.unlink(missing_ok=True)
-            if pattern == "*.json":
-                f.with_name(f.stem + ".meta.json").unlink(missing_ok=True)
-                (CACHE / f"{f.stem}.los-link").unlink(missing_ok=True)
+            try:
+                f.unlink(missing_ok=True)
+                if pattern == "*.json":
+                    f.with_name(f.stem + ".meta.json").unlink(missing_ok=True)
+                    (CACHE / f"{f.stem}.los-link").unlink(missing_ok=True)
+            except OSError:   # Windows: being sent to a page right now; removed next time
+                pass
 
 
 def compute(path, body):

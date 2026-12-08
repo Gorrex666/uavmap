@@ -777,13 +777,19 @@ EE_BUSY = ("too many concurrent", "too many requests", "rate limit exceeded", "q
 # numbers, and a real error (permission denied...) would then be retried for minutes
 EE_429 = re.compile(r"(httperror|http error|status|code)\W{0,3}429\b", re.I)
 EE_WAITS = (2, 4, 8, 16, 30, 60)   # s between tries of one request (then the error is raised)
+# A daily limit (the project's "EECU-time per day" quota, set in the Cloud console) also comes as
+# 429, but waiting minutes does not help: retried with split chunks it took ~8 min to show the error.
+EE_DAILY = ("daily_eecu", "per day", "daily")
 
 
 def ee_busy(error):
     """Is this Earth Engine error "too busy, try again later" (not a mistake in the request)?"""
     status = getattr(getattr(error, "resp", None), "status", None)   # googleapiclient HttpError
     text = str(error)
-    return status in (429, "429") or bool(EE_429.search(text)) or any(t in text.lower() for t in EE_BUSY)
+    low = text.lower()
+    if any(t in low for t in EE_DAILY):
+        return False
+    return status in (429, "429") or bool(EE_429.search(text)) or any(t in low for t in EE_BUSY)
 
 
 class EELimit:

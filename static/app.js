@@ -38,7 +38,6 @@ setInterval(() => {
 }, 2000);
 window.addEventListener('pagehide', () => traceSend(true));
 trace('page_load', { agent: navigator.userAgent.slice(0, 120) });
-const COL = ['#00c853', '#fb8c00', '#d50000'];
 const ROUTE_COL = ['#f5f5f5', '#ffa726', '#ff5252'], ROUTE_W = 2;   // map route: OK white, caution, unsafe (+ 1 px dark edge each side)
 // home: helipad (dark disc, white ring with dark edge, white H), same family as the UAV icon
 const HOME_SVG = `<svg width="28" height="28" viewBox="-14 -14 28 28" style="display:block">`
@@ -66,7 +65,6 @@ function peakSvg(n, size = 22) {   // numbered triangle, centred on its point
     + `<path d="M0 -11 L10.5 8 L-10.5 8 Z" fill="${PEAK_COL}" stroke="#000" stroke-width="1.8" stroke-linejoin="round"/>`
     + `<text x="0" y="5.5" text-anchor="middle" fill="#fff" style="font:bold 10px sans-serif">${n}</text></svg>`;
 }
-const peakTop = p => (p.lineTop !== undefined && p.lineTop !== null ? p.lineTop : p.obs);
 // ---- themes: dark (default) and light, switched with the button at the bottom right ----
 let LIGHT = false;
 try { LIGHT = localStorage.getItem('uavmap-theme') === 'light'; } catch (e) { /* no storage */ }
@@ -80,7 +78,6 @@ const THEMES = {
 };
 const TH = () => THEMES[LIGHT ? 'light' : 'dark'];
 let PLAN_COL = TH().plan;   // planned flight line on the graph (light enough for the dark background)
-const LINK_DOT_PX = 10;   // radio dots on the graph: one every this many pixels at most
 const LINK_COL = ['#42a5f5', '#ffa726', '#ff1744'], LINK_TXT = ['OK', 'WEAK', 'LOST'];   // OK blue, weak amber, lost red
 // link shown as estimated % of packets received, from the dB margin, assuming Rayleigh
 // fading (cautious): 20 dB ~ 99 %, 10 dB ~ 90 % (OK/weak), 0 dB ~ 37 % (weak/lost)
@@ -1417,12 +1414,6 @@ $('chart').onclick = e => {
 function sampleAt(e) {
   const W = $('chart').clientWidth, d = Math.max(0, Math.min(1, (e.offsetX - GX) / (W - GX - GR))) * M.total;
   return M.pts.reduce((a, b) => (Math.abs(b.d - d) < Math.abs(a.d - d) ? b : a));
-}
-function srcName(p) {
-  const s = source();
-  if (p.ob === undefined || s === 'ob' || !p.cov) return 'Open Buildings';
-  if (s === 'city' && p.cov === 2) return 'city data';
-  return 'highest of city and Open Buildings';
 }
 // hover tip: a header and label / value rows (compact; heights in m ASL like the graph)
 function tipLines(p) {
