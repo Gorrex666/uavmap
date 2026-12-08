@@ -763,13 +763,18 @@ def threads():
 # requests). The route check and the line of sight can run at the same time, so one limiter
 # counts all requests of this app; a busy answer halves it (down to 1) and the request is tried
 # again after a growing wait; each success lets it grow back by one, up to [performance] ee_parallel.
-EE_BUSY = ("too many concurrent", "too many requests", "429", "quota exceeded", "rate limit")
+EE_BUSY = ("too many concurrent", "too many requests", "rate limit exceeded", "quota exceeded")
+# "429" only as the HTTP status itself: as plain text it also turns up in project IDs, asset names and
+# numbers, and a real error (permission denied...) would then be retried for minutes
+EE_429 = re.compile(r"(httperror|http error|status|code)\W{0,3}429\b", re.I)
 EE_WAITS = (2, 4, 8, 16, 30, 60)   # s between tries of one request (then the error is raised)
 
 
 def ee_busy(error):
     """Is this Earth Engine error "too busy, try again later" (not a mistake in the request)?"""
-    return any(t in str(error).lower() for t in EE_BUSY)
+    status = getattr(getattr(error, "resp", None), "status", None)   # googleapiclient HttpError
+    text = str(error)
+    return status in (429, "429") or bool(EE_429.search(text)) or any(t in text.lower() for t in EE_BUSY)
 
 
 class EELimit:
