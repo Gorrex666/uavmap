@@ -579,7 +579,7 @@ def compute(path, body):
         if result is not None and "rays" not in result:
             result = None
     if result is None:
-        if (not args.fake_obstacles and not analysis.inside_city_local() and not areas.usable(analysis.GROUND)
+        if (not args.fake_obstacles and not analysis.inside_city_local() and not areas.holds(wps, hp, analysis.GROUND)
                 and (EE["problem"] or ee_changed())):
             # try again: the internet may be back, the sign-in done or config.ini changed meanwhile
             ee_test()

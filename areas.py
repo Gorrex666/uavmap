@@ -29,7 +29,8 @@ import numpy as np
 from paths import DATA
 
 DIR = DATA / "areas"
-STEP_M = 4.0       # obstacle grid: Open Buildings has 4 m real detail
+STEP_M = 4.0       # obstacle grid: Open Buildings has 4 m pixels
+FINE_M = 2.0       # read at this pixel size, the highest value of each STEP_M pixel kept (download())
 SAMPLE_M = 0.7 * STEP_M   # sample spacing inside a strip: below one pixel, so no pixel is skipped
 SCALE = 10         # obstacle stored in decimetres
 NODATA = -32768
@@ -37,7 +38,7 @@ TILE = 2048        # pixels per side of one download request (int16: 8 MB; Earth
 MAX_KM2 = 1000     # largest area (30 x 33 km): about 125 MB on disk before compression
 MIN_KM2 = 0.01
 KX, KY = 111320.0, 110574.0   # metres per degree of longitude (x cos lat) and of latitude, as analysis.py
-BATCH = 1_500_000  # samples per batch (memory: about 100 MB each)
+BATCH = 400_000    # samples per batch: about 50 MB at the peak, per thread (up to 8: [performance] threads)
 
 _lock = threading.Lock()
 _cache = {}        # id -> Area (loaded grids), the last few used
@@ -173,6 +174,7 @@ class Area:
 def load(area_id):
     with _lock:
         if area_id in _cache:
+            _cache[area_id] = _cache.pop(area_id)   # most recently used last
             return _cache[area_id]
     with np.load(DIR / f"{area_id}.npz") as z:
         meta = json.loads((DIR / f"{area_id}.json").read_text())
@@ -240,14 +242,17 @@ def los_bins(area, h0, tgs, Ds, bm, half_w):
     return np.where(np.isfinite(ob), ob, np.nan), np.where(np.isfinite(g), g, np.nan)
 
 
-def los(h0, pts, items, bm, half_w, ground, run_parallel=None, workers=1):
+def los(h0, pts, items, bm, half_w, ground, run_parallel=None, workers=1, progress=None):
     """Rays [(j, D)] that lie inside a downloaded area: {j: (obstacle per step, ground per step)},
-    the shape of analysis.query_los_ee(). Rays not inside one are left out (Earth Engine)."""
+    the shape of analysis.query_los_ee(). Rays not inside one are left out (Earth Engine).
+    progress(rays done, rays): after each batch; it may raise to stop the work."""
     if not items:
         return {}
     who = owner(ray_boxes(h0, [pts[j] for j, _ in items], half_w + STEP_M), ground)
     out = {}
-    for area_id in {a for a in who if a is not None}:
+    total = sum(a is not None for a in who)
+    done_before = 0
+    for area_id in sorted({a for a in who if a is not None}):
         area = load(area_id)
         mine = [it for it, a in zip(items, who) if a == area_id]
         batches, cur, size = [], [], 0
@@ -269,9 +274,19 @@ def los(h0, pts, items, bm, half_w, ground, run_parallel=None, workers=1):
                 res[j] = (ob[at:at + n], g[at:at + n])
                 at += n
             return res
-        parts = run_parallel(one, batches, workers) if run_parallel else [one(b) for b in batches]
+        sizes = [len(b) for b in batches]
+        tick = progress and (lambda m: progress(done_before + sum(sizes[:m]), total))
+        if run_parallel:
+            parts = run_parallel(one, batches, workers, done=tick)
+        else:
+            parts = []
+            for m, b in enumerate(batches):
+                parts.append(one(b))
+                if tick:
+                    tick(m + 1)
         for part in parts:
             out.update(part)
+        done_before += len(mine)
     return out
 
 
@@ -348,6 +363,16 @@ def route(pts, idx, corridor_m, line_m, ground):
     return out
 
 
+def holds(wps, home, ground, margin_m=60):
+    """Is the whole mission (every waypoint and home, plus a margin for strips and corridors)
+    inside one downloaded area? Then a check needs no Earth Engine at all."""
+    lons = [w["lon"] for w in wps] + [home["lon"]]
+    lats = [w["lat"] for w in wps] + [home["lat"]]
+    mx = margin_m / (KX * math.cos(math.radians(lats[-1])))
+    my = margin_m / KY
+    return owner([(min(lons) - mx, min(lats) - my, max(lons) + mx, max(lats) + my)], ground)[0] is not None
+
+
 def ground_at_point(lon, lat, ground):
     """Ground at one point from a downloaded area, or None."""
     who = owner([(lon, lat, lon, lat)], ground)[0]
@@ -414,7 +439,13 @@ def download(bbox, name, progress=None):
     lon0, lat1, dlon, dlat, width, height = ob_grid(bbox)
     glon0, glat1, gstep, gw, gh = g_grid(bbox)
     _, obstacle, ground = analysis.layers()
-    ob_img = obstacle.unmask(NODATA / SCALE).multiply(SCALE).round().max(NODATA).min(32767).toInt16().rename("ob")
+    # Open Buildings has 4 m pixels in its own (UTM) grid; this grid's 4 m pixels do not line up with
+    # them, so reading one value per pixel could skip a building pixel. Read at FINE_M (as the checks
+    # do, analysis los_scale) and keep the highest of each 4 m pixel: never lower than Earth Engine.
+    fine = (obstacle.unmask(NODATA / SCALE)
+            .reproject(crs="EPSG:4326", scale=FINE_M)
+            .reduceResolution(reducer=ee.Reducer.max(), maxPixels=64))
+    ob_img = fine.multiply(SCALE).round().max(NODATA).min(32767).toInt16().rename("ob")
     jobs = tiles(width, height)
     total = len(jobs) + 1
     ob = np.full((height, width), NODATA, np.int16)

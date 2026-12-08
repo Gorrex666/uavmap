@@ -2048,7 +2048,7 @@ $('areadraw').onclick = () => {   // drag a box on the map; the map does not pan
     if (rect) rect.remove();
   };
   const down = ev => {
-    if (ev.button !== 0) return;
+    if (ev.button !== 0 || ev.target.closest('.leaflet-control')) return;   // the map's own buttons still work
     ev.stopPropagation(); ev.preventDefault();
     start = at(ev);
     rect = L.rectangle([start, start], { color: '#ffa726', weight: 2, fill: false, interactive: false }).addTo(map);

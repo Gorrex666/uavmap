@@ -191,6 +191,26 @@ class AreaTest(unittest.TestCase):
         self.assertGreater(info["area_rays"], 0)
         self.assertEqual(info["area_rays"] + info["ee_rays"], len(los["prof"]["ob"]))
 
+    def test_whole_mission_inside_and_stopping_between_batches(self):
+        make_area()
+        wps = analysis.parse_mission(MISSION)
+        h0 = analysis.choose_home(MISSION, wps)
+        self.assertTrue(areas.holds(wps, h0, "fabdem"))
+        self.assertFalse(areas.holds(wps, dict(h0, lon=h0["lon"] - 0.2), "fabdem"))   # home far outside
+        self.assertFalse(areas.holds(wps, h0, "copernicus"))
+        pts, _ = analysis.sample_route(wps)
+        items = [(j, analysis.ray_geom(h0, pts[j])["D"]) for j in range(0, len(pts), 3)]
+        seen = []
+
+        def progress(done, total):
+            seen.append((done, total))
+            if len(seen) == 2:
+                raise analysis.Stopped("newer check")
+        with patch.object(areas, "BATCH", 20_000), self.assertRaises(analysis.Stopped):
+            areas.los(h0, pts, items, 5.0, 15.0, "fabdem", analysis.run_parallel, 2, progress=progress)
+        self.assertEqual(seen[0][1], len(items))
+        self.assertTrue(0 < seen[0][0] < seen[1][0] < len(items))
+
     # ------------------------------------------------------------ download: tiles put together right
     def test_download_puts_the_tiles_together(self):
         def value(lon, lat):   # a different number for every pixel, from its centre
@@ -220,6 +240,8 @@ class AreaTest(unittest.TestCase):
         fake_ee = type(sys)("ee")
         fake_ee.data = type(sys)("ee.data")
         fake_ee.data.computePixels = compute
+        fake_ee.Reducer = type(sys)("ee.Reducer")
+        fake_ee.Reducer.max = lambda: "max"
         box = (-58.44, -34.58, -58.43, -34.57)
         with patch.dict(sys.modules, {"ee": fake_ee}), patch.object(areas, "TILE", 70), \
              patch.object(analysis, "layers", lambda: (None, Img(), Img())):
