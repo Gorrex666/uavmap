@@ -11,7 +11,11 @@ request (was: from each answer, so a 0.6 s answer made it one update every 1.6 s
 a time, so never more than one a second. The connection is kept open between requests (saves the
 TCP and TLS set-up, about three round trips to Europe), answers come gzipped, and the second
 networks start a share of the interval apart (three: every third of a second), so the merged
-picture changes several times a second."""
+picture changes several times a second.
+
+Late 2026: airplanes.live answers only IPs that feed it (403 otherwise; asked again every 30 min,
+"refused" in the status box), and adsb.lol allows 500 requests a day per IP without a key, so it is
+paced to its allowance (budget(): its x-ratelimit headers, or DAILY) instead of every second."""
 import json
 import math
 import re
@@ -32,8 +36,17 @@ API = "https://opendata.adsb.fi/api/v3"
 PROVIDERS = {
     "adsb.fi": API + "/lat/{lat:.6f}/lon/{lon:.6f}/dist/{nm}",
     "airplanes.live": "https://api.airplanes.live/v2/point/{lat:.6f}/{lon:.6f}/{nm}",
-    "adsb.lol": "https://api.adsb.lol/v2/lat/{lat:.6f}/lon/{lon:.6f}/dist/{nm}",   # free, no key (ODbL)
+    "adsb.lol": "https://api.adsb.lol/v2/lat/{lat:.6f}/lon/{lon:.6f}/dist/{nm}",   # ODbL; key optional
 }
+# Networks with a daily allowance per IP: requests a day (no key, with a key) until their own
+# x-ratelimit headers say otherwise. adsb.lol (late 2026): 500 a day per IP without a key; a free
+# key from https://www.adsb.lol/mmb gives 1,000 (ad hoc) or 7,200 (feeders). Asked every second,
+# 500 last 8 minutes, then every answer is a 429 until the reset (00:00 UTC).
+DAILY = {"adsb.lol": (500, 7200)}
+KEYS = {"adsb.lol": "adsblol_api_key"}   # config.ini [adsb] setting -> sent as x-api-key
+USE = 0.9          # spend at most this share of a daily allowance
+REFUSED_S = 1800   # after a 403 (airplanes.live: feeders only since Aug 2026) ask again after 30 min
+MAX_BACKOFF_S = 600
 MAX_BYTES = 2 * 1024 * 1024
 
 
@@ -210,6 +223,7 @@ class Link:
         self.lock = threading.Lock()
         self.conn = None
         self.key = None
+        self.headers = None   # the last answer's headers (rate limit), errors included
 
     def close(self):
         if self.conn is not None:
@@ -219,13 +233,20 @@ class Link:
                 pass
         self.conn = self.key = None
 
-    def get(self, url, timeout):
-        """(body bytes, unzipped). Raises HTTPError for 4xx/5xx, OSError/HTTPException on failures."""
+    def get(self, url, timeout, extra=None):
+        """(body bytes, unzipped). Raises HTTPError for 4xx/5xx, OSError/HTTPException on failures.
+        extra: more request headers (an API key)."""
         parts = urlsplit(url)
+        headers = dict(HEADERS, **(extra or {}))
         if parts.scheme not in ("http", "https") or (getproxies().get(parts.scheme)
                                                     and not proxy_bypass(parts.hostname or "")):
-            with urlopen(Request(url, headers=HEADERS), timeout=timeout) as response:
-                return unpack(response.read(MAX_BYTES + 1), response.headers.get("Content-Encoding"))
+            try:
+                with urlopen(Request(url, headers=headers), timeout=timeout) as response:
+                    self.headers = response.headers
+                    return unpack(response.read(MAX_BYTES + 1), response.headers.get("Content-Encoding"))
+            except HTTPError as error:
+                self.headers = error.headers
+                raise
         path = parts.path + ("?" + parts.query if parts.query else "")
         key = (parts.scheme, parts.netloc)
         with self.lock:
@@ -239,7 +260,7 @@ class Link:
                 elif self.conn.sock is not None:
                     self.conn.sock.settimeout(timeout)
                 try:
-                    self.conn.request("GET", path, headers=HEADERS)
+                    self.conn.request("GET", path, headers=headers)
                     response = self.conn.getresponse()
                     body = response.read(MAX_BYTES + 1)
                 except (ConnectionError, HTTPException, OSError) as error:
@@ -249,6 +270,7 @@ class Link:
                     raise
                 if len(body) > MAX_BYTES or response.will_close:
                     self.close()
+                self.headers = response.headers
                 if response.status >= 400:
                     raise HTTPError(url, response.status, response.reason, response.headers, None)
                 return unpack(body, response.headers.get("Content-Encoding"))
@@ -265,7 +287,9 @@ def fetch_raw(center, settings, provider="adsb.fi"):
                     config_number(settings["display_radius_km"], 10, 0.1))
     radius_nm = min(250, math.ceil(radius_km / 1.852))
     timeout = min(10, config_number(settings["timeout_ms"], 3000, 500) / 1000)
-    body = _links[provider].get(PROVIDERS[provider].format(lat=lat, lon=lon, nm=radius_nm), timeout)
+    key = api_key(settings, provider)
+    body = _links[provider].get(PROVIDERS[provider].format(lat=lat, lon=lon, nm=radius_nm), timeout,
+                                {"x-api-key": key} if key else None)
     payload = json.loads(body)
     if payload_time(payload) is None or not isinstance(payload.get("ac"), list):
         raise ValueError("not an aircraft answer")
@@ -276,6 +300,44 @@ def fetch(center, settings, hidden=None, provider="adsb.fi"):
     payload, received_wall = fetch_raw(center, settings, provider)
     received = time.monotonic()
     return normalize(payload, center, settings, received_wall, hidden), received
+
+
+def api_key(settings, provider):
+    return str(settings.get(KEYS.get(provider, ""), "") or "").strip()
+
+
+def first_int(value):
+    """The leading whole number of a header ("500, 500;w=86400" -> 500), or None."""
+    found = re.match(r"\s*(\d+)", str(value or ""))
+    return int(found.group(1)) if found else None
+
+
+def quota(headers):
+    """(limit, remaining, seconds to reset) from x-ratelimit-* headers; None where missing."""
+    if headers is None:
+        return None, None, None
+    get = lambda name: first_int(headers.get(name))
+    limit, remaining, reset = get("x-ratelimit-limit"), get("x-ratelimit-remaining"), get("x-ratelimit-reset")
+    if reset is not None and reset > 1_000_000_000:   # a time stamp, not seconds
+        reset = max(0, reset - time.time())
+    return limit, remaining, reset
+
+
+def budget(provider, settings, headers=None):
+    """(seconds between requests so the daily allowance lasts, allowance a day); (0, None) for
+    networks without one. With the network's remaining count and reset time, what is left is
+    spread over the time to the reset; otherwise the day's allowance over 24 hours."""
+    if provider not in DAILY:
+        return 0, None
+    limit, remaining, reset = quota(headers)
+    limit = limit or DAILY[provider][1 if api_key(settings, provider) else 0]
+    if remaining is not None and reset:
+        return reset / max(1, remaining * USE), limit
+    return 86400 / (limit * USE), limit
+
+
+def wait_text(seconds):
+    return f"{seconds:.0f} s" if seconds < 90 else f"{seconds / 60:.0f} min"
 
 
 def retry_after(value):
@@ -305,6 +367,8 @@ class LiveFeed:
         self.statuses = {}   # network -> connected / waiting / rate_limited / unavailable
         self.answer_ms = {}  # network -> how long its last answer took, ms (status box)
         self.counts = {}     # network -> aircraft it sends that are shown, and how many only it sends
+        self.notes = {}      # network -> short text for the status box (pacing, why it refuses)
+        self.failures = {}   # network -> errors in a row (the wait after an error grows with them)
 
     def place(self, settings):
         """(center, airport): where to look. center is None for an unknown airport code."""
@@ -359,16 +423,33 @@ class LiveFeed:
             # than one a second); after an error the back-off counts from the answer.
             interval = min(3600, config_number(settings["live_refresh_ms"], 1000, 1000) / 1000)
             retry = min(3600, config_number(settings["retry_delay_ms"], 5000, 0) / 1000)
+            link = _links.get(provider)
+            pace, allowance = budget(provider, settings, getattr(link, "headers", None))
+            interval = max(interval, pace)
+            note = None
             started = time.monotonic()
             backoff = 0
             try:
                 payload, received = fetch_raw(center, settings, provider)
             except HTTPError as error:
                 error.close()
-                status = "rate_limited" if error.code == 429 else "unavailable"
-                backoff = max(interval, 30 if error.code in (400, 401, 403, 404, 429) else 0,
-                              retry_after(error.headers.get("Retry-After")) if error.headers else 0,
-                              retry)
+                headers = error.headers or getattr(link, "headers", None)
+                if error.code == 403:
+                    # airplanes.live answers only IPs that feed it (since Aug 2026); adsb.lol a bad key
+                    status, backoff = "refused", REFUSED_S
+                    note = ("only answers feeders' IPs, see airplanes.live/get-started"
+                            if provider == "airplanes.live" else
+                            "check [adsb] adsblol_api_key" if api_key(settings, provider) else None)
+                else:
+                    status = "rate_limited" if error.code == 429 else "unavailable"
+                    _, remaining, reset = quota(headers)
+                    wait = retry_after(headers.get("Retry-After")) if headers else 0
+                    if error.code == 429 and reset and not remaining:
+                        wait = max(wait, reset)   # the day's allowance is spent: wait for the reset
+                    backoff = max(interval, 30 if error.code in (400, 401, 404, 429) else 0, wait, retry)
+                    if error.code == 429 and allowance:
+                        note = (f"{allowance} requests a day used up, next try in {wait_text(backoff)}"
+                                + ("" if api_key(settings, provider) else "; a free key raises it"))
             except (OSError, ValueError, HTTPException):
                 status = "unavailable"
                 backoff = max(interval, retry)
@@ -376,9 +457,24 @@ class LiveFeed:
                 status = "connected"
                 with self.lock:
                     self.answers[provider] = (payload, received, center)
+                if allowance:
+                    pace, _ = budget(provider, settings, getattr(link, "headers", None))
+                    interval = max(interval, pace)
+                    _, remaining, _ = quota(getattr(link, "headers", None))
+                    if pace > 1.5:
+                        note = (f"every {wait_text(pace)}, {allowance} requests a day"
+                                + (f", {remaining} left" if remaining is not None else ""))
+            if status == "connected":
+                self.failures[provider] = 0
+            else:
+                # repeated errors: wait longer each time (up to 10 min), as config.ini promises
+                n = self.failures[provider] = self.failures.get(provider, 0) + 1
+                if status == "unavailable":
+                    backoff = max(backoff, min(MAX_BACKOFF_S, backoff * 2 ** min(n - 1, 6)))
             took = time.monotonic() - started
             with self.lock:
                 self.statuses[provider] = status
+                self.notes[provider] = note
                 self.answer_ms[provider] = round(took * 1000) if status == "connected" else None
                 self.combine(settings, center)
             diagnostics.record(settings, "provider_poll", source=provider,
@@ -391,8 +487,13 @@ class LiveFeed:
         names = sources(settings)
         states = [self.statuses.get(n, "waiting") for n in names]
         self.status = ("connected" if "connected" in states else "rate_limited" if "rate_limited" in states
-                       else "unavailable" if "unavailable" in states else "waiting")
-        answers = [(p, t) for n, (p, t, c) in self.answers.items() if n in names and c == center]
+                       else "unavailable" if "unavailable" in states or "refused" in states else "waiting")
+        # an answer older than expire_after_ms (adsb.lol, asked every few minutes) adds only old
+        # positions: leave it out instead of counting its aircraft as "hidden: old"
+        expire = thresholds(settings)[1] / 1000
+        recent = {n: v for n, v in self.answers.items()
+                  if n in names and v[2] == center and time.time() - v[1] < expire}
+        answers = [(p, t) for p, t, c in recent.values()]
         if not answers:
             if self.fetched_center != center:   # the airport changed: old positions are elsewhere
                 self.aircraft, self.received = [], None
@@ -408,7 +509,7 @@ class LiveFeed:
         # what each network adds: aircraft it sends that are shown, and how many only it sends
         shown = {a["id"] for a in aircraft}
         ids = {n: {str(r.get("hex", "")).lower() for r in p.get("ac", []) if isinstance(r, dict)} & shown
-               for n, (p, t, c) in self.answers.items() if n in names and c == center}
+               for n, (p, t, c) in recent.items()}
         self.counts = {n: {"shown": len(s), "only": len(s - set().union(*(o for m, o in ids.items() if m != n)))}
                        for n, s in ids.items()}
 
@@ -423,6 +524,7 @@ class LiveFeed:
                 state["sources"] = {n: self.statuses.get(n, "waiting") for n in names}
                 state["answer_ms"] = {n: self.answer_ms.get(n) for n in names}
                 state["source_counts"] = {n: self.counts.get(n) for n in names}
+                state["source_notes"] = {n: self.notes.get(n) for n in names if self.notes.get(n)}
             center, state["airport"] = self.place(settings)
             state["center"] = center
             with self.lock:

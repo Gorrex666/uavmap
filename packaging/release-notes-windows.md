@@ -4,6 +4,15 @@ Mission check and live telemetry map for INAV aircraft, for Windows 10 and 11 (6
 
 ### New in VERSION
 
+- **Fixed: aircraft networks showing "no data" and "limiting requests".** Two of the three free networks changed their rules in late 2026:
+  - **airplanes.live** now answers only computers that feed it a receiver's data (others get "403 Forbidden"). It is no longer asked by default. If you feed airplanes.live, add it back in `config.ini [adsb] sources`. If it refuses, the status box says "refused (403)" and why, and it is asked again only every 30 minutes.
+  - **adsb.lol** now allows 500 requests a day per computer without a key. Asked every second, that ran out in 8 minutes and every answer after that was refused until midnight UTC. It is now asked only as often as its allowance lasts the day (about every 3 minutes; the status box shows the pace and how many are left), and after "used up" it waits for the reset. A free key (https://www.adsb.lol/mmb) in the new `config.ini [adsb] adsblol_api_key` raises it (1,000 a day, or 7,200 for feeders: about every 12 s). The key goes only to adsb.lol and never to the page.
+  - adsb.fi is unchanged: asked every second, it gives the live picture.
+- A config.ini still on an old default `sources` gets `adsb.fi, adsb.lol` once at the first start (a list you chose stays; old file saved as `config.ini.bak`).
+- After repeated errors a network is asked less often (5 s, 10 s, 20 s... up to 10 min) instead of every 5 s.
+
+### New in 0.551
+
 - Quieter start in the terminal: the config.ini values are no longer printed (at start and on every change), and the `open http://127.0.0.1:8766` line comes last, in bold green.
 - **Tracing is off by default** (`config.ini [debug] trace = no`): the app no longer writes a log of everything the page does to `logs/`. A config.ini still on the old default (yes) is turned off once at the first start; set it back to yes to track down a problem. Flight recordings stay on.
 

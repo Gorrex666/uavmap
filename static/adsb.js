@@ -573,7 +573,7 @@ window.ADSB = (() => {
                 const name = data.airport && data.airport.name ? ` (${data.airport.name})` : "";
                 // one line per network: "adsb.fi: connected (answer 0.4 s) · airplanes.live: no data"
                 const said = { connected: "connected", waiting: "waiting", rate_limited: "limiting requests",
-                               unavailable: "no data" };
+                               unavailable: "no data", refused: "refused (403)" };
                 const nets = data.sources && Object.keys(data.sources).length
                     ? data.sources : { [data.source || "adsb.fi"]: data.status };
                 // per network: answer time, aircraft it sends that are shown, how many only it sends
@@ -582,6 +582,8 @@ window.ADSB = (() => {
                     const parts = [];
                     if (nets[n] === "connected" && typeof ms === "number" && ms >= 0) parts.push(`answer ${(ms / 1000).toFixed(1)} s`);
                     if (c && typeof c.shown === "number") parts.push(`${c.shown} aircraft` + (c.only ? `, ${c.only} only here` : ""));
+                    const note = (data.source_notes || {})[n];
+                    if (note) parts.push(note);
                     return parts.length ? ` (${parts.join(", ")})` : "";
                 };
                 lines = [

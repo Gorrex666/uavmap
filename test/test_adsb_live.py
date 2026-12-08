@@ -360,7 +360,7 @@ class ThresholdTest(unittest.TestCase):
 class RequestRateTest(unittest.TestCase):
     def poll_once(self, configured, answer_s):
         """The wait after one request that took answer_s seconds."""
-        settings = dict(adsb_feed.DEFAULTS, live_refresh_ms=configured)
+        settings = dict(adsb_feed.DEFAULTS, live_refresh_ms=configured, sources="adsb.fi, airplanes.live")
         feed = adsb_live.LiveFeed((0, 0))
         stop = Mock()
         stop.is_set.side_effect = [False, True]
@@ -387,7 +387,7 @@ class RequestRateTest(unittest.TestCase):
         self.assertEqual(self.poll_once("1000", 1.7)[0], 0)
         wait, feed = self.poll_once("2500", 0.6)
         self.assertAlmostEqual(wait, 1.9)
-        self.assertEqual(feed.snapshot()["answer_ms"]["airplanes.live"], 600)
+        self.assertEqual(feed.answer_ms["airplanes.live"], 600)
 
     def test_the_second_network_starts_half_an_interval_later(self):
         stop = Mock()
@@ -453,7 +453,8 @@ class CountsAndRadiusTest(unittest.TestCase):
                    "adsb.lol": [dict(row, hex="aaa002"), dict(row, hex="aaa003"),
                                 dict(row, hex="aaa004", alt_baro=40000)]}   # too high: hidden, not counted
         feed = adsb_live.LiveFeed((0, 0))
-        with patch.object(adsb_feed, "config", return_value=adsb_feed.DEFAULTS.copy()), \
+        three = dict(adsb_feed.DEFAULTS, sources="adsb.fi, airplanes.live, adsb.lol")
+        with patch.object(adsb_feed, "config", return_value=three), \
              patch.object(adsb_live, "fetch_raw", side_effect=lambda c, s, n: (dict(now=now, ac=answers[n]), now)):
             for name in answers:
                 feed.poll(name, Mock(is_set=Mock(side_effect=[False, True])))
@@ -466,7 +467,7 @@ class CountsAndRadiusTest(unittest.TestCase):
     def test_never_asks_for_less_than_is_drawn(self):
         settings = dict(adsb_feed.DEFAULTS, fetch_radius_km="10", display_radius_km="100")
         asked = []
-        link = Mock(get=Mock(side_effect=lambda url, timeout: asked.append(url) or json.dumps(dict(now=1, ac=[])).encode()))
+        link = Mock(get=Mock(side_effect=lambda url, timeout, extra=None: asked.append(url) or json.dumps(dict(now=1, ac=[])).encode()))
         with patch.dict(adsb_live._links, {"adsb.fi": link}):
             adsb_live.fetch_raw((0, 0), settings, "adsb.fi")
         self.assertTrue(asked[0].endswith("/dist/54"), asked[0])   # 100 km = 54 NM, not 10 km
@@ -476,10 +477,102 @@ class SourcesDefaultUpgradeTest(unittest.TestCase):
     def test_the_old_default_gets_the_third_network_a_chosen_list_stays(self):
         import config_layout
         old = config_layout.render().replace(config_layout.MARK, "# uavmap settings (layout 9).")
-        for line, expect in (("sources = adsb.fi, airplanes.live", "adsb.fi, airplanes.live, adsb.lol"),
-                             ("sources = adsb.fi", "adsb.fi")):
-            text = old.replace("sources = adsb.fi, airplanes.live, adsb.lol", line)
+        # airplanes.live closed its free API (Aug 2026): both old defaults become adsb.fi + adsb.lol
+        for line, expect in (("sources = adsb.fi, airplanes.live", "adsb.fi, adsb.lol"),
+                             ("sources = adsb.fi, airplanes.live, adsb.lol", "adsb.fi, adsb.lol"),
+                             ("sources = adsb.fi", "adsb.fi"),
+                             ("sources = airplanes.live, adsb.fi", "airplanes.live, adsb.fi")):
+            text = old.replace("sources = adsb.fi, adsb.lol", line)
             import configparser
             cp = configparser.ConfigParser(interpolation=None)
             cp.read_string(config_layout.migrate(text))
             self.assertEqual(cp["adsb"]["sources"], expect)
+
+
+class QuotaAndRefusalTest(unittest.TestCase):
+    """Late 2026: airplanes.live answers feeders only (403); adsb.lol: 500 requests a day per IP."""
+
+    def poll(self, provider, settings, outcome, headers=None):
+        feed = adsb_live.LiveFeed((0, 0))
+        stop = Mock(is_set=Mock(side_effect=[False, True]))
+        link = adsb_live.Link()
+        link.headers = headers
+        with patch.object(adsb_feed, "config", return_value=settings), \
+             patch.dict(adsb_live._links, {provider: link}), \
+             patch.object(adsb_live, "fetch_raw", side_effect=[outcome]):
+            feed.poll(provider, stop)
+            return feed, stop.wait.call_args[0][0], feed.snapshot()
+
+    def test_a_403_is_refused_and_asked_again_after_30_min(self):
+        settings = dict(adsb_feed.DEFAULTS, sources="adsb.fi, airplanes.live")
+        error = HTTPError("u", 403, "Forbidden", {}, None)
+        feed, wait, snap = self.poll("airplanes.live", settings, error)
+        self.assertEqual(wait, 1800)
+        self.assertEqual(snap["sources"]["airplanes.live"], "refused")
+        self.assertIn("feeders", snap["source_notes"]["airplanes.live"])
+
+    def test_adsb_lol_is_paced_to_500_a_day_without_a_key(self):
+        settings = dict(adsb_feed.DEFAULTS)
+        now = adsb_live.time.time()
+        _, wait, snap = self.poll("adsb.lol", settings, (dict(now=now, ac=[]), now))
+        self.assertAlmostEqual(wait, 86400 / 450, delta=2)          # about every 3 min, not every second
+        self.assertIn("500 requests a day", snap["source_notes"]["adsb.lol"])
+        self.assertEqual(adsb_live.budget("adsb.fi", settings), (0, None))   # adsb.fi: 1 a second as before
+        keyed = dict(settings, adsblol_api_key="k")
+        self.assertAlmostEqual(adsb_live.budget("adsb.lol", keyed)[0], 86400 / (7200 * 0.9))
+
+    def test_its_headers_spread_what_is_left_until_the_reset(self):
+        headers = {"x-ratelimit-limit": "500, 500;w=86400", "x-ratelimit-remaining": "90",
+                   "x-ratelimit-reset": "3600"}
+        pace, limit = adsb_live.budget("adsb.lol", adsb_feed.DEFAULTS, headers)
+        self.assertEqual(limit, 500)
+        self.assertAlmostEqual(pace, 3600 / 81)
+
+    def test_a_spent_allowance_waits_for_the_reset(self):
+        headers = {"x-ratelimit-limit": "500", "x-ratelimit-remaining": "0", "x-ratelimit-reset": "7200"}
+        error = HTTPError("u", 429, "Too Many", headers, None)
+        _, wait, snap = self.poll("adsb.lol", dict(adsb_feed.DEFAULTS), error, headers)
+        self.assertEqual(wait, 7200)                                  # not a 429 every 30 s all day
+        self.assertEqual(snap["sources"]["adsb.lol"], "rate_limited")
+        self.assertIn("used up", snap["source_notes"]["adsb.lol"])
+
+    def test_the_key_goes_to_adsb_lol_only_and_never_to_the_page(self):
+        sent = {}
+
+        def get(url, timeout, extra=None):
+            sent[url.split("/")[2]] = extra
+            return json.dumps(dict(now=1_800_000_000, ac=[])).encode()
+        settings = dict(adsb_feed.DEFAULTS, adsblol_api_key=" secret ")
+        for name in ("adsb.lol", "adsb.fi"):
+            link = adsb_live.Link()
+            link.get = get
+            with patch.dict(adsb_live._links, {name: link}):
+                adsb_live.fetch_raw((0, 0), settings, name)
+        self.assertEqual(sent, {"api.adsb.lol": {"x-api-key": "secret"}, "opendata.adsb.fi": None})
+        state = adsb_feed.overlay_state(settings, "x", active=True)
+        self.assertNotIn("adsblol_api_key", state["settings"])
+
+    def test_repeated_errors_wait_longer(self):
+        feed = adsb_live.LiveFeed((0, 0))
+        waits = []
+        stop = Mock(is_set=Mock(side_effect=[False] * 4 + [True]), wait=Mock(side_effect=waits.append))
+        with patch.object(adsb_feed, "config", return_value=dict(adsb_feed.DEFAULTS)), \
+             patch.object(adsb_live, "fetch_raw", side_effect=OSError("down")):
+            feed.poll("adsb.fi", stop)
+        self.assertEqual(waits, [5, 10, 20, 40])
+
+
+class OldAnswerTest(unittest.TestCase):
+    def test_an_answer_older_than_expiry_is_left_out_not_counted_as_hidden(self):
+        now = adsb_live.time.time()
+        row = dict(lat=0, lon=0.01, alt_baro=1000, seen_pos=0.5)
+        feed = adsb_live.LiveFeed((0, 0))
+        feed.answers["adsb.lol"] = (dict(now=now - 120, ac=[dict(row, hex="bbb001")]), now - 120, (0, 0))
+        settings = dict(adsb_feed.DEFAULTS)
+        with patch.object(adsb_feed, "config", return_value=settings), \
+             patch.object(adsb_live, "fetch_raw", return_value=(dict(now=now, ac=[dict(row, hex="aaa001")]), now)):
+            feed.poll("adsb.fi", Mock(is_set=Mock(side_effect=[False, True])))
+            snap = feed.snapshot()
+        self.assertEqual([a["id"] for a in snap["aircraft"]], ["aaa001"])
+        self.assertEqual(snap["hidden"], {})
+        self.assertEqual(snap["source_counts"], {"adsb.fi": {"shown": 1, "only": 1}, "adsb.lol": None})
