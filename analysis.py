@@ -110,6 +110,7 @@ LOS_IGNORE_M = 10
 HOME_AGL = 2          # home antenna above the ground, as the page (HOME_AGL in app.js)
 LAM_MAX = 299.792458 / 915   # longest wavelength of the page's radios (915 MHz): widest Fresnel zone
 EE_CHUNK = 200        # rays per Earth Engine request
+MIN_EE_CHUNK = 25     # a chunk that stays "too busy" is split in half down to this many rays
 CITY = None   # city.City instance when the local file exists
 
 
@@ -313,7 +314,7 @@ def query_route(home_pt, pts, only=None):
             q["home"] = ground.reduceRegion(
                 reducer=ee.Reducer.first(), scale=30,
                 geometry=ee.Geometry.Point([home_pt["lon"], home_pt["lat"]])).get("ground")
-        return ee.Dictionary(q).getInfo()
+        return ee_call(ee.Dictionary(q).getInfo)
     # several requests at once (config.ini [performance] ee_parallel)
     answers = run_parallel(part, list(range(0, max(len(feats), 1), 2 * 1000)), ee_parallel())
     home = answers[0].get("home")
@@ -619,6 +620,9 @@ def query_los_ee(h0, pts, items, note=None):
         note("Earth Engine", 0, len(chunks))
 
     def one(chunk):
+        return ask_split(ask, chunk)
+
+    def ask(chunk):
         feats = []
         for j, D in chunk:
             g = ray_geom(h0, pts[j])
@@ -751,6 +755,88 @@ def threads():
     """Processor threads for the line of sight: config.ini [performance] threads, 0 = one per core (up to 8)."""
     n = int(los_settings.value("performance", "threads") or 0)
     return n if n > 0 else max(1, min(8, os.cpu_count() or 1))
+
+
+# ---------------------------------------------- Earth Engine: busy errors and how many at once
+# Earth Engine refuses work over a project's limits: "Too many concurrent aggregations" (a fixed
+# limit: every ray of a chunk is one aggregation) and "HTTP 429: Too Many Requests" (concurrent
+# requests). The route check and the line of sight can run at the same time, so one limiter
+# counts all requests of this app; a busy answer halves it (down to 1) and the request is tried
+# again after a growing wait; each success lets it grow back by one, up to [performance] ee_parallel.
+EE_BUSY = ("too many concurrent", "too many requests", "429", "quota exceeded", "rate limit")
+EE_WAITS = (2, 4, 8, 16, 30, 60)   # s between tries of one request (then the error is raised)
+
+
+def ee_busy(error):
+    """Is this Earth Engine error "too busy, try again later" (not a mistake in the request)?"""
+    return any(t in str(error).lower() for t in EE_BUSY)
+
+
+class EELimit:
+    """How many Earth Engine requests this app may have running at once (shared by all checks)."""
+
+    def __init__(self):
+        self.cond = threading.Condition()
+        self.running = 0
+        self.cap = None
+        self.ok = 0
+        self.busy = 0   # busy answers seen (terminal line, tests)
+
+    def top(self):
+        return ee_parallel()
+
+    def __enter__(self):
+        with self.cond:
+            if self.cap is None:
+                self.cap = self.top()
+            while self.running >= min(self.cap, self.top()):
+                self.cond.wait(1)
+            self.running += 1
+        return self
+
+    def __exit__(self, kind, error, tb):
+        with self.cond:
+            self.running -= 1
+            if error is None:
+                self.ok += 1
+                if self.ok >= 3 and self.cap < self.top():
+                    self.cap, self.ok = self.cap + 1, 0
+            elif ee_busy(error):
+                self.busy += 1
+                self.cap, self.ok = max(1, min(self.cap, self.top()) // 2), 0
+            self.cond.notify_all()
+        return False
+
+
+EE_LIMIT = EELimit()
+
+
+def ee_call(fn, sleep=time.sleep):
+    """fn() (one Earth Engine request) within the shared limit; tried again on busy answers."""
+    for wait in EE_WAITS + (None,):
+        try:
+            with EE_LIMIT:
+                return fn()
+        except Exception as error:   # ee.EEException, or an HTTP error from the client library
+            if wait is None or not ee_busy(error):
+                raise
+            print(f"Earth Engine busy ({str(error)[:80]}): trying again in {wait} s, "
+                  f"{EE_LIMIT.cap} request(s) at a time", flush=True)
+            sleep(wait * (0.75 + random.random() / 2))
+
+
+def ask_split(ask, chunk, call=None):
+    """ask(chunk) -> {"j": [...], "g": [...]} through ee_call(); when Earth Engine stays too busy
+    for it, split the chunk in half and ask each (each ray is one aggregation: fewer at once)."""
+    call = call or ee_call
+    try:
+        return call(lambda: ask(chunk))
+    except Exception as error:
+        if len(chunk) < 2 * MIN_EE_CHUNK or not ee_busy(error):
+            raise
+        half = len(chunk) // 2
+        a, b = ask_split(ask, chunk[:half], call), ask_split(ask, chunk[half:], call)
+        return {"j": a["j"] + b["j"], "g": a["g"] + b["g"]}
 
 
 def run_parallel(fn, jobs, workers, done=None):

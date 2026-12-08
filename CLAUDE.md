@@ -42,7 +42,7 @@ User docs: README.md (GitHub), README.txt (full manual), FIELD_INSTALL.txt.
   `build_profiles()` returns runs of equal height `[[d...], [H...]]` (result `"v": 2`; `"max"` is `0` where it equals
   `"city"`; the page's `unpackLos()` keeps each as `{d, H}` Float64Arrays, radio results cached per ray in `rayCache()`). The check uses `build_profiles_many()` / `local_ground_bins_many()`: the same numbers
   for a batch of rays (`chunks_of()`), batches on threads (`run_parallel()`, `[performance] threads`; it passes the
-  thread-local precision `P` to the workers). Earth Engine chunks go `ee_parallel` at a time.
+  thread-local precision `P` to the workers). Earth Engine chunks go `ee_parallel` at a time. Every Earth Engine request goes through `ee_call()`: one `EE_LIMIT` for the whole app (route + line of sight), halved on busy answers ("Too many concurrent aggregations", 429) and tried again (`EE_WAITS`), growing back on success; `ask_split()` halves a ray chunk that stays busy (down to `MIN_EE_CHUNK`). test/test_ee_busy.py.
   test/test_threads.py checks the batched results equal the one-ray functions. A newer `/api/los` from the same
   page (`page` = the page's id) stops the older one: its progress callback raises `analysis.Stopped` (409),
   checked between stages, Earth Engine chunks, profile batches and rays.py batches (`tick`). `estimate()` + `DATA/timing.json` for the page's time estimate.

@@ -198,8 +198,10 @@ trace = no
 #     0-32.
 # ee_parallel = 4
 #     Earth Engine requests sent at the same time (line of sight outside the city data, and
-#     the route check). 1 = one at a time, as before. Lower it if Earth Engine says too many
-#     requests. 1-10.
+#     the route check, counted together). 1 = one at a time, as before. When Earth Engine
+#     answers "too many concurrent aggregations" or "too many requests", the app halves this
+#     for a while and tries the request again (waits of 2 s up to 1 min), then splits big
+#     requests; it only fails if Earth Engine stays busy for about 2 minutes. 1-10.
 # adaptive_rays = yes
 #     yes = more rays where the view from home changes fast and buildings can reach the line
 #     (low, close, sideways flight), fewer where they cannot (high, far, straight away): the
