@@ -93,7 +93,7 @@ if [ -n "$NEW_DIALOUT" ]; then echo "Radio over USB: allowed now. Log out and in
 elif id -nG "$USER" | grep -qw dialout; then echo "Radio over USB (serial port access): OK"
 else echo "For telemetry from the radio over USB run once: sudo usermod -aG dialout $USER   (then log out and in)"; fi
 [ -f city_ground_fabdem.npz ] && echo "Ground heights: OK" || echo "Ground heights: downloaded at the first start with internet."
-[ -d missions ] && echo "Saved missions: $(ls missions | grep -vc los) (usable offline)" || echo "Saved missions: none yet"
+[ -d missions ] && echo "Saved missions: $(ls missions | grep '\.json$' | grep -v -e los -e meta | wc -l) (usable offline)" || echo "Saved missions: none yet"
 
 step "5/6 Shortcuts"
 sh install_launcher.sh
