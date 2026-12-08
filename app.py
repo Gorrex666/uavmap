@@ -39,6 +39,11 @@ from paths import APP, DATA
 from version import VERSION
 
 CACHE = DATA / "missions"
+# Route checks and lines of sight made while waypoints are edited (the page re-checks after each
+# edit) are drafts: kept in missions/drafts/, only the newest KEEP_DRAFTS of them (each edit used to
+# add a full copy, MBs each, for good). Opening one again as a mission moves it back to missions/.
+DRAFTS = CACHE / "drafts"
+KEEP_DRAFTS = 20
 ADSB_FILES = {"/adsb.js": ("adsb.js", "application/javascript"), "/adsb.css": ("adsb.css", "text/css")}
 FILES = {"/": ("index.html", "text/html; charset=utf-8"),
          "/app.js": ("app.js", "text/javascript"),
@@ -181,21 +186,14 @@ class Handler(mwp_feed.Handler):
             name = parse_qs(self.path.split("?", 1)[1]).get("name", [""])[0]
             self.reply({"mission": radio_feed.recording_mission(name)})
         elif self.path == "/api/missions":
-            out = []
-            for f in sorted((f for f in CACHE.glob("*.json") if not f.name.endswith(".los.json")),
-                            key=lambda f: -f.stat().st_mtime):
-                m = json.loads(f.read_text())
-                out.append({"id": f.stem, "label": "%s  %.2f km  %d WPs  %s" % (
-                    time.strftime("%Y-%m-%d %H:%M", time.localtime(f.stat().st_mtime)),
-                    m["total"] / 1000, len(m["wps"]), {"LITE": "LOW", "BALANCED": "MID", "PRECISE": "HIGH"}.get(m.get("preset"), m.get("preset", "?")))})
-            self.reply(out)
+            self.reply(saved_missions())
         elif self.path.startswith("/api/mission/"):
             key = self.path.rsplit("/", 1)[1]
-            f = CACHE / f"{key}.json"
-            if not (key.isalnum() and f.is_file()):
+            f = saved_file(key, promote=True) if key.isalnum() else None   # opened: not a draft now
+            if not f:
                 return self.reply({"error": "Not found"}, 404)
             current = json.loads(f.read_text())
-            los = read_los(key)
+            los = read_los(key, promote=True)
             if los is not None:
                 current["los"] = los
             self.reply(current)
@@ -406,16 +404,104 @@ def alt_args(body):
     return {"alt_mode": mode, "home_alt": num("home_alt"), "home_g": num("home_ground")}
 
 
-def read_los(stem):
-    """A saved line of sight (gzipped since 0.5, plain before), or None."""
-    for f, opener in ((CACHE / f"{stem}.los.json.gz", gzip.open), (CACHE / f"{stem}.los.json", open)):
-        if f.is_file():
-            try:
-                with opener(f, "rt", encoding="utf-8") as fh:
-                    return json.load(fh)
-            except (OSError, ValueError):
-                return None
+def read_los(stem, promote=False):
+    """A saved line of sight (gzipped since 0.5, plain before), or None. promote: a draft is
+    being used as a mission now: move it out of drafts/."""
+    for folder in (CACHE, DRAFTS):
+        for f, opener in ((folder / f"{stem}.los.json.gz", gzip.open), (folder / f"{stem}.los.json", open)):
+            if f.is_file():
+                try:
+                    with opener(f, "rt", encoding="utf-8") as fh:
+                        out = json.load(fh)
+                except (OSError, ValueError):
+                    return None
+                if promote and folder == DRAFTS:
+                    _move(f, CACHE / f.name)
+                return out
     return None
+
+
+def saved_file(stem, promote=False):
+    """A saved route check (missions/ or missions/drafts/), or None."""
+    for folder in (CACHE, DRAFTS):
+        f = folder / f"{stem}.json"
+        if f.is_file():
+            if promote and folder == DRAFTS:
+                meta = folder / f"{stem}.meta.json"
+                _move(f, CACHE / f.name)
+                if meta.is_file():
+                    _move(meta, CACHE / meta.name)
+                return CACHE / f.name
+            return f
+    return None
+
+
+def _move(src, dst):
+    try:
+        with files:
+            os.replace(src, dst)
+    except OSError:
+        pass
+
+
+def _meta(f):
+    """The few values the mission list shows, from the small file next to a saved route check
+    (written with it; made once for checks saved before)."""
+    side = f.with_name(f.name[:-len(".json")] + ".meta.json")
+    try:
+        return json.loads(side.read_text())
+    except (OSError, ValueError):
+        pass
+    try:
+        m = json.loads(f.read_text())
+    except (OSError, ValueError):
+        return None
+    meta = {"total": m.get("total", 0), "wps": len(m.get("wps", [])), "preset": m.get("preset", "?")}
+    try:
+        side.write_text(json.dumps(meta))
+    except OSError:
+        pass
+    return meta
+
+
+def saved_missions():
+    """The saved route checks for the page's list, newest first; drafts are marked (edited)."""
+    names = {"LITE": "LOW", "BALANCED": "MID", "PRECISE": "HIGH"}
+    found = []
+    for folder in (CACHE, DRAFTS):
+        for f in folder.glob("*.json") if folder.is_dir() else []:
+            if f.name.endswith((".los.json", ".meta.json")):
+                continue
+            try:
+                found.append((f.stat().st_mtime, f, folder == DRAFTS))
+            except OSError:
+                pass
+    out = []
+    for mtime, f, draft in sorted(found, key=lambda x: -x[0]):
+        m = _meta(f)
+        if m is None:
+            continue
+        out.append({"id": f.stem, "label": "%s  %.2f km  %d WPs  %s%s" % (
+            time.strftime("%Y-%m-%d %H:%M", time.localtime(mtime)), m["total"] / 1000, m["wps"],
+            names.get(m["preset"], m["preset"]), "  (edited)" if draft else "")})
+    return out
+
+
+def prune_drafts(keep=KEEP_DRAFTS):
+    """Only the newest `keep` draft route checks and draft lines of sight stay."""
+    for pattern in ("*.json", "*.los.json.gz"):
+        found = []
+        for f in DRAFTS.glob(pattern) if DRAFTS.is_dir() else []:
+            if pattern == "*.json" and f.name.endswith((".los.json", ".meta.json")):
+                continue
+            try:
+                found.append((f.stat().st_mtime, f))
+            except OSError:
+                pass
+        for _, f in sorted(found, key=lambda x: -x[0])[keep:]:
+            f.unlink(missing_ok=True)
+            if pattern == "*.json":
+                f.with_name(f.stem + ".meta.json").unlink(missing_ok=True)
 
 
 def compute(path, body):
@@ -434,11 +520,15 @@ def compute(path, body):
                       bool(analysis.CITY and analysis.CITY.ground is not None), alts])
     stem = hashlib.sha1(key.encode()).hexdigest()[:16]
     save = not args.fake_obstacles   # never save made-up heights
+    draft = body.get("draft") is True   # a re-check while waypoints are edited
     result = None
-    if save and path == "/api/analyze" and (CACHE / f"{stem}.json").is_file():
-        result = json.loads((CACHE / f"{stem}.json").read_text())
+    if save and path == "/api/analyze" and saved_file(stem):
+        try:
+            result = json.loads(saved_file(stem, promote=not draft).read_text())
+        except (OSError, ValueError):
+            result = None
     elif save and path == "/api/los":
-        result = read_los(stem)
+        result = read_los(stem, promote=not draft)
         if result is not None and "rays" not in result:
             result = None
     if result is None:
@@ -469,18 +559,23 @@ def compute(path, body):
                 los_progress.update(stage=None)
             print(f"Line of sight: {len(result['rays'])} rays in {time.time() - t0:.1f} s")
         if save:
+            folder = DRAFTS if draft else CACHE
             with files:
-                CACHE.mkdir(exist_ok=True)
+                folder.mkdir(parents=True, exist_ok=True)
                 if path == "/api/analyze":
-                    f = CACHE / f"{stem}.json"
+                    f = folder / f"{stem}.json"
                     tmp = f.with_suffix(".tmp")
                     tmp.write_text(json.dumps(result))
+                    (folder / f"{stem}.meta.json").write_text(json.dumps(
+                        {"total": result["total"], "wps": len(result["wps"]), "preset": result.get("preset", "?")}))
                 else:
-                    f = CACHE / f"{stem}.los.json.gz"
-                    tmp = CACHE / f"{stem}.los.tmp"
+                    f = folder / f"{stem}.los.json.gz"
+                    tmp = folder / f"{stem}.los.tmp"
                     with gzip.open(tmp, "wt", encoding="utf-8", compresslevel=5) as fh:
                         json.dump(result, fh, separators=(",", ":"))
                 tmp.replace(f)
+            if draft:
+                prune_drafts()
     result["home_pt"]["src"] = hp["src"]   # same spot, maybe chosen another way
     return result
 

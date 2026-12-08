@@ -87,6 +87,8 @@ SPEED
   The route check and line of sight run at the same time. A mission already
   analyzed with the same home and precision opens instantly from missions/
   (same data, so the same result). Delete missions/ to force a fresh run.
+  Re-checks while you edit waypoints are drafts (missions/drafts/, marked
+  "(edited)" in the list): only the newest 20 are kept. Opening one keeps it.
   Inside the city data no Earth Engine is needed (since 0.5): ground heights
   come from the city ground file on this computer (config.ini [earthengine]
   inside_city = local). Earth Engine is only asked for the parts outside it.

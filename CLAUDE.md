@@ -93,7 +93,8 @@ User docs: README.md (GitHub), README.txt (full manual), FIELD_INSTALL.txt.
 
 - Planning aid only, not collision avoidance. Keep the safety wording in the docs and UI.
 - Telemetry is listen-only: never send anything to the radio or the aircraft.
-- Keep the app working offline for missions already analyzed (cached in `missions/`).
+- Keep the app working offline for missions already analyzed (cached in `missions/`; re-checks while editing
+  waypoints are drafts in `missions/drafts/`, newest `KEEP_DRAFTS` kept; the list reads `<stem>.meta.json`).
 - `mission_io` must keep every part of a mission file it doesn't understand (load + save = same mission).
 - INAV reports pitch with the opposite sign: `config.ini [horizon] invert_pitch = yes` is correct.
 - Never commit generated or personal data: see `.gitignore` (sqlite, ground and edges npz, city_tiles,

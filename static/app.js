@@ -1220,9 +1220,11 @@ async function analyze(keep = false, why = 'home') {
   // route check and line of sight run at the same time (line of sight only when it is on)
   let shown = false, newLos = null, losErr = null;
   updateEstimate();
+  // re-checks while waypoints are edited are drafts: the app keeps only the newest of them
+  const draft = keep && why === 'edit';
   if (losOn) {
     losPillStart(mine);
-    post('/api/los', text, preset, home, altBody()).then(r => { newLos = unpackLos(r); }, e => { losErr = e.message; }).then(() => {
+    post('/api/los', text, preset, home, { ...altBody(), draft }).then(r => { newLos = unpackLos(r); }, e => { losErr = e.message; }).then(() => {
       losPillEnd(mine, losErr);
       if (mine !== ticket || !shown) return;   // not shown yet: picked up below
       LOS = newLos; if (losErr) losMsg = 'Line of sight failed: ' + losErr;
@@ -1230,7 +1232,7 @@ async function analyze(keep = false, why = 'home') {
     });
   }
   try {
-    const res = await post('/api/analyze', text, preset, home);
+    const res = await post('/api/analyze', text, preset, home, { draft });
     if (wpDragging) { trace('check_waits_for_drag', {}); await dragEnded(); }   // markers are not swapped under the mouse
     trace('check_done', { why: keep ? why : 'new', took_ms: Math.round(performance.now() - ta), current: mine === ticket });
     if (mine !== ticket) return;
