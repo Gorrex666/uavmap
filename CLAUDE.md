@@ -71,7 +71,7 @@ User docs: README.md (GitHub), README.txt (full manual), FIELD_INSTALL.txt.
 - `feed.py`: shared live UAV state, `/latest` and `/stream` (SSE)
 - `adsb_feed.py` (settings, fictional aircraft for `--adsb-demo`, airport lookup in `airports.csv`),
   `adsb_live.py` (adsb.fi, airplanes.live and adsb.lol polled in parallel, one thread each, `[adsb] sources`;
-  raw answers merged by hex, newest `seen_pos` wins, then one `normalize()`; per-network counts in the status box), `adsb_diagnostics.py` (optional CSV logs): served at `/api/adsb`; page side
+  raw answers merged by hex, newest `seen_pos` wins, then one `normalize()`; per-network counts in the status box; default sources `adsb.fi, adsb.lol`: airplanes.live answers feeder IPs only since Aug 2026 (403 = `refused`, retried every 30 min); adsb.lol allows 500 requests a day per IP without a key, so `budget()` paces it from its x-ratelimit headers or `DAILY`, `[adsb] adsblol_api_key` is sent as x-api-key to it only and never to the page; `source_notes` explain both in the status box), `adsb_diagnostics.py` (optional CSV logs): served at `/api/adsb`; page side
   `static/adsb*.js`. Without `--demo` the default is live around `config.ini [adsb] airport` (ICAO
   or IATA, default SABE); `--adsb-live LAT LON` is a fixed point; plain `--demo` has no aircraft. The map's
   aircraft button POSTs `/api/adsb` and saves `[adsb] enabled`; off = no requests to adsb.fi. Live markers are
