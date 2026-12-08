@@ -927,9 +927,43 @@ def local_ground_bins_many(h0, tgs, Ds):
     return np.where(np.isfinite(out), out, np.nan)
 
 
-def build_profiles_many(h0, tgs, Ds, city_profs, g_all, ob_all, all_city=False):
+class RawJSON(str):
+    """A ray's profile already written as JSON text. A long check holds millions of runs: as
+    Python lists of floats they took about 10x the memory of their text (a 25 km route outside
+    the city data: 4.7 GB, the app was killed at 50 km). los_json_chunks() writes them as they are."""
+    __slots__ = ()
+
+
+def los_json_chunks(result):
+    """A line_of_sight() result as JSON text, piece by piece: the same text json.dumps gives,
+    without one giant string or a copy of the profiles."""
+    head = json.dumps({k: v for k, v in result.items() if k != "prof"}, separators=(",", ":"))
+    yield (head[:-1] + "," if head != "{}" else "{") + '"prof":{'
+    for n, (name, table) in enumerate(result.get("prof", {}).items()):
+        yield ("," if n else "") + json.dumps(str(name)) + ":{"
+        for m, (j, v) in enumerate(table.items()):
+            yield ("," if m else "") + json.dumps(str(j)) + ":" + (
+                v if isinstance(v, RawJSON) else json.dumps(v, separators=(",", ":")))
+        yield "}"
+    yield "}}"
+
+
+def v3_to_v2(x):
+    """A "v": 3 profile [[boundaries], [heights]] (whole decimetres) as v2 [[start, end of each
+    run], [height twice]] in metres (0 and v2 profiles as they are): tests and tools."""
+    if isinstance(x, str):
+        x = json.loads(x)
+    if not x or len(x[0]) != len(x[1]) + 1:
+        return x
+    b, h = [v / 10 for v in x[0]], [v / 10 for v in x[1]]
+    return [[v for k in range(len(h)) for v in (b[k], b[k + 1])], [v for v in h for _ in (0, 1)]]
+
+
+def build_profiles_many(h0, tgs, Ds, city_profs, g_all, ob_all, all_city=False, as_json=False):
     """build_profiles() for many rays at once, the same numbers. g_all, ob_all: every ray's bins
-    in a row (NaN = no pixel). Returns one {name: [[d...], [H...]]} per ray."""
+    in a row (NaN = no pixel). Returns one {name: [[d...], [H...]]} per ray (v2, as build_profiles);
+    as_json: each as RawJSON text in the "v": 3 form [[boundaries...], [heights...]], whole
+    decimetres (what line_of_sight() keeps: a small part of the memory, under half the text)."""
     bm = P["bin_m"]
     Ds = np.asarray(Ds, float)
     n = len(Ds)
@@ -979,9 +1013,22 @@ def build_profiles_many(h0, tgs, Ds, city_profs, g_all, ob_all, all_city=False):
         cut[starts] = True                       # a run never goes on into the next ray
         st = np.flatnonzero(cut)
         en = np.r_[st[1:], tot]
+        first = np.searchsorted(st, starts).tolist() + [len(st)]
+        if as_json:
+            # "v": 3, per ray [boundaries, heights] in whole decimetres: each run's start, then the
+            # ray's end; one height per run. A run ends where the next one starts, so this is v2's
+            # [[d...], [H...]] (start and end of every run, its height twice) in half the numbers, and
+            # whole numbers are written 4x faster than decimals. The page divides by 10: the same
+            # values np.round(x, 1) gives (it is rint(10 x) / 10).
+            bb = np.rint(lo[st] * 10).astype(np.int64).tolist()
+            ends = np.rint(hi[starts + nb - 1] * 10).astype(np.int64).tolist()
+            hs = np.rint(H[st] * 10).astype(np.int64).tolist()
+            for r in range(n):
+                a, b = first[r], first[r + 1]
+                out[r][name] = RawJSON(json.dumps([bb[a:b] + [ends[r]], hs[a:b]], separators=(",", ":")))
+            continue
         dd = np.round(np.column_stack((lo[st], hi[en - 1])).ravel(), 1).tolist()
         hh = np.repeat(H[st], 2).tolist()
-        first = np.searchsorted(st, starts).tolist() + [len(st)]
         for r in range(n):
             a, b = 2 * first[r], 2 * first[r + 1]
             out[r][name] = [dd[a:b], hh[a:b]]
@@ -1093,11 +1140,12 @@ def line_of_sight(text, fake=False, home=None, progress=None, alt_mode="auto", h
         cps = [city_profs.get(j, (None, None))[0] for j, _ in chunk]
         if chunk[0][0] in local:
             gb = local_ground_bins_many(h0, tgs, Ds)
-            return build_profiles_many(h0, tgs, Ds, cps, gb, np.full(len(gb), np.nan), all_city=True)
-        none = [np.full(n_bins(D), np.nan) for D in Ds]
-        got = [ee_bins.get(j, (a, a)) for (j, _), a in zip(chunk, none)]
+            return build_profiles_many(h0, tgs, Ds, cps, gb, np.full(len(gb), np.nan), all_city=True,
+                                       as_json=True)
+        # taken out as used: the bins of all rays are the largest thing a long check holds
+        got = [ee_bins.pop(j, None) or (np.full(n_bins(D), np.nan),) * 2 for j, D in chunk]
         return build_profiles_many(h0, tgs, Ds, cps, np.concatenate([gd for _, gd in got]),
-                                   np.concatenate([ob for ob, _ in got]))
+                                   np.concatenate([ob for ob, _ in got]), as_json=True)
     chunks = (chunks_of([it for it in items if it[0] in local])
               + chunks_of([it for it in items if it[0] not in local]))
     sizes = [len(c) for c in chunks]
@@ -1110,6 +1158,8 @@ def line_of_sight(text, fake=False, home=None, progress=None, alt_mode="auto", h
                 prof[k][j] = per[k]
             if per["max"] == per["city"]:   # always inside the city data: sent once (the page reads 0 as "as city")
                 prof["max"][j] = 0
+            if per["ob"] == per["city"]:    # never inside it ("v": 3): Open Buildings is the city profile
+                prof["ob"][j] = 0
     t_prof = time.time() - t3
     ray_km = sum(D for _, D in items) / 1000
     print(f"Line of sight times: Earth Engine {t_ee:.0f} s, buildings {t_rays + t_prof:.1f} s "
@@ -1127,7 +1177,7 @@ def line_of_sight(text, fake=False, home=None, progress=None, alt_mode="auto", h
                          "rays": round(t_rays, 2),
                          "profiles": round(t_prof, 2), "total": round(time.time() - t0, 2)})
     record_timing(info, len(ee_items))
-    return {"v": 2, "rays": chosen, "prof": prof, "home_pt": h0,
+    return {"v": 3, "rays": chosen, "prof": prof, "home_pt": h0,
             "suspect": max(suspects) if suspects else None, "info": info}
 
 

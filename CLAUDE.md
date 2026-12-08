@@ -39,10 +39,16 @@ User docs: README.md (GitHub), README.txt (full manual), FIELD_INSTALL.txt.
   from the city ground file (`inside_city_local()`, `local_route()`, `local_ground_bins()`); only the rest goes
   to Earth Engine (`query_route(only=...)`, `query_los_ee()` in chunks of `EE_CHUNK`, fixed bins). `make_rays()`:
   rays by distance, adaptive (danger reach: roof + Fresnel + 2 m vs the line; docs/v0.5/ADAPTIVE_RAYS.md).
-  `build_profiles()` returns runs of equal height `[[d...], [H...]]` (result `"v": 2`; `"max"` is `0` where it equals
-  `"city"`; the page's `unpackLos()` keeps each as `{d, H}` Float64Arrays, radio results cached per ray in `rayCache()`). The check uses `build_profiles_many()` / `local_ground_bins_many()`: the same numbers
-  for a batch of rays (`chunks_of()`), batches on threads (`run_parallel()`, `[performance] threads`; it passes the
-  thread-local precision `P` to the workers). Earth Engine chunks go `ee_parallel` at a time. Every Earth Engine request goes through `ee_call()`: one `EE_LIMIT` for the whole app (route + line of sight), halved on busy answers ("Too many concurrent aggregations", 429) and tried again (`EE_WAITS`), growing back on success; `ask_split()` halves a ray chunk that stays busy (down to `MIN_EE_CHUNK`). test/test_ee_busy.py.
+  `build_profiles()` returns runs of equal height `[[d...], [H...]]` (start and end of each run, its height twice: `"v": 2`).
+  The check uses `build_profiles_many(as_json=True)`: each ray's profile as `RawJSON` text in the `"v": 3` form
+  `[[boundaries...], [heights...]]` in whole decimetres (each run's start, then the ray's end; one height per run:
+  half the numbers, and whole numbers are written 4x faster; `v3_to_v2()` expands it). Python lists of floats took ~10x the memory of their text (25 km: 4.7 GB).
+  `"max"` is `0` where it equals `"city"`. `los_json_chunks()` writes a result piece by piece; app.py saves it to
+  `missions/<stem>.los.json.gz` and sends that file as it is (`LosFile`, gzip); `<check stem>.los-link` ties a route
+  check to its line of sight (`/api/mission` sends both). The page's `unpackLos()` reads v1, v2 and v3 into `{d, H}`
+  Float64Arrays, radio results cached per ray in `rayCache()`. `build_profiles_many()` / `local_ground_bins_many()`:
+  the same numbers as the one-ray functions for a batch of rays (`chunks_of()`), batches on threads
+  (`run_parallel()`, `[performance] threads`; it passes the thread-local precision `P` to the workers). Earth Engine chunks go `ee_parallel` at a time. Every Earth Engine request goes through `ee_call()`: one `EE_LIMIT` for the whole app (route + line of sight), halved on busy answers ("Too many concurrent aggregations", 429) and tried again (`EE_WAITS`), growing back on success; `ask_split()` halves a ray chunk that stays busy (down to `MIN_EE_CHUNK`). test/test_ee_busy.py.
   test/test_threads.py checks the batched results equal the one-ray functions. A newer `/api/los` from the same
   page (`page` = the page's id) stops the older one: its progress callback raises `analysis.Stopped` (409),
   checked between stages, Earth Engine chunks, profile batches and rays.py batches (`tick`). `estimate()` + `DATA/timing.json` for the page's time estimate.

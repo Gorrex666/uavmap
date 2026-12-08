@@ -73,4 +73,26 @@ test("every saved line-of-sight format loads", () => {
     assert.deepEqual([...oldest.prof[1].d], [0]);
     assert.equal(unpackLos(null), null);
     assert.equal(unpackLos({ v: 2, rays: [3], prof: { city: { 3: null } } }).prof.city[3], EMPTY_PROF);
+    // "v": 3: each run's start then the ray's end, one height per run, in whole decimetres:
+    // the same arrays as v2
+    const v3 = unpackLos({ v: 3, rays: [1, 2], prof: {
+        city: { 1: [[0, 50, 100], [200, 300]], 2: [[0, 70], [120]] },
+        ob: { 1: [[0, 100], [150]], 2: [[0, 70], [110]] },
+        max: { 1: 0, 2: [[0, 70], [130]] } } });
+    for (const src of ["city", "ob", "max"]) {
+        for (const j of [1, 2]) {
+            assert.deepEqual([...v3.prof[src][j].d], [...v2.prof[src][j].d], `${src} ${j}`);
+            assert.deepEqual([...v3.prof[src][j].H], [...v2.prof[src][j].H], `${src} ${j}`);
+        }
+    }
+    assert.equal(v3.prof.max[1], v3.prof.city[1]);
+    const outside = unpackLos({ v: 3, rays: [6], prof: { city: { 6: [[0, 90], [55]] }, ob: { 6: 0 }, max: { 6: 0 } } });
+    assert.equal(outside.prof.ob[6], outside.prof.city[6]);        // v3: "ob" 0 = the same as city too
+    assert.equal(unpackLos({ v: 2, rays: [6], prof: { city: { 6: [[0, 9], [5, 5]] }, ob: { 6: 0 } } }).prof.ob[6],
+                 EMPTY_PROF);                                     // not in v2
+    assert.deepEqual([...unpackLos({ v: 3, rays: [4], prof: { city: { 4: [[300], []] } } }).prof.city[4].d], []);
+    // decimetres / 10 = the number the decimal text gave (what the server's np.round makes)
+    const one = unpackLos({ v: 3, rays: [5], prof: { city: { 5: [[3, 12345, 98761], [123, 4567]] } } }).prof.city[5];
+    assert.deepEqual([...one.d], [0.3, 1234.5, 1234.5, 9876.1]);
+    assert.deepEqual([...one.H], [12.3, 12.3, 456.7, 456.7]);
 });

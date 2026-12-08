@@ -94,7 +94,9 @@ class Handler(mwp_feed.Handler):
         self.end_headers()
 
     def reply(self, obj, status=200):
-        body = json.dumps(obj, separators=(",", ":")).encode()
+        if isinstance(obj, LosFile):
+            return self.reply_los(obj)
+        body = (obj if isinstance(obj, str) else json.dumps(obj, separators=(",", ":"))).encode()
         if len(body) > 64_000 and "gzip" in self.headers.get("Accept-Encoding", ""):
             body = gzip.compress(body, 5)   # line-of-sight results: a tenth of the size
             self.send_response(status)
@@ -106,6 +108,29 @@ class Handler(mwp_feed.Handler):
         else:
             self.start("application/json", status)
         self.wfile.write(body)
+
+    def reply_los(self, los, before=None, after=None):
+        """A saved line of sight from its file: gzipped files go out as they are to a page that
+        takes gzip; otherwise the text, read in pieces. before / after: JSON text around it
+        (a saved mission with its line of sight)."""
+        gz = los.path.name.endswith(".gz") and before is None
+        if gz and "gzip" in self.headers.get("Accept-Encoding", ""):
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Encoding", "gzip")
+            self.send_header("Content-Length", str(los.path.stat().st_size))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            with open(los.path, "rb") as fh:
+                shutil.copyfileobj(fh, self.wfile, 1 << 20)
+            return
+        self.start("application/json")   # no length: the answer ends when the connection closes
+        if before:
+            self.wfile.write(before.encode())
+        for piece in los_text(los):
+            self.wfile.write(piece.encode())
+        if after:
+            self.wfile.write(after.encode())
 
     def local(self):
         # Stops other web sites reaching the app through DNS tricks.
@@ -203,10 +228,11 @@ class Handler(mwp_feed.Handler):
             if not f:
                 return self.reply({"error": "Not found"}, 404)
             current = json.loads(f.read_text())
-            los = read_los(key, promote=True)
-            if los is not None:
-                current["los"] = los
-            self.reply(current)
+            los = linked_los(key, promote=True)
+            if los is None:
+                return self.reply(current)
+            head = json.dumps(current, separators=(",", ":"))
+            self.reply_los(los, before=head[:-1] + ',"los":', after="}")
         else:
             super().do_GET()   # /latest and /stream
 
@@ -452,21 +478,64 @@ def alt_args(body):
     return {"alt_mode": mode, "home_alt": num("home_alt"), "home_g": num("home_ground")}
 
 
+class LosFile:
+    """A saved line of sight, sent to the page from its file as it is: a long check is hundreds
+    of MB of JSON, and reading it into Python first took about 5x that (and a copy to send)."""
+    def __init__(self, path):
+        self.path = path
+
+
 def read_los(stem, promote=False):
-    """A saved line of sight (gzipped since 0.5, plain before), or None. promote: a draft is
-    being used as a mission now: move it out of drafts/."""
+    """A saved line of sight (gzipped since 0.5, plain before) as a LosFile, or None. promote: a
+    draft is being used as a mission now: move it out of drafts/."""
     for folder in (CACHE, DRAFTS):
-        for f, opener in ((folder / f"{stem}.los.json.gz", gzip.open), (folder / f"{stem}.los.json", open)):
+        for f in (folder / f"{stem}.los.json.gz", folder / f"{stem}.los.json"):
             if f.is_file():
-                try:
-                    with opener(f, "rt", encoding="utf-8") as fh:
-                        out = json.load(fh)
-                except (OSError, ValueError):
-                    return None
+                if not f.name.endswith(".gz"):   # before 0.5: small, and older ones have no rays
+                    try:
+                        if "rays" not in json.loads(f.read_text(encoding="utf-8")):
+                            return None
+                    except (OSError, ValueError):
+                        return None
                 if promote and folder == DRAFTS:
                     _move(f, CACHE / f.name)
-                return out
+                    f = CACHE / f.name if (CACHE / f.name).is_file() else f
+                return LosFile(f)
     return None
+
+
+def link_los(check_stem, los):
+    """Remember which saved line of sight goes with a saved route check (missions/<check>.los-link)."""
+    name = los.path.name.split(".")[0]
+    try:
+        CACHE.mkdir(parents=True, exist_ok=True)
+        (CACHE / f"{check_stem}.los-link").write_text(name)
+    except OSError:
+        pass
+
+
+def linked_los(check_stem, promote=False):
+    """The line of sight saved with this route check: same name (before 0.5) or linked."""
+    los = read_los(check_stem, promote)
+    if los is None:
+        try:
+            other = (CACHE / f"{check_stem}.los-link").read_text().strip()
+        except OSError:
+            return None
+        if other.isalnum():
+            los = read_los(other, promote)
+    return los
+
+
+def los_text(los):
+    """A LosFile's JSON text, read in pieces (the file is decompressed as it is read)."""
+    opener = gzip.open if los.path.name.endswith(".gz") else open
+    with opener(los.path, "rt", encoding="utf-8") as fh:
+        while True:
+            piece = fh.read(1 << 20)
+            if not piece:
+                return
+            yield piece
 
 
 def saved_file(stem, promote=False):
@@ -550,6 +619,7 @@ def prune_drafts(keep=KEEP_DRAFTS):
             f.unlink(missing_ok=True)
             if pattern == "*.json":
                 f.with_name(f.stem + ".meta.json").unlink(missing_ok=True)
+                (CACHE / f"{f.stem}.los-link").unlink(missing_ok=True)
 
 
 def compute(path, body):
@@ -564,10 +634,13 @@ def compute(path, body):
     city = [analysis.CITY.source, list(analysis.CITY.bbox), analysis.CITY.stamp] if analysis.CITY else None
     alts = alt_args(body) if path == "/api/los" else {}
     # the preset values, not just its name: changed settings must not reuse old results
-    key = json.dumps([RESULT_VERSION, wps, analysis.P.name(), analysis.P.values(), analysis.GROUND, city,
-                      round(hp["lat"], 6), round(hp["lon"], 6), los_settings.value("earthengine", "inside_city"),
-                      bool(analysis.CITY and analysis.CITY.ground is not None), alts])
-    stem = hashlib.sha1(key.encode()).hexdigest()[:16]
+    parts = [RESULT_VERSION, wps, analysis.P.name(), analysis.P.values(), analysis.GROUND, city,
+             round(hp["lat"], 6), round(hp["lon"], 6), los_settings.value("earthengine", "inside_city"),
+             bool(analysis.CITY and analysis.CITY.ground is not None)]
+    stem = hashlib.sha1(json.dumps(parts + [alts]).encode()).hexdigest()[:16]
+    # the route check's name: a line of sight (its name also holds the altitudes) is linked to it,
+    # so opening the saved mission shows it (since 0.5 the two names never matched)
+    check_stem = stem if path == "/api/analyze" else hashlib.sha1(json.dumps(parts + [{}]).encode()).hexdigest()[:16]
     save = not args.fake_obstacles   # never save made-up heights
     draft = body.get("draft") is True   # a re-check while waypoints are edited
     result = None
@@ -578,8 +651,6 @@ def compute(path, body):
             result = None
     elif save and path == "/api/los":
         result = read_los(stem, promote=not draft)
-        if result is not None and "rays" not in result:
-            result = None
     if result is None:
         if (not args.fake_obstacles and not analysis.inside_city_local() and not areas.holds(wps, hp, analysis.GROUND)
                 and (EE["problem"] or ee_changed())):
@@ -637,10 +708,25 @@ def compute(path, body):
                     f = folder / f"{stem}.los.json.gz"
                     tmp = folder / f"{stem}.los.tmp"
                     with gzip.open(tmp, "wt", encoding="utf-8", compresslevel=5) as fh:
-                        json.dump(result, fh, separators=(",", ":"))
-                tmp.replace(f)
+                        for piece in analysis.los_json_chunks(result):
+                            fh.write(piece)
+                try:
+                    tmp.replace(f)
+                except PermissionError:   # Windows: the same check, saved meanwhile, is being sent
+                    if not f.is_file():
+                        raise
+                    tmp.unlink(missing_ok=True)   # same mission and settings: the same result
             if draft:
                 prune_drafts()
+            if path == "/api/los":
+                link_los(check_stem, LosFile(f))
+                return LosFile(f)
+        elif path == "/api/los":
+            return "".join(analysis.los_json_chunks(result))   # made-up heights: not saved, sent as text
+    if path == "/api/los":
+        if save and result is not None:
+            link_los(check_stem, result)
+        return result   # a saved LosFile
     result["home_pt"]["src"] = hp["src"]   # same spot, maybe chosen another way
     return result
 

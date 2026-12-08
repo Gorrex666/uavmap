@@ -1158,11 +1158,21 @@ function altBody() {
 }
 // Each ray's profile, kept as two typed arrays {d, H} (8 bytes a number; an object per point took
 // about 6x the memory: a 16 km route used 390 MB). 0.5 sends [distances, heights] (runs of equal
-// height), "max" as 0 where it is the same as "city"; older saves have [{d, H}, ...] lists, and the
-// oldest one profile table without sources.
+// height: start and end of each, its height twice), later versions ("v": 3) [boundaries, heights] in
+// whole decimetres (each run's start then the ray's end, one height per run: half the numbers),
+// "max" (and in v3 "ob") as 0 where it is the same as "city"; older saves have [{d, H}, ...] lists,
+// and the oldest one profile table without sources.
 function compactProf(x) {
   if (!x) return EMPTY_PROF;
   if (x.d instanceof Float64Array) return x;
+  if (Array.isArray(x) && x.length === 2 && Array.isArray(x[0]) && Array.isArray(x[1])
+      && x[0].length === x[1].length + 1) {   // "v": 3: run boundaries (one more), one height per run, in dm
+    const [b, h] = x, n = h.length, d = new Float64Array(2 * n), H = new Float64Array(2 * n);
+    for (let k = 0; k < n; k++) {
+      d[2 * k] = b[k] / 10; d[2 * k + 1] = b[k + 1] / 10; H[2 * k] = H[2 * k + 1] = h[k] / 10;
+    }
+    return { d, H };
+  }
   if (Array.isArray(x) && x.length === 2 && Array.isArray(x[0]) && Array.isArray(x[1]))
     return { d: Float64Array.from(x[0]), H: Float64Array.from(x[1]) };
   if (Array.isArray(x)) return { d: Float64Array.from(x, p => p.d), H: Float64Array.from(x, p => p.H) };
@@ -1174,8 +1184,10 @@ function unpackLos(r) {
   const table = t => { const out = {}; for (const [j, x] of Object.entries(t)) out[j] = compactProf(x); return out; };
   if (!Object.keys(r.prof).some(k => SRC.includes(k))) { r.prof = table(r.prof); return r; }   // oldest saves
   for (const src of SRC) if (r.prof[src]) r.prof[src] = table(r.prof[src]);
-  if (r.prof.max && r.prof.city) {   // 0 = same as city (sent once)
-    for (const j of Object.keys(r.prof.max)) if (r.prof.max[j] === EMPTY_PROF && r.prof.city[j]) r.prof.max[j] = r.prof.city[j];
+  // 0 = same as city (sent once): "max" since 0.5, "ob" too since "v": 3
+  for (const src of r.v >= 3 ? ['max', 'ob'] : ['max']) {
+    const t = r.prof[src];
+    if (t && r.prof.city) for (const j of Object.keys(t)) if (t[j] === EMPTY_PROF && r.prof.city[j]) t[j] = r.prof.city[j];
   }
   return r;
 }
