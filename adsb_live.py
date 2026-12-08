@@ -3,16 +3,24 @@
 Several free networks are asked in parallel (config.ini [adsb] sources: adsb.fi, airplanes.live),
 each on its own thread with its own rate limit and back-off. Their raw reports are merged by
 aircraft address, keeping the newest position, before the filters run: an aircraft seen by both
-networks is drawn and counted once."""
+networks is drawn and counted once.
+
+Speed: each network is asked every live_refresh_ms counted from the START of each
+request (was: from each answer, so a 0.6 s answer made it one update every 1.6 s), one request at
+a time, so never more than one a second. The connection is kept open between requests (saves the
+TCP and TLS set-up, about three round trips to Europe), answers come gzipped, and the second
+network starts half an interval after the first, so the merged picture changes twice a second."""
 import json
 import math
 import re
 import threading
 import time
+import zlib
 from email.utils import parsedate_to_datetime
-from http.client import HTTPException
+from http.client import BadStatusLine, HTTPConnection, HTTPException, HTTPSConnection
 from urllib.error import HTTPError
-from urllib.request import Request, urlopen
+from urllib.parse import urlsplit
+from urllib.request import Request, getproxies, proxy_bypass, urlopen
 
 import adsb_feed
 from adsb_diagnostics import config_number, diagnostics
@@ -173,20 +181,86 @@ def normalize(payload, center, settings, received_at, hidden=None):
     return aircraft
 
 
+HEADERS = {"Accept": "application/json", "Accept-Encoding": "gzip", "User-Agent": "UAVMap/ADS-B"}
+
+
+def unpack(body, encoding):
+    """The answer's bytes, unzipped if the network sent them gzipped (at most MAX_BYTES)."""
+    if len(body) > MAX_BYTES:
+        raise ValueError("ADS-B response too large")
+    if (encoding or "").strip().lower() == "gzip":
+        z = zlib.decompressobj(16 + zlib.MAX_WBITS)
+        try:
+            body = z.decompress(body, MAX_BYTES + 1)
+        except zlib.error as error:
+            raise ValueError(f"bad gzip answer: {error}") from None
+        if len(body) > MAX_BYTES or z.unconsumed_tail:
+            raise ValueError("ADS-B response too large")
+    return body
+
+
+class Link:
+    """One connection to one network, kept open between requests (HTTP keep-alive). Through a
+    proxy (HTTPS_PROXY and the like) each request goes through urlopen, as before."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.conn = None
+        self.key = None
+
+    def close(self):
+        if self.conn is not None:
+            try:
+                self.conn.close()
+            except OSError:
+                pass
+        self.conn = self.key = None
+
+    def get(self, url, timeout):
+        """(body bytes, unzipped). Raises HTTPError for 4xx/5xx, OSError/HTTPException on failures."""
+        parts = urlsplit(url)
+        if parts.scheme not in ("http", "https") or (getproxies().get(parts.scheme)
+                                                    and not proxy_bypass(parts.hostname or "")):
+            with urlopen(Request(url, headers=HEADERS), timeout=timeout) as response:
+                return unpack(response.read(MAX_BYTES + 1), response.headers.get("Content-Encoding"))
+        path = parts.path + ("?" + parts.query if parts.query else "")
+        key = (parts.scheme, parts.netloc)
+        with self.lock:
+            for attempt in (0, 1):
+                reused = self.conn is not None and self.key == key
+                if not reused:
+                    self.close()
+                    self.conn = (HTTPSConnection if parts.scheme == "https" else HTTPConnection)(
+                        parts.netloc, timeout=timeout)
+                    self.key = key
+                elif self.conn.sock is not None:
+                    self.conn.sock.settimeout(timeout)
+                try:
+                    self.conn.request("GET", path, headers=HEADERS)
+                    response = self.conn.getresponse()
+                    body = response.read(MAX_BYTES + 1)
+                except (ConnectionError, HTTPException, OSError) as error:
+                    self.close()
+                    if reused and attempt == 0 and isinstance(error, (ConnectionError, BadStatusLine)):
+                        continue   # the network closed the idle connection: once more on a new one
+                    raise
+                if len(body) > MAX_BYTES or response.will_close:
+                    self.close()
+                if response.status >= 400:
+                    raise HTTPError(url, response.status, response.reason, response.headers, None)
+                return unpack(body, response.headers.get("Content-Encoding"))
+
+
+_links = {name: Link() for name in PROVIDERS}
+
+
 def fetch_raw(center, settings, provider="adsb.fi"):
     """One network's answer: (payload, wall time received). Raises on errors."""
     lat, lon = center
     radius_km = config_number(settings["fetch_radius_km"], 10, 0.1)
     radius_nm = min(250, math.ceil(radius_km / 1.852))
     timeout = min(10, config_number(settings["timeout_ms"], 3000, 500) / 1000)
-    req = Request(
-        PROVIDERS[provider].format(lat=lat, lon=lon, nm=radius_nm),
-        headers={"Accept": "application/json", "User-Agent": "UAVMap/ADS-B"},
-    )
-    with urlopen(req, timeout=timeout) as response:
-        body = response.read(MAX_BYTES + 1)
-    if len(body) > MAX_BYTES:
-        raise ValueError("ADS-B response too large")
+    body = _links[provider].get(PROVIDERS[provider].format(lat=lat, lon=lon, nm=radius_nm), timeout)
     payload = json.loads(body)
     if payload_time(payload) is None or not isinstance(payload.get("ac"), list):
         raise ValueError("not an aircraft answer")
@@ -224,6 +298,7 @@ class LiveFeed:
         self.status = "waiting"
         self.answers = {}    # network -> (payload, wall time received, center)
         self.statuses = {}   # network -> connected / waiting / rate_limited / unavailable
+        self.answer_ms = {}  # network -> how long its last answer took, ms (status box)
 
     def place(self, settings):
         """(center, airport): where to look. center is None for an unknown airport code."""
@@ -238,14 +313,22 @@ class LiveFeed:
         return self.place(adsb_feed.config())[0]
 
     def run(self, stop):
-        """One polling thread per network (each keeps its own rate limit and back-off)."""
-        threads = [threading.Thread(target=self.poll, args=(name, stop), daemon=True) for name in PROVIDERS]
+        """One polling thread per network (each keeps its own rate limit and back-off). Each
+        starts a share of the interval after the one before: with two, the merged picture gets
+        a new answer every half interval instead of two at about the same time."""
+        names = list(PROVIDERS)
+        threads = [threading.Thread(target=self.poll, args=(name, stop, i / len(names)), daemon=True)
+                   for i, name in enumerate(names)]
         for t in threads:
             t.start()
         for t in threads:
             t.join()
 
-    def poll(self, provider, stop):
+    def poll(self, provider, stop, phase=0.0):
+        """Ask one network over and over. phase: fraction of an interval to wait first."""
+        if phase:
+            interval = config_number(adsb_feed.config()["live_refresh_ms"], 1000, 1000) / 1000
+            stop.wait(min(interval, 3600) * phase)
         while not stop.is_set():
             settings = adsb_feed.config()
             if not adsb_feed.enabled(settings) or provider not in sources(settings):
@@ -266,29 +349,35 @@ class LiveFeed:
                 stop.wait(2)
                 continue
             # Each network allows one request per second. Poll independently of browser tabs.
-            delay = min(3600, config_number(settings["live_refresh_ms"], 1000, 1000) / 1000)
+            # The interval counts from the start of each request (one at a time, so never more
+            # than one a second); after an error the back-off counts from the answer.
+            interval = min(3600, config_number(settings["live_refresh_ms"], 1000, 1000) / 1000)
             retry = min(3600, config_number(settings["retry_delay_ms"], 5000, 0) / 1000)
             started = time.monotonic()
+            backoff = 0
             try:
                 payload, received = fetch_raw(center, settings, provider)
             except HTTPError as error:
                 error.close()
                 status = "rate_limited" if error.code == 429 else "unavailable"
-                delay = max(delay, 30 if error.code in (400, 401, 403, 404, 429) else 0,
-                            retry_after(error.headers.get("Retry-After")) if error.headers else 0,
-                            retry)
+                backoff = max(interval, 30 if error.code in (400, 401, 403, 404, 429) else 0,
+                              retry_after(error.headers.get("Retry-After")) if error.headers else 0,
+                              retry)
             except (OSError, ValueError, HTTPException):
                 status = "unavailable"
-                delay = max(delay, retry)
+                backoff = max(interval, retry)
             else:
                 status = "connected"
                 with self.lock:
                     self.answers[provider] = (payload, received, center)
+            took = time.monotonic() - started
             with self.lock:
                 self.statuses[provider] = status
+                self.answer_ms[provider] = round(took * 1000) if status == "connected" else None
                 self.combine(settings, center)
             diagnostics.record(settings, "provider_poll", source=provider,
-                               duration_ms=(time.monotonic() - started) * 1000, status=status)
+                               duration_ms=took * 1000, status=status)
+            delay = backoff if backoff else max(0.0, started + interval - time.monotonic())
             stop.wait(min(delay, threading.TIMEOUT_MAX / 2))
 
     def combine(self, settings, center):
@@ -320,6 +409,7 @@ class LiveFeed:
         if active:
             with self.lock:
                 state["sources"] = {n: self.statuses.get(n, "waiting") for n in names}
+                state["answer_ms"] = {n: self.answer_ms.get(n) for n in names}
             center, state["airport"] = self.place(settings)
             state["center"] = center
             with self.lock:

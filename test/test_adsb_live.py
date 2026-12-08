@@ -54,8 +54,14 @@ class AdsbLiveTest(unittest.TestCase):
                         dict(now=self.now, ac=rows), self.center, self.settings, self.now), [])
 
     def test_fetch_uses_fixed_https_endpoint_and_nautical_miles(self):
-        body = io.BytesIO(json.dumps(dict(now=self.now, ac=[self.row])).encode())
-        with patch.object(adsb_live, "urlopen", return_value=body) as urlopen, \
+        # through a proxy: urlopen, as before
+        body = json.dumps(dict(now=self.now, ac=[self.row])).encode()
+        response = Mock(headers={}, read=Mock(return_value=body))
+        response.__enter__ = Mock(return_value=response)
+        response.__exit__ = Mock(return_value=False)
+        with patch.object(adsb_live, "getproxies", return_value={"https": "http://proxy:3128"}), \
+             patch.object(adsb_live, "proxy_bypass", return_value=False), \
+             patch.object(adsb_live, "urlopen", return_value=response) as urlopen, \
              patch.object(adsb_live.time, "time", return_value=self.now):
             aircraft, _ = adsb_live.fetch(self.center, self.settings)
         self.assertEqual(len(aircraft), 1)
@@ -63,6 +69,95 @@ class AdsbLiveTest(unittest.TestCase):
         self.assertEqual(request.full_url,
                          "https://opendata.adsb.fi/api/v3/lat/0.000000/lon/0.000000/dist/6")
         self.assertEqual(urlopen.call_args.kwargs["timeout"], 3)
+
+    def test_direct_fetch_keeps_one_https_connection_open(self):
+        body = json.dumps(dict(now=self.now, ac=[self.row])).encode()
+        made = []
+
+        class Conn:
+            def __init__(self, host, timeout):
+                made.append((host, timeout))
+                self.sock, self.asked = None, []
+
+            def request(self, method, path, headers):
+                self.asked.append(path)
+                self.headers = headers
+
+            def getresponse(self):
+                return Mock(status=200, will_close=False, headers={}, read=Mock(return_value=body))
+
+            def close(self):
+                pass
+        link = adsb_live.Link()
+        with patch.object(adsb_live, "getproxies", return_value={}), \
+             patch.object(adsb_live, "HTTPSConnection", Conn), \
+             patch.dict(adsb_live._links, {"adsb.fi": link}):
+            for _ in range(3):
+                adsb_live.fetch_raw(self.center, self.settings, "adsb.fi")
+        self.assertEqual(made, [("opendata.adsb.fi", 3)])            # one connection for three requests
+        self.assertEqual(link.conn.asked, ["/api/v3/lat/0.000000/lon/0.000000/dist/6"] * 3)
+        self.assertEqual(link.conn.headers["Accept-Encoding"], "gzip")
+
+    def test_a_closed_idle_connection_is_opened_again_once(self):
+        from http.client import RemoteDisconnected
+        body = json.dumps(dict(now=self.now, ac=[])).encode()
+        answers = [body, RemoteDisconnected("closed"), body]
+        made = []
+
+        class Conn:
+            def __init__(self, host, timeout):
+                made.append(host)
+                self.sock = None
+
+            def request(self, *a, **k):
+                pass
+
+            def getresponse(self):
+                got = answers.pop(0)
+                if isinstance(got, Exception):
+                    raise got
+                return Mock(status=200, will_close=False, headers={}, read=Mock(return_value=got))
+
+            def close(self):
+                pass
+        link = adsb_live.Link()
+        with patch.object(adsb_live, "getproxies", return_value={}), \
+             patch.object(adsb_live, "HTTPSConnection", Conn):
+            link.get("https://example.org/x", 3)
+            link.get("https://example.org/x", 3)    # the idle connection was closed: a new one
+        self.assertEqual(len(made), 2)
+        self.assertEqual(answers, [])
+
+    def test_http_errors_keep_their_retry_after(self):
+        class Conn:
+            def __init__(self, host, timeout):
+                self.sock = None
+
+            def request(self, *a, **k):
+                pass
+
+            def getresponse(self):
+                return Mock(status=429, reason="Too Many", will_close=True, headers={"Retry-After": "60"},
+                            read=Mock(return_value=b""))
+
+            def close(self):
+                pass
+        with patch.object(adsb_live, "getproxies", return_value={}), \
+             patch.object(adsb_live, "HTTPSConnection", Conn):
+            with self.assertRaises(HTTPError) as caught:
+                adsb_live.Link().get("https://example.org/x", 3)
+        self.assertEqual(caught.exception.code, 429)
+        self.assertEqual(caught.exception.headers.get("Retry-After"), "60")
+
+    def test_gzip_answers_are_unpacked_and_size_limited(self):
+        import gzip
+        data = json.dumps(dict(now=self.now, ac=[])).encode()
+        self.assertEqual(adsb_live.unpack(gzip.compress(data), "gzip"), data)
+        self.assertEqual(adsb_live.unpack(data, None), data)
+        with self.assertRaises(ValueError):   # a small gzip that unpacks to more than the limit
+            adsb_live.unpack(gzip.compress(b" " * (adsb_live.MAX_BYTES + 10)), "gzip")
+        with self.assertRaises(ValueError):
+            adsb_live.unpack(b"not gzip", "gzip")
 
     def test_rate_limit_preserves_cache_until_position_expires(self):
         error = HTTPError(adsb_live.API, 429, "rate limit", {"Retry-After": "120"}, None)
@@ -263,17 +358,43 @@ class ThresholdTest(unittest.TestCase):
 
 
 class RequestRateTest(unittest.TestCase):
+    def poll_once(self, configured, answer_s):
+        """The wait after one request that took answer_s seconds."""
+        settings = dict(adsb_feed.DEFAULTS, live_refresh_ms=configured)
+        feed = adsb_live.LiveFeed((0, 0))
+        stop = Mock()
+        stop.is_set.side_effect = [False, True]
+        clock = [100.0]
+
+        def answer(*_):
+            clock[0] += answer_s
+            return dict(now=1, ac=[]), 1
+        with patch.object(adsb_feed, "config", return_value=settings), \
+             patch.object(adsb_live.time, "monotonic", side_effect=lambda: clock[0]), \
+             patch.object(adsb_live, "fetch_raw", side_effect=answer):
+            feed.poll("airplanes.live", stop)
+        return stop.wait.call_args.args[0], feed
+
     def test_never_more_than_one_request_a_second(self):
-        # adsb.fi and airplanes.live: 1 request per second each; the wait comes after each answer
+        # adsb.fi and airplanes.live: 1 request per second each, one at a time
         for configured, expected in (("1000", 1.0), ("200", 1.0), ("0", 1.0), ("2500", 2.5)):
-            settings = dict(adsb_feed.DEFAULTS, live_refresh_ms=configured)
-            feed = adsb_live.LiveFeed((0, 0))
-            stop = Mock()
-            stop.is_set.side_effect = [False, True]
-            with patch.object(adsb_feed, "config", return_value=settings), \
-                 patch.object(adsb_live, "fetch_raw", return_value=(dict(now=1, ac=[]), 1)):
-                feed.poll("airplanes.live", stop)
-            self.assertEqual(stop.wait.call_args.args[0], expected, configured)
+            self.assertAlmostEqual(self.poll_once(configured, 0)[0], expected, msg=configured)
+
+    def test_the_interval_counts_from_the_start_of_each_request(self):
+        # a 0.6 s answer: the next request 0.4 s later, so still one a second (was 1.6 s)
+        self.assertAlmostEqual(self.poll_once("1000", 0.6)[0], 0.4)
+        # an answer slower than the interval: the next request at once (still one at a time)
+        self.assertEqual(self.poll_once("1000", 1.7)[0], 0)
+        wait, feed = self.poll_once("2500", 0.6)
+        self.assertAlmostEqual(wait, 1.9)
+        self.assertEqual(feed.snapshot()["answer_ms"]["airplanes.live"], 600)
+
+    def test_the_second_network_starts_half_an_interval_later(self):
+        stop = Mock()
+        stop.is_set.return_value = True
+        with patch.object(adsb_feed, "config", return_value=dict(adsb_feed.DEFAULTS)):
+            adsb_live.LiveFeed((0, 0)).poll("airplanes.live", stop, 0.5)
+        stop.wait.assert_called_once_with(0.5)
 
 
 class TwoSourcesTest(unittest.TestCase):

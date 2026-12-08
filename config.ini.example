@@ -338,9 +338,11 @@ trace = yes
 # hide_ground_aircraft = yes
 #     yes = hide aircraft on the ground (taxiing or parked).
 # live_refresh_ms = 1000
-#     Wait between requests to each network, in ms, counted from each answer: 1000 = the
-#     fastest their rules allow (1 request a second each). Lower = fresher positions. 1000
-#     or more. One request for all open tabs.
+#     Time between requests to each network, in ms, counted from the start of each request
+#     (one at a time, so a slow answer never means two at once): 1000 = the fastest their
+#     rules allow (1 request a second each). The second network starts half this time after
+#     the first, so with both the map gets a new answer about every 0.5 s. 1000 or more. One
+#     request for all open tabs.
 # refresh_ms = 250
 #     How often the page asks the app for aircraft, in ms (local, cheap). 250 or more.
 # timeout_ms = 3000

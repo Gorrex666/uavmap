@@ -508,15 +508,20 @@ window.ADSB = (() => {
                 label = code || (Array.isArray(data.center)
                     ? data.center.map(v => Number(v).toFixed(2)).join(", ") : "?");
                 const name = data.airport && data.airport.name ? ` (${data.airport.name})` : "";
-                // one line per network: "adsb.fi: connected · airplanes.live: no data"
+                // one line per network: "adsb.fi: connected (answer 0.4 s) · airplanes.live: no data"
                 const said = { connected: "connected", waiting: "waiting", rate_limited: "limiting requests",
                                unavailable: "no data" };
                 const nets = data.sources && Object.keys(data.sources).length
                     ? data.sources : { [data.source || "adsb.fi"]: data.status };
+                const took = n => {
+                    const ms = (data.answer_ms || {})[n];
+                    return nets[n] === "connected" && typeof ms === "number" && ms >= 0
+                        ? ` (answer ${(ms / 1000).toFixed(1)} s)` : "";
+                };
                 lines = [
                     data.status === "unknown_airport"
                         ? `Unknown airport code${code ? " " + code : ""}: set config.ini [adsb] airport.`
-                        : Object.entries(nets).map(([n, s]) => `${n}: ${said[s] || "waiting"}`).join(" · ") + ".",
+                        : Object.entries(nets).map(([n, s]) => `${n}: ${said[s] || "waiting"}${took(n)}`).join(" · ") + ".",
                     `${label}${name}, within ${radius} km.`,
                     `${markers.size} aircraft shown` + (hiddenText ? ` · hidden: ${hiddenText}.` : "."),
                     `Information only, not for avoiding traffic. Data: ${Object.keys(nets).join(", ")}.`,
