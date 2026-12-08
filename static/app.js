@@ -1306,7 +1306,7 @@ function losPillSet(state, info = {}) {
 function losProgressText(p) {
   const what = p.stage === 'Earth Engine' ? `waiting for Earth Engine (part ${p.done + 1} / ${p.total})`
     : p.stage === 'rays' ? `rays (${p.total})` : p.stage === 'profiles' ? `profiles ${p.done} / ${p.total}`
-    : p.stage === 'choosing rays' ? 'choosing rays' : 'starting';
+    : p.stage === 'choosing rays' ? 'choosing rays' : p.stage === 'downloaded area' ? 'downloaded area' : 'starting';
   const est = losEst && !losEst.error ? losEst.seconds : null;
   let left = null;
   if (p.stage === 'profiles' && p.done > 0) left = p.stage_seconds * (p.total - p.done) / p.done;
@@ -1578,7 +1578,9 @@ function updateEstimate() {
     parts.push(e.adaptive ? `${name}: ${e.rays} rays (adaptive; ${e.uniform} at ${e.ray_step_m || 2} m), ${e.bin_m} m steps.`
       : `${name}: ${e.rays} rays every ${e.step_m} m, ${e.bin_m} m steps.`);
     const time = e.seconds == null ? 'Time: known after the first check on this computer.'
-      : `About ${e.seconds < 1 ? '1' : Math.round(e.seconds)} s on this computer` + (e.ee_rays ? ` plus Earth Engine (${e.ee_rays} rays outside the city).` : '.');
+      : `About ${e.seconds < 1 ? '1' : Math.round(e.seconds)} s on this computer`
+        + (e.ee_rays ? ` plus Earth Engine (${e.ee_rays} rays outside the city` + (e.area_rays ? `; ${e.area_rays} more in downloaded areas` : '') + ').'
+           : e.area_rays ? ` (${e.area_rays} rays in downloaded areas, no Earth Engine).` : '.');
     let html = parts.map(esc).join(' ') + ' ';
     const cls = e.seconds == null ? '' : e.seconds > 600 ? 'bad' : e.seconds > 30 ? 'warn' : '';
     html += cls ? `<span class="${cls}">${esc(time)}</span>` : esc(time);
@@ -1952,6 +1954,129 @@ $('bldrm').onclick = async () => {
 };
 $('maplayers').onchange = () => bldPost('/api/map_layers', { building_layers: $('maplayers').value }, false);
 bldRefresh();
+
+// ---- Downloaded areas (Building data box): Open Buildings + ground for a box, kept on this computer ----
+const areaLayer = L.layerGroup().addTo(map);   // outlines of the downloaded areas
+layerControl.addOverlay(areaLayer, 'Downloaded areas (outlines)');
+const AREA_PAD_M = 500;   // "This mission's area": this much more on every side of home and the route
+let areaBox = null, areaPending = null, areaPoll = null, areaWas = null;
+const areaPostJson = body => request('/api/areas', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                                                     body: JSON.stringify(body) });
+async function areaRefresh() {
+  let s;
+  try { s = await request('/api/areas'); } catch (e) { return; }
+  const j = s.job, busy = j.state === 'running';
+  areaLayer.clearLayers();
+  $('arealist').replaceChildren(...s.areas.map(a => {
+    const [w, so, e, n] = a.bbox, b = L.latLngBounds([so, w], [n, e]);
+    L.rectangle(b, { color: a.used ? '#26a69a' : '#757575', weight: 1, dashArray: '4 4', fill: false, interactive: false })
+      .addTo(areaLayer);
+    const row = document.createElement('div'); row.className = 'ds';
+    const name = document.createElement('span');
+    name.textContent = `${a.name} · ${a.km2} km² · ${a.mb >= 0.1 ? a.mb : "<0.1"} MB` + (a.used ? '' : ` · not used (${a.ground} ground)`);
+    name.title = `${a.name}: downloaded ${a.created}, ${a.km2} km², ${a.mb} MB on disk, ground from ${a.ground}`
+      + (a.used ? '' : `. The app now uses ${s.ground} ground, so this area is not used (start it with --ground ${a.ground}).`);
+    row.appendChild(name);
+    const btn = (txt, title, fn) => {
+      const x = document.createElement('button'); x.textContent = txt; x.title = title; x.onclick = fn; row.appendChild(x);
+    };
+    btn('⌖', 'Show it on the map', () => map.fitBounds(b, { padding: [20, 20] }));
+    btn('✕', 'Remove this area from this computer', async () => {
+      if (!confirm(`Remove the downloaded area "${a.name}"? Checks there ask Earth Engine again.`)) return;
+      try { await areaPostJson({ op: 'remove', id: a.id }); } catch (e) { $('areajob').textContent = e.message; }
+      areaRefresh(); updateEstimate();
+    });
+    return row;
+  }));
+  for (const id of ['areamission', 'areadraw', 'areago']) $(id).disabled = busy || s.fake;
+  $('areamission').title = s.fake ? 'Not with --fake-obstacles (made-up data)' : "A box around home and the mission's route, 500 m more on every side";
+  $('areastop').style.display = busy ? '' : 'none';
+  if (busy) $('areajob').textContent = `Downloading "${j.name}": part ${Math.min(j.done + 1, j.total)} of ${j.total}…`;
+  else if (j.state === 'error' && areaWas === 'running') $('areajob').textContent = 'Not downloaded: ' + j.error;
+  else if (j.state === 'idle' && areaWas === 'running') $('areajob').textContent = 'Stopped: nothing was kept.';
+  else if (j.state === 'done' && areaWas === 'running') {
+    $('areajob').textContent = `Done: "${j.name}". Checks inside it no longer ask Earth Engine.`;
+    updateEstimate();
+  }
+  $('areajob').style.color = j.state === 'error' && !busy ? '#ff8a80' : '#9e9e9e';
+  if (busy && j.bbox) {
+    const [w, so, e, n] = j.bbox;
+    L.rectangle([[so, w], [n, e]], { color: '#ffa726', weight: 2, dashArray: '6 4', fill: false, interactive: false }).addTo(areaLayer);
+  }
+  areaWas = j.state;
+  clearTimeout(areaPoll);
+  if (busy) areaPoll = setTimeout(areaRefresh, 1000);
+}
+function areaClearBox() { if (areaBox) { areaBox.remove(); areaBox = null; } areaPending = null; $('areaform').style.display = 'none'; }
+async function areaChoose(b, name) {   // show the box and what downloading it means; Download confirms
+  areaClearBox();
+  areaBox = L.rectangle(b, { color: '#ffa726', weight: 2, dashArray: '6 4', fill: false, interactive: false }).addTo(map);
+  const bbox = [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()];
+  let e;
+  try { e = await areaPostJson({ op: 'estimate', bbox }); }
+  catch (err) { $('areajob').textContent = 'This box: ' + err.message; $('areajob').style.color = '#ff8a80'; return; }
+  areaPending = e.bbox;
+  $('areaest').textContent = `${e.km2} km²: Open Buildings every ${e.step_m} m and ground heights, `
+    + `about ${e.mb} MB before compression, ${e.requests} Earth Engine requests.`;
+  $('areaname').value = name;
+  $('areaform').style.display = 'block';
+  $('areajob').textContent = 'Check the orange box on the map, then Download.';
+  $('areajob').style.color = '#9e9e9e';
+}
+$('areamission').onclick = () => {
+  if (!M || !M.wps || !M.wps.length) { $('areajob').textContent = 'Open a mission first.'; return; }
+  const pts = [...M.wps.map(w => [w.lat, w.lon]), [M.homePt.lat, M.homePt.lon]];
+  const b = L.latLngBounds(pts), lat = b.getCenter().lat;
+  const dy = AREA_PAD_M / 110574, dx = AREA_PAD_M / (111320 * Math.cos(lat * Math.PI / 180));
+  const padded = L.latLngBounds([b.getSouth() - dy, b.getWest() - dx], [b.getNorth() + dy, b.getEast() + dx]);
+  map.fitBounds(padded, { padding: [20, 20] });
+  areaChoose(padded, (missionName || 'Mission area').replace(/\.mission$/i, ''));
+};
+$('areadraw').onclick = () => {   // drag a box on the map; the map does not pan meanwhile
+  areaClearBox();
+  map.dragging.disable();
+  map.getContainer().style.cursor = 'crosshair';
+  $('areajob').textContent = 'Drag a box on the map (Esc: cancel).';
+  // pointer events: press on the map's element (map events do not get through the canvas layers);
+  // move and release anywhere in the window (the pointer may end over a panel on top of the map)
+  const el = map.getContainer(), at = ev => map.mouseEventToLatLng(ev);
+  let start = null, rect = null;
+  const done = () => {
+    el.removeEventListener('pointerdown', down, true); window.removeEventListener('pointermove', move, true);
+    window.removeEventListener('pointerup', up, true); document.removeEventListener('keydown', esc);
+    map.dragging.enable(); el.style.cursor = '';
+    if (rect) rect.remove();
+  };
+  const down = ev => {
+    if (ev.button !== 0) return;
+    ev.stopPropagation(); ev.preventDefault();
+    start = at(ev);
+    rect = L.rectangle([start, start], { color: '#ffa726', weight: 2, fill: false, interactive: false }).addTo(map);
+  };
+  const move = ev => { if (start) { ev.stopPropagation(); rect.setBounds(L.latLngBounds(start, at(ev))); } };
+  const up = ev => {
+    if (!start) return;
+    ev.stopPropagation();
+    const b = L.latLngBounds(start, at(ev));
+    done();
+    areaChoose(b, 'Area ' + new Date().toISOString().slice(0, 10));
+  };
+  const esc = ev => { if (ev.key === 'Escape') { done(); $('areajob').textContent = ''; } };
+  el.addEventListener('pointerdown', down, true); window.addEventListener('pointermove', move, true);
+  window.addEventListener('pointerup', up, true);
+  document.addEventListener('keydown', esc);
+};
+$('areago').onclick = async () => {
+  if (!areaPending) return;
+  try { await areaPostJson({ op: 'download', bbox: areaPending, name: $('areaname').value }); }
+  catch (e) { $('areajob').textContent = 'Not downloaded: ' + e.message; $('areajob').style.color = '#ff8a80'; return; }
+  areaClearBox();
+  areaWas = 'running';
+  areaRefresh();
+};
+$('areaback').onclick = () => { areaClearBox(); $('areajob').textContent = ''; };
+$('areastop').onclick = async () => { try { await areaPostJson({ op: 'cancel' }); } catch (e) { /* refreshed below */ } areaRefresh(); };
+areaRefresh();
 function setLegend() {
   const city = hasCity && map.hasLayer(cityLayer);
   $('legend').firstChild.textContent = city
