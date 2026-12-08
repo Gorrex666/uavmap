@@ -15,14 +15,17 @@ import mission_io as mio
 SETTABLE = ("WAYPOINT", "POSHOLD_TIME", "LAND")
 
 
-def _geo(text, m):
-    """The mission_io items the route check shows, in the same order as analysis.parse_mission."""
-    tags = re.findall(r"<missionitem\b[^>]*>", text, re.I)
+def _geo(text, m, mission=1):
+    """The mission_io items the route check shows, in the same order as analysis.parse_mission
+    (of one mission of the file: mission 1 is the first)."""
+    tags = analysis.mission_items(text)
     its = mio.items(m)
     if len(tags) != len(its):
         raise mio.MissionError("could not match the waypoints of this file")
     out = []
-    for tag, it in zip(tags, its):
+    for (n, tag), it in zip(tags, its):
+        if n != mission:
+            continue
         a = re.search(r'action\s*=\s*"([^"]*)"', tag, re.I)
         if a and not re.fullmatch("WAYPOINT|POSHOLD_TIME|LAND", a.group(1), re.I):
             continue
@@ -51,8 +54,13 @@ def edit(body):
     """{mission, op: move|alt|set|delete|insert|add, index, where, lat, lon, alt,
     type, speed (m/s, empty = default), hold (s)} -> {mission, wps}"""
     text = body["mission"]
+    mission = body.get("mission_no") or 1
+    if isinstance(mission, bool) or not isinstance(mission, int) or mission < 1:
+        raise mio.MissionError("mission_no must be 1 or more")
     m = mio.parse(text)
-    geo = _geo(text, m)
+    geo = _geo(text, m, mission)
+    if not geo:
+        raise mio.MissionError(f"this file has no mission {mission}")
     op = body.get("op")
 
     def target():
@@ -126,7 +134,7 @@ def edit(body):
     else:
         raise mio.MissionError(f"unknown edit {op!r}")
     out = mio.to_xml(m, "keep", stamp=False)
-    return {"mission": out, "wps": analysis.parse_mission(out)}
+    return {"mission": out, "wps": analysis.parse_mission(out, mission)}
 
 
 def export(body, mode):

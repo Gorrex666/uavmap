@@ -293,7 +293,7 @@ class Handler(mwp_feed.Handler):
                     raise ValueError("Mission file too large")
                 body = json.loads(self.rfile.read(size))
                 analysis.set_preset(body.get("preset") or args.preset)
-                e = analysis.estimate(body["mission"], home=body.get("home"), **alt_args(body))
+                e = analysis.estimate(body["mission"], home=body.get("home"), mission=mission_no(body), **alt_args(body))
                 e["los_on"] = los_on()
                 return self.reply(e)
             except Exception as e:
@@ -400,6 +400,16 @@ def city_cover():
 def los_on():
     """Line of sight with every check: config.ini [performance] line_of_sight, unless --no-los."""
     return bool(los_settings.value("performance", "line_of_sight") and not args.no_los)
+
+
+def mission_no(body):
+    """Which mission of the file (1 = the first; a file can hold several, each ending with flag 165)."""
+    v = body.get("mission_no", 1)
+    if v is None:
+        return 1
+    if isinstance(v, bool) or not isinstance(v, int) or v < 1:
+        raise ValueError("mission_no must be 1 or more")
+    return v
 
 
 def alt_args(body):
@@ -519,7 +529,8 @@ def compute(path, body):
     The same mission, home, precision, settings and data always give the same result."""
     text = body["mission"]
     analysis.set_preset(body.get("preset") or args.preset)   # this thread only; values read now
-    wps = analysis.parse_mission(text)
+    mission = mission_no(body)
+    wps = analysis.parse_mission(text, mission)
     home = body.get("home")
     hp = analysis.choose_home(text, wps, home)
     city = [analysis.CITY.source, list(analysis.CITY.bbox), analysis.CITY.stamp] if analysis.CITY else None
@@ -551,7 +562,7 @@ def compute(path, body):
             t0 = time.time()
             if home:
                 print(f"Analyzing from home {home.get('src', '?')} {float(home['lat']):.6f}, {float(home['lon']):.6f} ...")
-            result = analysis.analyze(text, fake=args.fake_obstacles, home=home)
+            result = analysis.analyze(text, fake=args.fake_obstacles, home=home, mission=mission)
             if home:
                 print(f"Analysis done in {time.time() - t0:.0f} s")
             result["text"] = text
@@ -574,7 +585,8 @@ def compute(path, body):
                         los_progress["stage_started"] = time.time()
                     los_progress.update(stage=stage, done=done, total=total)
             try:
-                result = analysis.line_of_sight(text, fake=args.fake_obstacles, home=home, progress=note, **alts)
+                result = analysis.line_of_sight(text, fake=args.fake_obstacles, home=home, progress=note,
+                                                mission=mission, **alts)
             finally:
                 with los_lock:
                     if los_progress["owner"] == mine:

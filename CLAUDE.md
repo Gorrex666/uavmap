@@ -61,7 +61,9 @@ User docs: README.md (GitHub), README.txt (full manual), FIELD_INSTALL.txt.
   `city.py`: queries on it and map tiles (one read-only connection per thread, closed by `weakref.finalize` when
   the thread ends: each web request is a thread). `app.py` `swap_city()` installs new data while running
   (closes the old file first: Windows cannot replace an open file). Page: Building data box.
-- `mission_io.py`: lossless read/write of INAV/mwp `.mission` files; `mission_edit.py`: waypoint edits through it
+- `mission_io.py`: lossless read/write of INAV/mwp `.mission` files; `mission_edit.py`: waypoint edits through it.
+  A file can hold several missions (each ends with flag 165): one is checked and edited at a time
+  (`mission_no` in the requests, `analysis.mission_items()` / `parse_mission(text, mission)`; the page's mission menu).
 - `radio_feed.py`: CRSF reader (USB serial or UDP); reads config.ini (`config()`, which also converts an older
   file once). `config_layout.py`: every setting, its default and its note; `render()` is the default config.ini
   (settings first, README at the end; config.ini.example is a copy). A new setting goes there; bump `MARK`
