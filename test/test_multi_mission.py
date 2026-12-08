@@ -1,5 +1,6 @@
 """Files with several missions (each ends with flag 165): one is checked and edited at a time."""
 import unittest
+from pathlib import Path
 
 try:
     import numpy  # noqa: F401
@@ -32,7 +33,7 @@ class MultiMissionTest(unittest.TestCase):
         self.assertEqual([w["alt"] for w in two], [70, 75, 80])
         with self.assertRaisesRegex(ValueError, "holds 2 missions"):
             analysis.parse_mission(TWO, 3)
-        demo = open(__file__.replace("test/test_multi_mission.py", "demo/demo_flight.mission")).read()
+        demo = (Path(__file__).resolve().parent.parent / "demo" / "demo_flight.mission").read_text()
         self.assertEqual(analysis.mission_count(demo), 1)
 
     def test_the_route_check_says_which_mission(self):

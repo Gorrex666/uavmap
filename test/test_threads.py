@@ -83,10 +83,17 @@ class BatchTest(unittest.TestCase):
     def test_worker_threads_use_this_requests_precision(self):
         custom = dict(los_settings.parse("")[0])
         custom["custom_preset", "bin_m"] = 3.0
+        # the first two jobs wait for each other, so they surely run on two threads at once
+        # (8 tiny jobs could all be done by the pool's first thread, as on Windows)
+        both = threading.Barrier(2, timeout=10)
+
+        def job(k):
+            if k < 2:
+                both.wait()
+            return analysis.P.name(), analysis.P["bin_m"], threading.get_ident()
         with patch.object(los_settings, "get", lambda: (custom, [])):
             analysis.set_preset("CUSTOM")
-            seen = analysis.run_parallel(lambda _: (analysis.P.name(), analysis.P["bin_m"], threading.get_ident()),
-                                         list(range(8)), 4)
+            seen = analysis.run_parallel(job, list(range(8)), 4)
         self.assertEqual({(n, b) for n, b, _ in seen}, {("CUSTOM", 3.0)})
         self.assertGreater(len({t for _, _, t in seen}), 1)   # really on other threads
 

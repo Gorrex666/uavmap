@@ -91,6 +91,8 @@ User docs: README.md (GitHub), README.txt (full manual), FIELD_INSTALL.txt.
   the Windows build keeps data in `%LOCALAPPDATA%\uavmap`. `version.py`: the version number.
 - `packaging/windows/`: `uavmap_win.py` (entry of uavmap.exe: browser, project ID, `--sign-in`,
   `--selftest`, building file drop), PyInstaller spec, Inno Setup script, icon
+- `.github/workflows/checks.yml`: the checks above on every pull request and push to main (Linux: everything
+  plus the Windows self-test's library/city/rays part; Windows: the Python tests).
 - `.github/workflows/release.yml`: builds and publishes releases (see Releases below)
 
 ## Rules
@@ -111,8 +113,8 @@ User docs: README.md (GitHub), README.txt (full manual), FIELD_INSTALL.txt.
 ## Workflow
 
 - Every change goes on its own branch with a pull request. Never push to `main` directly.
-- Merge your own pull requests yourself, right after the checks in "Run and test" pass
-  (the user chose this). Then tell the user to run `git pull` in `~/Downloads/uavmap`.
+- Merge your own pull requests yourself, right after the checks in "Run and test" pass, here and on
+  GitHub (the `checks` workflow on the pull request; the user chose this). Then tell the user to run `git pull` in `~/Downloads/uavmap`.
 - If a check fails or GitHub refuses the merge, leave the pull request open and say why.
 
 ## Releases
