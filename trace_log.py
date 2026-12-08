@@ -35,7 +35,7 @@ _stack_file = None
 
 
 def enabled():
-    return radio_feed.config().get("trace", True)
+    return radio_feed.config().get("trace", False)
 
 
 def write(rec):
