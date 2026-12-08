@@ -704,7 +704,7 @@ CONFIG_TEXT = config_layout.render()
 ALTITUDE_MODES = ("asl", "relative", "keep")   # [waypoints] altitude_mode, asl = default
 _config = {"mtime": None, "values": {"invert_pitch": True, "invert_roll": False, "record_flights": True,
                                      "altitude_mode": "asl", "udp_port": None, "recheck_delay_s": 3.0,
-                                     "trace": True, "panel_style": "pfd",
+                                     "trace": False, "panel_style": "pfd",
                                      "building_layers": ["city", "openbuildings"],
                                      "cells_series": 6, "cells_parallel": 2, "cell_mohm": 16.0,
                                      "hud_max_rate": 30.0, "waypoint_max_rate": 30.0, "map_max_rate": 10.0,
@@ -847,7 +847,7 @@ def config():
                 "altitude_mode": cp.get("waypoints", "altitude_mode", fallback="asl").strip().lower(),
                 "udp_port": cp.getint("telemetry", "udp_port", fallback=None),
                 "recheck_delay_s": cp.getfloat("waypoints", "recheck_delay_s", fallback=3.0),
-                "trace": cp.getboolean("debug", "trace", fallback=True),
+                "trace": cp.getboolean("debug", "trace", fallback=False),
                 "panel_style": cp.get("horizon", "panel_style", fallback="pfd").strip().lower(),
                 "altitude_marker": cp.getboolean("horizon", "altitude_marker", fallback=True),
                 "marker_mode": cp.get("horizon", "marker_mode", fallback="normal").strip().lower(),

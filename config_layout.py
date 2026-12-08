@@ -10,7 +10,7 @@ import textwrap
 
 import adsb_feed
 
-MARK = "# uavmap settings (layout 10)."
+MARK = "# uavmap settings (layout 11)."
 
 # (section, one-line summary for the map of the file, [group of (key, default, note), ...])
 # A blank line separates the groups of a section.
@@ -236,8 +236,9 @@ SECTIONS = [
         ("diagnostic_keep_files", "10", "Keep this many CSV files; older ones are deleted."),
     ]]),
     ("debug", "tracing problems", [[
-        ("trace", "yes", "Record what the page and the app do (edits, route checks, slow steps, errors) "
-         "in logs/trace_<date>.jsonl; if the page freezes, also what it was doing. Small files. no = off."),
+        ("trace", "no", "yes = record what the page and the app do (edits, route checks, slow steps, errors) "
+         "in logs/trace_<date>.jsonl; if the page freezes, also what it was doing. Turn on to track down "
+         "a problem. no = off (default)."),
     ]]),
 ]
 
@@ -246,7 +247,8 @@ KNOWN = {name: [key for group in groups for key, _, _ in group] for name, _, gro
 RENAMED = {("adsb", "animation_fps"): ("map", "aircraft_icon_rate")}
 # old defaults that changed: a file still holding the old default gets the new one when converted
 # (a value the user chose stays)
-UPGRADED = {("adsb", "sources"): ("adsb.fi, airplanes.live", "adsb.fi, airplanes.live, adsb.lol")}
+UPGRADED = {("adsb", "sources"): ("adsb.fi, airplanes.live", "adsb.fi, airplanes.live, adsb.lol"),
+            ("debug", "trace"): ("yes", "no")}
 
 
 def defaults():

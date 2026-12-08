@@ -32,6 +32,7 @@ logs/
 *.bak
 *.bak[0-9]*
 *.before_*
+*.backup
 
 # Made by install_launcher.sh on each machine
 start_standalone.sh

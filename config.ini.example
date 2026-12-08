@@ -1,4 +1,4 @@
-# uavmap settings (layout 10). Notes on every setting: README at the end of this file.
+# uavmap settings (layout 11). Notes on every setting: README at the end of this file.
 # Edit a value and save (here, or in the config.ini box at the bottom of the page's left
 # panel): the app uses most settings at once, no restart. Updates never replace this file.
 
@@ -130,7 +130,7 @@ diagnostic_max_size_mb = 20
 diagnostic_keep_files = 10
 
 [debug]
-trace = yes
+trace = no
 
 # ==========================================================================================
 # README
@@ -477,7 +477,7 @@ trace = yes
 #
 # ---- [debug] -----------------------------------------------------------------------------
 # Tracing problems.
-# trace = yes
-#     Record what the page and the app do (edits, route checks, slow steps, errors) in
-#     logs/trace_<date>.jsonl; if the page freezes, also what it was doing. Small files. no
-#     = off.
+# trace = no
+#     yes = record what the page and the app do (edits, route checks, slow steps, errors) in
+#     logs/trace_<date>.jsonl; if the page freezes, also what it was doing. Turn on to track
+#     down a problem. no = off (default).
