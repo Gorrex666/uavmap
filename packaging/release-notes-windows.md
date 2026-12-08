@@ -4,6 +4,7 @@ Mission check and live telemetry map for INAV aircraft, for Windows 10 and 11 (6
 
 ### New in VERSION
 
+- **Uninstalling now removes everything** uavmap made: the program, the data folder (`%LOCALAPPDATA%\uavmap`: settings, city data, missions, recordings, downloaded areas), temporary files, and, if you say yes, the Earth Engine sign-in. Back up `%LOCALAPPDATA%\uavmap` first if you want to keep any of it. Updating keeps it all, as before.
 - **Fixed: "Too many concurrent aggregations" from Earth Engine stopped long checks.** Each ray outside the city data is one aggregation in Earth Engine, which has a fixed limit on how many run at once. The route check and the line of sight now share one limit (`config.ini [performance] ee_parallel`), and a "too busy" answer is no longer an error: the app sends fewer requests at once, waits (2 s, growing to 1 min) and tries again, and splits a big request in half if needed. The terminal says when this happens.
 - **Fixed: aircraft networks showing "no data" and "limiting requests".** Two of the three free networks changed their rules in late 2026:
   - **airplanes.live** now answers only computers that feed it a receiver's data (others get "403 Forbidden"). It is no longer asked by default. If you feed airplanes.live, add it back in `config.ini [adsb] sources`. If it refuses, the status box says "refused (403)" and why, and it is asked again only every 30 minutes.
@@ -95,7 +96,7 @@ The installer is not signed, so Windows may show "Windows protected your PC": cl
 
 - **uavmap** (Start menu / desktop): starts the app and opens it in the browser. The first time it asks for your Earth Engine Cloud project ID (Enter skips it).
 - **uavmap - Earth Engine sign-in**: sign in once, to check new missions.
-- **uavmap data folder** (`%LOCALAPPDATA%\uavmap`): `config.ini`, city data, missions, recordings. Kept when you update or uninstall.
+- **uavmap data folder** (`%LOCALAPPDATA%\uavmap`): `config.ini`, city data, missions, recordings, downloaded areas. Kept when you update; **uninstalling deletes it** with everything else uavmap made (it asks before removing the Earth Engine sign-in, which other Earth Engine programs share).
 - Windows Firewall asks once: allow it, for telemetry over WiFi (UDP).
 - Radio over USB: pick the radio's COM port in the page (Device Manager → Ports shows which one).
 - Building data: in the page, **Building data** → **Import file** (Buenos Aires: tejido.zip from BA Data) ([docs/BUILDING_DATA.md](https://github.com/Gorrex666/uavmap/blob/main/docs/BUILDING_DATA.md)).
