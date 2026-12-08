@@ -41,7 +41,8 @@ class SavedChecksTest(unittest.TestCase):
                   patch.object(analysis, "CITY", None),
                   patch.object(los_settings, "get", lambda: los_settings.parse("")),
                   # made-up heights, saved as if real (the app never saves them itself)
-                  patch.object(analysis, "analyze", lambda text, fake=False, home=None: real(text, True, home))):
+                  patch.object(analysis, "analyze",
+                               lambda text, fake=False, home=None, mission=1: real(text, True, home, mission))):
             p.start()
             self.addCleanup(p.stop)
         self.cache = cache
