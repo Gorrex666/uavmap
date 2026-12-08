@@ -2,8 +2,11 @@
 ; Build after PyInstaller, from the repository root:
 ;   ISCC.exe /DAppVersion=0.1 packaging\windows\uavmap.iss
 ; Installs for the current user only (no administrator rights, no UAC prompt).
-; Settings, city data, tiles, missions and recordings live in %LOCALAPPDATA%\uavmap
-; and are kept when uavmap is uninstalled or updated.
+; Settings, city data, tiles, missions, recordings and downloaded areas live in %LOCALAPPDATA%\uavmap.
+; Uninstalling removes EVERYTHING the program made: the program folder, that whole data folder,
+; its temporary folders and, when the user says yes (always when silent), the Earth Engine
+; sign-in. An update keeps the data: installing a new version over the old one does not run
+; the uninstaller.
 
 #ifndef AppVersion
   #define AppVersion "0.0"
@@ -40,6 +43,18 @@ Source: "..\..\dist\uavmap\*"; DestDir: "{app}"; Flags: recursesubdirs createall
 [Dirs]
 Name: "{localappdata}\uavmap"
 
+[UninstallRun]
+; a running uavmap keeps files open (Windows cannot delete them): stop it first
+Filename: "{sys}\taskkill.exe"; Parameters: "/F /T /IM uavmap.exe"; Flags: runhidden waituntilterminated; RunOnceId: "StopUavmap"
+
+[UninstallDelete]
+; everything uavmap wrote: settings, city data, tiles, missions, recordings, logs, downloaded areas
+Type: filesandordirs; Name: "{localappdata}\uavmap"
+; anything left in the program folder (files written there after installing)
+Type: filesandordirs; Name: "{app}"
+; temporary folders of building imports and self-tests
+Type: filesandordirs; Name: "{%TEMP}\uavmap-*"
+
 [Icons]
 Name: "{group}\uavmap"; Filename: "{app}\uavmap.exe"; Comment: "Mission check and live telemetry (opens in the browser)"
 Name: "{group}\uavmap - Earth Engine sign-in"; Filename: "{app}\uavmap.exe"; Parameters: "--sign-in"; Comment: "Sign in once, to check new missions"
@@ -48,3 +63,24 @@ Name: "{autodesktop}\uavmap"; Filename: "{app}\uavmap.exe"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\uavmap.exe"; Description: "Start uavmap"; Flags: nowait postinstall skipifsilent
+
+[Code]
+// The Earth Engine sign-in (uavmap --sign-in) is kept by the Earth Engine library in
+// %USERPROFILE%\.config\earthengine, where other programs that use Earth Engine read it too:
+// asked before it goes (removed without asking in a silent uninstall).
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  Dir: String;
+begin
+  if CurUninstallStep = usPostUninstall then
+  begin
+    Dir := ExpandConstant('{%USERPROFILE}\.config\earthengine');
+    if DirExists(Dir) then
+    begin
+      if UninstallSilent or (MsgBox('Also remove the Earth Engine sign-in (' + Dir + ')?' + #13#10#13#10 +
+          'Other programs on this computer that use Earth Engine would then need to sign in again.',
+          mbConfirmation, MB_YESNO) = IDYES) then
+        DelTree(Dir, True, True, True);
+    end;
+  end;
+end;
