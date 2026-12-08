@@ -364,3 +364,49 @@ test("bearing on the label is from the drone; none without a drone position", ()
     ADSB.render(data, 0);
     assert.doesNotMatch(html(), /°/);
 });
+
+test("a new report is blended in over smoothing_ms instead of jumping", () => {
+    const { ADSB, markers, advance } = setup();
+    const east = m => m.getLatLng().lng * 111195;
+    const plane = { id: "a1", lat: 0, lon: 0, altitude_m: 300, track: 90, speed_mps: 100, age_ms: 0,
+                    quality: "fresh", stale_in_ms: 8000, expire_in_ms: 15000 };
+    const data = (p, settings = {}) => ({ source: "adsb.fi", active: true, status: "connected",
+                                          center: [0, 0], settings, aircraft: [p] });
+    ADSB.render(data(plane), 0);
+    const [marker] = markers;
+    for (let i = 0; i < 60; i++) advance(1000 / 60);
+    assert.ok(Math.abs(east(marker) - 100) < 1, east(marker));
+    // the next report says it is 30 m behind the glide (it slowed, or the timing differed)
+    ADSB.render(data({ ...plane, lon: 70 / 111195 }), 1000);
+    assert.ok(Math.abs(east(marker) - 100) < 1, east(marker));      // no jump back
+    let last = east(marker), step = 0;
+    for (let i = 0; i < 60; i++) {
+        advance(1000 / 60);
+        step = Math.max(step, Math.abs(east(marker) - last));
+        last = east(marker);
+    }
+    assert.ok(Math.abs(east(marker) - 170) < 1, east(marker));      // on the new glide after 1 s
+    assert.ok(step < 3, step);   // at most 3 m a frame (100 m/s is 1.7 m a frame): no visible jump
+
+    // polls with the same report (4 a second) do not restart anything
+    const report = { ...plane, lon: 70 / 111195 };
+    ADSB.render(data({ ...report, age_ms: 1000 }), 2000);
+    assert.ok(Math.abs(east(marker) - 170) < 1, east(marker));
+
+    // smoothing_ms = 0: the old way, straight to the new report
+    ADSB.render(data({ ...plane, lon: 100 / 111195 }, { smoothing_ms: "0" }), 2000);
+    assert.ok(Math.abs(east(marker) - 100) < 1, east(marker));
+});
+
+test("a correction of more than a kilometre is a real jump: no blending", () => {
+    const { ADSB, markers, advance } = setup();
+    const plane = { id: "a1", lat: 0, lon: 0, altitude_m: 300, track: 90, speed_mps: 100, age_ms: 0,
+                    quality: "fresh", stale_in_ms: 8000, expire_in_ms: 15000 };
+    const data = p => ({ source: "adsb.fi", active: true, status: "connected", center: [0, 0],
+                         settings: {}, aircraft: [p] });
+    ADSB.render(data(plane), 0);
+    const [marker] = markers;
+    advance(500);
+    ADSB.render(data({ ...plane, lon: 0.03 }), 500);   // 3.3 km away
+    assert.ok(Math.abs(marker.getLatLng().lng - 0.03) < 1e-6, marker.getLatLng().lng);
+});
