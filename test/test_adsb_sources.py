@@ -16,7 +16,7 @@ class SourcesTest(unittest.TestCase):
         return {**adsb_feed.DEFAULTS, **extra}
 
     def test_sources_setting(self):
-        self.assertEqual(adsb_live.sources(self.settings()), ["adsb.fi", "adsb.lol"])
+        self.assertEqual(adsb_live.sources(self.settings()), ["adsb.fi", "adsb.lol", "opensky"])
         self.assertEqual(adsb_live.sources({"sources": " Airplanes.live "}), ["airplanes.live"])
         self.assertEqual(adsb_live.sources({"sources": "nonsense"}), ["adsb.fi"])
         self.assertEqual(adsb_live.sources({"sources": "adsb.fi, adsb.fi"}), ["adsb.fi"])

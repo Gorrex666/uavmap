@@ -14,7 +14,7 @@ from paths import APP, DATA
 DEFAULTS = {
     "enabled": "yes",
     "airport": "SABE",
-    "sources": "adsb.fi, adsb.lol",
+    "sources": "adsb.fi, adsb.lol, opensky",
     "adsblol_api_key": "",
     "refresh_ms": "250",
     "live_refresh_ms": "1000",

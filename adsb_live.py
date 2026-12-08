@@ -37,12 +37,19 @@ PROVIDERS = {
     "adsb.fi": API + "/lat/{lat:.6f}/lon/{lon:.6f}/dist/{nm}",
     "airplanes.live": "https://api.airplanes.live/v2/point/{lat:.6f}/{lon:.6f}/{nm}",
     "adsb.lol": "https://api.adsb.lol/v2/lat/{lat:.6f}/lon/{lon:.6f}/dist/{nm}",   # ODbL; key optional
+    # OpenSky Network, no account: its own receivers, a box instead of a circle, its own answer
+    # format (from_opensky()), 400 credits a day per IP (1 a request for a box up to 25 sq deg),
+    # positions every 10 s. Non-commercial use.
+    "opensky": ("https://opensky-network.org/api/states/all?lamin={lamin:.4f}&lomin={lomin:.4f}"
+                "&lamax={lamax:.4f}&lomax={lomax:.4f}&extended=1"),
 }
 # Networks with a daily allowance per IP: requests a day (no key, with a key) until their own
 # x-ratelimit headers say otherwise. adsb.lol (late 2026): 500 a day per IP without a key; a free
 # key from https://www.adsb.lol/mmb gives 1,000 (ad hoc) or 7,200 (feeders). Asked every second,
 # 500 last 8 minutes, then every answer is a 429 until the reset (00:00 UTC).
-DAILY = {"adsb.lol": (500, 7200)}
+# OpenSky (no account): 400 credits a day; X-Rate-Limit-Remaining in each answer, refilled daily.
+DAILY = {"adsb.lol": (500, 7200), "opensky": (400, 400)}
+MIN_INTERVAL = {"opensky": 10}   # s: anonymous OpenSky positions change only every 10 s
 KEYS = {"adsb.lol": "adsblol_api_key"}   # config.ini [adsb] setting -> sent as x-api-key
 USE = 0.9          # spend at most this share of a daily allowance
 REFUSED_S = 1800   # after a 403 (airplanes.live: feeders only since Aug 2026) ask again after 30 min
@@ -89,6 +96,64 @@ def merge(answers, now):
             if key not in best or row["seen_pos"] < best[key]["seen_pos"]:
                 best[key] = row
     return {"now": now, "ac": list(best.values())}
+
+
+# OpenSky aircraft category (extended=1) -> ADS-B emitter category, as readsb reports it
+OPENSKY_CATEGORY = {2: "A1", 3: "A2", 4: "A3", 5: "A4", 6: "A5", 7: "A6", 8: "A7", 9: "B1", 10: "B2",
+                    11: "B3", 12: "B4", 14: "B6", 15: "B7", 16: "C1", 17: "C2", 18: "C3", 19: "C4", 20: "C5"}
+
+
+def from_opensky(payload):
+    """OpenSky /states/all (one array per aircraft; metres, m/s, Unix seconds) -> readsb rows
+    (feet, knots, seen_pos), so it merges with the other networks' answers."""
+    if not isinstance(payload, dict) or numeric(payload.get("time")) is None:
+        raise ValueError("not an OpenSky answer")
+    now = payload["time"]
+    rows = []
+    for s in payload.get("states") or []:
+        if not isinstance(s, list) or len(s) < 17 or not isinstance(s[0], str):
+            continue
+        seen, lon, lat = numeric(s[3]), numeric(s[5]), numeric(s[6])
+        if seen is None or lat is None or lon is None:
+            continue
+        row = {"hex": s[0].strip(), "lat": lat, "lon": lon, "seen_pos": max(0, now - seen)}
+        if isinstance(s[1], str) and s[1].strip():
+            row["flight"] = s[1]
+        baro, geom, speed, track, rate = (numeric(s[i]) for i in (7, 13, 9, 10, 11))
+        if s[8] is True:
+            row["alt_baro"] = "ground"
+        else:
+            if baro is not None:
+                row["alt_baro"] = baro / 0.3048
+            if geom is not None:
+                row["alt_geom"] = geom / 0.3048
+        if speed is not None:
+            row["gs"] = speed / 0.514444
+        if track is not None:
+            row["track"] = track
+        if rate is not None:
+            row["baro_rate"] = rate * 196.850
+        if isinstance(s[14], str):
+            row["squawk"] = s[14]
+        if len(s) > 17 and s[17] in OPENSKY_CATEGORY:
+            row["category"] = OPENSKY_CATEGORY[s[17]]
+        if s[16] == 2:
+            row["type"] = "mlat"
+        rows.append(row)
+    return {"now": now, "ac": rows}
+
+
+CONVERT = {"opensky": from_opensky}
+
+
+def box(center, radius_km):
+    """(lamin, lomin, lamax, lomax) around center, at most 25 square degrees (1 OpenSky credit)."""
+    lat, lon = center
+    dlat = radius_km / 111.32
+    dlon = radius_km / (111.32 * max(0.01, math.cos(math.radians(lat))))
+    shrink = min(1.0, math.sqrt(25 / (4 * dlat * dlon)))
+    dlat, dlon = dlat * shrink, dlon * shrink
+    return max(-90, lat - dlat), max(-180, lon - dlon), min(90, lat + dlat), min(180, lon + dlon)
 
 
 def numeric(value):
@@ -288,9 +353,13 @@ def fetch_raw(center, settings, provider="adsb.fi"):
     radius_nm = min(250, math.ceil(radius_km / 1.852))
     timeout = min(10, config_number(settings["timeout_ms"], 3000, 500) / 1000)
     key = api_key(settings, provider)
-    body = _links[provider].get(PROVIDERS[provider].format(lat=lat, lon=lon, nm=radius_nm), timeout,
-                                {"x-api-key": key} if key else None)
+    lamin, lomin, lamax, lomax = box(center, radius_km)
+    url = PROVIDERS[provider].format(lat=lat, lon=lon, nm=radius_nm,
+                                     lamin=lamin, lomin=lomin, lamax=lamax, lomax=lomax)
+    body = _links[provider].get(url, timeout, {"x-api-key": key} if key else None)
     payload = json.loads(body)
+    if provider in CONVERT:
+        payload = CONVERT[provider](payload)
     if payload_time(payload) is None or not isinstance(payload.get("ac"), list):
         raise ValueError("not an aircraft answer")
     return payload, time.time()
@@ -313,11 +382,14 @@ def first_int(value):
 
 
 def quota(headers):
-    """(limit, remaining, seconds to reset) from x-ratelimit-* headers; None where missing."""
+    """(limit, remaining, seconds to reset) from x-ratelimit-* headers (adsb.lol) or OpenSky's
+    X-Rate-Limit-Remaining / X-Rate-Limit-Retry-After-Seconds; None where missing."""
     if headers is None:
         return None, None, None
-    get = lambda name: first_int(headers.get(name))
-    limit, remaining, reset = get("x-ratelimit-limit"), get("x-ratelimit-remaining"), get("x-ratelimit-reset")
+    get = lambda *names: next((v for v in (first_int(headers.get(n)) for n in names) if v is not None), None)
+    limit = get("x-ratelimit-limit")
+    remaining = get("x-ratelimit-remaining", "x-rate-limit-remaining")
+    reset = get("x-ratelimit-reset", "x-rate-limit-retry-after-seconds")
     if reset is not None and reset > 1_000_000_000:   # a time stamp, not seconds
         reset = max(0, reset - time.time())
     return limit, remaining, reset
@@ -331,9 +403,17 @@ def budget(provider, settings, headers=None):
         return 0, None
     limit, remaining, reset = quota(headers)
     limit = limit or DAILY[provider][1 if api_key(settings, provider) else 0]
+    if remaining is not None and not reset:
+        reset = to_utc_midnight()   # OpenSky says what is left, not when it refills (daily)
     if remaining is not None and reset:
-        return reset / max(1, remaining * USE), limit
-    return 86400 / (limit * USE), limit
+        return max(MIN_INTERVAL.get(provider, 0), reset / max(1, remaining * USE)), limit
+    return max(MIN_INTERVAL.get(provider, 0), 86400 / (limit * USE)), limit
+
+
+def to_utc_midnight(now=None):
+    """Seconds to the next 00:00 UTC (at least 60)."""
+    now = time.time() if now is None else now
+    return max(60.0, 86400 - now % 86400)
 
 
 def wait_text(seconds):
@@ -449,7 +529,8 @@ class LiveFeed:
                     backoff = max(interval, 30 if error.code in (400, 401, 404, 429) else 0, wait, retry)
                     if error.code == 429 and allowance:
                         note = (f"{allowance} requests a day used up, next try in {wait_text(backoff)}"
-                                + ("" if api_key(settings, provider) else "; a free key raises it"))
+                                + ("" if provider not in KEYS or api_key(settings, provider)
+                                   else "; a free key raises it"))
             except (OSError, ValueError, HTTPException):
                 status = "unavailable"
                 backoff = max(interval, retry)
