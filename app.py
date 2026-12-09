@@ -206,7 +206,7 @@ class Handler(mwp_feed.Handler):
             if args.fake_obstacles:
                 return self.reply({"asl": None, "ground": None, "src": None})
             try:
-                self.reply(analysis.ob_at(lon, lat))
+                self.reply(analysis.ob_at(lon, lat, ee_ok=not EE["problem"]))
             except Exception as e:
                 self.reply({"error": str(e)[:200]}, 400)
         elif self.path == "/api/info":

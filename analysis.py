@@ -25,6 +25,7 @@ import struct
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FutureTimeout
 
 import numpy as np
 
@@ -270,48 +271,61 @@ def roof_tile_url():
     return m["tile_fetcher"].url_format
 
 
-OB_AT = collections.OrderedDict()   # (lon, lat to ~1 m) -> answer, newest last
+OB_AT = collections.OrderedDict()   # (lon, lat to ~1 m) -> Earth Engine answer, newest last
 OB_AT_MAX = 5000
+OB_EE_TIMEOUT_S = 8      # a mouse readout waits this long for Earth Engine
+OB_EE_PAUSE_S = 30       # after no answer: don't ask again for this long (offline: no waiting on every move)
 _ob_lock = threading.Lock()
+_ob_pool = ThreadPoolExecutor(2, thread_name_prefix="ob_at")
+_ob_ee_pause = [0.0]
 
 
-def ob_at(lon, lat):
-    """Open Buildings at one point, as the map's Open Buildings layer shows it (the mouse readout):
-    {"asl": roof m ASL or None (no building), "ground": m ASL or None, "src": "earthengine" | "area"}.
-    Earth Engine first (the same roof image as the map); without it (offline), a downloaded area
-    that holds the point: there only the obstacle (roof, else the surface) is known."""
+def ob_at(lon, lat, ee_ok=True):
+    """Open Buildings at one point for the mouse readout, without internet where it can:
+    1. a downloaded area that holds the point (areas.py, on this computer): its obstacle
+       ("top": the roof where there is a building, else the surface) and ground, "src": "area";
+    2. else Earth Engine, the same roof image as the map's layer: {"asl": roof m ASL or None
+       (no building), "ground": m ASL or None, "src": "earthengine"}. Answers are kept; it waits
+       at most OB_EE_TIMEOUT_S, and after no answer it is not asked for OB_EE_PAUSE_S.
+    ee_ok=False (Earth Engine not usable): downloaded areas only."""
+    import areas
+    got = areas.at_point(lon, lat, GROUND)
+    if got:
+        meta, ob, g = got
+        return {"asl": round(ob, 1), "ground": None if g is None else round(g, 1), "src": "area",
+                "area": meta.get("name") or meta.get("id")}
     key = (round(lon, 5), round(lat, 5))
     with _ob_lock:
         if key in OB_AT:
             OB_AT.move_to_end(key)
             return OB_AT[key]
-    try:
+    outside = "not in a downloaded area"
+    if not ee_ok:
+        raise ValueError(f"{outside}, and Earth Engine is not available")
+    if time.time() < _ob_ee_pause[0]:
+        raise ValueError(f"{outside}, and Earth Engine did not answer just now (offline?)")
+
+    def ask():
         import ee
         roof, _, ground = layers()
         # asked once, without ee_call()'s waits: a mouse readout must not hold a request slot
-        # the route check or line of sight could use (a busy answer: try the area, or say so)
-        got = roof.addBands(ground).reduceRegion(
+        # the route check or line of sight could use
+        return roof.addBands(ground).reduceRegion(
             reducer=ee.Reducer.first(), geometry=ee.Geometry.Point([lon, lat]), scale=1).getInfo()
-        r, g = got.get("roof"), got.get("ground")
-        out = {"asl": None if r is None else round(float(r), 1),
-               "ground": None if g is None else round(float(g), 1), "src": "earthengine"}
-    except Exception as e:   # no internet or no Earth Engine: a downloaded area, if one holds it
-        import areas
-        who = areas.owner([(lon, lat, lon, lat)], GROUND)[0]
-        if who is None:
-            raise ValueError(f"Open Buildings height not available here ({type(e).__name__})") from e
-        a = areas.load(who)
-        ob = float(a.ob_at(np.array([lon]), np.array([lat]))[0])
-        g = float(a.g_at(np.array([lon]), np.array([lat]))[0])
-        out = {"asl": round(ob, 1) if np.isfinite(ob) else None,
-               "ground": round(g, 1) if np.isfinite(g) else None, "src": "area"}
-        return out   # not kept: Earth Engine may answer next time
+    try:
+        res = _ob_pool.submit(ask).result(timeout=OB_EE_TIMEOUT_S)
+    except Exception as e:
+        _ob_ee_pause[0] = time.time() + OB_EE_PAUSE_S
+        why = "no answer" if isinstance(e, (TimeoutError, FutureTimeout)) else type(e).__name__
+        raise ValueError(f"{outside}, and Earth Engine did not answer ({why}; offline?)") from e
+    r, g = res.get("roof"), res.get("ground")
+    out = {"asl": None if r is None else round(float(r), 1),
+           "ground": None if g is None else round(float(g), 1), "src": "earthengine"}
     with _ob_lock:
         OB_AT[key] = out
         while len(OB_AT) > OB_AT_MAX:
             OB_AT.popitem(last=False)
     return out
-
 
 
 def inside_city_local():

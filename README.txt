@@ -376,9 +376,11 @@ MAP AND GRAPH
   Zoom: up to 22 (MAP_MAX_ZOOM in static/app.js). City buildings stay sharp;
   the street map is enlarged (blurry) past zoom 19.
   Hover over a building on the map (zoom 15 or closer) to see its height.
-  Where the map shows Open Buildings, the tip shows its roof height too (asked
-  from Earth Engine once the pointer stops, so it needs internet; offline, a
-  downloaded area gives the highest point there).
+  Where the map shows Open Buildings, the tip shows its roof height too. Inside a
+  downloaded area it is read from this computer (no internet, at once): "top" is
+  the highest point of each 4 m square, the roof where there is a building, else
+  the surface. Elsewhere it is asked from Earth Engine once the pointer stops
+  (internet needed; with no answer it says so and waits 30 s before asking again).
   "Show GPS coordinates on the map" adds the pointer's position in the INAV
   mission planner format (decimal degrees, 7 decimals); clicking copies it.
   Radio altitude lines on the graph (grey): below the dotted line the radio link

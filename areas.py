@@ -383,6 +383,24 @@ def ground_at_point(lon, lat, ground):
     return float(v) if np.isfinite(v) else None
 
 
+def at_point(lon, lat, ground):
+    """The downloaded area holding one point, for the mouse readout (no internet): (meta, obstacle,
+    ground) or None. Areas with the app's ground model first, then any (the obstacle does not
+    depend on the ground model; the ground then comes from that area's model)."""
+    ms = metas()
+    for m in sorted(ms, key=lambda m: m.get("ground") != ground):   # stable: newest first within each
+        w, s, e, n = m["bbox"]
+        if not (w <= lon <= e and s <= lat <= n):
+            continue
+        a = load(m["id"])
+        ob = float(a.ob_at(np.array([lon]), np.array([lat]))[0])
+        if not np.isfinite(ob):
+            continue
+        g = float(a.g_at(np.array([lon]), np.array([lat]))[0])
+        return m, ob, (g if np.isfinite(g) else None)
+    return None
+
+
 # ---------------------------------------------------------------- download
 JOB = {"state": "idle", "done": 0, "total": 0, "error": None, "name": None, "id": None, "bbox": None}
 _stop = threading.Event()

@@ -1597,10 +1597,18 @@ function mapTip(text, ev) {
 function fmtLL(ll) { return `${ll.lat.toFixed(7)}, ${ll.lng.toFixed(7)}`; }
 function coordsOn() { return $('coords').checked; }
 function cityHere() { return hasCity && map.hasLayer(cityLayer) && map.getZoom() >= 15; }
+// a downloaded area holds this point: its Open Buildings heights are on this computer
+function inArea(ll) {
+  return areaList.some(a => { const [w, so, e, n] = a.bbox; return ll.lng >= w && ll.lng <= e && ll.lat >= so && ll.lat <= n; });
+}
 // which building data the map shows at this point: the readout follows the map
-// (city data inside its squares, Open Buildings outside them; both when the map shows both)
+// (city data inside its squares, Open Buildings outside them; both when the map shows both).
+// Inside a downloaded area Open Buildings is read from this computer, also offline, when the map
+// has no Open Buildings layer (no Earth Engine at start: its pictures come from Earth Engine).
 function roofSources(ll) {
-  const ob = buildingLayers.openbuildings && map.hasLayer(buildingLayers.openbuildings) && map.getZoom() >= 15;
+  const obWanted = buildingOrder[0] === 'all' || buildingOrder.includes('openbuildings');
+  const obLayer = buildingLayers.openbuildings && map.hasLayer(buildingLayers.openbuildings);
+  const ob = map.getZoom() >= 15 && !!(obLayer || (obWanted && !buildingLayers.openbuildings && inArea(ll)));
   if (!cityHere()) return { city: false, ob };
   const inCity = !cityCells || cityCells.has(Math.floor(ll.lng / cityCell) + ',' + Math.floor(ll.lat / cityCell));
   const both = buildingOrder[0] === 'all';
@@ -1618,7 +1626,9 @@ async function obText(ll) {
     obCache.set(key, r);
   }
   if (r.src === null) return '';   // made-up heights (testing): nothing to show
-  if (r.src === 'area') return r.asl === null ? 'Open Buildings: no data' : `top ${r.asl.toFixed(1)} m ASL (Open Buildings, downloaded area)`;
+  if (r.src === 'area')   // the highest point of each 4 m square: the roof, or the surface where there is no building
+    return `top ${r.asl.toFixed(1)} m ASL` + (r.ground !== null ? `, ${Math.max(0, r.asl - r.ground).toFixed(0)} m above ground` : '')
+      + ' (Open Buildings, downloaded area)';
   if (r.asl === null) return 'Open Buildings: no building';
   return `roof ${r.asl.toFixed(1)} m ASL (Open Buildings` + (r.ground !== null ? `, ${Math.max(0, r.asl - r.ground).toFixed(0)} m tall)` : ')');
 }
@@ -1643,12 +1653,13 @@ map.on('mousemove', e => {
   clearTimeout(hoverTimer);
   hoverTimer = setTimeout(async () => {   // ask only once the pointer pauses
     const mine = ++hoverSeq;
-    if (src.ob && !src.city) mapTip('Open Buildings: …' + (ll ? '  ·  ' + ll : ''), ev);
+    const local = inArea(e.latlng);   // downloaded area: answered from this computer at once
+    if (src.ob && !src.city && !local) mapTip('Open Buildings: …' + (ll ? '  ·  ' + ll : ''), ev);
     const parts = await roofTexts(e.latlng, src, false);
     if (mine !== hoverSeq) return;       // the pointer has moved on
     if (ll) parts.push(ll);
     mapTip(parts.join('  ·  ') || null, ev);
-  }, src.ob ? 300 : 120);   // Earth Engine: wait a little longer before asking
+  }, src.ob && !inArea(e.latlng) ? 300 : 120);   // Earth Engine: wait a little longer before asking
   if ($('maptip').style.display === 'block') mapTip($('maptip').textContent, ev);
 });
 // click: roof height (city data) and, with the option on, the coordinates (copied).

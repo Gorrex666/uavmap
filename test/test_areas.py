@@ -47,6 +47,45 @@ class AreaTest(unittest.TestCase):
             p.start()
             self.addCleanup(p.stop)
 
+    # ------------------------------------------------------------ mouse readout (offline)
+    def test_readout_inside_an_area_needs_no_internet(self):
+        aid = make_area()
+        m = json.loads((areas.DIR / f"{aid}.json").read_text())
+        a = areas.load(aid)
+        lon0, lat1, dlon, dlat = m["ob_grid"]
+        r, c = np.argwhere(a.ob > 200)[0]   # a building pixel
+        lon, lat = lon0 + (c + 0.5) * dlon, lat1 - (r + 0.5) * dlat
+
+        def no_ee(*a, **k):
+            raise AssertionError("Earth Engine asked for a point inside a downloaded area")
+        with patch.object(analysis, "layers", no_ee), patch.object(analysis, "GROUND", "fabdem"):
+            got = analysis.ob_at(lon, lat)
+            self.assertEqual(got["src"], "area")
+            self.assertEqual(got["asl"], round(a.ob[r, c] / areas.SCALE, 1))
+            self.assertEqual(got["area"], "test")
+            self.assertIsNotNone(got["ground"])
+            # Earth Engine not usable at all (offline start): areas still answer
+            self.assertEqual(analysis.ob_at(lon, lat, ee_ok=False)["src"], "area")
+            # an area made with the other ground model still gives the roof
+            with patch.object(analysis, "GROUND", "copernicus"):
+                self.assertEqual(analysis.ob_at(lon, lat)["asl"], got["asl"])
+
+    def test_readout_outside_areas_offline_says_so_at_once(self):
+        make_area()
+        calls = []
+
+        def offline(*a, **k):
+            calls.append(1)
+            raise OSError("no internet")
+        with patch.object(analysis, "layers", offline), patch.object(analysis, "_ob_ee_pause", [0.0]):
+            for _ in range(3):   # asked once, then not again for a while (no wait on every mouse move)
+                with self.assertRaisesRegex(ValueError, "not in a downloaded area"):
+                    analysis.ob_at(-58.30, -34.70)
+            self.assertEqual(len(calls), 1)
+            with self.assertRaisesRegex(ValueError, "not available"):
+                analysis.ob_at(-58.30, -34.70, ee_ok=False)
+        self.assertEqual(len(calls), 1)
+
     # ------------------------------------------------------------ boxes, list, files
     def test_box_limits_and_estimate(self):
         e = areas.estimate(BOX)
