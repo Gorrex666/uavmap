@@ -10,7 +10,7 @@
 .tp .link>div:first-child{border-right:1px solid #444;padding-right:8px}
 .tp .lq{font:22px monospace} .tp .small{font:12px monospace;color:#ddd;white-space:pre}
 .tp .head{display:flex;align-items:center;gap:6px;padding:3px 6px;user-select:none}
-.tp .head .fm{font:bold 15px monospace;flex:1} .tp .armed{color:#ff5252;font-weight:bold} .tp .disarmed{color:#9ccc65}
+.tp .head .fm{font:bold 15px monospace;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap} .tp .armed{color:#ff5252;font-weight:bold} .tp .disarmed{color:#9ccc65}
 .tp .head button{background:#3a3a3a;color:#fff;border:1px solid #555;border-radius:4px;width:24px;height:22px;padding:0;cursor:pointer;font-size:13px}
 .tp.drag .head{cursor:move}
 .tp .msg{display:none;background:#b71c1c;font-weight:bold;text-align:center;padding:3px;border-radius:4px}

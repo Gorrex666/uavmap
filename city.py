@@ -223,6 +223,48 @@ class City:
                 best = max(best, h)
         return best, suspect
 
+    def strip_max_many(self, strips, half_w, piece_m=200):
+        """strip_max() for many strips at once (a route check's samples, in order): the same
+        heights and suspects. strip_max() read and decoded the buildings again for every 2 m
+        sample (the same building up to ~20 times) and tested them one by one: on a long route
+        that took minutes. Here consecutive strips are taken in pieces of about piece_m metres:
+        the buildings of a piece are read once, in one local frame like strip_max() (a few
+        hundred metres: no measurable difference), and all its strips are tested in one go.
+        Returns (heights, suspects): lists, 0.0 / None where nothing is found."""
+        n = len(strips)
+        best, susp = np.zeros(n), np.zeros(n)
+        i = 0
+        while i < n:
+            first = strips[i][0]
+            local = Local(first[1], first[0])
+            j = i + 1   # the piece: strips whose first point is within piece_m of this one
+            while j < n and math.hypot(*local.xy(*strips[j][0])) <= piece_m:
+                j += 1
+            lons = [c[0] for s in strips[i:j] for c in s]
+            lats = [c[1] for s in strips[i:j] for c in s]
+            pad_lon, pad_lat = half_w / local.kx, half_w / local.ky
+            found = self.buildings(min(lons) - pad_lon, min(lats) - pad_lat,
+                                   max(lons) + pad_lon, max(lats) + pad_lat, local)
+            if found:
+                polys = [p for p, _ in found.values()]
+                hs = np.array([h for _, h in found.values()], float)
+                lines = []
+                for s in strips[i:j]:
+                    xy = [local.xy(*c) for c in s]
+                    if len(xy) == 1:   # as strip_max(): a 1 cm line at the point
+                        xy = [xy[0], (xy[0][0], xy[0][1] + 0.01)]
+                    lines.append(LineString(xy))
+                # the same buffer as strip_max() (shapely's method default: 16 segments per quarter)
+                areas = shapely.buffer(np.array(lines, dtype=object), half_w, quad_segs=16)
+                si, bi = shapely.STRtree(polys).query(areas, predicate="intersects")
+                np.maximum.at(best, i + si, np.maximum(hs[bi], 0.0))
+                big = hs[bi] > SUSPECT_M
+                if big.any():
+                    np.maximum.at(susp, i + si[big], hs[bi][big])
+            i = j
+        return ([float(h) for h in best],
+                [float(s) if s > 0 else None for s in susp])
+
     def line_profile(self, a, b, half_w=1.0, chunk_m=150):
         """Buildings within half_w metres of the straight line a -> b (exact footprint cut):
         [(d_from, d_to, height above ground)] in metres from a."""

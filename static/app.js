@@ -601,7 +601,7 @@ function clrCol(c) {
   return c === null || c === undefined ? t.caution : c < 0 ? t.bad : c < margin ? t.caution : t.ok;
 }
 const signed = c => (c === null || c === undefined ? '?' : (c >= 0 ? '+' : '') + Math.round(c) + ' m');
-let osdOpen = false;   // the radio obstacle list starts minimized; it stays as the user leaves it
+let osdOpen = true;   // the radio obstacle list ("Worst for radio") starts open; it stays as the user leaves it
 function osd() {
   const box = $('osd');
   if (!M) { box.style.display = 'none'; return; }
@@ -688,6 +688,34 @@ function legBearing(p) {
 // for (WP1 at the start). After the last waypoint: home.
 let nextIdx = 0, nextMission = null;   // index into M.wps, or -1 = home
 let nextOpen = true;   // – folds the card to a small tab, + opens it
+// pinIdx: the waypoint the card and the scope stay on, whatever the route matching says. Set by
+// ◀ ▶ on the card, and by moving a waypoint close to the UAV in flight (dropped on the UAV, the
+// route matching would count it as passed at once and jump to the next one). Released once the
+// UAV has reached it (SCOPE_PASS_M) and left it (SCOPE_OFF_M), or with A on the card.
+let pinIdx = null;
+// target: a point placed by hand (right-click on the map, or ⌖ on the card = where the UAV is now),
+// e.g. a drop zone. While it exists the card and the approach scope show it instead of the
+// waypoints; ✕ on the card (or right-click on it) removes it and the waypoints come back.
+// Not part of the mission: no re-check, not saved in the .mission file.
+let target = null, targetMark = null, targetScope = false;
+try { const t = JSON.parse(localStorage.getItem('uavmap-target') || 'null'); if (t && isFinite(t.lat) && isFinite(t.lon)) target = t; }
+catch (e) { /* no storage */ }
+// the waypoints as they are now: while an edit is being checked again, the edited ones
+function liveWps() { return M ? (EDIT && EDIT.wps ? EDIT.wps : M.wps) : []; }
+// a new route check of the same mission after a waypoint edit (same number of waypoints) keeps
+// where the UAV is in the mission; any other new mission starts again from WP1
+function syncProgress() {
+  if (nextMission === M) return;
+  const keep = M._sameWps && nextMission;
+  nextMission = M;
+  if (!keep) { nextIdx = 0; pinIdx = null; scopeIdx = null; scopeDone = null; }
+  if (pinIdx !== null && pinIdx >= M.wps.length) pinIdx = null;
+}
+function pinWp(i) {
+  pinIdx = i;
+  if (scopeIdx !== null && scopeIdx !== i) scopeIdx = null;
+  if (scopeDone === i) scopeDone = null;
+}
 function wpDistances(m) {   // distance along the route of every waypoint
   if (!m._wpD) {
     m._wpD = [0];
@@ -701,7 +729,7 @@ function wpDistances(m) {   // distance along the route of every waypoint
 // North up. Green ring = 5 m, dashed = 10 m; the scale zooms in by itself as the UAV gets closer.
 const SCOPE_ON_M = 50, SCOPE_OFF_M = 25, SCOPE_PASS_M = 15, SCOPE_R_PX = 186;
 const SCOPE_EDGE_M = 50;   // metres from the waypoint to the scope's edge (fixed scale)
-let scopeIdx = null, scopeMission = null, scopeMin = Infinity, scopeDone = null;
+let scopeIdx = null, scopeMin = Infinity, scopeDone = null;
 let scopeOn = true;
 try { scopeOn = localStorage.getItem('uavmap-scope') !== 'off'; } catch (e) { /* no storage */ }
 function scopeSvg(u, w) {
@@ -724,24 +752,38 @@ function scopeSvg(u, w) {
 }
 function scopeFor(u) {   // the waypoint index to show in the scope, or null
   if (!scopeOn || !M) return null;
-  if (scopeMission !== M) { scopeMission = M; scopeIdx = null; scopeDone = null; }
-  const dist = i => map.distance([u.lat, u.lon], [M.wps[i].lat, M.wps[i].lon]);
+  const W = liveWps();
+  const dist = i => (W[i] ? map.distance([u.lat, u.lon], [W[i].lat, W[i].lon]) : Infinity);
   if (scopeIdx !== null) {
-    // passed = it got within SCOPE_PASS_M, or the distance is growing again (it is moving away)
-    const d = dist(scopeIdx);
+    // passed = it got within SCOPE_PASS_M, or the distance is growing again (it is moving away);
+    // a held waypoint only counts as passed once the UAV really got to it
+    const d = dist(scopeIdx), held = scopeIdx === pinIdx;
     scopeMin = Math.min(scopeMin, d);
-    const passed = scopeMin <= SCOPE_PASS_M || d > scopeMin + 5;
-    if (d > (passed ? SCOPE_OFF_M : SCOPE_ON_M) && (passed || d > SCOPE_ON_M)) { scopeDone = scopeIdx; scopeIdx = null; }
+    const passed = scopeMin <= SCOPE_PASS_M || (!held && d > scopeMin + 5);
+    if (d > (passed ? SCOPE_OFF_M : SCOPE_ON_M) && (passed || d > SCOPE_ON_M)) {
+      scopeDone = scopeIdx; scopeIdx = null;
+      if (held && passed) pinIdx = null;   // reached and left: back to the route's order
+    }
   }
-  if (scopeIdx === null && nextIdx >= 0 && nextIdx !== scopeDone && dist(nextIdx) <= SCOPE_ON_M) {
-    scopeIdx = nextIdx; scopeMin = dist(nextIdx);
+  const want = pinIdx !== null ? pinIdx : nextIdx;
+  if (scopeIdx !== null && pinIdx !== null && scopeIdx !== want) scopeIdx = null;   // held on another one
+  if (scopeIdx === null && want >= 0 && (want !== scopeDone || want === pinIdx) && dist(want) <= SCOPE_ON_M) {
+    scopeIdx = want; scopeMin = dist(want);
   }
   return scopeIdx;
 }
+// bearing from a to b in degrees (0 = north) and as a compass point
+function bearingTo(a, b) {
+  const kx = Math.cos(a.lat * Math.PI / 180);
+  return (Math.atan2((b.lon - a.lon) * kx, b.lat - a.lat) * 180 / Math.PI + 360) % 360;
+}
+const COMPASS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
+function compassPt(b) { return COMPASS[Math.round(b / 45) % 8]; }
+const fmtDist = d => (d >= 1000 ? `${(d / 1000).toFixed(2)} km` : `${Math.round(d)} m`);
 function showNext(u, best, stale) {
   const box = $('nextwp');
   if (!M || !u || u.lat === null || u.lat === undefined) { box.style.display = 'none'; return; }
-  if (nextMission !== M) { nextMission = M; nextIdx = 0; }
+  syncProgress();
   const wpD = wpDistances(M), last = M.wps.length - 1;
   let dist, direct = false;
   let onRouteNext = !!best && nextIdx !== -1;
@@ -764,18 +806,39 @@ function showNext(u, best, stale) {
     dist = map.distance([u.lat, u.lon], [t.lat, t.lon]);
     direct = true;
   }
-  const si = scopeFor(u);
-  if (si !== null && si !== nextIdx) {   // just passed it: the card stays on that waypoint until the scope hides
-    dist = map.distance([u.lat, u.lon], [M.wps[si].lat, M.wps[si].lon]); direct = false;
+  const W = liveWps();
+  let si = null, name, note = direct ? 'direct (off the route)' : '', scopeAt = null;
+  if (target) {   // a target placed by hand: the card and the scope show it
+    dist = map.distance([u.lat, u.lon], [target.lat, target.lon]);
+    targetScope = dist <= (targetScope ? SCOPE_ON_M + 10 : SCOPE_ON_M);
+    name = 'Target';
+    const wp = nextIdx === -1 ? 'Home' : `WP${nextIdx + 1}`;
+    note = `${compassPt(bearingTo(u, target))} of the UAV · next ${wp}`;
+    if (targetScope) scopeAt = target;
+  } else {
+    si = scopeFor(u);
+    const shown = si !== null ? si : pinIdx;
+    if (shown !== null && shown !== undefined && W[shown] && (shown !== nextIdx || pinIdx !== null)) {
+      // held, or just passed: the card stays on that waypoint (straight line to where it is now)
+      dist = map.distance([u.lat, u.lon], [W[shown].lat, W[shown].lon]);
+      direct = false; note = pinIdx !== null ? 'held' : '';
+    }
+    name = shown !== null && shown !== undefined && W[shown] ? `WP${shown + 1}` : nextIdx === -1 ? 'Home' : `WP${nextIdx + 1}`;
+    if (si !== null && W[si]) scopeAt = W[si];
   }
-  const name = si !== null ? `WP${si + 1}` : nextIdx === -1 ? 'Home' : `WP${nextIdx + 1}`;
-  const txt = dist >= 1000 ? `${(dist / 1000).toFixed(2)} km` : `${Math.round(dist)} m`;
   box.classList.toggle('folded', !nextOpen);
-  box.classList.toggle('wide', nextOpen && si !== null);
+  box.classList.toggle('wide', nextOpen && scopeAt !== null);
+  box.classList.toggle('target', !!target);
+  const btn = (cls, txt, title) => `<button class="${cls}" title="${title}">${txt}</button>`;
+  const tools = target
+    ? btn('ntgtuav', '⌖', 'Move the target to where the UAV is now') + btn('ntgtdel', '✕', 'Remove the target: back to the waypoints')
+    : btn('nprev', '◀', 'Hold the card on the waypoint before') + btn('nnext', '▶', 'Hold the card on the waypoint after')
+      + (pinIdx !== null ? btn('nauto', 'A', 'Automatic: follow the route again') : '')
+      + btn('ntgtuav', '⌖', 'Target here: place a target where the UAV is now (or right-click the map)');
   const html = nextOpen
-    ? `<button class="nfold" title="Hide">–</button><div class="row"><span class="wp">→ ${name}</span><span class="dist">${txt}</span></div>`
-      + (direct ? '<small>direct (off the route)</small>' : '')
-      + (si !== null ? scopeSvg(u, M.wps[si]) : '')
+    ? `<button class="nfold" title="Hide">–</button><div class="row"><span class="wp">→ ${name}</span><span class="dist">${fmtDist(dist)}</span></div>`
+      + `<div class="nbar"><small>${note}</small><span class="ntools">${tools}</span></div>`
+      + (scopeAt ? scopeSvg(u, scopeAt) : '')
     : `<span class="wp">→</span><button class="nfold" title="Show the distance to the next waypoint">+</button>`;
   if (html !== box._html) { box._html = html; box.innerHTML = html; }   // unchanged: no work
   box.classList.toggle('stale', !!stale);
@@ -790,8 +853,51 @@ $('scopeon').onchange = () => {
 // on press, not click: the card is rebuilt many times a second, a click could land on a new one
 $('nextwp').onpointerdown = e => {
   if (e.button !== 0) return;
-  if (e.target.closest('.nfold') || !nextOpen) { e.preventDefault(); nextOpen = !nextOpen; live(); }
+  if (e.target.closest('.nfold') || !nextOpen) { e.preventDefault(); nextOpen = !nextOpen; live(); return; }
+  const b = e.target.closest('button');
+  if (!b || !M) return;
+  e.preventDefault();
+  const last = liveWps().length - 1;
+  const shown = scopeIdx !== null ? scopeIdx : pinIdx !== null ? pinIdx : nextIdx === -1 ? last + 1 : nextIdx;
+  if (b.classList.contains('nprev')) pinWp(Math.max(0, Math.min(last, shown - 1)));
+  else if (b.classList.contains('nnext')) pinWp(Math.min(last, Math.max(0, shown + 1)));
+  else if (b.classList.contains('nauto')) { pinIdx = null; scopeIdx = null; }
+  else if (b.classList.contains('ntgtuav')) { if (uav && !problem(uav)) setTarget({ lat: uav.lat, lon: uav.lon }); }
+  else if (b.classList.contains('ntgtdel')) setTarget(null);
+  live();
 };
+// ---- target placed by hand (see `target` above) ----
+const TARGET_ICON = L.divIcon({ className: 'tgticon', iconSize: [30, 30], iconAnchor: [15, 15],
+  html: '<svg width="30" height="30" viewBox="-15 -15 30 30"><circle r="10" fill="none" stroke="#000" stroke-width="4"/>'
+    + '<circle r="10" fill="none" stroke="#ff9800" stroke-width="2"/><path d="M0 -14V-5M0 5V14M-14 0H-5M5 0H14" stroke="#000" stroke-width="4"/>'
+    + '<path d="M0 -14V-5M0 5V14M-14 0H-5M5 0H14" stroke="#ff9800" stroke-width="2"/><circle r="1.5" fill="#ff9800"/></svg>' });
+function setTarget(t) {
+  target = t ? { lat: t.lat, lon: t.lon } : null;
+  targetScope = false;
+  try { localStorage.setItem('uavmap-target', JSON.stringify(target)); } catch (e) { /* no storage */ }
+  drawTarget();
+  trace('target', target ? { lat: +target.lat.toFixed(7), lon: +target.lon.toFixed(7) } : { removed: true });
+  live();
+}
+function drawTarget() {
+  if (!target) { if (targetMark) { targetMark.remove(); targetMark = null; } return; }
+  if (!targetMark) {
+    targetMark = L.marker([target.lat, target.lon], { icon: TARGET_ICON, draggable: true, keyboard: false, zIndexOffset: 950 })
+      .bindTooltip('Target: drag to move it, right-click it to remove it (right-click the map moves it there)',
+                   { direction: 'top', offset: [0, -14] })
+      .on('dragstart', () => { lastDragEvent = Date.now(); })
+      .on('drag', () => { lastDragEvent = Date.now(); })
+      .on('dragend', () => { lastDragEvent = Date.now(); const ll = targetMark.getLatLng(); setTarget({ lat: ll.lat, lon: ll.lng }); })
+      .on('click', e => L.DomEvent.stopPropagation(e))
+      .on('contextmenu', e => { if (e.originalEvent) e.originalEvent.preventDefault(); setTarget(null); })
+      .addTo(map);
+  } else targetMark.setLatLng([target.lat, target.lon]);
+}
+map.on('contextmenu', e => {   // right-click: the target goes here
+  if (e.originalEvent) e.originalEvent.preventDefault();
+  setTarget({ lat: e.latlng.lat, lon: e.latlng.lng });
+});
+drawTarget();
 // Where the UAV is on the route, and the clearance there: worked out once per telemetry
 // sample, shared by the map part and the next-waypoint part below.
 let located = null;
@@ -864,7 +970,8 @@ function trackTarget(u) {
   if (!markerCfg.on || !M || !M.wps || !M.wps.length || !u || problem(u)) return null;
   if (markerCfg.mode !== 'strg') {   // normal: next waypoint (showNext() ran just before), WP mode only
     if (!/^WP/.test(String(u.flight_mode || '').trim().toUpperCase())) return null;
-    const w = nextMission === M && nextIdx >= 0 ? M.wps[nextIdx] : null;
+    const i = pinIdx !== null ? pinIdx : nextIdx;   // the waypoint the card shows (held or next)
+    const w = nextMission === M && i >= 0 ? M.wps[i] : null;
     return w && isFinite(w.asl) ? w.asl : null;
   }
   const wps = M.wps, last = wps.length - 1, dist = i => map.distance([u.lat, u.lon], [wps[i].lat, wps[i].lon]);
@@ -1212,6 +1319,7 @@ function reset(text) {
   ticket++;
   map.closePopup();   // another mission: its popup goes
   obSel = null;       // and its radio obstacle area
+  nextMission = null; pinIdx = null; scopeIdx = null; scopeDone = null;   // and where the UAV was in it
   clearView();
   say('banner', text);
 }
@@ -1260,6 +1368,8 @@ async function analyze(keep = false, why = 'home') {
     if (wpDragging) { trace('check_waits_for_drag', {}); await dragEnded(); }   // markers are not swapped under the mouse
     trace('check_done', { why: keep ? why : 'new', took_ms: Math.round(performance.now() - ta), current: mine === ticket });
     if (mine !== ticket) return;
+    // the same mission checked again (edit, new home): the UAV's place in it is kept
+    res._sameWps = !!(keep && M && res.wps && res.wps.length === M.wps.length);
     clearView();
     LOS = newLos;
     losMsg = !losOn ? 'Line of sight: off (route check only). Calculate now works it out for this mission.'
@@ -1487,19 +1597,58 @@ function mapTip(text, ev) {
 function fmtLL(ll) { return `${ll.lat.toFixed(7)}, ${ll.lng.toFixed(7)}`; }
 function coordsOn() { return $('coords').checked; }
 function cityHere() { return hasCity && map.hasLayer(cityLayer) && map.getZoom() >= 15; }
+// which building data the map shows at this point: the readout follows the map
+// (city data inside its squares, Open Buildings outside them; both when the map shows both)
+function roofSources(ll) {
+  const ob = buildingLayers.openbuildings && map.hasLayer(buildingLayers.openbuildings) && map.getZoom() >= 15;
+  if (!cityHere()) return { city: false, ob };
+  const inCity = !cityCells || cityCells.has(Math.floor(ll.lng / cityCell) + ',' + Math.floor(ll.lat / cityCell));
+  const both = buildingOrder[0] === 'all';
+  const cityFirst = buildingOrder.indexOf('city') <= buildingOrder.indexOf('openbuildings') || buildingOrder.indexOf('openbuildings') < 0;
+  return { city: inCity || both, ob: ob && (both || !inCity || !cityFirst) };
+}
+// Open Buildings roof (Earth Engine, kept by the app): asked only once the pointer pauses
+const obCache = new Map();
+async function obText(ll) {
+  const key = ll.lat.toFixed(5) + ',' + ll.lng.toFixed(5);
+  let r = obCache.get(key);
+  if (!r) {
+    r = await request(`/api/ob_at?lat=${ll.lat}&lon=${ll.lng}`);
+    if (obCache.size > 2000) obCache.delete(obCache.keys().next().value);
+    obCache.set(key, r);
+  }
+  if (r.src === null) return '';   // made-up heights (testing): nothing to show
+  if (r.src === 'area') return r.asl === null ? 'Open Buildings: no data' : `top ${r.asl.toFixed(1)} m ASL (Open Buildings, downloaded area)`;
+  if (r.asl === null) return 'Open Buildings: no building';
+  return `roof ${r.asl.toFixed(1)} m ASL (Open Buildings` + (r.ground !== null ? `, ${Math.max(0, r.asl - r.ground).toFixed(0)} m tall)` : ')');
+}
+async function roofTexts(ll, sources, click) {
+  const parts = [];
+  if (sources.city) {
+    try {
+      const r = await request(`/api/city_at?lat=${ll.lat}&lon=${ll.lng}`);
+      if (!click || r.h !== null) parts.push(buildingText(r) + (sources.ob ? ' (city data)' : ''));
+    } catch (err) { /* no city answer */ }
+  }
+  if (sources.ob) {
+    try { const t = await obText(ll); if (t) parts.push(t); } catch (err) { parts.push('Open Buildings: ' + err.message); }
+  }
+  return parts;
+}
 map.on('mousemove', e => {
   const ev = e.originalEvent, ll = coordsOn() ? fmtLL(e.latlng) : '';
-  if (!cityHere()) return mapTip(ll || null, ev);
+  const src = roofSources(e.latlng);
+  if (!src.city && !src.ob) return mapTip(ll || null, ev);
   if (ll) mapTip(ll, ev);   // coordinates at once, roof height once the pointer pauses
   clearTimeout(hoverTimer);
   hoverTimer = setTimeout(async () => {   // ask only once the pointer pauses
     const mine = ++hoverSeq;
-    try {
-      const r = await request(`/api/city_at?lat=${e.latlng.lat}&lon=${e.latlng.lng}`);
-      if (mine !== hoverSeq) return;       // the pointer has moved on
-      mapTip(buildingText(r) + (ll ? '  ·  ' + ll : ''), ev);
-    } catch (err) { mapTip(ll || null, ev); }
-  }, 120);
+    if (src.ob && !src.city) mapTip('Open Buildings: …' + (ll ? '  ·  ' + ll : ''), ev);
+    const parts = await roofTexts(e.latlng, src, false);
+    if (mine !== hoverSeq) return;       // the pointer has moved on
+    if (ll) parts.push(ll);
+    mapTip(parts.join('  ·  ') || null, ev);
+  }, src.ob ? 300 : 120);   // Earth Engine: wait a little longer before asking
   if ($('maptip').style.display === 'block') mapTip($('maptip').textContent, ev);
 });
 // click: roof height (city data) and, with the option on, the coordinates (copied).
@@ -1509,13 +1658,9 @@ let lastMapClick = 0;
 map.on('click', async e => {
   if (picking || Date.now() - pickedAt < 500 || wpDragging || Date.now() - lastDragEvent < 500) return;   // not the end of a waypoint drag
   const t0 = lastMapClick = performance.now();
-  const parts = [];
-  if (hasCity && map.hasLayer(cityLayer)) {
-    try {
-      const r = await request(`/api/city_at?lat=${e.latlng.lat}&lon=${e.latlng.lng}`);
-      if (r.h !== null) parts.push(buildingText(r));
-    } catch (err) { /* no city answer: coordinates only */ }
-  }
+  const src = roofSources(e.latlng);
+  if (hasCity && map.hasLayer(cityLayer)) src.city = src.city || map.getZoom() < 15;   // as before: any zoom
+  const parts = await roofTexts(e.latlng, src, true);
   if (coordsOn()) {
     const ll = fmtLL(e.latlng);
     let copied = false;
@@ -1563,6 +1708,14 @@ $('losOn').onchange = async () => {
   updateEstimate();
 };
 $('losNow').onclick = () => calcLos();
+// seconds between the last waypoint edit and the re-check: config.ini [waypoints] recheck_delay_s
+$('recheck').onchange = async () => {
+  const v = parseFloat($('recheck').value);
+  if (!isFinite(v) || v < 0 || v > 600) { $('recheck').value = recheckDelayMs / 1000; return; }
+  recheckDelayMs = 1000 * v;
+  try { await postJson('/api/recheck_delay', { seconds: v }); }
+  catch (e) { say('banner', 'Re-check delay not saved: ' + e.message, '#b71c1c'); }
+};
 // the line under the menu: route length, rays, time on this computer, warnings
 function updateEstimate() {
   clearTimeout(losEstTimer);
@@ -2244,7 +2397,10 @@ function telShow(t) {
   put('tomwp', 'checked', s.to_mwp); put('mwpport', 'value', s.mwp_port); $('mwpportx').textContent = s.mwp_port;
   put('homerule', 'value', s.home_rule);
   tpanel.setInvert(t.config);
-  if (t.config && isFinite(t.config.recheck_delay_s)) recheckDelayMs = 1000 * t.config.recheck_delay_s;
+  if (t.config && isFinite(t.config.recheck_delay_s)) {
+    recheckDelayMs = 1000 * t.config.recheck_delay_s;
+    put('recheck', 'value', t.config.recheck_delay_s);
+  }
   if (t.config && t.config.map_max_rate >= 1) liveParts.map.ms = 1000 / t.config.map_max_rate;
   if (t.config && t.config.uav_icon_rate >= 1) liveParts.uav.ms = 1000 / t.config.uav_icon_rate;
   if (t.config && 'altitude_marker' in t.config) Object.assign(markerCfg, { on: !!t.config.altitude_marker, mode: t.config.marker_mode || 'normal',
@@ -2417,7 +2573,8 @@ function drawWps(wps) {
   wps.forEach((w, i) => {
     if (det.length === wps.length && det[i].action === 'POSHOLD_TIME')   // loiter: dashed ring
       L.circleMarker([w.lat, w.lon], { radius: 16, color: '#26c6a6', weight: 1.5, dashArray: '4 4', fill: false, interactive: false }).addTo(routeLayer);
-    const mk = L.marker([w.lat, w.lon], { icon: WP_ICON, draggable: true, keyboard: false, zIndexOffset: 700 })
+    // above the home marker (800): with home on WP1, WP1 must still be draggable
+    const mk = L.marker([w.lat, w.lon], { icon: WP_ICON, draggable: true, keyboard: false, zIndexOffset: 850 })
       .bindTooltip('WP' + (i + 1), { direction: 'top', offset: [0, -8] }).addTo(routeLayer);
     let line = null;
     mk.on('dragstart', () => {
@@ -2440,14 +2597,22 @@ function drawWps(wps) {
       if (line) { line.remove(); line = null; }
       const ll = mk.getLatLng();
       if (e.distance < 4) mk.setLatLng([w.lat, w.lon]);   // a click, not a move
-      else editOp({ op: 'move', index: i, lat: ll.lat, lon: ll.lng });
+      else { holdIfFlying(i, ll); editOp({ op: 'move', index: i, lat: ll.lat, lon: ll.lng }); }
       if (renderAfterDrag) { renderAfterDrag = false; render(); }
     });
     mk.on('click', e => { L.DomEvent.stopPropagation(e); wpPopup(wps, i, mk); });
     wpMarkers[i] = mk;
   });
 }
+// moving a waypoint near the UAV in flight: the card and scope hold on it (dropped on the UAV it
+// would otherwise count as passed at once, and the card would jump to the next waypoint)
+function holdIfFlying(i, ll) {
+  if (!M || !uav || problem(uav) || target) return;
+  const shown = scopeIdx !== null ? scopeIdx : pinIdx !== null ? pinIdx : nextIdx;
+  if (i === shown || map.distance([uav.lat, uav.lon], [ll.lat, ll.lng]) <= 2 * SCOPE_ON_M) { pinWp(i); live(); }
+}
 function editOp(op, done) {
+  if (['insert', 'delete', 'add'].includes(op.op)) { pinIdx = null; scopeIdx = null; scopeDone = null; }   // numbers change
   ticket++;   // a route check still running is for the mission before this edit
   TRACE.editsPending++;
   const what = { op: op.op, wp: op.index != null ? op.index + 1 : null, where: op.where, type: op.type };

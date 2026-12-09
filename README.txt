@@ -103,6 +103,15 @@ SPEED
   (same data, so the same result). Delete missions/ to force a fresh run.
   Re-checks while you edit waypoints are drafts (missions/drafts/, marked
   "(edited)" in the list): only the newest 20 are kept. Opening one keeps it.
+  "Re-check N s after a waypoint edit" (under Calculation precision) sets how long
+  the app waits after your last change before it checks again (config.ini
+  [waypoints] recheck_delay_s; 0 = at once).
+  Re-checks reuse what has not changed (since 0.571): the route samples and
+  line-of-sight rays away from the edited waypoints give the same answers as the
+  check before, so only the legs next to the edit are worked out again (kept in
+  memory while the app runs; a new home, other settings or other data start
+  afresh). The terminal shows "Route check times" and "Line of sight times" with
+  what was reused, worked out locally or asked from Earth Engine.
   A file with several missions (INAV: each ends with flag 165): a menu under
   the file chooser picks which one is checked and edited (Mission 1 of 2...).
   Save still writes the whole file.
@@ -216,6 +225,11 @@ LIVE TELEMETRY (panel "Telemetry from the radio", remembered between starts)
   (inav_reset_home = FIRST_ARM); "every arm" matches EACH_ARM. A battery change
   (seen as WAIT after power-on, or 30 s without any telemetry) makes the next arm
   set a new home; at WAIT the previous flight's home is forgotten, as in INAV.
+  The panel explains INAV's disarmed texts: WAIT = waiting for GPS (fix and home),
+  !ERR = INAV refuses to arm (arm switch on at power-up, throttle not low, not
+  level, calibrating, a navigation mode on or first waypoint too far, no RX...;
+  CRSF does not say which: see the OSD or the INAV CLI command "status"),
+  OK = ready to arm. Heading is INAV's heading (compass), not the GPS course.
   A home set with "Set home on map" is forgotten when the page is reloaded or the
   app restarts. If the app
   starts listening while already armed, home stays unknown: set it on the map.
@@ -362,6 +376,9 @@ MAP AND GRAPH
   Zoom: up to 22 (MAP_MAX_ZOOM in static/app.js). City buildings stay sharp;
   the street map is enlarged (blurry) past zoom 19.
   Hover over a building on the map (zoom 15 or closer) to see its height.
+  Where the map shows Open Buildings, the tip shows its roof height too (asked
+  from Earth Engine once the pointer stops, so it needs internet; offline, a
+  downloaded area gives the highest point there).
   "Show GPS coordinates on the map" adds the pointer's position in the INAV
   mission planner format (decimal degrees, 7 decimals); clicking copies it.
   Radio altitude lines on the graph (grey): below the dotted line the radio link
@@ -402,7 +419,7 @@ MAP AND GRAPH
   Move the pointer over the graph for a compact tip: distance and leg, Flight,
   Building (roof height of the city database), Clearance, Radio, Home distance.
   All altitudes are m ASL. Peak / UAV now / Check rows appear only when relevant.
-  The peak list starts minimized: click + (or the peak icons) to open it.
+  The peak list ("Worst for radio") starts open: – minimizes it, + opens it again.
   Waypoint numbers sit above the flight line on the graph.
   The UAV icon is also drawn on the graph when it is within 30 m of the route
   (faded beyond 20 m, where there is no obstacle data). Its speed line points
@@ -418,6 +435,22 @@ MAP AND GRAPH
   after the waypoint (or back past 50 m if you turn away before reaching it).
   Realistic precision: about 2-3 m with open sky and low speed; worse between
   buildings and at speed (the position is a few tenths of a second old).
+  INAV does not send which waypoint it flies to, so the app works it out from
+  where the UAV is on the route. To change it by hand: ◀ ▶ on the card hold it on
+  the waypoint before / after ("held"); A goes back to automatic. A held waypoint
+  stays until the UAV has reached it (within 15 m) and left it (25 m).
+  Moving a waypoint in flight: when you drag the waypoint the card shows, or one
+  within 100 m of the UAV, the card holds on it, so a waypoint dropped next to
+  the UAV is not taken as passed. The map shows the new position at once; the
+  check of the new route follows. Editing waypoints here does not change the
+  mission on the flight controller: the UAV keeps flying what INAV has.
+  Target (e.g. a drop zone): right-click the map to place an orange target there
+  (right-click again elsewhere to move it, drag it, right-click it to remove it),
+  or ⌖ on the card to place it where the UAV is now. While a target exists the card
+  shows the distance and direction to it, and within 50 m the approach scope is
+  centred on it (also with the scope tick box off). ✕ on the card removes it and
+  the waypoints come back. A target is not part of the mission: nothing is
+  checked again and Save does not write it. It is kept by the browser.
   Settings near the top of static/app.js: SCOPE_ON_M, SCOPE_OFF_M, SCOPE_PASS_M,
   SCOPE_R_PX (size), SCOPE_EDGE_M (scale).
   The live UAV is a white ring with a small red dot (UAV_DOT_R): the dot is the exact GPS position.
