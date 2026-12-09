@@ -58,8 +58,9 @@ User docs: README.md (GitHub), README.txt (full manual), FIELD_INSTALL.txt.
   Never for made-up heights (`fake`). Checks that reused rays are not used to learn the speed (`record_timing`).
   test/test_reuse.py: reused results equal a fresh check. `add_city()` uses `CITY.strip_max_many()` (pieces of
   ~200 m read once, all strips tested at once with an STRtree): the same numbers as `strip_max()` one by one
-  (test/test_strip_many.py), ~10x faster. `ob_at()`: Open Buildings roof at one point for the mouse readout
-  (`/api/ob_at`, Earth Engine, else a downloaded area).
+  (test/test_strip_many.py), ~10x faster. `ob_at()`: Open Buildings at one point for the mouse readout
+  (`/api/ob_at`): a downloaded area first (`areas.at_point()`, offline), else Earth Engine (`OB_EE_TIMEOUT_S`,
+  then no new tries for `OB_EE_PAUSE_S`). The page reads areas also when the map has no Open Buildings layer (offline start).
 - `rays.py`: city buildings along all rays at once (0.5): packed outlines + grid index (`DATA/city_edges.npz`, per
   data stamp), Liang-Barsky clip per (ray, building), numpy or the OpenCL kernel (PyOpenCL, optional; any GPU or
   PoCL). Must give the same buildings as `City.ray_profile()` (shapely, kept as `ray_device = shapely`).

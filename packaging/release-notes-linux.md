@@ -4,6 +4,10 @@ Mission check and live telemetry map for INAV aircraft, for Linux (tested on Lin
 
 ### New in VERSION
 
+- **Roof height under the mouse, offline in downloaded areas.** 0.571 asked Earth Engine first, so in a downloaded area it still went to the internet (and offline it waited for an answer, or showed nothing when the app started without internet). Now a downloaded area is read from this computer first: no internet, at once ("top" = highest point of each 4 m square: the roof, or the surface where there is no building). Outside the areas Earth Engine is asked as before; with no answer the tip says so and the app does not ask again for 30 s.
+
+### New in 0.571
+
 - **Re-checks after a waypoint edit in seconds, not minutes.** The route check read the buildings again for every 2 m of route: on a long route it could take minutes (a field test: 224 s). It now reads them once per 200 m piece and tests all samples at once: the same numbers, about 10x faster (27 km of route: 6.5 s -> 0.6 s). After an edit, the route samples and line-of-sight rays away from the edited waypoints are reused from the check before, so only the legs next to the edit are worked out again (test: line of sight 14 s -> 2 s). The terminal shows what was reused, worked out locally or asked from Earth Engine ("Route check times", "Line of sight times").
 - **Re-check delay in the page:** "Re-check N s after a waypoint edit" under Calculation precision (`config.ini [waypoints] recheck_delay_s`).
 - **Moving waypoints in flight:** WP1 can be dragged when home is on it (the home icon used to catch the mouse). A waypoint moved near the UAV is no longer taken as passed at once (the card used to jump to the next one): the card holds on it until the UAV has reached it and left it. ◀ ▶ on the next-waypoint card hold it on another waypoint, A goes back to automatic. A check of the same mission after an edit keeps where the UAV is in it.
