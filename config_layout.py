@@ -103,7 +103,8 @@ SECTIONS = [
          "relative = metres above home, converted with the ground height at home; keep = the mode each "
          "waypoint already has (new ones: asl). The map always shows metres above sea level."),
         ("recheck_delay_s", "3", "Seconds after the last waypoint edit before the route and the line of "
-         "sight are checked again; quick edits are checked once. 0 = right away. 0-600."),
+         "sight are checked again; quick edits are checked once. 0 = right away. 0-600. "
+         "Also set with the Re-check box in the page."),
     ]]),
     ("telemetry", "radio connection and how fast the page follows the UAV", [[
         ("udp_port", "14550", "UDP port for the radio over WiFi (ELRS backpack). The TX12 backpack "

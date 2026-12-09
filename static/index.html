@@ -83,6 +83,11 @@
  #nextwp .row{padding-right:26px}
  #nextwp.wide{width:412px} #nextwp.wide .row{width:204px}   /* the distance keeps its small-card spot while the scope is open */
  #nextwp .scope{display:block;margin:4px auto 2px;color:#fff;overflow:visible} body.light #nextwp .scope{color:#222}
+ #nextwp .nbar{display:flex;align-items:center;justify-content:space-between;gap:6px;min-height:20px;margin-top:1px}
+ #nextwp .ntools{display:flex;gap:3px;flex:none} #nextwp .ntools button{padding:0 5px;font-size:12px;line-height:16px;min-width:20px}
+ #nextwp.wide .nbar{width:204px}
+ #nextwp.target .wp{color:#ff9800} body.light #nextwp.target .wp{color:#e65100}
+ .tgticon{background:none;border:0;cursor:grab} .leaflet-dragging .tgticon{cursor:grabbing}
  #nextwp.folded{width:auto;cursor:pointer;display:flex;align-items:center;gap:6px;padding:2px 4px 2px 8px}
  #nextwp.folded .nfold{position:static} #nextwp.folded .wp{font-size:16px}
  #telbox div{margin-top:3px} #preset,#telstat,#telbox span[style]{color:#9e9e9e!important}
@@ -224,7 +229,8 @@ body.light .arealegend{background:rgba(255,255,255,.92);border-color:#ccc;color:
  <h3>uavmap</h3>
  <p class="prec"><b>Calculation precision</b><br><select id="presetSel"></select>
   <label title="Line of sight from home along the route (rays). Off = route check only, faster (config.ini [performance] line_of_sight)"><input type="checkbox" id="losOn" checked> Line of sight</label>
-  <button id="losNow" style="display:none" title="Work out the line of sight for this mission now">Calculate now</button></p>
+  <button id="losNow" style="display:none" title="Work out the line of sight for this mission now">Calculate now</button><br>
+  <label title="After you move, add or change a waypoint, the route check and the line of sight run again this many seconds after your last change (0 = at once). Saved in config.ini [waypoints] recheck_delay_s">Re-check <input type="number" id="recheck" min="0" max="600" step="1" value="3" style="width:56px"> s after a waypoint edit</label></p>
  <div id="losest" class="losest"></div>
  <div id="preset" style="color:#666"></div>
  <div class="box" id="fake">FAKE OBSTACLE HEIGHTS: testing only</div>

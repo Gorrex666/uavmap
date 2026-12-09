@@ -281,7 +281,8 @@ trace = no
 #     already has (new ones: asl). The map always shows metres above sea level.
 # recheck_delay_s = 3
 #     Seconds after the last waypoint edit before the route and the line of sight are
-#     checked again; quick edits are checked once. 0 = right away. 0-600.
+#     checked again; quick edits are checked once. 0 = right away. 0-600. Also set with the
+#     Re-check box in the page.
 #
 # ---- [telemetry] -------------------------------------------------------------------------
 # Radio connection and how fast the page follows the UAV.

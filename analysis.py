@@ -15,11 +15,13 @@ from the local ground file (config.ini [earthengine] inside_city = local), so ci
 need no Earth Engine. Rays are placed where the view from home changes (adaptive rays,
 docs/v0.5/ADAPTIVE_RAYS.md) and worked out by rays.py (numpy or OpenCL).
 """
+import collections
 import json
 import math
 import os
 import random
 import re
+import struct
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -268,6 +270,49 @@ def roof_tile_url():
     return m["tile_fetcher"].url_format
 
 
+OB_AT = collections.OrderedDict()   # (lon, lat to ~1 m) -> answer, newest last
+OB_AT_MAX = 5000
+_ob_lock = threading.Lock()
+
+
+def ob_at(lon, lat):
+    """Open Buildings at one point, as the map's Open Buildings layer shows it (the mouse readout):
+    {"asl": roof m ASL or None (no building), "ground": m ASL or None, "src": "earthengine" | "area"}.
+    Earth Engine first (the same roof image as the map); without it (offline), a downloaded area
+    that holds the point: there only the obstacle (roof, else the surface) is known."""
+    key = (round(lon, 5), round(lat, 5))
+    with _ob_lock:
+        if key in OB_AT:
+            OB_AT.move_to_end(key)
+            return OB_AT[key]
+    try:
+        import ee
+        roof, _, ground = layers()
+        # asked once, without ee_call()'s waits: a mouse readout must not hold a request slot
+        # the route check or line of sight could use (a busy answer: try the area, or say so)
+        got = roof.addBands(ground).reduceRegion(
+            reducer=ee.Reducer.first(), geometry=ee.Geometry.Point([lon, lat]), scale=1).getInfo()
+        r, g = got.get("roof"), got.get("ground")
+        out = {"asl": None if r is None else round(float(r), 1),
+               "ground": None if g is None else round(float(g), 1), "src": "earthengine"}
+    except Exception as e:   # no internet or no Earth Engine: a downloaded area, if one holds it
+        import areas
+        who = areas.owner([(lon, lat, lon, lat)], GROUND)[0]
+        if who is None:
+            raise ValueError(f"Open Buildings height not available here ({type(e).__name__})") from e
+        a = areas.load(who)
+        ob = float(a.ob_at(np.array([lon]), np.array([lat]))[0])
+        g = float(a.g_at(np.array([lon]), np.array([lat]))[0])
+        out = {"asl": round(ob, 1) if np.isfinite(ob) else None,
+               "ground": round(g, 1) if np.isfinite(g) else None, "src": "area"}
+        return out   # not kept: Earth Engine may answer next time
+    with _ob_lock:
+        OB_AT[key] = out
+        while len(OB_AT) > OB_AT_MAX:
+            OB_AT.popitem(last=False)
+    return out
+
+
 
 def inside_city_local():
     """True when the ground inside the city comes from the local ground file."""
@@ -287,6 +332,98 @@ def ground_at(lons, lats):
     ok = (r >= 0) & (r < g.grid.shape[0]) & (c >= 0) & (c < g.grid.shape[1])
     out[ok] = g.grid[r[ok], c[ok]]
     return out
+
+
+# ------------------------------------------------------------- reuse between checks
+# A waypoint edit changes only the route samples and rays next to it: the rest of the route gives
+# the same answers as the check before. Route answers from Earth Engine and line-of-sight rays are
+# kept in memory (oldest dropped first) and reused when nothing they depend on has changed: the
+# key holds the exact sample strip or ray ends and every setting and data version they use.
+class Memo:
+    def __init__(self, limit):
+        self.limit, self.size = limit, 0
+        self.d = collections.OrderedDict()
+        self.lock = threading.Lock()
+
+    def get_many(self, keys):
+        """{name: value} for the {name: key} found."""
+        out = {}
+        with self.lock:
+            for name, k in keys.items():
+                v = self.d.get(k)
+                if v is not None:
+                    self.d.move_to_end(k)
+                    out[name] = v[0]
+        return out
+
+    def put_many(self, items):
+        """items: [(key, value, size)]"""
+        with self.lock:
+            for k, v, size in items:
+                old = self.d.pop(k, None)
+                if old is not None:
+                    self.size -= old[1]
+                self.d[k] = (v, size)
+                self.size += size
+            while self.size > self.limit and self.d:
+                self.size -= self.d.popitem(last=False)[1][1]
+
+    def clear(self):
+        with self.lock:
+            self.d.clear()
+            self.size = 0
+
+
+ROUTE_MEMO = Memo(100_000)        # route samples (about 200 km of route at 2 m, ~35 MB)
+LOS_MEMO = Memo(80_000_000)       # characters of ray profiles (about 80 MB)
+LAST_DEVICE = [None]              # where the last rays were worked out (a check that reused them all)
+
+
+def point_key(p):
+    return struct.pack("<2d", p["lat"], p["lon"])
+
+
+def strip_key(p):
+    return struct.pack(f"<{2 * len(p['strip'])}d", *(c for xy in p["strip"] for c in xy))
+
+
+def route_from_ee(home_pt, pts, rest, need_home):
+    """query_route() for the samples rest, reusing earlier answers for the same strips.
+    Returns ob, g, line, home ground, number reused."""
+    ns = ("route", GROUND, P["scale"], CORRIDOR_M, LINE_M)
+    keys = {i: ns + (strip_key(pts[i]),) for i in rest}
+    hkey = ns + ("home", point_key(home_pt))
+    got = ROUTE_MEMO.get_many({**keys, "home": hkey})
+    todo = [i for i in rest if i not in got]
+    n = len(pts)
+    ob, g, line = [None] * n, [None] * n, [None] * n
+    home = got.get("home")
+    if todo or (need_home and home is None):
+        ob, g, line, home = query_route(home_pt, pts, todo)
+        ROUTE_MEMO.put_many([(keys[i], (ob[i], g[i], line[i]), 1) for i in todo
+                             if ob[i] is not None and g[i] is not None]
+                            + ([(hkey, home, 1)] if home is not None else []))
+    for i in rest:
+        if i in got:
+            ob[i], g[i], line[i] = got[i]
+    return ob, g, line, home, len(rest) - len(todo)
+
+
+def ground_stamp():
+    g = CITY.ground if CITY else None
+    if g is None:
+        return None
+    if getattr(g, "_memo_sum", None) is None:
+        g._memo_sum = float(np.nansum(g.grid, dtype=np.float64))   # a new ground file: new answers
+    return (g.grid.shape, g.lon0, g.lat1, g.step, g._memo_sum)
+
+
+def los_memo_ns():
+    """Everything a ray's profile depends on, apart from its two ends."""
+    import areas
+    return ("los", GROUND, P["bin_m"], P["los_half_w"], P["los_scale"], LOS_IGNORE_M,
+            (CITY.source, CITY.stamp) if CITY else None, ground_stamp(),
+            inside_city_local(), tuple(m["id"] for m in areas.usable(GROUND)))
 
 
 def query_route(home_pt, pts, only=None):
@@ -358,10 +495,19 @@ def home_ground(h0):
 
 
 def add_city(pts):
+    """City data per route sample: coverage, tallest building within the corridor, suspect height.
+    All samples at once (CITY.strip_max_many: the same numbers as strip_max() one by one)."""
     for p in pts:
-        cov = CITY.coverage(p["lon"], p["lat"]) if CITY else 0
-        p["cov"] = cov
-        p["city_h"], p["suspect"] = CITY.strip_max(p["strip"], CORRIDOR_M) if cov else (None, None)
+        p["cov"], p["city_h"], p["suspect"] = 0, None, None
+    if not CITY or not pts:
+        return
+    cov = CITY.coverage_many([p["lon"] for p in pts], [p["lat"] for p in pts])
+    idx = np.flatnonzero(cov)
+    hs, sus = CITY.strip_max_many([pts[i]["strip"] for i in idx], CORRIDOR_M)
+    for i, c in zip(idx.tolist(), cov[idx].tolist()):
+        pts[i]["cov"] = c
+    for i, h, s in zip(idx.tolist(), hs, sus):
+        pts[i]["city_h"], pts[i]["suspect"] = h, s
 
 
 def city_on_line(wps, pts):
@@ -379,6 +525,7 @@ def city_on_line(wps, pts):
 
 
 def analyze(text, fake=False, home=None, mission=1):
+    t0 = time.time()
     wps = parse_mission(text, mission)
     home_pt = choose_home(text, wps, home)
     pts, total = sample_route(wps)
@@ -388,12 +535,16 @@ def analyze(text, fake=False, home=None, mission=1):
     ob, g, line = [None] * n, [None] * n, [None] * n
     home_g = home_ground(home_pt)
     in_area = {}
+    t1 = time.time()
     if not fake:   # downloaded areas (areas.py): worked out here instead of by Earth Engine
         import areas
         in_area = areas.route(pts, rest, CORRIDOR_M, LINE_M, GROUND)
         rest = [i for i in rest if i not in in_area]
         if home_g is None:
             home_g = areas.ground_at_point(home_pt["lon"], home_pt["lat"], GROUND)
+    t_area = time.time() - t1
+    t1 = time.time()
+    reused = 0
     if fake:
         rnd = random.Random(1)
         for i in rest:
@@ -402,17 +553,27 @@ def analyze(text, fake=False, home=None, mission=1):
         if home_g is None:
             home_g = 20.0
     elif rest or home_g is None:
-        ob, g, line, ee_home = query_route(home_pt, pts, rest)
+        ob, g, line, ee_home, reused = route_from_ee(home_pt, pts, rest, home_g is None)
         home_g = home_g if home_g is not None else ee_home
+    t_ee = time.time() - t1
     for i, (o, gr, ol) in in_area.items():
         ob[i], g[i], line[i] = o, gr, ol
     for i, gr in local.items():   # Open Buildings is not checked inside the city here
         g[i] = gr
     for p, o, gr, ol in zip(pts, ob, g, line):
         p["ob"], p["ground"], p["ob_line"] = o, gr, ol
+    t1 = time.time()
     add_city(pts)
+    city_line = city_on_line(wps, pts)
+    t_city = time.time() - t1
+    print(f"Route check times: {n} samples ({total / 1000:.1f} km): {len(local)} with local ground, "
+          f"{len(in_area)} in downloaded areas ({t_area:.1f} s), "
+          + (f"{len(rest)} made up (testing)" if fake else
+             f"{len(rest)} from Earth Engine ({reused} of them reused from the last check, {t_ee:.1f} s)")
+          + f"; city buildings {t_city:.1f} s; "
+          f"total {time.time() - t0:.1f} s")
     return {"wps": wps, "pts": pts, "total": total, "home": home_g, "home_pt": home_pt,
-            "city_line": city_on_line(wps, pts),
+            "city_line": city_line,
             "corridor": CORRIDOR_M, "local_pts": len(local), "area_pts": len(in_area),
             "fake": fake, "preset": P.name(), "ground_src": GROUND,
             "city": CITY.source if CITY else None, "mission": mission, "missions": mission_count(text)}
@@ -1086,6 +1247,14 @@ def line_of_sight(text, fake=False, home=None, progress=None, alt_mode="auto", h
                          f"{WORK_LIMIT / 1e6:.0f} million. Use larger steps (config.ini [custom_preset]) "
                          "or a lower precision.")
     t_choose = time.time() - t0
+    # rays the last checks already worked out (same home, same end, same settings and data):
+    # after a waypoint edit only the rays next to it are new
+    reused, keys = {}, {}
+    if not fake:
+        ns = los_memo_ns() + (v["performance", "ray_device"], v["performance", "gpu_precision"], point_key(h0))
+        keys = {j: ns + (point_key(pts[j]),) for j, _ in items}
+        reused = LOS_MEMO.get_many(keys)
+    all_items, items = items, [(j, D) for j, D in items if j not in reused]
     local = set()
     if inside_city_local():
         local = {j for j, D in items if ray_full_city(h0, pts[j], D)}
@@ -1167,14 +1336,32 @@ def line_of_sight(text, fake=False, home=None, progress=None, alt_mode="auto", h
             if per["ob"] == per["city"]:    # never inside it ("v": 3): Open Buildings is the city profile
                 prof["ob"][j] = 0
     t_prof = time.time() - t3
+    kinds = {}
+    for j, _ in items:
+        kinds[j] = "local" if j in local else "area" if j in area_bins else "ee"
+    if keys:
+        LOS_MEMO.put_many([(keys[j], {"prof": {k: prof[k][j] for k in prof}, "suspect": city_profs.get(j, (None, None))[1],
+                                      "kind": kinds[j]},
+                            sum(len(v) if isinstance(v, str) else 1 for v in (prof[k][j] for k in prof)))
+                           for j, _ in items])
+    for j, e in reused.items():
+        for k in prof:
+            prof[k][j] = e["prof"][k]
+        if e["suspect"]:
+            suspects.append(e["suspect"])
+        kinds[j] = e["kind"]
+    n_kind = collections.Counter(kinds.values())
+    items = all_items
     ray_km = sum(D for _, D in items) / 1000
     print(f"Line of sight times: Earth Engine {t_ee:.0f} s, buildings {t_rays + t_prof:.1f} s "
-          f"({len(items)} rays, {len(local)} with local ground, {len(area_bins)} in downloaded areas "
-          f"({t_area:.1f} s), {len(ee_items)} to Earth Engine; "
+          f"({len(items)} rays, {n_kind['local']} with local ground, {n_kind['area']} in downloaded areas "
+          f"({t_area:.1f} s), {n_kind['ee']} from Earth Engine ({len(ee_items)} asked now); "
+          f"{len(reused)} reused from the last check; "
           f"{stats.get('device', 'no city data')}; {workers} thread{'s' if workers > 1 else ''}; preset {P.name()}"
           + (f", adaptive: {len(chosen)} rays instead of {info['uniform']}" if info.get("adaptive") else "") + ")")
-    info.update(rays=len(chosen), local_rays=len(local), area_rays=len(area_bins), ee_rays=len(ee_items),
-                device=stats.get("device"),
+    info.update(rays=len(chosen), local_rays=n_kind["local"], area_rays=n_kind["area"], ee_rays=n_kind["ee"],
+                reused_rays=len(reused),
+                device=stats.get("device") or (LAST_DEVICE[0] if reused else None),
                 ray_km=round(ray_km, 2), bin_m=P["bin_m"], full_km=P["full_km"],
                 below_5m=bool(info.get("step_m", 5) > 5.0 + 1e-6 or P["bin_m"] > 5 + 1e-6),
                 alt_margin=P["adaptive_alt_margin_m"] if info.get("adaptive") else None,
@@ -1182,7 +1369,10 @@ def line_of_sight(text, fake=False, home=None, progress=None, alt_mode="auto", h
                 seconds={"choose": round(t_choose, 2), "ee": round(t_ee, 2), "area": round(t_area, 2),
                          "rays": round(t_rays, 2),
                          "profiles": round(t_prof, 2), "total": round(time.time() - t0, 2)})
-    record_timing(info, len(ee_items))
+    if stats.get("device"):
+        LAST_DEVICE[0] = stats["device"]
+    if not reused:   # learned speed: only checks that worked out every ray
+        record_timing(info, len(ee_items))
     return {"v": 3, "rays": chosen, "prof": prof, "home_pt": h0,
             "suspect": max(suspects) if suspects else None, "info": info}
 

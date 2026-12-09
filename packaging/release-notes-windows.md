@@ -4,6 +4,16 @@ Mission check and live telemetry map for INAV aircraft, for Windows 10 and 11 (6
 
 ### New in VERSION
 
+- **Re-checks after a waypoint edit in seconds, not minutes.** The route check read the buildings again for every 2 m of route: on a long route it could take minutes (a field test: 224 s). It now reads them once per 200 m piece and tests all samples at once: the same numbers, about 10x faster (27 km of route: 6.5 s -> 0.6 s). After an edit, the route samples and line-of-sight rays away from the edited waypoints are reused from the check before, so only the legs next to the edit are worked out again (test: line of sight 14 s -> 2 s). The terminal shows what was reused, worked out locally or asked from Earth Engine ("Route check times", "Line of sight times").
+- **Re-check delay in the page:** "Re-check N s after a waypoint edit" under Calculation precision (`config.ini [waypoints] recheck_delay_s`).
+- **Moving waypoints in flight:** WP1 can be dragged when home is on it (the home icon used to catch the mouse). A waypoint moved near the UAV is no longer taken as passed at once (the card used to jump to the next one): the card holds on it until the UAV has reached it and left it. ◀ ▶ on the next-waypoint card hold it on another waypoint, A goes back to automatic. A check of the same mission after an edit keeps where the UAV is in it.
+- **Target (e.g. a drop zone):** right-click the map to place an orange target, or ⌖ on the card to place it where the UAV is now. While it exists the card shows the distance and direction to it, and within 50 m the approach scope is centred on it. Drag it to move it, right-click it or ✕ to remove it. It is not part of the mission (no re-check, not saved in the file).
+- **Roof height under the mouse with Open Buildings** (it showed only city data): asked from Earth Engine once the pointer stops.
+- The "Worst for radio" list starts open.
+- The telemetry panel explains INAV's disarmed texts: `!ERR` = INAV refuses to arm (hover it for the usual reasons; the OSD or the CLI command `status` says which), `WAIT` = waiting for GPS, `OK` = ready to arm.
+
+### New in 0.57
+
 - **Long routes: far less memory, and faster.** The line of sight of a 25 km route used 4.7 GB of memory, and on a 50 km route the app was closed for running out of it. Now 25 km takes about 0.9 GB and 50 km about 1.3 GB. Results are also kept and sent in a smaller form (half the numbers): building the height profiles takes about a quarter of the time (25 km: 21 s -> 5 s) and the page gets half the data or less (25 km, outside the city data: 438 -> 92 MB). Measured with made-up heights. Results are the same as before, and missions saved by older versions still open.
 - **Fixed: a saved mission opened without its line of sight** (since 0.5). The line of sight was saved, but the page said "No saved line of sight" and Calculate now had to load it again. Now it opens with the mission.
 - **Fixed: telemetry could stop until the app was restarted.** One battery message from the radio that was a byte short stopped the telemetry reader. Short messages are now skipped, and after any error the reader starts again.

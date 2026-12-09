@@ -52,6 +52,14 @@ User docs: README.md (GitHub), README.txt (full manual), FIELD_INSTALL.txt.
   test/test_threads.py checks the batched results equal the one-ray functions. A newer `/api/los` from the same
   page (`page` = the page's id) stops the older one: its progress callback raises `analysis.Stopped` (409),
   checked between stages, Earth Engine chunks, profile batches and rays.py batches (`tick`). `estimate()` + `DATA/timing.json` for the page's time estimate.
+  Reuse between checks (0.571): `ROUTE_MEMO` (Earth Engine route answers per exact sample strip, `route_from_ee()`)
+  and `LOS_MEMO` (finished ray profiles per exact home + ray end, `los_memo_ns()` = every setting and data version
+  they use) are in-memory `Memo`s (oldest dropped); after a waypoint edit only the legs next to it are worked out.
+  Never for made-up heights (`fake`). Checks that reused rays are not used to learn the speed (`record_timing`).
+  test/test_reuse.py: reused results equal a fresh check. `add_city()` uses `CITY.strip_max_many()` (pieces of
+  ~200 m read once, all strips tested at once with an STRtree): the same numbers as `strip_max()` one by one
+  (test/test_strip_many.py), ~10x faster. `ob_at()`: Open Buildings roof at one point for the mouse readout
+  (`/api/ob_at`, Earth Engine, else a downloaded area).
 - `rays.py`: city buildings along all rays at once (0.5): packed outlines + grid index (`DATA/city_edges.npz`, per
   data stamp), Liang-Barsky clip per (ray, building), numpy or the OpenCL kernel (PyOpenCL, optional; any GPU or
   PoCL). Must give the same buildings as `City.ray_profile()` (shapely, kept as `ray_device = shapely`).
@@ -99,7 +107,12 @@ User docs: README.md (GitHub), README.txt (full manual), FIELD_INSTALL.txt.
   --max 40 --turn-speed 25 --slow-dist 15` while the app recorded). "Load demo flight" (`/api/demo_flight`,
   `radio_feed.load_demo()`) copies it to recordings/ as `flight_demo.jsonl` and replays it. Packaged in both builds.
 - `trace_log.py`: optional freeze/bug tracing to `logs/` (`config.ini [debug] trace`)
-- `static/`: the page (`index.html`, `app.js`, telemetry panel `panel.*`); Leaflet is vendored, don't edit it
+- `static/`: the page (`index.html`, `app.js`, telemetry panel `panel.*`); Leaflet is vendored, don't edit it.
+  Next-waypoint card (app.js `showNext()`): `nextIdx` from route matching; `pinIdx` holds a waypoint (◀ ▶, or a
+  waypoint moved near the UAV in flight: `holdIfFlying()`) until reached and left; `target` = a point placed by
+  hand (right-click the map, ⌖), shown instead of the waypoints, kept in localStorage, never sent to the server.
+  A re-check of the same mission after an edit keeps the progress (`_sameWps`, `syncProgress()`). Waypoint markers
+  sit above the home marker (zIndexOffset 850 > 800). Re-check box = `[waypoints] recheck_delay_s` (`/api/recheck_delay`).
 - `test/`: hand-run tools (fake flight, GPS rate test, radio probe), not unit tests
 - `paths.py`: `APP` (code, static) and `DATA` (everything the app writes). Never use `__file__` for data:
   the Windows build keeps data in `%LOCALAPPDATA%\uavmap`. `version.py`: the version number.

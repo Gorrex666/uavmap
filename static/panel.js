@@ -2,6 +2,16 @@
 // Horizon axis inversion: set in config.ini in the app folder (invert_pitch, invert_roll).
 // Panel style: config.ini [horizon] panel_style = pfd (flight display with tapes, default) or classic (round horizon).
 const TP_VS_FULL = 10;  // vertical speed bar is full at this many m/s up or down
+// What INAV's flight mode text means while disarmed (INAV telemetry/crsf.c): short note, tooltip.
+// CRSF does not carry the reason arming is blocked: the OSD or the CLI command `status` show it.
+const FM_NOTES = {
+  '!ERR': ['can\'t arm', 'INAV refuses to arm right now (an arming blocker is set). Common ones: arm switch on at power-up, '
+    + 'throttle not low, not level (for example while turning it for compass calibration), still calibrating, '
+    + 'a navigation mode switched on or the first waypoint too far, no radio link. The OSD or the INAV CLI command '
+    + '"status" (Arming disabled flags) shows the reason.'],
+  WAIT: ['waiting for GPS', 'INAV waits for a GPS fix and a home fix before it allows arming (extra arming safety).'],
+  OK: ['ready to arm', 'Disarmed, nothing blocks arming.'],
+};
 
 window.TelemetryPanel = (() => {
   const STALE_S = 10;   // same as the map page
@@ -274,7 +284,10 @@ window.TelemetryPanel = (() => {
       if (opts.onStatus) opts.onStatus(msg);
       if (!u) return;
 
-      q('fm').textContent = u.flight_mode || '—';
+      const fm = String(u.flight_mode || '').trim().replace(/\*$/, '');
+      const why = FM_NOTES[fm];   // INAV's texts while disarmed (telemetry/crsf.c)
+      q('fm').textContent = (u.flight_mode || '—') + (why && !u.armed ? ` · ${why[0]}` : '');
+      q('fm').title = why && !u.armed ? why[1] : '';
       q('st').textContent = has(u.armed) ? (u.armed ? 'ARMED' : 'disarmed') : '';
       q('st').className = 'st ' + (u.armed ? 'armed' : 'disarmed');
       link(u, true, now); link(u, false, now);

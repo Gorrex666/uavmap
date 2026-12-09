@@ -194,6 +194,21 @@ class Handler(mwp_feed.Handler):
             import city
             self.reply(city.building_at(analysis.CITY, lon, lat) if analysis.CITY
                        else {"h": None, "ground": None, "asl": None})
+        elif self.path.startswith("/api/ob_at?"):   # Open Buildings roof under the mouse
+            from urllib.parse import parse_qs
+            q = parse_qs(self.path.split("?", 1)[1])
+            try:
+                lat, lon = float(q["lat"][0]), float(q["lon"][0])
+                if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+                    raise ValueError
+            except (KeyError, ValueError):
+                return self.reply({"error": "lat and lon needed"}, 400)
+            if args.fake_obstacles:
+                return self.reply({"asl": None, "ground": None, "src": None})
+            try:
+                self.reply(analysis.ob_at(lon, lat))
+            except Exception as e:
+                self.reply({"error": str(e)[:200]}, 400)
         elif self.path == "/api/info":
             if not args.fake_obstacles and ee_changed():   # page reload after editing config.ini
                 ee_test()
@@ -252,7 +267,7 @@ class Handler(mwp_feed.Handler):
             if self.headers.get("Content-Type") != "application/octet-stream":
                 return self.send_error(404)
             return self.reply(*buildings_upload(self))
-        if (self.path not in ("/api/analyze", "/api/los", "/api/los_estimate", "/api/los_switch",
+        if (self.path not in ("/api/analyze", "/api/los", "/api/los_estimate", "/api/los_switch", "/api/recheck_delay",
                               "/api/telemetry", "/api/replay", "/api/demo_flight",
                               "/api/mission_edit", "/api/mission_export", "/api/trace",
                               "/api/buildings/download", "/api/buildings/remove", "/api/buildings/restore",
@@ -320,6 +335,17 @@ class Handler(mwp_feed.Handler):
                 los_settings.set_option("performance", "line_of_sight", "yes" if body["on"] else "no")
                 args.no_los = False   # the box wins over --no-los from now on
                 return self.reply({"los_on": los_on()})
+            except (ValueError, TypeError, OSError) as e:
+                return self.reply({"error": str(e)[:200]}, 400)
+        if self.path == "/api/recheck_delay":   # the page's Re-check box: [waypoints] recheck_delay_s
+            try:
+                size = int(self.headers.get("Content-Length", 0))
+                body = json.loads(self.rfile.read(min(size, 1000)))
+                v = body.get("seconds") if isinstance(body, dict) else None
+                if isinstance(v, bool) or not isinstance(v, (int, float)) or not 0 <= v <= 600:
+                    raise ValueError("send {\"seconds\": 0 to 600}")
+                los_settings.set_option("waypoints", "recheck_delay_s", f"{v:g}")
+                return self.reply({"recheck_delay_s": v})
             except (ValueError, TypeError, OSError) as e:
                 return self.reply({"error": str(e)[:200]}, 400)
         if self.path == "/api/los_estimate":   # the line under Calculation precision
