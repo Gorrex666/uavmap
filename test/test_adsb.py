@@ -1,3 +1,4 @@
+import os
 import configparser
 import csv
 import tempfile
@@ -182,6 +183,10 @@ class ConfigEditorTest(unittest.TestCase):
         radio_feed._config["mtime"] = None
 
     def test_load_edit_save(self):
+        self.rf.config_text()   # creates the file
+        # date the file back: on Windows a save right after creating it can get the same time stamp
+        old = self.config.stat().st_mtime_ns - 10**9
+        os.utime(self.config, ns=(old, old))
         loaded = self.rf.config_text()
         self.assertIn("[adsb]", loaded["text"])
         self.assertIsInstance(loaded["mtime"], str)   # too big for a JavaScript number
