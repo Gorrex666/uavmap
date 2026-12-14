@@ -67,6 +67,17 @@ class BatchTest(unittest.TestCase):
         one = np.concatenate([analysis.local_ground_bins(H0, t, D) for t, D, _ in rays])
         np.testing.assert_array_equal(many, one)
 
+    def test_missing_terrain_survives_profile_encoding(self):
+        g = np.array([0, -3, np.nan, np.nan, 4, 4, 4, 4], dtype=float)
+        tg = {"lon": -58.42, "lat": -34.57964}
+        profiles = analysis.build_profiles_many(
+            H0, [tg, tg], [40, 40], [None, None], np.r_[g, np.full_like(g, np.nan)],
+            np.full(16, np.nan), all_city=True, as_json=True)
+        for source in ("ob", "city", "max"):
+            # Measured sea-level and below-sea-level terrain remain distinct from a gap.
+            self.assertEqual(json.loads(profiles[0][source]), [[0, 50, 100, 200, 400], [0, -30, None, 40]])
+            self.assertEqual(json.loads(profiles[1][source]), [[0, 400], [None]])
+
     def test_profiles_match_for_local_and_earth_engine_rays(self):
         rays = self.rays()
         for all_city in (True, False):

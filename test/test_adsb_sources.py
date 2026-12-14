@@ -55,6 +55,17 @@ class SourcesTest(unittest.TestCase):
                             CENTER, self.settings(), now, hidden)
         self.assertEqual(hidden, {"old": 1})                     # a network that stopped ages out
 
+    def test_incomplete_new_report_preserves_other_providers_valid_position(self):
+        now = 3_000_000.0
+        good = {"now": now, "ac": [row("e07583", 2)]}
+        for changes in ({"lat": None}, {"lon": 195}, {"seen_pos": -1}, {"alt_baro": None, "alt_geom": None}):
+            bad = {"now": now, "ac": [dict(row("E07583", 0), **changes)]}
+            for answers in ([(good, now), (bad, now)], [(bad, now), (good, now)]):
+                with self.subTest(changes=changes):
+                    merged = adsb_live.merge(answers, now)
+                    shown = adsb_live.normalize(merged, CENTER, self.settings(), now)
+                    self.assertEqual([(a["id"], a["initial_age_ms"]) for a in shown], [("e07583", 2000)])
+
     def test_hidden_counts_are_not_doubled(self):
         now = 3_000_000.0
         ground = {"hex": "e07583", "lat": -34.559, "lon": -58.412, "seen_pos": 1.0, "alt_baro": "ground"}

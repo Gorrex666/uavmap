@@ -4,7 +4,7 @@
 ; Installs for the current user only (no administrator rights, no UAC prompt).
 ; Settings, city data, tiles, missions, recordings and downloaded areas live in %LOCALAPPDATA%\uavmap.
 ; Uninstalling removes EVERYTHING the program made: the program folder (only when it is a folder
-; of its own named uavmap: never a folder the user picked that holds other things), that whole
+; of its own at the default install path), that whole
 ; data folder, its temporary folders and, when the user says yes (always when silent), the Earth
 ; Engine sign-in. An update keeps the data: installing a new version over the old one does not run
 ; the uninstaller.
@@ -74,7 +74,7 @@ begin
     // Anything left in the program folder, but only in a folder of its own: the installer lets
     // the user type any folder, and one that holds other things must never be emptied.
     Dir := RemoveBackslashUnlessRoot(ExpandConstant('{app}'));
-    if (CompareText(ExtractFileName(Dir), 'uavmap') = 0) and DirExists(Dir) then
+    if (CompareText(Dir, ExpandConstant('{autopf}\uavmap')) = 0) and DirExists(Dir) then
       DelTree(Dir, True, True, True);
     // The Earth Engine sign-in (uavmap --sign-in) is kept by the Earth Engine library in
     // %USERPROFILE%\.config\earthengine, where other programs that use Earth Engine read it too:

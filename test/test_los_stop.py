@@ -63,6 +63,19 @@ class StopTest(unittest.TestCase):
     def test_without_a_page_id_nothing_is_stopped(self):
         self.assertEqual(self.run_two("", ""), {"first": "done", "second": "done"})
 
+    def test_tabs_poll_their_own_active_job(self):
+        with app.los_job("first") as first:
+            first("rays", 3, 12)
+            with app.los_job("second") as second:
+                second("profiles", 5, 10)
+                first("rays", 4, 12)
+                self.assertEqual(app.progress_for("first")["done"], 4)
+                self.assertEqual(app.progress_for("second")["stage"], "profiles")
+                self.assertIsNone(app.progress_for("unrelated")["stage"])
+            self.assertIsNone(app.progress_for("second")["stage"])
+            self.assertEqual(app.progress_for("first")["stage"], "rays")
+        self.assertIsNone(app.progress_for("first")["stage"])
+
     def test_progress_shows_the_newest_check(self):
         seen = []
         orig = slow_line_of_sight

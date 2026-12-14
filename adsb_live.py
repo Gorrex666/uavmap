@@ -85,16 +85,13 @@ def merge(answers, now):
             continue
         shift = max(0, received - stamp) + max(0, now - received)
         for row in payload["ac"]:
-            if not isinstance(row, dict):
+            report = position_report(row)
+            if report is None:
                 continue
-            seen = numeric(row.get("seen_pos"))
-            ident = row.get("hex")
-            if seen is None or not isinstance(ident, str):
-                continue
-            row = dict(row, seen_pos=seen + shift)
-            key = ident.lower()
-            if key not in best or row["seen_pos"] < best[key]["seen_pos"]:
-                best[key] = row
+            key, seen = report[:2]
+            age = seen + shift
+            if key not in best or age < best[key]["seen_pos"]:
+                best[key] = dict(row, seen_pos=age)
     return {"now": now, "ac": list(best.values())}
 
 
@@ -188,6 +185,23 @@ def thresholds(settings):
     return stale, max(expire, stale)
 
 
+def position_report(row):
+    """Read fields needed to show a position before choosing between providers."""
+    if not isinstance(row, dict):
+        return None
+    ident = row.get("hex")
+    lat, lon, age = (numeric(row.get(key)) for key in ("lat", "lon", "seen_pos"))
+    if (not isinstance(ident, str) or not re.fullmatch(r"[0-9a-fA-F]{6}", ident)
+            or None in (lat, lon, age) or not -90 <= lat <= 90
+            or not -180 <= lon <= 180 or age < 0):
+        return None
+    on_ground = row.get("alt_baro") == "ground"
+    baro, geom = numeric(row.get("alt_baro")), numeric(row.get("alt_geom"))
+    if not on_ground and baro is None and geom is None:
+        return None
+    return ident.lower(), age, lat, lon, on_ground, baro, geom
+
+
 def normalize(payload, center, settings, received_at, hidden=None):
     """Aircraft to show. hidden (a dict), if given, gets how many were left out and why."""
     hidden = {} if hidden is None else hidden
@@ -202,21 +216,13 @@ def normalize(payload, center, settings, received_at, hidden=None):
     max_altitude = config_number(settings["max_altitude_m"], 3000, 0)
     radius = config_number(settings["display_radius_km"], 10, 0)
     hide_ground = settings["hide_ground_aircraft"].lower() in ("yes", "true", "on", "1")
+    expire = thresholds(settings)[1]
     reports = {}
     for row in payload["ac"]:
-        if not isinstance(row, dict):
+        report = position_report(row)
+        if report is None:
             continue
-        ident = row.get("hex")
-        lat, lon, age = (numeric(row.get(key)) for key in ("lat", "lon", "seen_pos"))
-        if (not isinstance(ident, str) or not re.fullmatch(r"[0-9a-fA-F]{6}", ident)
-                or None in (lat, lon, age) or not -90 <= lat <= 90
-                or not -180 <= lon <= 180 or age < 0):
-            continue
-        on_ground = row.get("alt_baro") == "ground"
-        baro, geom = numeric(row.get("alt_baro")), numeric(row.get("alt_geom"))
-        if not on_ground and baro is None and geom is None:
-            continue
-        ident = ident.lower()
+        ident, age, lat, lon, on_ground, baro, geom = report
         if ident in reports and reports[ident][0] <= age:
             continue
         reports[ident] = (age, lat, lon, on_ground, baro, geom, row)
@@ -246,7 +252,7 @@ def normalize(payload, center, settings, received_at, hidden=None):
         reason = ("ground" if on_ground and hide_ground
                   else "altitude" if altitude_m is not None and altitude_m > max_altitude
                   else "distance" if distance > radius
-                  else "old" if position_age >= thresholds(settings)[1] else None)
+                  else "old" if position_age >= expire else None)
         if reason:
             hidden[reason] = hidden.get(reason, 0) + 1
             continue

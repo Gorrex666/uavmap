@@ -31,7 +31,7 @@ jobs:
       - name: Libraries
         run: |
           python -m venv .venv
-          .venv/bin/pip install -q earthengine-api shapely pyshp pillow numpy pyserial
+          .venv/bin/pip install -q -c packaging/build-constraints.txt earthengine-api shapely pyshp pillow numpy pyserial
       - name: Compile and syntax
         run: |
           .venv/bin/python -m py_compile *.py test/*.py packaging/windows/*.py
@@ -69,7 +69,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Libraries
-        run: pip install -q earthengine-api shapely pyshp pillow numpy pyserial
+        run: pip install -q -c packaging/build-constraints.txt earthengine-api shapely pyshp pillow numpy pyserial
       - name: Python tests
         run: |
           python -m unittest discover -s test

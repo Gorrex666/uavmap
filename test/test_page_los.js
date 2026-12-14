@@ -96,3 +96,18 @@ test("every saved line-of-sight format loads", () => {
     assert.deepEqual([...one.d], [0.3, 1234.5, 1234.5, 9876.1]);
     assert.deepEqual([...one.H], [12.3, 12.3, 456.7, 456.7]);
 });
+
+test("missing interior terrain suppresses a radio estimate, including on a shared profile", () => {
+    const profiles = unpackLos({ v: 3, rays: [1, 2, 3, 4], prof: {
+        city: { 1: [[0, 1000], [null]], 2: [[0, 450, 500, 1000], [0, null, -30]],
+                3: [[0, 1000], [0]], 4: [[0, 50, 1000], [null, 0]] },
+        max: {1: 0, 2: 0, 3: 0, 4: 0}
+    }}).prof.max;
+    const R = { f: 2440, tx: 20, gt: 2, gr: 2, sens: -108 };
+    for (const j of [1, 2]) {
+        assert.deepEqual({ ...linkProf(profiles[j], 100, 10, R, 50) }, { m: null, st: null, edge: null });
+    }
+    for (const j of [3, 4]) { // measured sea level, or a gap entirely inside the endpoint exclusion
+        assert.ok(Number.isFinite(linkProf(profiles[j], 100, 10, R, 50).m));
+    }
+});
