@@ -86,7 +86,8 @@ def dbm(b):
 class Decoder:
     """Turns CRSF frames into feed updates, and works out home and vario."""
 
-    def __init__(self):
+    def __init__(self, home_rule=None):
+        self.home_rule = home_rule   # replay uses the recorded rule; live follows settings
         self.mode = None          # last flight mode text
         self.armed = None
         self.armed_once = False   # since power-on (for INAV's FIRST_ARM)
@@ -102,6 +103,11 @@ class Decoder:
         if now - self.last_frame > POWER_OFF_S and self.last_frame:
             self.armed_once = False   # long silence: battery changed, FC restarted
             self.armed = None
+            self.gps = None
+            self.want_home = False
+            self.alt_hist.clear()
+            self.connected = False
+            feed.reset(feed.state["source"])
         self.last_frame = now
         if not self.connected:
             self.connected = True
@@ -128,11 +134,14 @@ class Decoder:
         # CRSF has no fix type: count a position with 4+ satellites as 3D
         feed.position(lat, lon, alt, speed_ms=round(spd / 36, 2), course_deg=hdg / 100, sats=sats,
                       fix=3 if good and sats >= 4 else 0)
-        if not good:
+        if not good or sats < 4:
+            self.gps = None
+            self.alt_hist.clear()
             return
         self.gps = (now, lat, lon, alt)
         if self.want_home:
             self.want_home = False
+            self.armed_once = True
             self.set_home(lat, lon, "first fix after arming")
         # vario from GPS height when the FC sends no vario frame
         self.alt_hist = [(t, a) for t, a in self.alt_hist if now - t <= 3] + [(now, alt)]
@@ -168,24 +177,28 @@ class Decoder:
         armed = not (text.rstrip("*") in DISARMED or text.endswith("*"))
         was = self.armed
         self.mode, self.armed = text, armed
+        if not armed and self.want_home:
+            self.want_home = False
+            feed.publish(home_note="disarmed before GPS fix: home unknown")
         if not armed and text == "WAIT":
             # INAV shows WAIT after power-on while it waits for the GPS: a new battery.
             # Like INAV, forget the old home (the next arm sets it) and count the next
             # arm as the first one (FIRST_ARM)
             self.armed_once = False
+            self.gps = None
             if feed.state["home_lat"] is not None:
                 feed.publish(home_lat=None, home_lon=None, home_note="none yet: new power-on (WAIT)")
         feed.publish(flight_mode=text, armed=armed)
         if armed and was is False:   # seen disarmed, now armed: INAV sets home now
             first = not self.armed_once
-            self.armed_once = True
-            if first or settings["home_rule"] == "EACH_ARM":
+            if first or (self.home_rule or settings["home_rule"]) == "EACH_ARM":
                 g = self.gps
                 if g and now - g[0] <= 2:
+                    self.armed_once = True
                     self.set_home(g[1], g[2], "arm point")
                 else:
                     self.want_home = True
-                    feed.publish(home_note="armed without GPS: home at the next fix")
+                    feed.publish(home_lat=None, home_lon=None, home_note="armed without GPS: home at the next fix")
         elif armed and was is None and feed.state["home_lat"] is None:
             feed.publish(home_note="already armed when the app started listening: "
                                    "home unknown (set it on the map)")
@@ -458,7 +471,7 @@ def load_demo():
 
 # ---- replay -----------------------------------------------------------------------------
 replay = {"file": None, "frames": [], "dur": 0.0, "pos": 0.0, "playing": False, "speed": 1,
-          "marks": [], "mission": False, "error": None, "seek": None, "start": 0.0}
+          "marks": [], "mission": False, "error": None, "seek": None, "start": 0.0, "home_rule": None}
 _replay_lock = threading.Lock()
 
 
@@ -487,6 +500,7 @@ def load_replay(name):
                 marks.append([t, "arm" if a else "disarm"])
             armed = a
     replay.update(frames=frs, dur=frs[-1][0] if frs else 0.0, marks=marks,
+                  home_rule=head.get("home_rule") if head.get("home_rule") in ("FIRST_ARM", "EACH_ARM") else None,
                   mission=bool(head.get("mission")), start=float(head.get("start", 0)), playing=True)
 
 
@@ -531,7 +545,7 @@ def run_replay(my_gen):
 
     def restart():
         global DEC
-        DEC = Decoder()
+        DEC = Decoder(replay["home_rule"])
         feed.reset("replay")
         return 0
 

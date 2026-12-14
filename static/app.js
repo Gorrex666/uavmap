@@ -372,6 +372,7 @@ function linkFor(j, homeEle, R, alt) {   // alt: UAV altitude to test (default: 
 // link margin along one obstacle profile to a point D m from home at B m ASL;
 // edge = distance from home (m) of the main knife edge, or null
 function linkProf(P, D, homeEle, R, B) {
+  if (P.incomplete) return { m: null, st: null, edge: null };
   const lam = 299.792458 / R.f, A = homeEle + HOME_AGL, ig = IGNORE_M;
   const Hc = bulged(P, D);                                           // earth bulge
   const e = worstEdge(P, Hc, 0, A, D, B, lam, ig, ig);               // Deygout 3-edge
@@ -414,8 +415,10 @@ function linkMargins(homeEle) {
     const plan = M.pts[j].plan, hit = cache.get(j);
     if (hit && hit.plan === plan) { at[j] = hit; return; }
     at[j] = linkFor(j, homeEle, R);
-    at[j].lostBelow = linkFloor(j, homeEle, R, 0);      // radio lost below this altitude
-    at[j].fullFrom = linkFloor(j, homeEle, R, WEAK_DB); // full signal from this altitude
+    if (at[j].m !== null) {
+      at[j].lostBelow = linkFloor(j, homeEle, R, 0);
+      at[j].fullFrom = linkFloor(j, homeEle, R, WEAK_DB);
+    }
     at[j].ray = j;                                       // the ray that decides (radio obstacle list)
     at[j].plan = plan;
     cache.set(j, at[j]);
@@ -424,6 +427,7 @@ function linkMargins(homeEle) {
   return M.pts.map((_, j) => {
     while (k < rays.length - 1 && rays[k + 1] <= j) k++;
     const a = at[rays[k]], b = rays[k] === j || k === rays.length - 1 ? a : at[rays[k + 1]];
+    if (a.m === null || b.m === null) return a.m === null ? a : b;
     return a.m <= b.m ? a : b;
   });
 }
@@ -435,6 +439,7 @@ function linkMargins(homeEle) {
 // ray has it as main edge; the list shows the OBST_SHOW that ruin the most route (km).
 const OBST_MERGE_M = 30, OBST_SHOW = 3, OBST_STRIP_GAP_M = 40;   // strip: gaps up to this are joined
 function mainEdge(j, homeEle, R) {   // same geometry as linkFor, at the planned altitude
+  if (profOf(j).incomplete) return null;
   const cache = rayCache(homeEle, R).edge, tg = M.pts[j], hit = cache.get(j);
   if (hit && hit.plan === tg.plan) return hit.e;
   const lam = 299.792458 / R.f, A = homeEle + HOME_AGL, B = tg.plan;
@@ -562,18 +567,25 @@ function extras(home, line) {
   drawObstacle();   // keep the chosen area up to date
   const name = RADIOS[$('radio').selectedIndex].name;
   if (!lk) { line(losMsg); $('report').lastChild.id = 'losline'; return; }
+  const unknown = M.pts.filter(p => p.link === null).length;
+  if (unknown) line(`${name}: link unknown at ${unknown} of ${M.pts.length} route samples (missing terrain).`);
   const lost = M.pts.find(p => p.lst === 2), weak = M.pts.filter(p => p.lst >= 1).length;
-  const pct = Math.round(100 * weak / M.pts.length);
-  const lowest = Math.min(...M.pts.filter(p => p.link !== null).map(p => linkPct(p.link)));
-  line(lost ? `${name}: link LOST from ${(lost.d / 1000).toFixed(2)} km (weak or lost on ${pct}% of the route, lowest ${lowest}%)`
-    : weak ? `${name}: weak on ${pct}% of the route (lowest ${lowest}%)` : `${name}: link OK on the whole route (lowest ${lowest}%)`);
+  const known = M.pts.length - unknown;
+  if (known) {
+    const pct = Math.round(100 * weak / known);
+    const lowest = linkPct(M.pts.reduce((m, p) => p.link === null ? m : Math.min(m, p.link), Infinity));
+    const extent = unknown ? 'the checked samples' : 'the whole route';
+    line(lost ? `${name}: link LOST from ${(lost.d / 1000).toFixed(2)} km (weak or lost on ${pct}% of checked samples, lowest ${lowest}%)`
+      : weak ? `${name}: weak on ${pct}% of checked samples (lowest ${lowest}%)` : `${name}: link OK on ${extent} (lowest ${lowest}%)`);
+  }
   losNotes().forEach(t => line(t));
 }
 // what the line of sight result does not cover (0.5): below 5 m, altitudes it was not placed
 // for, Open Buildings not checked inside the city, checked by an older version
 function losNotes() {
   const i = LOS && LOS.info, out = [];
-  if (!i) { if (LOS) out.push('Line of sight checked by an older version (below 5 m): Calculate now updates it.'); return out; }
+  if (LOS && !i?.terrain_coverage) out.push('This saved check predates terrain gap reporting. Calculate now to verify coverage.');
+  if (!i) return out;
   if (i.below_5m) out.push(`Line of sight below 5 m: rays every ${i.step_m} m, steps of ${i.bin_m} m (route longer than the precision's ${i.full_km} km, or Custom). Automatic keeps 2 m.`);
   else if (i.widened) out.push(`Very long check: rays every ${i.step_m} m (not 2 m), so it stays within the work limit.`);
   if (i.alt_margin != null) {
@@ -590,7 +602,7 @@ function losNotes() {
 function losButton() {
   const i = LOS && LOS.info, a = altBody();
   const stale = i && i.alt_margin != null && i.alt && (i.alt.alt_mode !== a.alt_mode || i.alt.home_alt !== a.home_alt);
-  $('losNow').style.display = M && (!LOS || stale || !i) && !/^Calculating/.test(losMsg) ? '' : 'none';
+  $('losNow').style.display = M && (!i?.terrain_coverage || stale) && !/^Calculating/.test(losMsg) ? '' : 'none';
 }
 
 // radio obstacle list (top left of the map): the buildings that ruin the most route for the
@@ -622,7 +634,7 @@ function osd() {
       + `<span class="ostrip">${strip}</span></span></div>`;
   });
   if (!rows.length) rows.push(`<div class="pk none"><small>${!LOS ? 'waiting for line of sight'
-    : 'no building ruins the radio link on this route'}</small></div>`);
+    : M.pts.some(p => p.link === null) ? 'terrain coverage incomplete' : 'no building ruins the radio link on this route'}</small></div>`);
   if (sel) {
     const link = sel.link !== null && sel.link !== undefined ? ` · radio ${linkPct(sel.link)}% ${LINK_TXT[sel.lst]}` : '';
     rows.push(`<div class="pk sel" data-k="sel"><span class="tri"><svg width="22" height="22" viewBox="-12 -12 24 24"><circle r="8" fill="none" stroke="#fff" stroke-width="2.5"/></svg></span>`
@@ -1102,20 +1114,21 @@ function drawFixed(g, W, H, X, Y, bottom, top, margin, compare) {
       const bins = new Map();
       LOS.rays.forEach(j => {
         const p = M.pts[j], v = p[key];
-        if (v === undefined) return;
         const k = Math.floor((X(p.d) - GX) / FLOOR_STEP_PX), h = v === null ? Infinity : v;
+        if (v === undefined) { bins.set(k, NaN); return; }  // break the line at unknown terrain
         if (!bins.has(k) || h > bins.get(k)) bins.set(k, h);
       });
       const ks = [...bins.keys()].sort((a, b) => a - b);
       if (!ks.length) return [];
       // smooth: each point takes the highest of its neighbours (FLOOR_SMOOTH each side): a calm,
       // safe upper edge instead of a zig-zag from ray to ray
-      const env = k => { let h = -Infinity; for (let i = -FLOOR_SMOOTH; i <= FLOOR_SMOOTH; i++) if (bins.has(k + i)) h = Math.max(h, bins.get(k + i)); return h; };
+      const env = k => { let h = bins.get(k); for (let i = -FLOOR_SMOOTH; i <= FLOOR_SMOOTH; i++) if (bins.get(k + i) > h) h = bins.get(k + i); return h; };
       const xk = k => GX + (k + 0.5) * FLOOR_STEP_PX, over = [];
       g.strokeStyle = TH().floor; g.lineWidth = w; g.setLineDash(dash); g.beginPath();
       let pen = false, run = null;
       ks.forEach(k => {
         const h = env(k);
+        if (Number.isNaN(h)) { pen = false; run = null; return; }
         if (h > top) {   // above the graph: lift the pen, remember the stretch and its values
           pen = false;
           // the rays are a few bins apart: empty bins in between do not end the stretch,
@@ -1272,10 +1285,13 @@ function compactProf(x) {
   if (Array.isArray(x) && x.length === 2 && Array.isArray(x[0]) && Array.isArray(x[1])
       && x[0].length === x[1].length + 1) {   // "v": 3: run boundaries (one more), one height per run, in dm
     const [b, h] = x, n = h.length, d = new Float64Array(2 * n), H = new Float64Array(2 * n);
+    let incomplete = false;
     for (let k = 0; k < n; k++) {
-      d[2 * k] = b[k] / 10; d[2 * k + 1] = b[k + 1] / 10; H[2 * k] = H[2 * k + 1] = h[k] / 10;
+      d[2 * k] = b[k] / 10; d[2 * k + 1] = b[k + 1] / 10;
+      H[2 * k] = H[2 * k + 1] = h[k] === null ? NaN : h[k] / 10;
+      if (h[k] === null && b[k + 1] / 10 > IGNORE_M && b[k] / 10 < b[n] / 10 - IGNORE_M) incomplete = true;
     }
-    return { d, H };
+    return { d, H, incomplete };
   }
   if (Array.isArray(x) && x.length === 2 && Array.isArray(x[0]) && Array.isArray(x[1]))
     return { d: Float64Array.from(x[0]), H: Float64Array.from(x[1]) };
@@ -1439,23 +1455,21 @@ function losPillStart(t) { losPill.t0 = performance.now(); losPill.ticket = t; l
 function losPillEnd(t, err) { if (t === losPill.ticket) losPillSet(err ? 'fail' : 'done', { msg: err }); }
 setInterval(() => { if (losPill.state === 'done' && Date.now() > losPill.hideAt) losPillSet('idle'); }, 500);
 // while the line of sight is calculated on the server, show how far it got
+let pollingLos = false;
 setInterval(async () => {
-  if (losPill.state === 'wait' || losPill.state === 'run') {
-    try {
-      const p = await (await fetch('/api/los_progress')).json();
-      if (losPill.state === 'wait' || losPill.state === 'run') {
-        if ((p.stage === 'rays' || p.stage === 'profiles' || p.stage === 'Earth Engine') && p.total) losPillSet('run', p);
-        else if (p.stage) losPillSet('wait');
-      }
-    } catch (e) { /* app stopped */ }
-  }
-  if (LOS || !M || !/^(Calculating|Line of sight:)/.test(losMsg)) return;
+  if (pollingLos || !['wait', 'run'].includes(losPill.state)) return;
+  pollingLos = true;
+  const started = losPill.t0;
   try {
-    const p = await (await fetch('/api/los_progress')).json();
-    if (!p.stage || LOS) return;
-    losMsg = 'Line of sight: ' + losProgressText(p);
-    if ($('losline')) $('losline').textContent = losMsg;
-  } catch (e) { /* app stopped */ }
+    const p = await request('/api/los_progress?page=' + encodeURIComponent(TRACE.page));
+    if (started !== losPill.t0 || !['wait', 'run'].includes(losPill.state) || !p.stage) return;
+    if (['rays', 'profiles', 'Earth Engine'].includes(p.stage) && p.total) losPillSet('run', p);
+    else losPillSet('wait');
+    if (M && !LOS) {
+      losMsg = 'Line of sight: ' + losProgressText(p);
+      if ($('losline')) $('losline').textContent = losMsg;
+    }
+  } catch (e) { /* app stopped */ } finally { pollingLos = false; }
 }, 1000);
 $('sethome').onclick = () => {
   picking = !picking;
@@ -1540,7 +1554,7 @@ function tipLines(p) {
   if (p.link !== null && p.link !== undefined) {
     const ok = p.lostBelow === undefined ? '' : p.lostBelow === null ? ` · ok >${LINK_FLOOR_MAX} m` : ` · ok ≥${Math.round(p.lostBelow)} m`;
     rows.push(['Radio', `${linkPct(p.link)}%${ok}`, LINK_COL[p.lst]]);
-  } else rows.push(['Radio', LOS ? 'between rays' : (losMsg || 'not calculated yet').replace(/^Line of sight: /, '')]);
+  } else rows.push(['Radio', LOS ? 'unknown (missing terrain)' : (losMsg || 'not calculated yet').replace(/^Line of sight: /, '')]);
   const home = M.homePt, km = map.distance([home.lat, home.lon], [p.lat, p.lon]) / 1000;
   rows.push(['Home', `${km.toFixed(2)} km`]);
   if (p.obk !== undefined && peaks[p.obk]) rows.push(['Blocked by', `${p.obk + 1} (−${Math.round(peaks[p.obk].db)} dB)`, TH().peak]);

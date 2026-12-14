@@ -4,6 +4,14 @@ Mission check and live telemetry map for INAV aircraft, for Windows 10 and 11 (6
 
 ### New in VERSION
 
+- Line-of-sight checks show where terrain is missing. Older saved checks open with a coverage notice and can be checked again.
+- Saved missions keep the original document and selected mission. Rechecking after changing the ground grid or downloaded areas uses the updated data.
+- Each browser tab shows progress for its own line-of-sight check. Progress polling stops when the check finishes.
+- Telemetry handles delayed GPS fixes across arming and disarming. Replay uses the home rule saved with the recording. An incomplete ADS-B report from a second provider no longer hides a usable position.
+- Uninstalling from a custom folder named `uavmap` preserves unrelated files in that folder.
+
+### New in 0.572
+
 - **Roof height under the mouse, offline in downloaded areas.** 0.571 asked Earth Engine first, so in a downloaded area it still went to the internet (and offline it waited for an answer, or showed nothing when the app started without internet). Now a downloaded area is read from this computer first: no internet, at once ("top" = highest point of each 4 m square: the roof, or the surface where there is no building). Outside the areas Earth Engine is asked as before; with no answer the tip says so and the app does not ask again for 30 s.
 
 ### New in 0.571

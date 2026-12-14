@@ -120,7 +120,7 @@ User docs: README.md (GitHub), README.txt (full manual), FIELD_INSTALL.txt.
 - `packaging/windows/`: `uavmap_win.py` (entry of uavmap.exe: browser, project ID, `--sign-in`,
   `--selftest`, building file drop), PyInstaller spec, Inno Setup script, icon. Uninstalling removes everything
   uavmap made (the user's choice): stops uavmap.exe, deletes `%LOCALAPPDATA%\uavmap` and `%TEMP%\uavmap-*`, the
-  program folder only when it is named uavmap (never a folder the user picked), and after a question (none when
+  program folder only at the default install path, and after a question (none when
   silent) the Earth Engine sign-in. release.yml tests both cases. Updates keep the data.
 - `.github/workflows/checks.yml`: the checks above on every pull request and push to main (Linux: everything
   plus the Windows self-test's library/city/rays part; Windows: the Python tests).

@@ -19,6 +19,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
       - name: Version
         run: |
           VER=$(python3 -c 'import version; print(version.VERSION)')
@@ -26,23 +29,24 @@ jobs:
           if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$VER-linux" ]; then
             echo "Tag $GITHUB_REF_NAME does not match version.py ($VER)"; exit 1
           fi
-      - name: Smoke test (demo mode)
+      - name: Package
         run: |
+          git archive --format=tar.gz --prefix=uavmap/ -o "uavmap-$VER-linux.tar.gz" HEAD
+          tar -xzf "uavmap-$VER-linux.tar.gz" -C "$RUNNER_TEMP"
+      - name: Smoke test packaged app (demo mode)
+        run: |
+          cd "$RUNNER_TEMP/uavmap"
           python3 -m venv .venv
-          .venv/bin/pip install -q earthengine-api shapely pyshp pillow numpy
-          .venv/bin/pip install -q pyopencl || echo 'PyOpenCL not installed: the line of sight uses numpy'
+          .venv/bin/pip install -q -c "$GITHUB_WORKSPACE/packaging/build-constraints.txt" earthengine-api shapely pyshp pillow numpy
+          .venv/bin/pip install -q -c "$GITHUB_WORKSPACE/packaging/build-constraints.txt" pyopencl || echo 'PyOpenCL not installed: the line of sight uses numpy'
           .venv/bin/python -m py_compile *.py test/*.py
           for f in *.sh; do sh -n "$f"; done
           (.venv/bin/python app.py --fake-obstacles --demo --port 8766 > app.log 2>&1 &)
           for i in $(seq 30); do curl -fs http://127.0.0.1:8766/api/info && break; sleep 1; done
-          echo
+          curl -fsS http://127.0.0.1:8766/api/info | .venv/bin/python -c "import json, os, sys; assert json.load(sys.stdin)['version'] == os.environ['VER']"
           curl -fsS -o /dev/null http://127.0.0.1:8766/
           curl -fsS -o /dev/null http://127.0.0.1:8766/favicon.ico
           cat app.log
-      - name: Package
-        run: |
-          git archive --format=tar.gz --prefix=uavmap/ -o "uavmap-$VER-linux.tar.gz" HEAD
-          tar -tzf "uavmap-$VER-linux.tar.gz" | head -50
       - uses: actions/upload-artifact@v4
         with:
           name: uavmap-linux
@@ -75,7 +79,7 @@ jobs:
             throw "Tag $env:GITHUB_REF_NAME does not match version.py ($ver)"
           }
       - name: Libraries
-        run: pip install pyinstaller earthengine-api shapely pyshp pillow numpy pyserial pyopencl
+        run: pip install -c packaging/build-constraints.txt pyinstaller earthengine-api shapely pyshp pillow numpy pyserial pyopencl
       - name: Build uavmap.exe
         run: pyinstaller --noconfirm packaging/windows/uavmap.spec
       - name: Self-test (packaged libraries, city data, drawing)
@@ -150,7 +154,7 @@ jobs:
       - name: "Uninstall test: a folder the user picked keeps their other files"
         run: |
           $setup = Get-ChildItem Output\uavmap-*-windows-setup.exe | Select-Object -First 1
-          $dir = "$env:TEMP\pickedfolder"
+          $dir = "$env:TEMP\pickedfolder\uavmap"
           New-Item -ItemType Directory -Force $dir | Out-Null
           Set-Content "$dir\keep.txt" "not uavmap's"
           Start-Process -FilePath $setup.FullName -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/CURRENTUSER","/NORESTART","/DIR=$dir" -Wait

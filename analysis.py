@@ -16,6 +16,7 @@ need no Earth Engine. Rays are placed where the view from home changes (adaptive
 docs/v0.5/ADAPTIVE_RAYS.md) and worked out by rays.py (numpy or OpenCL).
 """
 import collections
+import hashlib
 import json
 import math
 import os
@@ -423,21 +424,22 @@ def route_from_ee(home_pt, pts, rest, need_home):
     return ob, g, line, home, len(rest) - len(todo)
 
 
-def ground_stamp():
-    g = CITY.ground if CITY else None
+def ground_stamp(g):
+    """Identity of an immutable, loaded grid. Compute its content digest once per load."""
     if g is None:
         return None
-    if getattr(g, "_memo_sum", None) is None:
-        g._memo_sum = float(np.nansum(g.grid, dtype=np.float64))   # a new ground file: new answers
-    return (g.grid.shape, g.lon0, g.lat1, g.step, g._memo_sum)
+    if getattr(g, "_digest", None) is None:
+        g._digest = hashlib.sha256(np.ascontiguousarray(g.grid)).hexdigest()
+    return (g.grid.shape, g.grid.dtype.str, g.lon0, g.lat1, g.step, g._digest)
 
 
-def los_memo_ns():
-    """Everything a ray's profile depends on, apart from its two ends."""
+def dataset_stamp():
+    """Inputs shared by the saved check and ray caches. Overlapping areas use the newest first."""
     import areas
-    return ("los", GROUND, P["bin_m"], P["los_half_w"], P["los_scale"], LOS_IGNORE_M,
-            (CITY.source, CITY.stamp) if CITY else None, ground_stamp(),
-            inside_city_local(), tuple(m["id"] for m in areas.usable(GROUND)))
+    city = CITY
+    buildings = (city.source, city.stamp, tuple(city.bbox), ground_stamp(city.ground)) if city else None
+    return (GROUND, buildings, los_settings.value("earthengine", "inside_city"),
+            tuple(m["id"] for m in areas.usable(GROUND)))
 
 
 def query_route(home_pt, pts, only=None):
@@ -880,6 +882,17 @@ def ray_full_city(h0, tg, D):
     return bool((cov == 2).all())
 
 
+def profile_heights(values, decimetres=False):
+    """Encode measured heights, retaining missing terrain runs as JSON null."""
+    measured = np.isfinite(values)
+    if decimetres:
+        values = np.rint(np.where(measured, values, 0) * 10).astype(np.int64)
+    out = values.tolist()
+    for i in np.flatnonzero(~measured):
+        out[i] = None
+    return out
+
+
 def build_profiles(h0, tg, D, city_prof, g_bins, ob_bins, all_city=False):
     """Three obstacle profiles for one ray: city, ob (Open Buildings), max, as runs of equal
     height: {name: [[distances], [heights]]} (start and end of every run, metres from home).
@@ -889,8 +902,6 @@ def build_profiles(h0, tg, D, city_prof, g_bins, ob_bins, all_city=False):
     lo = np.arange(nb) * bm
     hi = np.minimum(lo + bm, D)
     g = np.asarray(g_bins, float)
-    known = g[~np.isnan(g)]
-    g = np.where(np.isnan(g), known.max() if len(known) else 0.0, g)   # no pixel in a tiny step
     ob = np.asarray(ob_bins, float)
     ob = np.where(np.isnan(ob), g, ob)
     c = np.full(nb, np.nan)
@@ -918,11 +929,11 @@ def build_profiles(h0, tg, D, city_prof, g_bins, ob_bins, all_city=False):
     vals = {"ob": ob, "max": mx, "city": np.where(cov == 2, np.maximum(g, cg), np.where(cov == 1, mx, ob))}
     out = {}
     for k, H in vals.items():
-        H = np.round(H, 1)
-        cut = np.flatnonzero(np.diff(H) != 0) + 1
+        H = np.where(np.isfinite(g), np.round(H, 1), -np.inf)
+        cut = np.flatnonzero(H[1:] != H[:-1]) + 1
         st, en = np.r_[0, cut], np.r_[cut, nb]
         dd = np.column_stack((lo[st], hi[en - 1])).ravel()
-        out[k] = [np.round(dd, 1).tolist(), np.repeat(H[st], 2).tolist()]
+        out[k] = [np.round(dd, 1).tolist(), profile_heights(np.repeat(H[st], 2))]
     return out
 
 
@@ -1136,7 +1147,7 @@ def v3_to_v2(x):
         x = json.loads(x)
     if not x or len(x[0]) != len(x[1]) + 1:
         return x
-    b, h = [v / 10 for v in x[0]], [v / 10 for v in x[1]]
+    b, h = [v / 10 for v in x[0]], [None if v is None else v / 10 for v in x[1]]
     return [[v for k in range(len(h)) for v in (b[k], b[k + 1])], [v for v in h for _ in (0, 1)]]
 
 
@@ -1154,8 +1165,6 @@ def build_profiles_many(h0, tgs, Ds, city_profs, g_all, ob_all, all_city=False, 
     lo = k * bm
     hi = np.minimum(lo + bm, Ds[ray])
     g = np.asarray(g_all, float)
-    known = np.maximum.reduceat(np.where(np.isnan(g), -np.inf, g), starts) if tot else np.zeros(0)
-    g = np.where(np.isnan(g), np.where(np.isfinite(known), known, 0.0)[ray], g)   # no pixel in a tiny step
     ob = np.asarray(ob_all, float)
     ob = np.where(np.isnan(ob), g, ob)
     cm = np.full(tot, -np.inf)
@@ -1188,9 +1197,9 @@ def build_profiles_many(h0, tgs, Ds, city_profs, g_all, ob_all, all_city=False, 
     vals = {"ob": ob, "max": mx, "city": np.where(cov == 2, np.maximum(g, cg), np.where(cov == 1, mx, ob))}
     out = [{} for _ in range(n)]
     for name, H in vals.items():
-        H = np.round(H, 1)
+        H = np.where(np.isfinite(g), np.round(H, 1), -np.inf)
         cut = np.ones(tot, bool)
-        cut[1:] = np.diff(H) != 0
+        cut[1:] = H[1:] != H[:-1]
         cut[starts] = True                       # a run never goes on into the next ray
         st = np.flatnonzero(cut)
         en = np.r_[st[1:], tot]
@@ -1203,13 +1212,13 @@ def build_profiles_many(h0, tgs, Ds, city_profs, g_all, ob_all, all_city=False, 
             # values np.round(x, 1) gives (it is rint(10 x) / 10).
             bb = np.rint(lo[st] * 10).astype(np.int64).tolist()
             ends = np.rint(hi[starts + nb - 1] * 10).astype(np.int64).tolist()
-            hs = np.rint(H[st] * 10).astype(np.int64).tolist()
+            hs = profile_heights(H[st], decimetres=True)
             for r in range(n):
                 a, b = first[r], first[r + 1]
                 out[r][name] = RawJSON(json.dumps([bb[a:b] + [ends[r]], hs[a:b]], separators=(",", ":")))
             continue
         dd = np.round(np.column_stack((lo[st], hi[en - 1])).ravel(), 1).tolist()
-        hh = np.repeat(H[st], 2).tolist()
+        hh = profile_heights(np.repeat(H[st], 2))
         for r in range(n):
             a, b = 2 * first[r], 2 * first[r + 1]
             out[r][name] = [dd[a:b], hh[a:b]]
@@ -1265,7 +1274,9 @@ def line_of_sight(text, fake=False, home=None, progress=None, alt_mode="auto", h
     # after a waypoint edit only the rays next to it are new
     reused, keys = {}, {}
     if not fake:
-        ns = los_memo_ns() + (v["performance", "ray_device"], v["performance", "gpu_precision"], point_key(h0))
+        data_at_start = dataset_stamp()
+        ns = (data_at_start, P["bin_m"], P["los_half_w"], P["los_scale"], LOS_IGNORE_M,
+              v["performance", "ray_device"], v["performance", "gpu_precision"], point_key(h0))
         keys = {j: ns + (point_key(pts[j]),) for j, _ in items}
         reused = LOS_MEMO.get_many(keys)
     all_items, items = items, [(j, D) for j, D in items if j not in reused]
@@ -1296,6 +1307,8 @@ def line_of_sight(text, fake=False, home=None, progress=None, alt_mode="auto", h
     else:
         ee_bins = {}
     ee_bins.update(area_bins)
+    area_ray_ids = set(area_bins)
+    del area_bins   # profile batches release the grid arrays as they consume ee_bins
     t_ee = time.time() - t1
     t2 = time.time()
     workers = threads()
@@ -1352,8 +1365,8 @@ def line_of_sight(text, fake=False, home=None, progress=None, alt_mode="auto", h
     t_prof = time.time() - t3
     kinds = {}
     for j, _ in items:
-        kinds[j] = "local" if j in local else "area" if j in area_bins else "ee"
-    if keys:
+        kinds[j] = "local" if j in local else "area" if j in area_ray_ids else "ee"
+    if keys and data_at_start == dataset_stamp():
         LOS_MEMO.put_many([(keys[j], {"prof": {k: prof[k][j] for k in prof}, "suspect": city_profs.get(j, (None, None))[1],
                                       "kind": kinds[j]},
                             sum(len(v) if isinstance(v, str) else 1 for v in (prof[k][j] for k in prof)))
@@ -1373,7 +1386,7 @@ def line_of_sight(text, fake=False, home=None, progress=None, alt_mode="auto", h
           f"{len(reused)} reused from the last check; "
           f"{stats.get('device', 'no city data')}; {workers} thread{'s' if workers > 1 else ''}; preset {P.name()}"
           + (f", adaptive: {len(chosen)} rays instead of {info['uniform']}" if info.get("adaptive") else "") + ")")
-    info.update(rays=len(chosen), local_rays=n_kind["local"], area_rays=n_kind["area"], ee_rays=n_kind["ee"],
+    info.update(terrain_coverage=True, rays=len(chosen), local_rays=n_kind["local"], area_rays=n_kind["area"], ee_rays=n_kind["ee"],
                 reused_rays=len(reused),
                 device=stats.get("device") or (LAST_DEVICE[0] if reused else None),
                 ray_km=round(ray_km, 2), bin_m=P["bin_m"], full_km=P["full_km"],

@@ -11,13 +11,15 @@ from pathlib import Path
 from unittest.mock import patch
 
 try:
-    import numpy  # noqa: F401
+    import numpy as np
     import shapely  # noqa: F401
 except ImportError:   # the app's own libraries (the .venv): skip without them
     raise unittest.SkipTest("numpy and shapely needed")
 
 import analysis
 import app
+import areas
+import city
 import los_settings
 
 MISSION = Path(__file__).resolve().parent.parent / "demo" / "demo_flight.mission"
@@ -90,6 +92,41 @@ class SavedChecksTest(unittest.TestCase):
         (m,) = app.saved_missions()
         self.assertTrue(meta.is_file())
         self.assertIn("5 WPs", m["label"])
+
+    def test_saved_checks_preserve_the_document_and_selected_mission(self):
+        items = self.text[self.text.index("  <missionitem"):self.text.index("</mission>")]
+        both = self.text.replace("</mission>", items + "</mission>")
+        edited = self.text.replace("</mission>", items.replace('alt="72"', 'alt="73"') + "</mission>")
+        self.check(both)
+        self.assertEqual(self.check(edited)["text"], edited)
+        second = app.compute("/api/analyze", {"mission": both, "mission_no": 2})
+        self.assertEqual(second["mission"], 2)
+        saved = [json.loads((self.cache / name).read_text()) for name in self.files(self.cache)]
+        self.assertEqual({(m["text"], m["mission"]) for m in saved}, {(both, 1), (edited, 1), (both, 2)})
+
+    def test_cache_tracks_downloaded_areas_and_city_ground(self):
+        # The two ground grids have the same shape and sum, but heights at these points differ.
+        def ground(values):
+            return city.Ground(np.array([values], dtype=np.float32), -58.5, -34.5, 0.00025)
+
+        buildings = Namespace(source="test", stamp="same buildings", bbox=(1, 2, 3, 4), ground=ground([1, 2]))
+        result = {"home_pt": {"src": "test"}, "wps": [], "total": 0}
+        with patch.object(analysis, "CITY", buildings), patch.object(analysis, "analyze", return_value=result) as run, \
+                patch.object(areas, "usable", return_value=[]) as areas_list:
+            self.check(self.text)
+            self.check(self.text)
+            self.assertEqual(run.call_count, 1)
+            areas_list.return_value = [{"id": "new download"}]
+            self.check(self.text)
+            buildings.ground = ground([2, 1])
+            self.check(self.text)
+            self.assertEqual(run.call_count, 3)
+            areas_list.return_value = []
+            self.check(self.text)
+            self.assertEqual(run.call_count, 4)
+            buildings.ground = ground([1, 2])
+            self.check(self.text)
+            self.assertEqual(run.call_count, 4)
 
 
 if __name__ == "__main__":

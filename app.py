@@ -22,8 +22,10 @@ import sys
 import time
 import traceback
 import uuid
+from contextlib import contextmanager
 from http.server import ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
 import analysis
 import areas
@@ -66,16 +68,51 @@ TILES = None      # process pool drawing map tiles (keeps the server responsive)
 PRE = None        # one low-priority process pre-drawing zoomed-out tiles
 GROUND_FILE = None
 files = threading.Lock()   # cache file writes (analyses themselves run in parallel)
-RESULT_VERSION = 4   # bump when results gain new data, so old saved ones are recalculated
+RESULT_VERSION = 5   # bump when results gain new data, so old saved ones are recalculated
 current = None   # last analyzed mission, used by the demo flight
-los_progress = {"stage": None, "done": 0, "total": 0, "started": None, "stage_started": None,
-                "owner": None}   # shown in the page; owner: the request it is about
+LOS_IDLE = {"stage": None, "done": 0, "total": 0, "started": None, "stage_started": None, "owner": None}
+los_progress = LOS_IDLE   # unscoped progress for older clients
 # Line of sight per page (the page sends its id): a newer request from the same page stops the
 # older one at its next progress step. While waypoints are edited the page asks again after each
 # edit, and the old calculations used to run on to the end, all at once, for nothing.
 los_latest = {}
 los_numbers = iter(range(1, 1 << 62))
-los_lock = threading.Lock()
+los_lock = threading.RLock()
+
+
+def progress_for(page):
+    with los_lock:
+        state = dict(los_latest.get(page, LOS_IDLE) if page else los_progress)
+    now = time.time()
+    state["seconds"] = round(now - state["started"], 1) if state["stage"] else 0
+    state["stage_seconds"] = round(now - state["stage_started"], 1) if state["stage"] else 0
+    return state
+
+
+@contextmanager
+def los_job(page):
+    global los_progress
+    with los_lock:
+        now = time.time()
+        job = dict(LOS_IDLE, stage="starting", started=now, stage_started=now, owner=next(los_numbers))
+        if page:
+            los_latest[page] = job
+        los_progress = job
+
+    def note(stage, done, total):
+        with los_lock:
+            if page and los_latest.get(page) is not job:
+                raise analysis.Stopped("a newer line of sight check from this page replaced this one")
+            if stage != job["stage"]:
+                job["stage_started"] = time.time()
+            job.update(stage=stage, done=done, total=total)
+    try:
+        yield note
+    finally:
+        with los_lock:
+            job["stage"] = None
+            if page and los_latest.get(page) is job:
+                del los_latest[page]
 
 
 class Handler(mwp_feed.Handler):
@@ -185,7 +222,6 @@ class Handler(mwp_feed.Handler):
         elif self.path == "/api/city_cover":
             self.reply(city_cover())
         elif self.path.startswith("/api/city_at?"):
-            from urllib.parse import parse_qs
             q = parse_qs(self.path.split("?", 1)[1])
             try:
                 lat, lon = float(q["lat"][0]), float(q["lon"][0])
@@ -195,7 +231,6 @@ class Handler(mwp_feed.Handler):
             self.reply(city.building_at(analysis.CITY, lon, lat) if analysis.CITY
                        else {"h": None, "ground": None, "asl": None})
         elif self.path.startswith("/api/ob_at?"):   # Open Buildings roof under the mouse
-            from urllib.parse import parse_qs
             q = parse_qs(self.path.split("?", 1)[1])
             try:
                 lat, lon = float(q["lat"][0]), float(q["lon"][0])
@@ -224,15 +259,12 @@ class Handler(mwp_feed.Handler):
                         "fake": args.fake_obstacles, "ee_problem": EE["problem"]})
         elif self.path == "/api/telemetry":
             self.reply(radio_feed.info())
-        elif self.path == "/api/los_progress":
-            p = dict(los_progress)
-            p["seconds"] = round(time.time() - p["started"], 1) if p["started"] and p["stage"] else 0
-            p["stage_seconds"] = round(time.time() - p["stage_started"], 1) if p["stage_started"] and p["stage"] else 0
-            self.reply(p)
+        elif self.path.partition("?")[0] == "/api/los_progress":
+            page = parse_qs(urlsplit(self.path).query).get("page", [""])[0][:40]
+            self.reply(progress_for(page))
         elif self.path == "/api/recordings":
             self.reply(radio_feed.list_recordings())
         elif self.path.startswith("/api/recording_mission?"):
-            from urllib.parse import parse_qs
             name = parse_qs(self.path.split("?", 1)[1]).get("name", [""])[0]
             self.reply({"mission": radio_feed.recording_mission(name)})
         elif self.path == "/api/missions":
@@ -534,8 +566,12 @@ def link_los(check_stem, los):
     """Remember which saved line of sight goes with a saved route check (missions/<check>.los-link)."""
     name = los.path.name.split(".")[0]
     try:
-        CACHE.mkdir(parents=True, exist_ok=True)
-        (CACHE / f"{check_stem}.los-link").write_text(name)
+        with files:
+            CACHE.mkdir(parents=True, exist_ok=True)
+            link = CACHE / f"{check_stem}.los-link"
+            tmp = link.with_suffix(".los-link.tmp")
+            tmp.write_text(name)
+            tmp.replace(link)
     except OSError:
         pass
 
@@ -652,6 +688,13 @@ def prune_drafts(keep=KEEP_DRAFTS):
 
 
 def compute(path, body):
+    if path == "/api/los":
+        with los_job(str(body.get("page") or "")[:40]) as progress:
+            return compute_result(path, body, progress)
+    return compute_result(path, body)
+
+
+def compute_result(path, body, progress=None):
     """Route check (/api/analyze) or line of sight (/api/los), reusing saved results.
     The same mission, home, precision, settings and data always give the same result."""
     text = body["mission"]
@@ -660,22 +703,26 @@ def compute(path, body):
     wps = analysis.parse_mission(text, mission)
     home = body.get("home")
     hp = analysis.choose_home(text, wps, home)
-    city = [analysis.CITY.source, list(analysis.CITY.bbox), analysis.CITY.stamp] if analysis.CITY else None
-    alts = alt_args(body) if path == "/api/los" else {}
-    # the preset values, not just its name: changed settings must not reuse old results
-    parts = [RESULT_VERSION, wps, analysis.P.name(), analysis.P.values(), analysis.GROUND, city,
-             round(hp["lat"], 6), round(hp["lon"], 6), los_settings.value("earthengine", "inside_city"),
-             bool(analysis.CITY and analysis.CITY.ground is not None)]
-    stem = hashlib.sha1(json.dumps(parts + [alts]).encode()).hexdigest()[:16]
-    # the route check's name: a line of sight (its name also holds the altitudes) is linked to it,
-    # so opening the saved mission shows it (since 0.5 the two names never matched)
-    check_stem = stem if path == "/api/analyze" else hashlib.sha1(json.dumps(parts + [{}]).encode()).hexdigest()[:16]
+    datasets = analysis.dataset_stamp()
+    parts = [RESULT_VERSION, analysis.P.name(), analysis.P.values(), datasets, hp["lat"], hp["lon"]]
+    # Reopening a check restores the entire input file and selected mission, including actions
+    # and other missions that are absent from the parsed waypoints.
+    document = hashlib.sha256(text.encode("utf-8")).hexdigest()
+    check_stem = hashlib.sha256(json.dumps(parts + [document, mission]).encode()).hexdigest()[:32]
+    stem = check_stem
+    if path == "/api/los":
+        alts = alt_args(body)
+        precision = los_settings.value("performance", "gpu_precision")
+        device = los_settings.value("performance", "ray_device")
+        stem = hashlib.sha256(json.dumps(parts + [wps, alts, precision, device]).encode()).hexdigest()[:32]
     save = not args.fake_obstacles   # never save made-up heights
     draft = body.get("draft") is True   # a re-check while waypoints are edited
     result = None
-    if save and path == "/api/analyze" and saved_file(stem):
+    if save and path == "/api/analyze":
+        source = saved_file(stem, promote=not draft)
         try:
-            result = json.loads(saved_file(stem, promote=not draft).read_text())
+            if source is not None:
+                result = json.loads(source.read_text())
         except (OSError, ValueError):
             result = None
     elif save and path == "/api/los":
@@ -697,33 +744,13 @@ def compute(path, body):
             result["text"] = text
         else:
             t0 = time.time()
-            page = str(body.get("page") or "")[:40]
-            with los_lock:
-                mine = next(los_numbers)
-                if page:
-                    los_latest[page] = mine
-                los_progress.update(stage="starting", done=0, total=0, started=t0, stage_started=t0, owner=mine)
-
-            def note(stage, done, total):
-                if page and los_latest.get(page) != mine:
-                    raise analysis.Stopped("a newer line of sight check from this page replaced this one")
-                with los_lock:
-                    if los_progress["owner"] != mine:
-                        return
-                    if stage != los_progress["stage"]:
-                        los_progress["stage_started"] = time.time()
-                    los_progress.update(stage=stage, done=done, total=total)
-            try:
-                result = analysis.line_of_sight(text, fake=args.fake_obstacles, home=home, progress=note,
-                                                mission=mission, **alts)
-            finally:
-                with los_lock:
-                    if los_progress["owner"] == mine:
-                        los_progress.update(stage=None)
-                    if page and los_latest.get(page) == mine:
-                        del los_latest[page]
+            result = analysis.line_of_sight(text, fake=args.fake_obstacles, home=home, progress=progress,
+                                            mission=mission, **alts)
+            progress("saving", 0, 0)
             print(f"Line of sight: {len(result['rays'])} rays in {time.time() - t0:.1f} s")
         if save:
+            if analysis.dataset_stamp() != datasets:
+                raise ValueError("Map data changed during the check. Run it again with the updated data.")
             folder = DRAFTS if draft else CACHE
             with files:
                 folder.mkdir(parents=True, exist_ok=True)
@@ -748,13 +775,14 @@ def compute(path, body):
             if draft:
                 prune_drafts()
             if path == "/api/los":
-                link_los(check_stem, LosFile(f))
-                return LosFile(f)
+                result = LosFile(f)
         elif path == "/api/los":
             return "".join(analysis.los_json_chunks(result))   # made-up heights: not saved, sent as text
     if path == "/api/los":
-        if save and result is not None:
-            link_los(check_stem, result)
+        if save:
+            with los_lock:
+                progress("saving", 0, 0)
+                link_los(check_stem, result)
         return result   # a saved LosFile
     result["home_pt"]["src"] = hp["src"]   # same spot, maybe chosen another way
     return result
@@ -801,7 +829,7 @@ def tile_key():
     building data. The page puts it in the tile address, so the browser never shows old ones."""
     import city
     c = analysis.CITY
-    data = json.dumps([c.source, list(c.bbox), c.stamp]) if c else ""
+    data = json.dumps([c.source, list(c.bbox), c.stamp, analysis.ground_stamp(c.ground)]) if c else ""
     return f"{city.TILE_VERSION}-{tile_kind() or 'none'}-{hashlib.sha1(data.encode()).hexdigest()[:8]}"
 
 
@@ -832,7 +860,8 @@ def tile(z, x, y, sock=None):
     import city
     LAST_TILE[0] = time.time()
     kind = tile_kind()
-    f = city.tile_dir(tile_key()) / str(z) / str(x) / f"{y}.png" if kind else None
+    key = tile_key()
+    f = city.tile_dir(key) / str(z) / str(x) / f"{y}.png" if kind else None
     if f and f.is_file():
         return f.read_bytes(), True
     slots = TILE_SLOTS
@@ -846,7 +875,7 @@ def tile(z, x, y, sock=None):
     try:
         if f and f.is_file():   # drawn by pre-drawing meanwhile
             return f.read_bytes(), True
-        body = TILES.submit(city.render_tile, z, x, y, GROUND_FILE, args.fake_obstacles, analysis.CITY.stamp).result()
+        body = TILES.submit(city.render_tile, z, x, y, GROUND_FILE, args.fake_obstacles, key).result()
     finally:
         if slots:
             slots.release()
@@ -890,7 +919,7 @@ def predraw():
         f = city.tile_dir(key) / str(z) / str(x) / f"{y}.png"
         if not f.is_file():   # the page may have asked for it meanwhile
             try:
-                body = PRE.submit(city.render_tile, z, x, y, GROUND_FILE, args.fake_obstacles, c.stamp).result()
+                body = PRE.submit(city.render_tile, z, x, y, GROUND_FILE, args.fake_obstacles, key).result()
             except Exception:   # workers stopped for new building data
                 return
             save_tile(f, body)
@@ -1063,7 +1092,6 @@ def _run_job(kind, arg):
 def buildings_upload(handler):
     """Save the uploaded building file in the data folder and look inside it. The page shows
     the fields found; /api/buildings/build then builds with the ones confirmed there."""
-    from urllib.parse import parse_qs, urlsplit
     with JOB_LOCK:
         if JOB["state"] == "running":
             return {"error": "Building data is being installed: wait until it is done"}, 409
