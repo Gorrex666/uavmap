@@ -57,7 +57,7 @@ class Edges:
         self.ni = int(i1.max()) - self.i_min + 1 if self.n else 1
         self.nj = int(j1.max()) - self.j_min + 1 if self.n else 1
         ni, nj = i1 - i0 + 1, j1 - j0 + 1
-        cnt = ni * nj
+        cnt = (ni * nj).astype(np.intp)   # repeat counts: the platform's index type (32-bit Windows)
         b = np.repeat(np.arange(self.n), cnt)
         k = np.arange(cnt.sum()) - np.repeat(np.cumsum(cnt) - cnt, cnt)
         ci = np.repeat(i0, cnt) + k % np.repeat(ni, cnt) - self.i_min
@@ -185,7 +185,7 @@ def pairs(e, home, targets, w, threads=1, tick=None):
         key = np.unique(ray3[ok].astype(np.int64) * (e.ni * e.nj) + cj[ok] * e.ni + ci[ok])
         ray_c, cell = key // (e.ni * e.nj), key % (e.ni * e.nj)
         a, b = e.cell_start[cell], e.cell_start[cell + 1]
-        cnt = b - a
+        cnt = (b - a).astype(np.intp)
         idx = np.repeat(a, cnt) + (np.arange(cnt.sum()) - np.repeat(np.cumsum(cnt) - cnt, cnt))
         pk = np.unique(np.repeat(ray_c, cnt) * e.n + e.cell_b[idx])
         pr, pb = (pk // e.n).astype(np.int32), (pk % e.n).astype(np.int32)
@@ -219,7 +219,7 @@ def clip_numpy(X, Y, e, pr, pb, ux, uy, D, w, threads=1, tick=None):
 
 
 def _clip_part(X, Y, e, pr, pb, ux, uy, Dr, w, lo, hi, hit):
-    cnt = (e.bstart[pb + 1] - e.bstart[pb]).astype(np.int64)
+    cnt = (e.bstart[pb + 1] - e.bstart[pb]).astype(np.intp)
     pair = np.repeat(np.arange(len(pr)), cnt)
     k = np.arange(cnt.sum()) - np.repeat(np.cumsum(cnt) - cnt, cnt) + np.repeat(e.bstart[pb].astype(np.int64), cnt)
     k2 = e.nxt[k]

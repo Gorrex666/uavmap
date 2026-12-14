@@ -1,6 +1,7 @@
 # The checks from CLAUDE.md "Run and test", on every pull request and every push to main:
 # Linux (compile, shell syntax, page syntax, Python and page tests, the app in demo mode) and
-# Windows (Python tests: file locking and paths differ there). Releases: release.yml.
+# Windows, 64-bit and 32-bit Python (Python tests: file locking and paths differ there).
+# Releases: release.yml.
 name: checks
 
 on:
@@ -58,6 +59,11 @@ jobs:
           [ $ok = 1 ]
 
   windows:
+    # 64-bit and 32-bit Python: both Windows installers are built (release.yml)
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x64, x86]
     runs-on: windows-latest
     timeout-minutes: 20
     defaults:
@@ -68,8 +74,12 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+          architecture: ${{ matrix.arch }}
       - name: Libraries
-        run: pip install -q -c packaging/build-constraints.txt earthengine-api shapely pyshp pillow numpy pyserial
+        # ready-made packages only, as the release build (32-bit: no compiling)
+        run: |
+          pip install -q --only-binary=:all: -c packaging/build-constraints.txt earthengine-api shapely pyshp pillow numpy pyserial
+          if ($LASTEXITCODE -ne 0) { throw "pip failed" }
       - name: Python tests
         run: |
           python -m unittest discover -s test

@@ -1,5 +1,5 @@
-# Push v<version> to build and test both platforms, then publish both files together.
-# Manual runs build artifacts for inspection.
+# Push v<version> to build and test Linux and Windows (64-bit and 32-bit), then publish the
+# three files together in one release. Manual runs build artifacts for inspection.
 name: release
 
 on:
@@ -49,7 +49,20 @@ jobs:
           path: uavmap-*-linux.tar.gz
 
   windows:
+    # 64-bit and 32-bit installers, each built with a Python of its own bits. PyOpenCL has no
+    # 32-bit Windows package: the 32-bit build works out the line of sight with numpy.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            bits: 64bit
+          - arch: x86
+            bits: 32bit
     runs-on: windows-latest
+    env:
+      ARCH: ${{ matrix.arch }}
+      BITS: ${{ matrix.bits }}
     defaults:
       run:
         shell: pwsh
@@ -58,6 +71,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+          architecture: ${{ matrix.arch }}
       - name: Version
         run: |
           $ver = python -c "import version; print(version.VERSION)"
@@ -65,10 +79,27 @@ jobs:
           if ($env:GITHUB_REF_TYPE -eq "tag" -and $env:GITHUB_REF_NAME -ne "v$ver") {
             throw "Tag $env:GITHUB_REF_NAME does not match version.py ($ver)"
           }
+          $bits = python -c "import struct; print(struct.calcsize('P') * 8)"
+          if ("$($bits)bit" -ne $env:BITS) { throw "Python is $bits-bit, this build is $env:BITS" }
       - name: Libraries
-        run: pip install -c packaging/build-constraints.txt pyinstaller earthengine-api shapely pyshp pillow numpy pyserial pyopencl
+        run: |
+          $libs = "pyinstaller", "earthengine-api", "shapely", "pyshp", "pillow", "numpy", "pyserial"
+          if ($env:ARCH -eq "x64") { $libs += "pyopencl" }
+          # ready-made packages only: the newest version that has one for these bits (no compiling:
+          # e.g. cryptography, needed by the Earth Engine sign-in, has no 32-bit one after 48.0.1)
+          pip install --only-binary=:all: -c packaging/build-constraints.txt @libs
+          if ($LASTEXITCODE -ne 0) { throw "pip failed" }
+      - name: Python tests (this Python's bits)
+        run: |
+          python -m unittest discover -s test
+          if ($LASTEXITCODE -ne 0) { throw "tests failed" }
       - name: Build uavmap.exe
-        run: pyinstaller --noconfirm packaging/windows/uavmap.spec
+        run: |
+          pyinstaller --noconfirm packaging/windows/uavmap.spec
+          if ($LASTEXITCODE -ne 0) { throw "pyinstaller failed" }
+          # the program file must be the right kind (PE machine: 0x8664 = 64-bit, 0x14c = 32-bit)
+          python -c "import struct, sys; b = open('dist/uavmap/uavmap.exe', 'rb').read(4096); m = struct.unpack_from('<H', b, struct.unpack_from('<I', b, 0x3c)[0] + 4)[0]; print(hex(m)); sys.exit(m != {'x64': 0x8664, 'x86': 0x14c}[sys.argv[1]])" $env:ARCH
+          if ($LASTEXITCODE -ne 0) { throw "uavmap.exe is not $env:BITS" }
       - name: Self-test (packaged libraries, city data, drawing)
         run: |
           .\dist\uavmap\uavmap.exe --selftest
@@ -109,17 +140,29 @@ jobs:
           Get-ChildItem $env:UAVMAP_DATA
       - name: Build installer
         run: |
-          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=$env:VER" packaging\windows\uavmap.iss
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=$env:VER" "/DArch=$env:ARCH" packaging\windows\uavmap.iss
           if ($LASTEXITCODE -ne 0) { throw "ISCC failed" }
           Get-ChildItem Output
+          if (-not (Test-Path "Output\uavmap-$env:VER-windows-$env:BITS-setup.exe")) { throw "installer name" }
       - name: Install test (silent)
         run: |
-          $setup = Get-ChildItem Output\uavmap-*-windows-setup.exe | Select-Object -First 1
+          $setup = Get-Item "Output\uavmap-$env:VER-windows-$env:BITS-setup.exe"
           Start-Process -FilePath $setup.FullName -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/CURRENTUSER","/NORESTART" -Wait
           $exe = "$env:LOCALAPPDATA\Programs\uavmap\uavmap.exe"
           if (-not (Test-Path $exe)) { throw "not installed at $exe" }
           & $exe --selftest
           if ($LASTEXITCODE -ne 0) { throw "installed selftest failed" }
+      - name: "Update test: old program libraries go, data stays"
+        run: |
+          $setup = Get-Item "Output\uavmap-$env:VER-windows-$env:BITS-setup.exe"
+          $app = "$env:LOCALAPPDATA\Programs\uavmap"
+          Set-Content "$app\_internal\from_an_older_version.pyd" "x"
+          Set-Content "$env:LOCALAPPDATA\uavmap\users_file.txt" "keep"
+          Start-Process -FilePath $setup.FullName -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/CURRENTUSER","/NORESTART" -Wait
+          if (Test-Path "$app\_internal\from_an_older_version.pyd") { throw "old library left in _internal" }
+          if (-not (Test-Path "$env:LOCALAPPDATA\uavmap\users_file.txt")) { throw "an update removed user data" }
+          & "$app\uavmap.exe" --selftest
+          if ($LASTEXITCODE -ne 0) { throw "selftest after update failed" }
       - name: "Uninstall test (silent): removes everything"
         run: |
           $data = "$env:LOCALAPPDATA\uavmap"
@@ -140,7 +183,7 @@ jobs:
           }
       - name: "Uninstall test: a folder the user picked keeps their other files"
         run: |
-          $setup = Get-ChildItem Output\uavmap-*-windows-setup.exe | Select-Object -First 1
+          $setup = Get-Item "Output\uavmap-$env:VER-windows-$env:BITS-setup.exe"
           $dir = "$env:TEMP\pickedfolder\uavmap"
           New-Item -ItemType Directory -Force $dir | Out-Null
           Set-Content "$dir\keep.txt" "not uavmap's"
@@ -153,8 +196,8 @@ jobs:
           if (-not (Test-Path "$dir\keep.txt")) { throw "the uninstaller deleted a file that is not uavmap's" }
       - uses: actions/upload-artifact@v4
         with:
-          name: uavmap-windows
-          path: Output/uavmap-*-windows-setup.exe
+          name: uavmap-windows-${{ matrix.bits }}
+          path: Output/uavmap-*-windows-${{ matrix.bits }}-setup.exe
 
   publish:
     needs: [linux, windows]
@@ -166,19 +209,16 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: uavmap-linux
+          pattern: uavmap-*
           path: packages
-      - uses: actions/download-artifact@v4
-        with:
-          name: uavmap-windows
-          path: packages
-      - name: Publish both tested packages
+          merge-multiple: true
+      - name: Publish all tested packages
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           ver=${GITHUB_REF_NAME#v}
-          linux="packages/uavmap-$ver-linux.tar.gz"
-          windows="packages/uavmap-$ver-windows-setup.exe"
-          test -s "$linux" && test -s "$windows"
+          files="packages/uavmap-$ver-linux.tar.gz packages/uavmap-$ver-windows-64bit-setup.exe packages/uavmap-$ver-windows-32bit-setup.exe"
+          ls -l packages
+          for f in $files; do test -s "$f" || { echo "missing: $f"; exit 1; }; done
           sed "s/VERSION/$ver/g" packaging/release-notes.md > notes.md
-          gh release create "$GITHUB_REF_NAME" "$linux" "$windows" --verify-tag --title "UAVMap $ver" --notes-file notes.md
+          gh release create "$GITHUB_REF_NAME" $files --verify-tag --title "UAVMap $ver" --notes-file notes.md

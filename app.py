@@ -565,15 +565,21 @@ def read_los(stem, promote=False):
 def link_los(check_stem, los):
     """Remember which saved line of sight goes with a saved route check (missions/<check>.los-link)."""
     name = los.path.name.split(".")[0]
+    # Called with los_lock held: no `files` lock here (a large result being written under it
+    # would hold up every check's progress). A temporary name of its own + replace is atomic.
+    tmp = None
     try:
-        with files:
-            CACHE.mkdir(parents=True, exist_ok=True)
-            link = CACHE / f"{check_stem}.los-link"
-            tmp = link.with_suffix(".los-link.tmp")
-            tmp.write_text(name)
-            tmp.replace(link)
+        CACHE.mkdir(parents=True, exist_ok=True)
+        link = CACHE / f"{check_stem}.los-link"
+        tmp = CACHE / f"{check_stem}.{uuid.uuid4().hex[:8]}.los-link.tmp"
+        tmp.write_text(name)
+        tmp.replace(link)
     except OSError:
-        pass
+        try:
+            if tmp is not None:
+                tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
 
 
 def linked_los(check_stem, promote=False):

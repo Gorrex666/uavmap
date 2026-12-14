@@ -121,9 +121,9 @@ User docs: README.md (GitHub), README.txt (full manual), FIELD_INSTALL.txt.
   `--selftest`, building file drop), PyInstaller spec, Inno Setup script, icon. Uninstalling removes everything
   uavmap made (the user's choice): stops uavmap.exe, deletes `%LOCALAPPDATA%\uavmap` and `%TEMP%\uavmap-*`, the
   program folder only at the default install path, and after a question (none when
-  silent) the Earth Engine sign-in. release.yml tests both cases. Updates keep the data.
+  silent) the Earth Engine sign-in. release.yml tests both cases, and an update (old libraries go, data stays). Updates keep the data.
 - `.github/workflows/checks.yml`: the checks above on every pull request and push to main (Linux: everything
-  plus the Windows self-test's library/city/rays part; Windows: the Python tests).
+  plus the Windows self-test's library/city/rays part; Windows, 64-bit and 32-bit Python: the Python tests).
 - `.github/workflows/release.yml`: builds and publishes releases (see Releases below)
 
 ## Rules
@@ -150,7 +150,7 @@ User docs: README.md (GitHub), README.txt (full manual), FIELD_INSTALL.txt.
 
 ## Releases
 
-Update `version.py` and `packaging/release-notes.md`, merge, and push one tag `vX.Y` matching the version. Both platform jobs must pass before the publish job creates one GitHub release containing the Linux archive and Windows installer. Manual workflow runs build artifacts for inspection. Platform differences in code go through `paths.WINDOWS`; the USB radio uses pyserial
+Update `version.py` and `packaging/release-notes.md`, merge, and push one tag `vX.Y` matching the version. The Linux job and both Windows jobs (matrix: x64 = `windows-64bit`, x86 = `windows-32bit`, each built with a Python of its own bits) must pass before the publish job creates one GitHub release with three files: `uavmap-X.Y-linux.tar.gz`, `uavmap-X.Y-windows-64bit-setup.exe`, `uavmap-X.Y-windows-32bit-setup.exe`. PyOpenCL has no 32-bit Windows package: the 32-bit build uses numpy for the line of sight (rays.py falls back by itself). `uavmap.iss` takes `/DArch=x64|x86`; both share the AppId, so one replaces the other, and every install first removes `{app}\_internal` where uavmap.exe already is (old libraries). Manual workflow runs build artifacts for inspection. `packaging/release-notes-linux.md` / `-windows.md` are the older per-platform notes (history), not used by the workflow. Platform differences in code go through `paths.WINDOWS`; the USB radio uses pyserial
 on Windows only.
 
 ## Known issue

@@ -59,8 +59,29 @@ class CrsfTest(unittest.TestCase):
         self.assertIsNone(feed.state["home_lat"])
         dec.frame(frame(0x21, b"ACRO"), 10.6)
         self.assertEqual(feed.state["home_lat"], -34)
-        dec.frame(frame(0x21, b"ACRO"), 10.6 + radio_feed.POWER_OFF_S + 1)
-        self.assertIsNone(feed.state["home_lat"])
+
+    def test_link_lost_in_flight_keeps_home_and_a_new_battery_takes_a_new_one(self):
+        dec = radio_feed.Decoder("FIRST_ARM")
+        gap = radio_feed.POWER_OFF_S + 1
+        dec.frame(frame(0x21, b"OK"), 10)
+        dec.frame(gps(-34, 8), 10.1)
+        dec.frame(frame(0x21, b"ACRO"), 10.2)
+        self.assertEqual(feed.state["home_lat"], -34)
+        # no telemetry for longer than POWER_OFF_S, still armed when it comes back: same home,
+        # and a later disarm and arm on the same battery keeps it (FIRST_ARM)
+        dec.frame(gps(-34.5, 8), 10.2 + gap)
+        dec.frame(frame(0x21, b"ACRO"), 10.3 + gap)
+        self.assertEqual(feed.state["home_lat"], -34)
+        self.assertEqual(feed.state["lat"], -34.5)
+        dec.frame(frame(0x21, b"OK"), 11 + gap)
+        dec.frame(gps(-34.6, 8), 11.1 + gap)
+        dec.frame(frame(0x21, b"ACRO"), 11.2 + gap)
+        self.assertEqual(feed.state["home_lat"], -34)
+        # silence again, then disarmed: maybe a new battery, so the next arm is the first one
+        dec.frame(frame(0x21, b"OK"), 12 + 2 * gap)
+        dec.frame(gps(-34.7, 8), 12.1 + 2 * gap)
+        dec.frame(frame(0x21, b"ACRO"), 12.2 + 2 * gap)
+        self.assertEqual(feed.state["home_lat"], -34.7)
 
     def test_replay_uses_recorded_home_rule_or_current_rule_for_older_recordings(self):
         radio_feed.settings.update(source="replay", replay_file="flight_test.jsonl", home_rule="FIRST_ARM")

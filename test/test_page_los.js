@@ -110,4 +110,8 @@ test("missing interior terrain suppresses a radio estimate, including on a share
     for (const j of [3, 4]) { // measured sea level, or a gap entirely inside the endpoint exclusion
         assert.ok(Number.isFinite(linkProf(profiles[j], 100, 10, R, 50).m));
     }
+    // the v2 form too: a missing height is not 0 m
+    const v2 = unpackLos({ v: 2, rays: [5], prof: { city: { 5: [[0, 450, 450, 500, 500, 1000], [0, 0, null, null, -30, -30]] } } }).prof.city[5];
+    assert.ok(v2.incomplete && Number.isNaN(v2.H[2]));
+    assert.deepEqual({ ...linkProf(v2, 100, 10, R, 50) }, { m: null, st: null, edge: null });
 });

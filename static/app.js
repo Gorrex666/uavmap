@@ -1293,8 +1293,13 @@ function compactProf(x) {
     }
     return { d, H, incomplete };
   }
-  if (Array.isArray(x) && x.length === 2 && Array.isArray(x[0]) && Array.isArray(x[1]))
-    return { d: Float64Array.from(x[0]), H: Float64Array.from(x[1]) };
+  if (Array.isArray(x) && x.length === 2 && Array.isArray(x[0]) && Array.isArray(x[1])) {   // v2: start, end of each run
+    const d = Float64Array.from(x[0]), H = Float64Array.from(x[1], v => v === null ? NaN : v), end = d[d.length - 1];
+    let incomplete = false;   // null (missing terrain) must never read as 0 m
+    for (let k = 0; k + 1 < H.length; k += 2)
+      if (Number.isNaN(H[k]) && d[k + 1] > IGNORE_M && d[k] < end - IGNORE_M) incomplete = true;
+    return { d, H, incomplete };
+  }
   if (Array.isArray(x)) return { d: Float64Array.from(x, p => p.d), H: Float64Array.from(x, p => p.H) };
   return EMPTY_PROF;
 }
