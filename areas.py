@@ -227,7 +227,7 @@ def los_bins(area, h0, tgs, Ds, bm, half_w):
     nr = np.ceil(Ds / SAMPLE_M).astype(np.int64) + 1          # along the ray, both ends included
     # samples in order (ray, along, across): their step number never goes down, so each step's
     # highest value is one maximum.reduceat
-    per = nr * len(offs)
+    per = (nr * len(offs)).astype(np.intp)   # np.repeat needs the index type (32-bit: int32)
     ray = np.repeat(np.arange(len(Ds)), per)
     k = np.arange(per.sum()) - np.repeat(np.cumsum(per) - per, per)
     along, across = k // len(offs), k % len(offs)

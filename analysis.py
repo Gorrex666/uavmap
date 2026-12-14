@@ -1077,7 +1077,7 @@ def run_parallel(fn, jobs, workers, done=None):
 
 def _ray_index(counts):
     """For element counts per ray: (ray of each element, its position within the ray)."""
-    counts = np.asarray(counts, np.int64)
+    counts = np.asarray(counts).astype(np.intp)   # np.repeat needs the index type (32-bit: int32)
     ray = np.repeat(np.arange(len(counts)), counts)
     pos = np.arange(counts.sum()) - np.repeat(np.cumsum(counts) - counts, counts)
     return ray, pos
@@ -1177,7 +1177,7 @@ def build_profiles_many(h0, tgs, Ds, city_profs, g_all, ob_all, all_city=False, 
         last = nb[R] - 1
         k0 = np.clip((S / bm).astype(int), 0, last)
         k1 = np.clip(np.maximum(np.ceil(E / bm - 1e-9).astype(int) - 1, k0), 0, last)
-        cnt = k1 - k0 + 1
+        cnt = (k1 - k0 + 1).astype(np.intp)
         kk = np.repeat(k0 + starts[R], cnt) + (np.arange(cnt.sum()) - np.repeat(np.cumsum(cnt) - cnt, cnt))
         np.maximum.at(cm, kk, np.repeat(H, cnt))
     c = g + np.where(np.isfinite(cm), cm, np.nan)
