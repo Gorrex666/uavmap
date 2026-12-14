@@ -1,6 +1,8 @@
 ; Inno Setup script for the uavmap Windows installer.
-; Build after PyInstaller, from the repository root:
-;   ISCC.exe /DAppVersion=0.1 packaging\windows\uavmap.iss
+; Build after PyInstaller (with a Python of the same bits), from the repository root:
+;   ISCC.exe /DAppVersion=0.1 /DArch=x64 packaging\windows\uavmap.iss   (64-bit, the default)
+;   ISCC.exe /DAppVersion=0.1 /DArch=x86 packaging\windows\uavmap.iss   (32-bit)
+; Both use the same AppId and folder: installing one over the other replaces it.
 ; Installs for the current user only (no administrator rights, no UAC prompt).
 ; Settings, city data, tiles, missions, recordings and downloaded areas live in %LOCALAPPDATA%\uavmap.
 ; Uninstalling removes EVERYTHING the program made: the program folder (only when it is a folder
@@ -12,12 +14,24 @@
 #ifndef AppVersion
   #define AppVersion "0.0"
 #endif
+#ifndef Arch
+  #define Arch "x64"
+#endif
+#if Arch == "x64"
+  #define Bits "64bit"
+  #define BitsText "64-bit"
+#elif Arch == "x86"
+  #define Bits "32bit"
+  #define BitsText "32-bit"
+#else
+  #error Arch must be x64 or x86
+#endif
 
 [Setup]
 AppId={{6E0B8B1C-4C2F-4F7B-9A57-0F5C3E2B7D41}
 AppName=uavmap
 AppVersion={#AppVersion}
-AppVerName=uavmap {#AppVersion}
+AppVerName=uavmap {#AppVersion} ({#BitsText})
 AppPublisher=Gorrex666
 AppPublisherURL=https://github.com/Gorrex666/uavmap
 AppSupportURL=https://github.com/Gorrex666/uavmap/issues
@@ -25,10 +39,13 @@ DefaultDirName={autopf}\uavmap
 DefaultGroupName=uavmap
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
+#if Arch == "x64"
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
+#endif
+; 32-bit: runs on any Windows 10/11 (32-bit, 64-bit, ARM)
 OutputDir=..\..\Output
-OutputBaseFilename=uavmap-{#AppVersion}-windows-setup
+OutputBaseFilename=uavmap-{#AppVersion}-windows-{#Bits}-setup
 SetupIconFile=uavmap.ico
 UninstallDisplayIcon={app}\uavmap.exe
 Compression=lzma2/max
@@ -37,6 +54,12 @@ WizardStyle=modern
 
 [Tasks]
 Name: "desktopicon"; Description: "Create a desktop icon"; GroupDescription: "Icons:"
+
+[InstallDelete]
+; the libraries of the version installed before (or of the other bits): files it had and this
+; one does not would stay and could be loaded. Only program files: the data is in {localappdata}.
+; Only where uavmap is already installed (never another program's folder of the same name).
+Type: filesandordirs; Name: "{app}\_internal"; Check: UavmapInstalledThere
 
 [Files]
 Source: "..\..\dist\uavmap\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
@@ -64,6 +87,11 @@ Name: "{autodesktop}\uavmap"; Filename: "{app}\uavmap.exe"; Tasks: desktopicon
 Filename: "{app}\uavmap.exe"; Description: "Start uavmap"; Flags: nowait postinstall skipifsilent
 
 [Code]
+function UavmapInstalledThere: Boolean;
+begin
+  Result := FileExists(ExpandConstant('{app}\uavmap.exe'));
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   Dir: String;

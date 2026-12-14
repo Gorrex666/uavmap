@@ -98,17 +98,21 @@ class Decoder:
         self.vario_time = 0.0     # last real vario frame
         self.alt_hist = []        # (time, alt) for vario from GPS height
         self.connected = False
+        self.after_gap = False    # long silence: the next flight mode tells new battery or link loss
 
     def frame(self, f, now):
         kind, p = f[2], f[3:-1]
         if now - self.last_frame > POWER_OFF_S and self.last_frame:
-            self.armed_once = False   # long silence: battery changed, FC restarted
+            # Long silence: a new battery, or the radio link lost in flight. Old fixes are not
+            # used; home and the last position stay on the map (needed to find the aircraft).
+            # The first flight mode decides (mode_frame).
+            self.after_gap = True
             self.armed = None
             self.gps = None
-            self.want_home = False
             self.alt_hist.clear()
-            self.connected = False
-            feed.reset(feed.state["source"])
+            if self.want_home:   # INAV may have set home during the silence: not known where
+                self.want_home = False
+                feed.publish(home_note="no telemetry before the GPS fix: home unknown")
         self.last_frame = now
         if not self.connected:
             self.connected = True
@@ -178,6 +182,11 @@ class Decoder:
         armed = not (text.rstrip("*") in DISARMED or text.endswith("*"))
         was = self.armed
         self.mode, self.armed = text, armed
+        if self.after_gap:
+            self.after_gap = False
+            if not armed:   # maybe a new battery: the next arm may be INAV's first (FIRST_ARM)
+                self.armed_once = False
+            # still armed: the link was lost in flight and INAV kept its home, so does the app
         if not armed and self.want_home:
             self.want_home = False
             feed.publish(home_note="disarmed before GPS fix: home unknown")

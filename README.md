@@ -42,8 +42,8 @@ the desktop and menu. It asks three things: download the Buenos Aires building d
 your Earth Engine project ID (Enter = later), and the Earth Engine sign-in.
 **To update, paste the same line again.**
 
-**Windows 10/11:** `uavmap-…-windows-setup.exe` from
-[Releases](https://github.com/Gorrex666/uavmap/releases) (not signed: More info → Run anyway).
+**Windows 10/11:** `uavmap-…-windows-64bit-setup.exe` (or `…-windows-32bit-setup.exe` on 32-bit
+Windows) from [Releases](https://github.com/Gorrex666/uavmap/releases) (not signed: More info → Run anyway).
 
 ## Earth Engine project ID
 
