@@ -195,6 +195,17 @@ class ConfigEditorTest(unittest.TestCase):
             self.rf.save_config_text("[adsb\nairport = X\n", loaded["mtime"])
         self.assertEqual(self.config.read_text(encoding="utf-8"), loaded["text"])
 
+    def test_same_size_edit_with_same_timestamp_requires_reload(self):
+        import os
+        loaded = self.rf.config_text()
+        before = self.config.stat()
+        content = self.config.read_bytes().replace(b"airport = SABE", b"airport = SAEZ")
+        self.config.write_bytes(content)
+        os.utime(self.config, ns=(before.st_atime_ns, before.st_mtime_ns))
+        with self.assertRaisesRegex(ValueError, "Reload"):
+            self.rf.save_config_text(loaded["text"], loaded["mtime"])
+        self.assertEqual(self.config.read_bytes(), content)
+
     def test_a_file_changed_meanwhile_is_not_overwritten(self):
         loaded = self.rf.config_text()
         import os, time

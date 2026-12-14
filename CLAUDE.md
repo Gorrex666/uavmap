@@ -150,10 +150,7 @@ User docs: README.md (GitHub), README.txt (full manual), FIELD_INSTALL.txt.
 
 ## Releases
 
-Bump `version.py`, merge, then push two tags on that commit: `vX.Y-linux` and `vX.Y-windows`
-(must match version.py). Each tag runs `.github/workflows/release.yml`, which tests the build
-(Linux demo mode; Windows self-test, demo mode, silent install) and creates the GitHub release with
-its package. Platform differences in code go through `paths.WINDOWS`; the USB radio uses pyserial
+Update `version.py` and `packaging/release-notes.md`, merge, and push one tag `vX.Y` matching the version. Both platform jobs must pass before the publish job creates one GitHub release containing the Linux archive and Windows installer. Manual workflow runs build artifacts for inspection. Platform differences in code go through `paths.WINDOWS`; the USB radio uses pyserial
 on Windows only.
 
 ## Known issue

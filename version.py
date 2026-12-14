@@ -1,2 +1,2 @@
-"""uavmap version: the release tags (v0.1-linux, v0.1-windows) and the installer use it."""
-VERSION = "0.573"
+"""uavmap version: the release tag and both platform packages use it."""
+VERSION = "0.574"

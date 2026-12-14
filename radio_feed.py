@@ -28,6 +28,7 @@ import time
 from pathlib import Path
 
 import feed
+import config_file
 from paths import APP, DATA, WINDOWS
 
 SETTINGS_FILE = DATA / "telemetry_settings.json"
@@ -734,6 +735,7 @@ _config = {"mtime": None, "values": {"invert_pitch": True, "invert_roll": False,
            "error": None}
 
 
+@config_file.synchronized
 def _set_map_line(key, value):
     """Rewrite only the `key = value` line of config.ini [map] (comments and other settings stay)."""
     config()   # creates config.ini if it is missing
@@ -769,14 +771,17 @@ def set_show_areas(value):
     return {"ok": True, "show_areas": value}
 
 
+@config_file.synchronized
 def config_text():
-    """config.ini as text for the page's editor, with a version stamp (its mtime in ns, as a
-    string: too big for a JavaScript number)."""
-    config()   # creates it if missing, adds settings from newer versions
-    return {"text": CONFIG_FILE.read_text(encoding="utf-8", errors="replace"),
-            "mtime": str(CONFIG_FILE.stat().st_mtime_ns)}
+    """Return the editor text and an opaque revision for those exact bytes."""
+    config()
+    data, revision = config_file.snapshot(CONFIG_FILE)
+    text = data.decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
+    return {"text": text, "mtime": revision}
 
 
+
+@config_file.synchronized
 def save_config_text(text, mtime=None):
     """Write config.ini from the page's editor. Refused if it is not a valid ini file, or if the
     file changed on disk since the page loaded it (mtime), so no edit is lost silently."""
@@ -787,21 +792,27 @@ def save_config_text(text, mtime=None):
         configparser.ConfigParser(interpolation=None).read_string(text)
     except configparser.Error as e:
         raise ValueError("config.ini would have an error: " + str(e).splitlines()[0][:200]) from None
-    if mtime is not None and CONFIG_FILE.exists() and str(CONFIG_FILE.stat().st_mtime_ns) != str(mtime):
-        raise ValueError("config.ini changed on disk since it was loaded: press Reload, then edit again")
+    if mtime is not None:
+        try:
+            _, revision = config_file.snapshot(CONFIG_FILE)
+        except FileNotFoundError:
+            revision = None
+        if revision != str(mtime):
+            raise ValueError("config.ini changed on disk since it was loaded: press Reload, then edit again")
     tmp = CONFIG_FILE.with_name(CONFIG_FILE.name + ".tmp")
     tmp.write_text(text if text.endswith("\n") else text + "\n", encoding="utf-8")
     tmp.replace(CONFIG_FILE)
     return config_text()
 
 
+@config_file.synchronized
 def config():
     """Values from config.ini, re-read whenever the file changes."""
     import configparser
     try:
         if not CONFIG_FILE.exists():
             CONFIG_FILE.write_text(CONFIG_TEXT)
-        mtime = CONFIG_FILE.stat().st_mtime
+        mtime = config_file.cache_stamp(CONFIG_FILE)
         if mtime != _config["mtime"]:
             original = CONFIG_FILE.read_bytes()   # the backup if this start converts it (below)
             cp = configparser.ConfigParser()
@@ -817,7 +828,7 @@ def config():
                 CONFIG_FILE.write_text(text)
                 cp = configparser.ConfigParser()
                 cp.read_string(text)
-                mtime = CONFIG_FILE.stat().st_mtime
+                mtime = config_file.cache_stamp(CONFIG_FILE)
             if cp.has_section("horizon") and not cp.has_option("horizon", "altitude_marker"):
                 # from before the waypoint altitude marker: add its settings once, after panel_style
                 text = CONFIG_FILE.read_text()
@@ -828,7 +839,7 @@ def config():
                 CONFIG_FILE.write_text(text)
                 cp = configparser.ConfigParser()
                 cp.read_string(text)
-                mtime = CONFIG_FILE.stat().st_mtime
+                mtime = config_file.cache_stamp(CONFIG_FILE)
             if cp.has_option("telemetry", "map_max_rate") and not cp.has_option("telemetry", "waypoint_max_rate"):
                 # written by the version before the split: add the waypoint limit; a map limit still at
                 # that version's 30 becomes the new 10 (the waypoint part keeps 30)
@@ -843,17 +854,17 @@ def config():
                 CONFIG_FILE.write_text(text)
                 cp = configparser.ConfigParser()
                 cp.read_string(text)
-                mtime = CONFIG_FILE.stat().st_mtime
+                mtime = config_file.cache_stamp(CONFIG_FILE)
             if not cp.has_section("battery"):   # config.ini from before [battery]: add it once
                 with CONFIG_FILE.open("a") as f:
                     f.write("\n" + BATTERY_TEXT)
                 cp.read_string(BATTERY_TEXT)
-                mtime = CONFIG_FILE.stat().st_mtime
+                mtime = config_file.cache_stamp(CONFIG_FILE)
             if not cp.has_section("adsb"):   # config.ini from before [adsb]: add it once
                 with CONFIG_FILE.open("a") as f:
                     f.write("\n" + ADSB_TEXT)
                 cp.read_string(ADSB_TEXT)
-                mtime = CONFIG_FILE.stat().st_mtime
+                mtime = config_file.cache_stamp(CONFIG_FILE)
             new_layout = config_layout.migrate(CONFIG_FILE.read_text(encoding="utf-8", errors="replace"))
             if new_layout:
                 # once: every setting in order with its default, notes at the end. Every value set
@@ -870,7 +881,7 @@ def config():
                 print(f"config.ini: all settings listed in order, notes at the end (old file: {backup.name})")
                 cp = configparser.ConfigParser()
                 cp.read_string(new_layout)
-                mtime = CONFIG_FILE.stat().st_mtime
+                mtime = config_file.cache_stamp(CONFIG_FILE)
             h = cp["horizon"] if cp.has_section("horizon") else {}
             vals = {
                 "invert_pitch": cp.getboolean("horizon", "invert_pitch", fallback=True) if h else True,

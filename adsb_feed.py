@@ -9,6 +9,7 @@ import threading
 import time
 
 from adsb_diagnostics import DEFAULTS as DIAGNOSTIC_DEFAULTS, config_number, diagnostics
+import config_file
 from paths import APP, DATA
 
 DEFAULTS = {
@@ -280,6 +281,7 @@ def set_enabled(on):
     set_option("enabled", on)
 
 
+@config_file.synchronized
 def set_option(key, on):
     """Write key = yes/no in config.ini [adsb] only (comments and other settings stay as
     they are). The map's buttons: enabled (aircraft) and animate_aircraft (A)."""
