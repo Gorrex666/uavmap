@@ -9,6 +9,7 @@ import configparser
 import threading
 
 import config_layout
+import config_file
 from paths import DATA
 
 CONFIG_FILE = DATA / "config.ini"
@@ -91,7 +92,7 @@ def get():
     """(values, warnings), from config.ini as it is now (defaults if it does not exist)."""
     with _lock:
         try:
-            mtime = CONFIG_FILE.stat().st_mtime_ns
+            mtime = config_file.cache_stamp(CONFIG_FILE)
         except OSError:
             mtime = -1
         if mtime != _cache["mtime"]:
@@ -113,6 +114,7 @@ def value(section, key):
     return get()[0][section, key]
 
 
+@config_file.synchronized
 def set_option(section, key, val):
     """Write one setting into config.ini, in its section (other lines stay as they are)."""
     import re

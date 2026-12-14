@@ -1,21 +1,17 @@
-# Builds the release packages and publishes them as GitHub releases.
-#   tag v0.1-linux   -> uavmap-0.1-linux.tar.gz          (release "uavmap 0.1 for Linux")
-#   tag v0.1-windows -> uavmap-0.1-windows-setup.exe     (release "uavmap 0.1 for Windows")
-# The number in the tag must match version.py. "Run workflow" (manual) builds both and keeps
-# them as downloadable artifacts of the run, without a release.
+# Push v<version> to build and test both platforms, then publish both files together.
+# Manual runs build artifacts for inspection.
 name: release
 
 on:
   push:
-    tags: ["v*-linux", "v*-windows"]
+    tags: ["v[0-9]*", "!v*-linux", "!v*-windows"]
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   linux:
-    if: github.event_name == 'workflow_dispatch' || endsWith(github.ref_name, '-linux')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -26,7 +22,7 @@ jobs:
         run: |
           VER=$(python3 -c 'import version; print(version.VERSION)')
           echo "VER=$VER" >> "$GITHUB_ENV"
-          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$VER-linux" ]; then
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$VER" ]; then
             echo "Tag $GITHUB_REF_NAME does not match version.py ($VER)"; exit 1
           fi
       - name: Package
@@ -51,17 +47,8 @@ jobs:
         with:
           name: uavmap-linux
           path: uavmap-*-linux.tar.gz
-      - name: Release
-        if: github.ref_type == 'tag'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          sed "s/VERSION/$VER/g" packaging/release-notes-linux.md > notes.md
-          gh release create "$GITHUB_REF_NAME" "uavmap-$VER-linux.tar.gz" \
-            --title "uavmap $VER for Linux" --notes-file notes.md
 
   windows:
-    if: github.event_name == 'workflow_dispatch' || endsWith(github.ref_name, '-windows')
     runs-on: windows-latest
     defaults:
       run:
@@ -75,7 +62,7 @@ jobs:
         run: |
           $ver = python -c "import version; print(version.VERSION)"
           "VER=$ver" | Out-File -FilePath $env:GITHUB_ENV -Append
-          if ($env:GITHUB_REF_TYPE -eq "tag" -and $env:GITHUB_REF_NAME -ne "v$ver-windows") {
+          if ($env:GITHUB_REF_TYPE -eq "tag" -and $env:GITHUB_REF_NAME -ne "v$ver") {
             throw "Tag $env:GITHUB_REF_NAME does not match version.py ($ver)"
           }
       - name: Libraries
@@ -168,10 +155,30 @@ jobs:
         with:
           name: uavmap-windows
           path: Output/uavmap-*-windows-setup.exe
-      - name: Release
-        if: github.ref_type == 'tag'
+
+  publish:
+    needs: [linux, windows]
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: uavmap-linux
+          path: packages
+      - uses: actions/download-artifact@v4
+        with:
+          name: uavmap-windows
+          path: packages
+      - name: Publish both tested packages
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          (Get-Content packaging\release-notes-windows.md) -replace 'VERSION', $env:VER | Set-Content notes.md
-          gh release create $env:GITHUB_REF_NAME "Output\uavmap-$env:VER-windows-setup.exe" --title "uavmap $env:VER for Windows" --notes-file notes.md
+          ver=${GITHUB_REF_NAME#v}
+          linux="packages/uavmap-$ver-linux.tar.gz"
+          windows="packages/uavmap-$ver-windows-setup.exe"
+          test -s "$linux" && test -s "$windows"
+          sed "s/VERSION/$ver/g" packaging/release-notes.md > notes.md
+          gh release create "$GITHUB_REF_NAME" "$linux" "$windows" --verify-tag --title "UAVMap $ver" --notes-file notes.md

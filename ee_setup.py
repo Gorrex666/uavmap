@@ -26,6 +26,7 @@ import os
 import re
 import sys
 
+import config_file
 from paths import DATA
 
 CONFIG_FILE = DATA / "config.ini"
@@ -120,6 +121,7 @@ def project(cli=None):
     return None, None
 
 
+@config_file.synchronized
 def save(p):
     """Write the project ID into config.ini ([earthengine] project), keeping the rest of the file."""
     p = _clean(p)
