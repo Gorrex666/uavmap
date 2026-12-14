@@ -76,7 +76,10 @@ jobs:
           python-version: "3.12"
           architecture: ${{ matrix.arch }}
       - name: Libraries
-        run: pip install -q -c packaging/build-constraints.txt earthengine-api shapely pyshp pillow numpy pyserial
+        # ready-made packages only, as the release build (32-bit: no compiling)
+        run: |
+          pip install -q --only-binary=:all: -c packaging/build-constraints.txt earthengine-api shapely pyshp pillow numpy pyserial
+          if ($LASTEXITCODE -ne 0) { throw "pip failed" }
       - name: Python tests
         run: |
           python -m unittest discover -s test

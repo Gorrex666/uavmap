@@ -85,7 +85,9 @@ jobs:
         run: |
           $libs = "pyinstaller", "earthengine-api", "shapely", "pyshp", "pillow", "numpy", "pyserial"
           if ($env:ARCH -eq "x64") { $libs += "pyopencl" }
-          pip install -c packaging/build-constraints.txt @libs
+          # ready-made packages only: the newest version that has one for these bits (no compiling:
+          # e.g. cryptography, needed by the Earth Engine sign-in, has no 32-bit one after 48.0.1)
+          pip install --only-binary=:all: -c packaging/build-constraints.txt @libs
           if ($LASTEXITCODE -ne 0) { throw "pip failed" }
       - name: Python tests (this Python's bits)
         run: |
