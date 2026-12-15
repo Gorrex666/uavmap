@@ -22,7 +22,9 @@ Mission planner and live telemetry map for ELRS radios, tested with Buenos Aires
 
 ## Requirements
 
-- Linux or Windows 10/11
+- Linux (64-bit) or Windows 10/11
+- A processor from about 2006 on (SSE3: Intel Core 2, AMD Athlon 64 X2 or newer); 2 GB of
+  memory, 4 GB for long line-of-sight checks
 - Internet for the install and for checking new missions
 - A free Google Earth Engine project ID (see below), for checking new missions outside the city
   data (inside it, only once, to download the city's ground heights)
