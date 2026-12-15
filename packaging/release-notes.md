@@ -12,9 +12,6 @@ The 32-bit version works out the line of sight on the processor only (no graphic
 
 ### New in VERSION
 
-- **Windows 32-bit installer**, next to the 64-bit one.
-- **Telemetry: a radio link lost in flight no longer forgets home.** Since 0.573, 30 s without telemetry cleared home and the last position, so when the link came back the app said "home unknown". Now home and the last position stay; only when the aircraft comes back disarmed is the next arm counted as the first one (new battery), as before 0.573.
-- Windows: an update removes the libraries of the version installed before, so nothing old is left in the program folder.
-- Line of sight: a check that finishes while another one saves a large result no longer holds up the progress of the others.
+- **Runs on older computers again (processors from before 2009, like Core 2 and Athlon 64 X2).** NumPy 2.4 and newer need SSE4.2, so 0.575 and earlier stopped at start there. The Windows installers now use NumPy 2.3.5; on Linux the installer picks NumPy 2.3 only when the processor needs it (run the install line again to update). Newer computers stay about as fast: NumPy still picks their faster instructions while running.
 
 UAVMap is a planning aid. Building and terrain datasets can omit obstacles.
