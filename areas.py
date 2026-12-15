@@ -6,7 +6,7 @@ on long flights, and they work offline).
 One area = one file in DATA/areas/: <id>.npz (the grids) and <id>.json (name, box, size).
 - ob: the obstacle image of analysis.layers() (Open Buildings 2.5D roof heights on the
   Copernicus surface model, or the surface itself: metres above sea level) on a STEP_M grid,
-  stored in decimetres as int16 (NODATA where Earth Engine had nothing).
+  stored in decimetres as int32 (NODATA where Earth Engine had nothing).
 - g: the ground image (FABDEM or Copernicus, as the app's --ground) on the city ground grid
   (city.GRID_DEG, about 25 m; the source is 30 m). An area is used only with the same ground.
 
@@ -34,9 +34,9 @@ FINE_M = 2.0       # read at this pixel size, the highest value of each STEP_M p
 SAMPLE_M = 0.7 * STEP_M   # sample spacing inside a strip: below one pixel, so no pixel is skipped
 SCALE = 10         # obstacle stored in decimetres
 NODATA = -32768
-TILE = 1024        # pixels per side of one download request: 4 km, 2 MB as int16 (Earth Engine allows
+TILE = 1024        # pixels per side of one download request: 4 km, 4 MB as int32 (Earth Engine allows
                    # 48 MB); small enough that reading it at 2 m stays well inside Earth Engine's limits
-MAX_KM2 = 1000     # largest area (30 x 33 km): about 125 MB on disk before compression
+MAX_KM2 = 1000     # largest area (30 x 33 km): about 250 MB on disk before compression
 MIN_KM2 = 0.01
 KX, KY = 111320.0, 110574.0   # metres per degree of longitude (x cos lat) and of latitude, as analysis.py
 BATCH = 400_000    # samples per batch: about 50 MB at the peak, per thread (up to 8: [performance] threads)
@@ -99,7 +99,7 @@ def estimate(bbox):
     """What a download of this box would be: for the page, before it is confirmed."""
     bbox = check_bbox(bbox)
     *_, width, height = ob_grid(bbox)
-    return {"bbox": list(bbox), "km2": round(box_km2(bbox), 1), "mb": round(width * height * 2 / 1e6, 1),
+    return {"bbox": list(bbox), "km2": round(box_km2(bbox), 1), "mb": round(width * height * 4 / 1e6, 1),
             "requests": len(tiles(width, height)) + 1, "step_m": STEP_M}
 
 
@@ -158,8 +158,10 @@ class Area:
         r = np.floor((self.lat1 - lat) / self.dlat).astype(np.int64)
         c = np.floor((lon - self.lon0) / self.dlon).astype(np.int64)
         ok = (r >= 0) & (r < self.ob.shape[0]) & (c >= 0) & (c < self.ob.shape[1])
-        v = np.full(len(r), NODATA, np.int16)
+        v = np.full(len(r), NODATA, self.ob.dtype)
         v[ok] = self.ob[r[ok], c[ok]]
+        if self.ob.dtype.itemsize == 2 and np.any(v == 32767):
+            raise ValueError("This older offline area may have clipped heights. Download it again to check this route.")
         return np.where(v == NODATA, -np.inf, v / SCALE)
 
     def g_at(self, lon, lat):
@@ -463,10 +465,10 @@ def download(bbox, name, progress=None):
     fine = (obstacle.unmask(NODATA / SCALE)
             .reproject(crs="EPSG:4326", scale=FINE_M)
             .reduceResolution(reducer=ee.Reducer.max(), maxPixels=64))
-    ob_img = fine.multiply(SCALE).round().max(NODATA).min(32767).toInt16().rename("ob")
+    ob_img = fine.multiply(SCALE).round().max(NODATA).toInt32().rename("ob")
     jobs = tiles(width, height)
     total = len(jobs) + 1
-    ob = np.full((height, width), NODATA, np.int16)
+    ob = np.full((height, width), NODATA, np.int32)
 
     def grid(x0, y1, sx, sy, w, h):
         return {"dimensions": {"width": int(w), "height": int(h)},
@@ -481,7 +483,7 @@ def download(bbox, name, progress=None):
         arr = analysis.ee_call(lambda: ee.data.computePixels({
             "expression": ob_img, "fileFormat": "NUMPY_NDARRAY",
             "grid": grid(lon0 + c * dlon, lat1 - r * dlat, dlon, dlat, w, h)}))
-        a = np.asarray(arr["ob"], np.int16)
+        a = np.asarray(arr["ob"], np.int32)
         if a.shape != (h, w):
             raise ValueError(f"unexpected tile shape {a.shape}")
         ob[r:r + h, c:c + w] = a
@@ -517,7 +519,7 @@ def save(bbox, name, ob, g, ob_grid_, g_grid_, ground):
     meta = {"id": area_id, "name": name, "bbox": [round(v, 7) for v in bbox], "ground": ground,
             "ob_grid": list(ob_grid_), "g_grid": list(g_grid_), "step_m": STEP_M,
             "km2": round(box_km2(bbox), 1), "created": time.strftime("%Y-%m-%d %H:%M"), "t": time.time(),
-            "pixels": int(ob.size), "with_data": int((ob != NODATA).sum())}
+            "height_bits": int(ob.dtype.itemsize * 8), "pixels": int(ob.size), "with_data": int((ob != NODATA).sum())}
     tmp = DIR / f"{area_id}.tmp.npz"
     np.savez_compressed(tmp, ob=ob, g=g)
     meta["mb"] = round(tmp.stat().st_size / 1e6, 1)

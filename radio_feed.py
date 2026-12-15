@@ -322,10 +322,16 @@ def run(my_gen):
                 for f in frames(buf):
                     status["frames"] += 1
                     counts[f[2]] = counts.get(f[2], 0) + 1
-                    dec.frame(f, now)
+                    with _lock:
+                        if gen != my_gen:
+                            return
+                        dec.frame(f, now)
                     fwd.send(f)
                     rec.frame(f, now, dec.armed)
-            dec.tick(now)
+            with _lock:
+                if gen != my_gen:
+                    return
+                dec.tick(now)
             rec.tick(now)
             if now - last_report >= 5:
                 status["rate"] = {f"0x{k:02X}": round(n / (now - last_report), 1)
@@ -337,6 +343,7 @@ def run(my_gen):
         time.sleep(1)
     finally:
         rec.close()
+        fwd.sock.close()
         if fd is not None:
             if WINDOWS:
                 fd.close()
@@ -393,10 +400,11 @@ class Recorder:
             mission = mission_text()
         except Exception:
             mission = None
-        self.fh.write(json.dumps({"type": "header", "version": 1, "start": self.t0,
+        selection = mission if isinstance(mission, dict) else {"text": mission}
+        self.fh.write(json.dumps({"type": "header", "version": 2, "start": self.t0,
                                   "started": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(self.t0)),
                                   "source": self.source, "home_rule": settings["home_rule"],
-                                  "mission": mission}) + "\n")
+                                  "mission": selection.get("text"), "mission_no": selection.get("mission", 1)}) + "\n")
         for t, f in self.pre:
             self.write(f, t)
         self.pre.clear()
@@ -433,7 +441,15 @@ def recording_info(path):
             fh.seek(0, 2)
             fh.seek(max(0, fh.tell() - 400))
             tail = fh.read().decode("ascii", "replace").strip().splitlines()
-        dur = json.loads(tail[-1]).get("t", 0) if tail else 0
+        dur = 0
+        for line in reversed(tail):
+            try:
+                t = float(json.loads(line)["t"])
+                if math.isfinite(t) and t >= 0:
+                    dur = t
+                    break
+            except (ValueError, TypeError, KeyError, OverflowError):
+                continue
         return {"name": path.name, "started": head.get("started", path.stem), "dur": dur,
                 "mission": bool(head.get("mission"))}
     except (OSError, ValueError, IndexError, AttributeError):
@@ -447,13 +463,19 @@ def list_recordings():
     return [r for r in out if r and r["name"] != recording_now["name"]]
 
 
-def recording_mission(name):
+def recording_selection(name):
     p = REC_DIR / Path(name).name
     try:
-        with open(p) as fh:
-            return json.loads(fh.readline()).get("mission")
-    except (OSError, ValueError):
-        return None
+        with open(p, encoding="utf-8") as fh:
+            head = json.loads(fh.readline())
+        n = head.get("mission_no")
+        return {"mission": head.get("mission"), "mission_no": n if type(n) is int and n >= 1 else None}
+    except (OSError, ValueError, AttributeError):
+        return {"mission": None, "mission_no": None}
+
+
+def recording_mission(name):
+    return recording_selection(name)["mission"]
 
 
 # ---- demo flight -------------------------------------------------------------------------
@@ -481,24 +503,38 @@ def load_demo():
 
 # ---- replay -----------------------------------------------------------------------------
 replay = {"file": None, "frames": [], "dur": 0.0, "pos": 0.0, "playing": False, "speed": 1,
-          "marks": [], "mission": False, "error": None, "seek": None, "start": 0.0, "home_rule": None}
+          "marks": [], "mission": False, "skipped": 0, "error": None, "seek": None, "start": 0.0, "home_rule": None}
 _replay_lock = threading.Lock()
 
 
 def load_replay(name):
     replay.update(file=name, frames=[], dur=0.0, pos=0.0, playing=False, marks=[], mission=False,
-                  error=None, seek=None)
+                  error=None, seek=None, skipped=0)
     try:
-        with open(REC_DIR / name) as fh:
+        with open(REC_DIR / name, "rb") as fh:
             head = json.loads(fh.readline())
+            if not isinstance(head, dict):
+                raise ValueError("invalid recording header")
+            start = float(head.get("start", 0))
+            if not math.isfinite(start):
+                raise ValueError("invalid start time")
             frs = []
+            skipped = 0
             for line in fh:
                 try:
                     d = json.loads(line)
-                    frs.append((float(d["t"]), bytes.fromhex(d["x"])))
-                except (ValueError, KeyError):
-                    continue
-    except (OSError, ValueError) as e:
+                    t, frame = float(d["t"]), bytes.fromhex(d["x"])
+                    if not math.isfinite(t) or t < 0 or (frs and t < frs[-1][0]):
+                        raise ValueError("invalid frame time")
+                    if len(frame) < 4 or frame[1] + 2 != len(frame) or frames(bytearray(frame)) != [frame]:
+                        raise ValueError("invalid frame")
+                    frs.append((t, frame))
+                except (ValueError, KeyError, TypeError, OverflowError):
+                    skipped += 1
+            replay["skipped"] = skipped
+            if not frs:
+                raise ValueError("no valid telemetry frames")
+    except (OSError, ValueError, TypeError, OverflowError) as e:
         replay["error"] = f"cannot read {name}: {e}"
         return
     marks, armed = [], None
@@ -511,7 +547,7 @@ def load_replay(name):
             armed = a
     replay.update(frames=frs, dur=frs[-1][0] if frs else 0.0, marks=marks,
                   home_rule=head.get("home_rule") if head.get("home_rule") in ("FIRST_ARM", "EACH_ARM") else None,
-                  mission=bool(head.get("mission")), start=float(head.get("start", 0)), playing=True)
+                  mission=bool(head.get("mission")), start=start, playing=True)
 
 
 def replay_control(action, value=None):
@@ -643,16 +679,16 @@ def apply(new, save=True):
     global settings, gen
     s = clean(new)
     with _lock:
-        changed_src = s["source"] != settings["source"]
-        restart = any(s[k] != settings[k] for k in ("source", "usb_dev", "udp_port", "replay_file"))
+        endpoint = {"usb": "usb_dev", "udp": "udp_port", "replay": "replay_file"}[s["source"]]
+        changed_src = s["source"] != settings["source"] or s[endpoint] != settings[endpoint]
         settings = s
-        if restart:
+        if changed_src:
             gen += 1
             status.update(open=False, error=None, frames=0, rate={}, forwarded=0, **{"from": None})
-    if changed_src and feed.state["source"] != "demo":
-        global DEC
-        DEC = Decoder()
-        feed.reset(s["source"])
+            if feed.state["source"] != "demo":
+                global DEC
+                DEC = Decoder()
+                feed.reset(s["source"])
     if save:
         try:
             SETTINGS_FILE.write_text(json.dumps(settings, indent=1))
@@ -974,7 +1010,7 @@ def _apply_config_port(port):
 
 
 def info():
-    r = {k: replay[k] for k in ("file", "dur", "pos", "playing", "speed", "marks", "mission", "error")}
+    r = {k: replay[k] for k in ("file", "dur", "pos", "playing", "speed", "marks", "mission", "skipped", "error")}
     return {"settings": settings, "status": dict(status), "config": config(),
             "config_error": _config["error"], "replay": r, "recording": recording_now["name"]}
 

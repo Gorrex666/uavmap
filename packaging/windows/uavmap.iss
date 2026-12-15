@@ -7,7 +7,7 @@
 ; Settings, city data, tiles, missions, recordings and downloaded areas live in %LOCALAPPDATA%\uavmap.
 ; Uninstalling removes EVERYTHING the program made: the program folder (only when it is a folder
 ; of its own at the default install path), that whole
-; data folder, its temporary folders and, when the user says yes (always when silent), the Earth
+; data folder, its temporary folders and, only on interactive confirmation, the Earth
 ; Engine sign-in. An update keeps the data: installing a new version over the old one does not run
 ; the uninstaller.
 
@@ -106,17 +106,15 @@ begin
       DelTree(Dir, True, True, True);
     // The Earth Engine sign-in (uavmap --sign-in) is kept by the Earth Engine library in
     // %USERPROFILE%\.config\earthengine, where other programs that use Earth Engine read it too:
-    // asked before it goes; a silent uninstall removes it without asking (no message box).
+    // Preserve shared data on silent uninstall. Only the credentials file can be opted out.
     Dir := ExpandConstant('{%USERPROFILE}\.config\earthengine');
-    if DirExists(Dir) then
+    if (not UninstallSilent) and FileExists(Dir + '\credentials') then
     begin
-      Remove := UninstallSilent;
-      if not Remove then
-        Remove := MsgBox('Also remove the Earth Engine sign-in (' + Dir + ')?' + #13#10#13#10 +
+      Remove := MsgBox('Also remove the Earth Engine sign-in (' + Dir + ')?' + #13#10#13#10 +
           'Other programs on this computer that use Earth Engine would then need to sign in again.',
           mbConfirmation, MB_YESNO) = IDYES;
       if Remove then
-        DelTree(Dir, True, True, True);
+        DeleteFile(Dir + '\credentials');
     end;
   end;
 end;

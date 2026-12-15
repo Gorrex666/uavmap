@@ -55,6 +55,9 @@ BUILDING DATA (optional but much better inside a city)
     Downloaded areas on the map   switch: draws them as dashed boxes with their
                             names (hover a name: details; click: zoom to it).
                             config.ini [map] show_areas
+  New offline areas store 32-bit obstacle heights. Download an older area again
+  if the app reports clipped heights. Recheck older saved missions before using them.
+  A date-line crossing needs separate checks on each side of the boundary.
   Map tiles, ground heights and missions update by themselves, no restart.
   Buenos Aires: the installer offers it; later download tejido.zip and Import file.
   Where to get data: docs/BUILDING_DATA.md
@@ -273,7 +276,8 @@ GPS UPDATE RATE TEST (telemetry ratio): test/gps_rate_test.py, listen-only, offl
 FLIGHT RECORDINGS AND REPLAY
   Every flight is recorded by itself, from 30 s before arming to 10 s after
   disarming, in the recordings folder (one file per flight, about 4 MB per 15 min).
-  It keeps the radio messages as received and the mission loaded at arming.
+  It keeps the radio messages and the selected mission number at arming.
+  Earlier recordings without a segment number open mission 1 by default.
   Turn it off in config.ini: [recording] record_flights = no.
   The left panel shows "recording this flight" while it records.
   Replay: Telemetry from the radio > Replay a recording, pick the flight (date and
@@ -414,6 +418,11 @@ MAP AND GRAPH
   Open Buildings uses the same strip per sample. Orange = alert level: the tallest obstacle within
   20 m of the route + margin, which is what UNSAFE / CAUTION use.
   Changing Home m ASL, Margin or the altitude mode updates everything at once.
+  Save applies the selected altitude interpretation to the displayed mission,
+  then converts to the output format from config.ini. Auto uses the file flags.
+  JUMP paths show repeated visits. Editing a waypoint updates every visit to it.
+  Infinite repeats are shown through one repeated cycle. Checks stop with a warning
+  if the sequence is too long or has an unsupported target.
   Home m ASL = height of the ground station (line of sight and radio only).
   Relative waypoint altitudes are always measured from the ground at home.
   "Set home on map" fills Home m ASL with the roof height ASL of the city
