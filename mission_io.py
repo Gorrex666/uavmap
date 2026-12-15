@@ -218,6 +218,12 @@ def set_alt_asl(item, asl, home_ground):
 
 
 # ---------------------------------------------------------------- editing helpers
+def _node_index(m, node):
+    """Position of this very node in m["nodes"]. Not list.index(): that compares contents, and two
+    waypoints can be alike (a loop ending where it started): the edit then hit the first one."""
+    return next(k for k, n in enumerate(m["nodes"]) if n is node)
+
+
 def insert_item(m, index, item):
     """Insert before items(m)[index] (index == len(items) appends at the end).
     Keeps JUMP targets and the 165 'last' flag right."""
@@ -236,10 +242,10 @@ def insert_item(m, index, item):
         prev = its[index - 1]
         if prev["flag"] == FLAG_LAST:
             prev["flag"], item["flag"] = 0, FLAG_LAST
-        node_at = m["nodes"].index(prev) + 1
+        node_at = _node_index(m, prev) + 1
     else:
         seg, pos = _segment_of(m, index)
-        node_at = m["nodes"].index(its[index])
+        node_at = _node_index(m, its[index])
     for it in seg:
         if it["action"] == "JUMP" and it["p1"] >= pos:
             it["p1"] += 1
@@ -260,7 +266,7 @@ def delete_item(m, index):
     for it in seg:
         if it["action"] == "JUMP" and it["p1"] > pos:
             it["p1"] -= 1
-    m["nodes"].remove(gone)
+    del m["nodes"][_node_index(m, gone)]
 
 
 def move_item(m, index, lat, lon):

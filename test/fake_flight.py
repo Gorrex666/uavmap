@@ -3,7 +3,7 @@
 the telemetry the way the radio does over WiFi (CRSF frames over UDP).
 
   1. Start the app. In the left panel: Telemetry from the radio = Radio over WiFi (UDP),
-     port 14551 (close mwp, or it holds that port).
+     port 14550 (close mwp, or it holds that port).
   2. Load the same mission in the app (Choose File: it is analyzed by itself).
      Keep "Follow UAV home" ticked. The aircraft shows on the graph when it is within
      30 m of the route (not on the legs from and back to home).
@@ -27,7 +27,7 @@ Speed: cruises at 60 km/h; on legs of 2 km or more it speeds up to 120 km/h and 
   again before the waypoint (speeds up and slows at 2.5 m/s per second). It brakes in
   time to be at --turn-speed (36 km/h) from --slow-dist (5 m) before each waypoint, and
   speeds up again after it.
-Options: --port 14551  --cruise 60  --max 120 (km/h)  --sprint-leg 2000 (m)  --fast 1
+Options: --port 14550  --cruise 60  --max 120 (km/h)  --sprint-leg 2000 (m)  --fast 1
          --turn-speed 36 (km/h)  --slow-dist 5 (m)
          --arm-away 40 (m, 0 = at planned home)
          --vario (also send a vario frame; your UAV does not, so off by default)
@@ -157,7 +157,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--mission", default=str(here / "dummy_mission.mission"))
     ap.add_argument("--host", default="127.0.0.1")
-    ap.add_argument("--port", type=int, default=14551)
+    ap.add_argument("--port", type=int, default=14550)
     ap.add_argument("--cruise", "--speed", type=float, default=60, help="cruise ground speed in km/h")
     ap.add_argument("--max", type=float, default=120, help="top speed in km/h, used on long legs")
     ap.add_argument("--sprint-leg", type=float, default=2000, help="legs at least this long (m) are flown at --max")

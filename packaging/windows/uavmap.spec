@@ -27,6 +27,8 @@ a = Analysis(
 # (ee/_cloud_api_utils.py builds with static_discovery=False), so they are not needed.
 a.datas = [d for d in a.datas if "discovery_cache" not in d[0].replace("\\", "/")]
 pyz = PYZ(a.pure)
-exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="uavmap", console=True,
+# UTF-8 mode, as on Linux: text files (config.ini written as UTF-8 by the page's editor, mission
+# text) are read and written as UTF-8, not in the Windows code page (cp1252)
+exe = EXE(pyz, a.scripts, [("X utf8_mode=1", None, "OPTION")], exclude_binaries=True, name="uavmap", console=True,
           icon=SPECPATH + "/uavmap.ico")
 coll = COLLECT(exe, a.binaries, a.datas, name="uavmap")

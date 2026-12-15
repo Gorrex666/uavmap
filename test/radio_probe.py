@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Listen-only probe for radio telemetry on UDP. Never sends anything.
 
-Usage: python3 radio_probe.py [--port 14551] [--seconds 90]
+Usage: python3 radio_probe.py [--port 14550] [--seconds 90]
 Close mwp and uavmap first (they would hold the port). Ctrl+C stops early.
 Writes two files here: radio_report_<time>.txt (the summary) and
 radio_capture_<time>.jsonl (every packet, for checking later).
@@ -69,7 +69,7 @@ def destination(ancdata):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--port", type=int, default=14551)
+    ap.add_argument("--port", type=int, default=14550)
     ap.add_argument("--seconds", type=float, default=90)
     args = ap.parse_args()
 

@@ -139,19 +139,30 @@ def configure(preset="AUTO", ground="fabdem"):
         print("City data not used:", e)
 
 
+def attr_text(item, name):
+    """An attribute of one tag as text ("..." or '...', both are XML), or None."""
+    m = re.search(r'\b%s\s*=\s*(["\'])(.*?)\1' % name, item, re.I | re.S)
+    return m.group(2) if m else None
+
+
 def attr(item, name):
-    m = re.search(r'\b%s\s*=\s*"([^"]*)"' % name, item, re.I)
+    v = attr_text(item, name)
     try:
-        return float(m.group(1)) if m else math.nan
+        return float(v) if v is not None else math.nan
     except ValueError:
         return math.nan
+
+
+def no_comments(text):
+    """The file without <!-- ... --> (a waypoint commented out is not flown; mission_io skips it too)."""
+    return re.sub(r"<!--.*?-->", "", text, flags=re.S)
 
 
 def mission_items(text):
     """Every <missionitem> tag with its mission number: a file can hold several missions, each
     one ending with flag 165 (as mission_io.segments)."""
     out, n = [], 1
-    for item in re.findall(r"<missionitem\b[^>]*>", text, re.I):
+    for item in re.findall(r"<missionitem\b[^>]*>", no_comments(text), re.I):
         out.append((n, item))
         if attr(item, "flag") == 165:
             n += 1
@@ -174,8 +185,8 @@ def parse_mission(text, mission=1):
     for n, item in mission_items(text):
         if n != mission:
             continue
-        a = re.search(r'action\s*=\s*"([^"]*)"', item, re.I)
-        if a and not re.fullmatch("WAYPOINT|POSHOLD_TIME|LAND", a.group(1), re.I):
+        a = attr_text(item, "action")
+        if a is not None and not re.fullmatch("WAYPOINT|POSHOLD_TIME|LAND|[138]", a.strip(), re.I):
             continue
         lat, lon, alt, p3 = (attr(item, n) for n in ("lat", "lon", "alt", "parameter3"))
         if (all(map(math.isfinite, (lat, lon, alt))) and abs(lat) <= 90
@@ -189,7 +200,7 @@ def parse_mission(text, mission=1):
 
 def mission_home(text):
     """Planned home saved by mwp in the mission file (home-x = lon, home-y = lat)."""
-    m = re.search(r"<(?:mwp|meta)\b[^>]*>", text, re.I)
+    m = re.search(r"<(?:mwp|meta)\b[^>]*>", no_comments(text), re.I)
     if m:
         lon, lat = attr(m.group(0), "home-x"), attr(m.group(0), "home-y")
         if math.isfinite(lat) and math.isfinite(lon) and (lat or lon) and abs(lat) <= 90 and abs(lon) <= 180:

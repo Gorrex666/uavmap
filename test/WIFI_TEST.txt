@@ -1,7 +1,7 @@
 RADIO WIFI TEST (works offline)                       uavmap
 =========================================================================
 
-Goal: find out what the radio sends over WiFi on UDP port 14551
+Goal: find out what the radio sends over WiFi on UDP port 14550
 (CRSF or something else, broadcast or unicast), and check the app live:
 horizon direction, flight mode, home at arming.
 
@@ -26,16 +26,16 @@ C. Keep this file open, or print it:
 
 1. PREPARE (offline from here)
 -------------------------------------------------------------------------
-1.1 Close mwp and uavmap (both would hold port 14551).
+1.1 Close mwp and uavmap (both would hold port 14550).
     Check that nothing is listening on the port (should print nothing):
-      ss -ulpn | grep 14551
+      ss -ulpn | grep 14550
 1.2 UAV on the bench, PROPS OFF. Power the radio, then the UAV.
     Near a window helps the GPS (not required for the test).
 1.3 Connect the PC to the radio's WiFi, the same way you do for mwp.
 1.4 Firewall. Run:
       sudo ufw status
     If it says "Status: active", run once:
-      sudo ufw allow 14551/udp
+      sudo ufw allow 14550/udp
 
 
 2. TEST 1: THE PROBE (about 2 minutes)
@@ -68,7 +68,7 @@ C. Keep this file open, or print it:
     Without internet the street map stays empty: the black background,
     city buildings and saved missions work.
 3.2 Left panel, "Telemetry from the radio":
-      Radio over WiFi (UDP), port 14551
+      Radio over WiFi (UDP), port 14550
     The status line should say "Receiving: ... frames".
 3.3 Load your saved mission (Saved missions list).
     Keep "Follow UAV home" ticked.
@@ -121,8 +121,8 @@ Send me:
 
 TROUBLESHOOTING: the probe gets nothing
 -------------------------------------------------------------------------
-- "Cannot open UDP 14551": mwp or the app is still running. Close it,
-  or find it with:  ss -ulpn | grep 14551
+- "Cannot open UDP 14550": mwp or the app is still running. Close it,
+  or find it with:  ss -ulpn | grep 14550
 - Is the PC really on the radio's WiFi? Check the WiFi menu, and that
   this shows an address on that network:  ip -4 addr
 - Is WiFi telemetry on in the radio, as when it works with mwp?

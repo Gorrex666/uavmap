@@ -26,8 +26,8 @@ def _geo(text, m, mission=1):
     for (n, tag), it in zip(tags, its):
         if n != mission:
             continue
-        a = re.search(r'action\s*=\s*"([^"]*)"', tag, re.I)
-        if a and not re.fullmatch("WAYPOINT|POSHOLD_TIME|LAND", a.group(1), re.I):
+        a = analysis.attr_text(tag, "action")
+        if a is not None and not re.fullmatch("WAYPOINT|POSHOLD_TIME|LAND|[138]", a.strip(), re.I):
             continue
         lat, lon, alt = (analysis.attr(tag, n) for n in ("lat", "lon", "alt"))
         if (all(map(math.isfinite, (lat, lon, alt))) and abs(lat) <= 90
