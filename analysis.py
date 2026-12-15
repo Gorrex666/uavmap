@@ -141,12 +141,25 @@ def configure(preset="AUTO", ground="fabdem"):
         print("City data not used:", e)
 
 
+def parsed(text):
+    """A mission file's text, or the document mio.parse() already made of it."""
+    return mio.parse(text) if isinstance(text, (str, bytes)) else text
+
+
 def mission_count(text):
-    return len(mio.segments(mio.parse(text)))
+    return len(mio.segments(parsed(text)))
 
 
 def edit_points(seg):
-    return [{k: it[k] for k in ("lat", "lon", "alt", "p3")} for it in mio.geographic(seg)]
+    """The waypoints the editor shows, in file order. at_home: INAV flies it to home (read_route()
+    puts it there; the position in the file is not used)."""
+    out = []
+    for it in mio.geographic(seg):
+        p = {k: it[k] for k in ("lat", "lon", "alt", "p3")}
+        if mio.flies_home(it):
+            p["at_home"] = True
+        out.append(p)
+    return out
 
 
 def mission_path(seg):
@@ -157,6 +170,8 @@ def mission_path(seg):
     if not any(it["action"] == "JUMP" for it in seg):
         return points, None
     index = {id(it): i for i, it in enumerate(mio.geographic(seg))}
+    # remaining: jumps left per JUMP. As INAV (navigation.c, resetJumpCounter), a JUMP that has run
+    # out starts again with its full count the next time it is reached: a loop inside another loop.
     path, remaining, looped = [], {}, set()
     pc = 0
     for _ in range(20000):
@@ -169,13 +184,15 @@ def mission_path(seg):
                 raise mio.MissionError(f"Invalid or unsupported JUMP at item {pc + 1}. Route not checked.")
             left = remaining.get(pc, it["p2"])
             if left == -1:
-                # With no intervening counter change this cycle repeats identically.
-                if pc in looped:
+                # The same JUMP with the same counters: from here the cycle repeats identically.
+                state = (pc, tuple(sorted(remaining.items())))
+                if state in looped:
                     break
-                looped.add(pc)
+                looped.add(state)
             elif left > 0:
                 remaining[pc] = left - 1
-                looped.clear()
+            else:
+                remaining.pop(pc, None)
             if left:
                 pc = dest
                 continue
@@ -190,13 +207,25 @@ def mission_path(seg):
     return path, points
 
 
-def parse_mission(text, mission=1):
+def read_route(text, mission=1, home=None):
+    """(home, the checked path, the waypoints in file order or None when they are the path) of one
+    mission. home: from the request (choose_home()). Fly-by-home waypoints are put at home."""
+    document = parsed(text)
+    path, editable = mission_path(mio.selected(document, mission))
+    h = choose_home(document, path, home)
+    for p in path + (editable or []):
+        if p.get("at_home"):
+            p["lat"], p["lon"] = h["lat"], h["lon"]
+    return h, path, editable
+
+
+def parse_mission(text, mission=1, home=None):
     """The checked path, including repeated waypoint visits in execution order."""
-    return mission_path(mio.selected(mio.parse(text), mission))[0]
+    return read_route(text, mission, home)[1]
 
 
 def mission_home(text):
-    h = mio.home(mio.parse(text))
+    h = mio.home(parsed(text))
     return {"lat": h[0], "lon": h[1], "src": "mission file"} if h else None
 
 
@@ -207,7 +236,13 @@ def choose_home(text, wps, home=None):
         if not (abs(lat) <= 90 and abs(lon) <= 180):
             raise ValueError("Home position out of range")
         return {"lat": lat, "lon": lon, "src": str(home.get("src", "set"))[:40]}
-    return mission_home(text) or {"lat": wps[0]["lat"], "lon": wps[0]["lon"], "src": "WP1"}
+    h = mission_home(text)
+    if h:
+        return h
+    if wps[0].get("at_home"):
+        raise mio.MissionError("WP1 is flown to home, and home is not known: press Set home on map, "
+                               "then click the take-off spot.")
+    return {"lat": wps[0]["lat"], "lon": wps[0]["lon"], "src": "WP1"}
 
 
 def dist(a, b):
@@ -557,8 +592,7 @@ def city_on_line(wps, pts):
 def analyze(text, fake=False, home=None, mission=1):
     t0 = time.time()
     document = mio.parse(text)
-    wps, editable = mission_path(mio.selected(document, mission))
-    home_pt = choose_home(text, wps, home)
+    home_pt, wps, editable = read_route(document, mission, home)
     check_extent(home_pt, wps)
     pts, total = sample_route(wps)
     n = len(pts)
@@ -606,6 +640,7 @@ def analyze(text, fake=False, home=None, mission=1):
           f"total {time.time() - t0:.1f} s")
     return {"wps": wps, "pts": pts, "total": total, "home": home_g, "home_pt": home_pt,
             "city_line": city_line, "edit_wps": editable,
+            "rth": any(it["action"] == "RTH" for it in mio.selected(document, mission)),
             "corridor": CORRIDOR_M, "local_pts": len(local), "area_pts": len(in_area),
             "fake": fake, "preset": P.name(), "ground_src": GROUND,
             "city": CITY.source if CITY else None, "mission": mission, "missions": len(mio.segments(document))}
@@ -1284,9 +1319,8 @@ def line_of_sight(text, fake=False, home=None, progress=None, alt_mode="auto", h
     note = progress or (lambda *a: None)
     v, warnings = los_settings.get()
     t0 = time.time()
-    wps = parse_mission(text, mission)
+    h0, wps, _ = read_route(text, mission, home)
     pts, total = sample_route(wps)
-    h0 = choose_home(text, wps, home)
     check_extent(h0, wps)
     note("choosing rays", 0, 0)
     hg = home_g if home_g is not None else home_ground(h0)
@@ -1419,8 +1453,6 @@ def line_of_sight(text, fake=False, home=None, progress=None, alt_mode="auto", h
           f"{len(reused)} reused from the last check; "
           f"{stats.get('device', 'no city data')}; {workers} thread{'s' if workers > 1 else ''}; preset {P.name()}"
           + (f", adaptive: {len(chosen)} rays instead of {info['uniform']}" if info.get("adaptive") else "") + ")")
-    if info.get("grid_limited"):
-        warnings = [*warnings, "Home and route span a large area. Using uniform rays to limit memory."]
     info.update(terrain_coverage=True, rays=len(chosen), local_rays=n_kind["local"], area_rays=n_kind["area"], ee_rays=n_kind["ee"],
                 reused_rays=len(reused),
                 device=stats.get("device") or (LAST_DEVICE[0] if reused else None),
@@ -1473,9 +1505,8 @@ def record_timing(info, n_ee):
 
 def estimate(text, home=None, alt_mode="auto", home_alt=None, home_g=None, mission=1):
     """What a line-of-sight check of this mission would do, for the line under the menu."""
-    wps = parse_mission(text, mission)
+    h0, wps, _ = read_route(text, mission, home)
     pts, total = sample_route(wps)
-    h0 = choose_home(text, wps, home)
     check_extent(h0, wps)
     hg = home_g if home_g is not None else home_ground(h0)
     A, plan = plan_heights(wps, pts, alt_mode, home_alt, hg)

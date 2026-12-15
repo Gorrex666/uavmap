@@ -22,13 +22,15 @@ function page() {
     L: { DomEvent: { disableClickPropagation: noop, disableScrollPropagation: noop },
       popup: () => ({ setLatLng(){ return this; }, setContent(){ return this; }, openOn(){ return this; } }) },
     map: { distance: () => 110, fitBounds: noop, closePopup(){ this.close?.(); }, once(k, fn) { this.close = fn; } },
-    M: null, EDIT: null, LOS: null, homeOverride: null, pendingHome: null, losMsg: '', busy: false, ticket: 0,
+    M: null, EDIT: null, LOS: null, homeOverride: null, mapHome: null, lastUavHome: null, pendingHome: null, losMsg: '', busy: false, ticket: 0,
+    uav: null, nextIdx: 0, pinIdx: null, scopeIdx: null, scopeDone: null, target: null, SCOPE_ON_M: 50, problem: () => null, live: noop,
+    losOn: true, armMark: null, refreshSaved: noop, clearView(){ ctx.M = ctx.LOS = ctx.EDIT = null; },
     losPill: { ticket: 0, state: 'idle' }, losPillStart(t){ ctx.losPill = {ticket:t,state:'wait'}; },
     losPillEnd(){ ctx.losPill.state='done'; }, losPillSet: noop, missionMenu: noop, homeInfo: noop,
-    losEstTicket: 0, losEstTimer: null, onRoute: null, onGraph: null, armMark: null, wpPopupRefresh: null,
+    losEstTicket: 0, losEstTimer: null, onRoute: null, onGraph: null, wpPopupRefresh: null,
     trace: noop, TRACE: {editsPending: 0}, render: noop, updateEstimate: noop, reset: () => ctx.map.closePopup(),
     missionNo: 1, missionName: null, documentId: 1, selectionId: 0, flushPopup: null, editErrors: new Map(),
-    clearTimeout: noop, setTimeout: noop, recheckDelayMs: 100, WP_CLR_WINDOW_M: 25, say: noop,
+    clearTimeout: noop, setTimeout: noop, recheckDelayMs: 100, WP_CLR_WINDOW_M: 25, said: [], say: (id, text) => { $(id).textContent = text; if (id === 'banner') ctx.said.push(text); },
     editChain: Promise.resolve(), editTimer: null, wpDetails: () => [], wpMarkers: [], clrCol: noop
   });
   $('mode').value = 'auto';
@@ -40,9 +42,14 @@ function page() {
     part('function sameHome(', '// Each ray'),
     part('async function calcLos()', '// drop the old mission'),
     part('function beginDocument()', '// home: null'),
-    part("$('saved').onchange =", "$('chart').onclick"),
+    part('function uavHome()', '// line of sight progress at the top left'),
+    part('function followUavHome()', 'let armMark'),
+    part('function wrongHomeHeight(', "$('chart').onclick"),
+    part('function liveWps()', '// a new route check of the same mission'),
+    part('function pinWp(', 'function wpDistances('),
+    part('function holdIfFlying(', '// INAV flies fly-by-home'),
     part('function absAlt(', 'function wpDetails()'),
-    part('function editOp(', "map.on('dblclick'"),
+    part('function putAtHome(', "map.on('dblclick'"),
     part("$('savemission').onclick", '// Poll the local overlay')
   ].join('\n'),ctx);
   ctx.unpackLos = x=>x;
@@ -103,7 +110,7 @@ test('a successful settings edit cannot mask a failed altitude in the same save'
   p.editOp({op:'set',index:1,speed:'4.5'});
   await p.$('savemission').onclick();
   assert.deepEqual(calls,['alt','set']);
-  assert.equal(p.editErrors.get('alt/1'),'altitude out of range');
+  assert.match(p.said.at(-1),/^WP2 was not changed: altitude out of range\. Correct it, or press Save again/);
 });
 
 test('saved loads finish out of order and recalculate from the displayed home', async () => {
@@ -166,4 +173,150 @@ test('chart search matches the first nearest sample on ties, duplicate positions
     const ref=pts.reduce((a,b)=>Math.abs(b.d-d)<Math.abs(a.d-d)?b:a);
     assert.equal(p.nearestSample(pts,d),ref);
   }
+});
+
+// ---- 0.579 ----
+const alike = x => JSON.parse(JSON.stringify(x));   // objects of the page's own context
+
+test('a refused delete, move or insert never blocks Save; a refused typed value stops it once', async () => {
+  const p=page(), calls=[]; let refuse='delete';
+  p.M={home:40,homePt:{src:'WP1',lat:1,lon:1},wps:[{alt:60,p3:1,lat:1,lon:1,asl:60}],pts:[]};
+  p.postJson=async (url,b)=>{
+    calls.push(b.op||'export');
+    if (b.op===refuse) throw Error('a JUMP goes to this waypoint (1)');
+    return {mission:b.mission,wps:[],problems:[],mode:'asl'};
+  };
+  for (refuse of ['delete','move','insert','add']) {
+    calls.length=0;
+    await p.editOp({op:refuse,index:0});
+    assert.match(p.said.at(-1),/^Edit not applied/);
+    await p.$('savemission').onclick();
+    assert.deepEqual(calls,[refuse,'export'],refuse);
+  }
+  refuse='alt'; calls.length=0;
+  await p.editOp({op:'alt',index:0,alt:20001});
+  await p.$('savemission').onclick();
+  assert.deepEqual(calls,['alt']);              // stopped, with the reason
+  await p.$('savemission').onclick();
+  assert.deepEqual(calls,['alt','export']);     // pressed again: the mission as the map shows it
+});
+
+test('a refused value still in the open box is tried again, and going back to the old one clears it', async () => {
+  const p=page(), calls=[];
+  p.M={home:40,homePt:{src:'WP1',lat:1,lon:1},wps:[{alt:60,p3:1,lat:1,lon:1,asl:60}],pts:[]};
+  p.postJson=async (url,b)=>{ calls.push(b.op||'export'); if (b.op) throw Error('out of range'); return {mission:b.mission,wps:[],problems:[],mode:'asl'}; };
+  p.wpPopup(p.M.wps,0,{getLatLng:()=>[1,1]});
+  p.inputs[0].value='20001';p.inputs[0].input();
+  await p.$('savemission').onclick();
+  await p.$('savemission').onclick();
+  assert.deepEqual(calls,['alt','alt']);        // never saved while the box shows something else
+  p.inputs[0].value='60';p.inputs[0].input();
+  await p.$('savemission').onclick();
+  assert.deepEqual(calls,['alt','alt','export']);
+});
+
+// every analyze() request of the page: [url, home sent, heights sent]
+function recordRequests(p) {
+  const sent=[];
+  p.post=async (url,text,preset,home,extra)=>{ sent.push(alike({url,home:home??null,...extra})); return new Promise(()=>{}); };
+  return sent;
+}
+
+test('the altitude of a waypoint is never sent as the home height', async () => {
+  const p=page(), sent=recordRequests(p);
+  const wps=[{lat:1,lon:1,alt:90,p3:0},{lat:1.01,lon:1,alt:90,p3:0}];
+  p.M={home:20,homePt:{src:'WP1',lat:1,lon:1},wps,pts:[]};
+  for (const first of [{lat:1.002,lon:1,alt:90,p3:0}, wps[1]]) {   // WP1 moved; WP1 deleted or one added before it
+    sent.length=0; p.EDIT={wps:[first,wps[1]]};
+    p.analyze(true,'edit');
+    assert.deepEqual(sent.map(s=>s.url),['/api/los','/api/analyze']);
+    sent.forEach(s=>{ assert.equal(s.home_alt,null); assert.equal(s.home_ground,null); assert.equal(s.home,null); });
+  }
+  // home still where it was: the height typed for it stays
+  sent.length=0; p.$('home').value='33.5'; p.EDIT={wps};
+  p.analyze(true,'edit');
+  sent.forEach(s=>{ assert.equal(s.home_alt,33.5); assert.equal(s.home_ground,20); });
+});
+
+test('a home set on the map stays for the next mission file and for replays; a saved check brings its own', async () => {
+  const p=page(), sent=recordRequests(p);
+  const set={src:'set on map',lat:5,lon:6,alt:31};
+  p.homeOverride=p.mapHome=set;
+  p.$('file').files=[{name:'b.mission',text:async()=>'B'}];
+  await p.$('file').onchange();
+  assert.deepEqual(sent.map(s=>[s.home.lat,s.home.src,s.home_alt]),[[5,'set on map',31],[5,'set on map',31]]);
+  // a saved check from somewhere else: its own home, also for its edits ...
+  const old={src:'set on map',lat:10,lon:20};
+  p.request=async()=>({text:'S',wps:[{lat:10,lon:20,alt:50}],home_pt:old,home:12,home_alt:14,alt_mode:'auto'});
+  p.$('saved').value='s'; await p.$('saved').onchange();
+  assert.equal(p.homeOverride.lat,10);
+  // ... but not for the next file, which gets the one set on the map again
+  sent.length=0; await p.$('file').onchange();
+  assert.equal(sent[0].home.lat,5);
+});
+
+test('a mission opened after arming gets the arm point; a home set on the map still wins', async () => {
+  const p=page(), sent=recordRequests(p);
+  p.$('follow').checked=true;
+  p.map.distance=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1])*111000;
+  p.uav={connected:true,home_lat:10.01,home_lon:20};
+  p.L.circleMarker=()=>({setLatLng(){return this;},bindTooltip(){return this;},addTo(){return this;},remove(){}});
+  const saved={text:'S',wps:[{lat:10,lon:20,alt:50}],home_pt:{src:'set on map',lat:10,lon:20},home:12};
+  p.request=async()=>alike(saved);
+  p.followUavHome();                       // armed, no mission open yet
+  p.$('saved').value='s'; await p.$('saved').onchange();
+  p.followUavHome();                       // the next telemetry message
+  assert.deepEqual([...new Set(sent.map(s=>s.home.src+s.home.lat))],['UAV arm point10.01']);
+  // the same arm point and another saved mission: looked at again
+  sent.length=0; await p.$('saved').onchange(); p.busy=false; p.followUavHome();
+  assert.equal(sent[0].home.src,'UAV arm point');
+  sent.length=0; p.mapHome={src:'set on map',lat:10.5,lon:20,alt:null};
+  p.$('file').files=[{name:'b.mission',text:async()=>'B'}];
+  await p.$('file').onchange();
+  assert.equal(sent[0].home.lat,10.5);
+});
+
+test('a check saved by 0.578 with a waypoint altitude as home height is not trusted', async () => {
+  const p=page();
+  const check=v=>({text:'S',result_version:v,wps:[{lat:1,lon:1,alt:90},{lat:2,lon:1,alt:80}],home_pt:{src:'WP1',lat:1,lon:1},home:20,
+    home_alt:null,alt_mode:'auto',los:{home_pt:{lat:1,lon:1},info:{terrain_coverage:true,alt:{home_alt:90,alt_mode:'rel'}}}});
+  const open=async m=>{ p.request=async()=>m; p.$('saved').value='s'; await p.$('saved').onchange(); };
+  await open(check(6));
+  assert.equal(p.LOS,null); assert.equal(p.$('home').value,''); assert.match(p.losMsg,/0\.578/);
+  await open(check(7));                    // the heights of the line of sight saved with the check come back
+  assert.ok(p.LOS); assert.equal(p.$('home').value,'90'); assert.equal(p.$('mode').value,'rel');
+});
+
+test('on a JUMP route the card holds the waypoint that was moved, at the right visit', () => {
+  const p=page();
+  const file=[0,1,2,3].map(i=>({lat:i,lon:0,alt:50+i}));
+  const path=[0,1,2,0,1,2,3].map(i=>({...file[i],wp_index:i}));
+  p.uav={lat:3,lon:0}; p.map.distance=()=>10;
+  Object.assign(p,{M:{wps:path,edit_wps:file}, nextIdx:6});
+  p.holdIfFlying(3,{lat:3,lng:0}); assert.equal(p.pinIdx,6);        // was 3: WP1 again
+  p.pinIdx=null; p.nextIdx=3; p.holdIfFlying(1,{lat:1,lng:0}); assert.equal(p.pinIdx,4);   // second lap
+  p.EDIT={wps:file.map(w=>({...w,lat:w.lat+.5}))};
+  assert.deepEqual(alike(p.liveWps().map(w=>w.lat)),[.5,1.5,2.5,.5,1.5,2.5,3.5]);
+  p.M={wps:path.slice(0,6),edit_wps:file}; p.pinIdx=null;            // behind an endless JUMP: never flown
+  p.holdIfFlying(3,{lat:3,lng:0}); assert.equal(p.pinIdx,null);
+  p.M={wps:file}; p.EDIT=null; p.holdIfFlying(2,{lat:2,lng:0}); assert.equal(p.pinIdx,2);   // no JUMP
+});
+
+test('edited fly-by-home waypoints are drawn at home', () => {
+  const p=page(), wps=()=>[{lat:1,lon:1},{lat:0,lon:0,at_home:true}];
+  p.M={homePt:{src:'set on map',lat:7,lon:8}};
+  assert.deepEqual(alike(p.putAtHome(wps())[1]),{lat:7,lon:8,at_home:true});
+  p.M={homePt:{src:'WP1',lat:7,lon:8}};
+  assert.deepEqual(alike(p.putAtHome(wps())[1]),{lat:1,lon:1,at_home:true});   // WP1 is home: where it is now
+});
+
+test('line of sight switched on while the route check runs is worked out after it', async () => {
+  const p=page(), urls=[]; let reply;
+  p.losOn=false; p.wpDragging=false; p.calcLos=()=>urls.push('calcLos');
+  p.post=(url)=>{ urls.push(url); return new Promise(r=>{reply=r;}); };
+  const run=p.analyze(false);
+  p.losOn=true;
+  reply({wps:[{lat:1,lon:1,alt:5}],home:3,home_pt:{src:'WP1',lat:1,lon:1}});
+  await run;
+  assert.deepEqual(urls,['/api/analyze','calcLos']);
 });

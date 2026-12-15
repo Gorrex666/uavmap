@@ -331,6 +331,9 @@ function renderNow() {
     if (sus) line(`Check: city data has a ${Math.round(sus)} m structure near the route (probably a data error, kept to be safe)`);
   }
   if (M.edit_wps) line('JUMP route shown in execution order. Repeated visits use the same waypoint number. Infinite loops show one repeated cycle.');
+  const atHome = (M.edit_wps || M.wps).flatMap((w, i) => (w.at_home ? ['WP' + (i + 1)] : []));
+  if (atHome.length) line(`${atHome.join(', ')}: fly-by-home, checked at home (INAV ignores the position in the file)`);
+  if (M.rth) line('RTH: the flight home is not checked. INAV flies it at its own RTH altitude.');
   worst.forEach(p => line(`WP${wpNumber(p.leg)}→${wpNumber(p.leg + 1)}: ${Math.round(p.clr)} m at ${(p.d / 1000).toFixed(2)} km (obstacle ${Math.round(p.obs)}, plan ${Math.round(p.plan)})`));
   exactProfile();
   extras(home, line);
@@ -356,6 +359,38 @@ function bulged(P, D) {
   }
   return P.Hc;
 }
+// Can a flat stretch x1..x2 (top H) not beat the worst edge found so far (b.v)? Its top over the path
+// at most, with the Fresnel zone where it is the most unfavourable: compared as squares (b.lim), with
+// room for rounding, so there is no root or division per stretch.
+function cannotBeat(b, H, D, dA, hA, dB, slope, x1, x2) {
+  const a1 = x1 - dA, a2 = x2 - dA, p1 = a1 * (dB - x1), p2 = a2 * (dB - x2), half = (dB - dA) / 2;
+  const u1 = x1 * (D - x1), u2 = x2 * (D - x2);
+  const bulge = x1 <= D / 2 && x2 >= D / 2 ? D * D / 4 : Math.max(u1, u2);
+  const top = H + bulge / 1.7e7 - hA - (slope > 0 ? slope * a1 : slope * a2);
+  const r = b.lim * (top > 0 ? Math.min(p1, p2) : a1 <= half && a2 >= half ? half * half : Math.max(p1, p2));
+  return top * Math.abs(top) < r - 1e-9 * (Math.abs(r) + 1);
+}
+// The worst of the points x0, x0 + step ... (m of them) inside flat stretch i, if it beats b. The ends
+// and the likely worst place first; then the rest, leaving out every part that cannot beat those.
+function insideRun(b, P, i, x0, m, step, dA, hA, dB, hB, lam, slope) {
+  const H = P.H[i], D = P.hcD;
+  const at = k => {
+    const x = x0 + k * step, d1 = x - dA, d2 = dB - x, hc = H + x * (D - x) / 1.7e7;
+    const v = (hc - hA - (hB - hA) * d1 / (dB - dA)) * Math.sqrt(2 * (d1 + d2) / (lam * d1 * d2));
+    if (v > b.v || (v === b.v && x < b.x)) { b.v = v; b.i = i; b.x = x; b.height = hc; b.lim = v * Math.abs(v) * lam / (2 * (dB - dA)); }
+  };
+  if (m > 4) {
+    at(0); at(m - 1);
+    const gA = H + dA * (D - dA) / 1.7e7 - hA, gB = H + dB * (D - dB) / 1.7e7 - hB;
+    if (gA < 0 && gB < 0) at(Math.max(0, Math.min(m - 1, Math.round((dA + (dB - dA) * gA / (gA + gB) - x0) / step))));
+  }
+  for (let k = 0, size = m; k < m;) {
+    const n = Math.min(size, m - k), x1 = x0 + k * step;
+    if (cannotBeat(b, H, D, dA, hA, dB, slope, x1, x1 + (n - 1) * step)) { k += n; size = 2 * n; }
+    else if (n > 2) size = n >> 1;
+    else { at(k); if (n > 1) at(k + 1); k += n; }
+  }
+}
 // worst knife edge between two points of the path (dA,hA) -> (dB,hB)
 function worstEdge(P, Hc, dA, hA, dB, hB, lam, ignA, ignB) {
   let bv = -99, bi = -1, bx = null, bh = null;
@@ -367,25 +402,26 @@ function worstEdge(P, Hc, dA, hA, dB, hB, lam, ignA, ignB) {
     const v = h * Math.sqrt(2 * (d1 + d2) / (lam * d1 * d2));
     if (v > bv) { bv = v; bi = i; bx = x; bh = Hc[i]; }
   }
-  // Runs store only their two boundaries. Evaluate the missing interior bin edges
-  // lazily, also for the two secondary paths. Avoid expanding every ray in memory.
+  // Runs store only their two boundaries: the bin edges inside them count too, also for the two
+  // secondary paths. A ray of 10 km has 2,000: whole runs that cannot matter are left out at once.
+  const best = { v: bv, i: bi, x: bx, height: bh, lim: 0 };
   if (P.step) {
-    const left = dA + ignA, right = dB - ignB, step = P.step;
+    const left = dA + ignA, right = dB - ignB, step = P.step, slope = (hB - hA) / (dB - dA);
+    best.lim = bv * Math.abs(bv) * lam / (2 * (dB - dA));
     for (let i = 0; i + 1 < n; i += 2) {
       const lo = d[i], hi = d[i + 1];
       if (hi <= left || lo >= right || !Number.isFinite(P.H[i])) continue;
-      const end = Math.min(hi, right);
+      const end = hi < right ? hi : right;
+      if (cannotBeat(best, P.H[i], P.hcD, dA, hA, dB, slope, lo > left ? lo : left, end)) continue;
       let x = lo + Math.max(1, Math.floor((left - lo) / step) + 1) * step;
       if (dA === 0 && dB === P.hcD && x >= end && lo <= left && hi >= right) x = (left + right) / 2;
-      for (; x < end; x += step) {
-        const a = x - dA, b = dB - x;
-        const hc = P.H[i] + x * (P.hcD - x) / 1.7e7;
-        const v = (hc - hA - (hB - hA) * a / (dB - dA)) * Math.sqrt(2 * (a + b) / (lam * a * b));
-        if (v > bv || (v === bv && x < bx)) { bv = v; bi = i; bx = x; bh = hc; }
-      }
+      if (!(x < end)) continue;
+      let m = Math.ceil((end - x) / step);
+      if (x + (m - 1) * step >= end) m--;
+      insideRun(best, P, i, x, m, step, dA, hA, dB, hB, lam, slope);
     }
   }
-  return { v: bv, i: bi, x: bx, height: bh };
+  return best;
 }
 function profOf(j) {
   const prof = LOS.prof[source()] || LOS.prof;   // older saves have one profile
@@ -626,6 +662,7 @@ function losNotes() {
       out.push('Altitudes changed since the line of sight was worked out: Calculate now places the rays for them.');
   }
   if (i.local_rays && source() === 'ob') out.push('Open Buildings is not checked inside the city data (config.ini [earthengine] inside_city = local): the line of sight here uses the city data.');
+  if (i.grid_limited) out.push('Home and route span a large area: evenly spaced rays are used, to limit memory.');
   (i.warnings || []).forEach(w => out.push('config.ini: ' + w));
   return out;
 }
@@ -743,8 +780,23 @@ let pinIdx = null;
 let target = null, targetMark = null, targetScope = false;
 try { const t = JSON.parse(localStorage.getItem('uavmap-target') || 'null'); if (t && isFinite(t.lat) && isFinite(t.lon)) target = t; }
 catch (e) { /* no storage */ }
-// the waypoints as they are now: while an edit is being checked again, the edited ones
-function liveWps() { return M ? (EDIT && EDIT.wps ? EDIT.wps : M.wps) : []; }
+// the waypoints as they are now, in the order flown: while an edit is being checked again, the edited
+// ones. With a JUMP the route (M.wps) visits waypoints of the file (M.edit_wps, EDIT.wps) again.
+function liveWps() {
+  if (!M) return [];
+  if (!EDIT || !EDIT.wps) return M.wps;
+  if (!M.edit_wps) return EDIT.wps;
+  return EDIT.wps.length === M.edit_wps.length ? M.wps.map(w => EDIT.wps[w.wp_index]) : M.wps;
+}
+// where waypoint i of the editor is on the route (index into M.wps): the visit the card shows, else
+// the next one from where the UAV is, else the last one; null = never reached (behind an endless JUMP)
+function visitOf(i, shown) {
+  if (!M.edit_wps) return i;
+  if (M.wps[shown]?.wp_index === i) return shown;
+  const visits = M.wps.map((w, k) => (w.wp_index === i ? k : -1)).filter(k => k >= 0);
+  const from = nextIdx === -1 ? M.wps.length : nextIdx;
+  return visits.find(k => k >= from) ?? visits.pop() ?? null;
+}
 // a new route check of the same mission after a waypoint edit (same number of waypoints) keeps
 // where the UAV is in the mission; any other new mission starts again from WP1
 function syncProgress() {
@@ -1415,15 +1467,18 @@ function beginDocument() {
   flushPopup = null;
   wpPopupRefresh = null;
   editErrors.clear();
-  pendingHome = null;
-  homeOverride = null;
+  homeOverride = mapHome;        // the home you set on the map stays for the next mission
+  lastUavHome = pendingHome = null;   // the arm point is compared with the new mission's home again
   $('home').value = '';
   reset('Loading…');
   $('text').value = '';
   missionName = null;
   return documentId;
 }
-async function finishEdits(id) {
+// Typed values go in first. One that was refused (editErrors) stops Save or the change of mission
+// once, with the reason: the file does not hold what was typed. The next press goes on with the
+// mission as the map shows it. While the box with the refused value is open it is tried again.
+async function finishEdits(id, again) {
   if (flushPopup) flushPopup();
   let pending;
   do {
@@ -1431,18 +1486,17 @@ async function finishEdits(id) {
     await pending;
   } while (id === documentId && pending !== editChain);
   if (id !== documentId) return false;
-  if (editErrors.size) {
-    say('banner', 'Edit not applied. Correct it before saving or changing segment. ' + editErrors.values().next().value, '#b71c1c');
-    return false;
-  }
-  return true;
+  if (!editErrors.size) return true;
+  const [field, why] = editErrors.entries().next().value;
+  editErrors.clear();
+  say('banner', `WP${+field.split('/')[1] + 1} was not changed: ${why} Correct it, or ${again} again to go on without that change.`, '#b71c1c');
+  return false;
 }
 async function switchSegment(n) {
   const id = documentId, choice = ++selectionId;
-  if (!await finishEdits(id) || choice !== selectionId) {
-    if (choice === selectionId) $('missionSel').value = missionNo;
-    return;
-  }
+  const ok = await finishEdits(id, 'choose the mission');
+  if (id !== documentId || choice !== selectionId) return;
+  if (!ok && n !== missionNo) { $('missionSel').value = missionNo; return; }   // same mission: a new precision
   documentId++;
   clearTimeout(editTimer);
   missionNo = n;
@@ -1465,7 +1519,9 @@ $('file').onchange = async () => {
   }
 };
 // home: null = mission file (mwp planned home) or WP1; else {lat, lon, src}
-let homeOverride = null, picking = false, busy = false;
+// mapHome: the one set with "Set home on map", until Reset or a reload. It wins over the UAV's arm
+// point. A home that came with a saved check does not (homeOverride only).
+let homeOverride = null, mapHome = null, picking = false, busy = false;
 function uavHome() {
   if (!$('follow').checked || !uav || !uav.connected || uav.home_lat === null || uav.home_lat === undefined) return null;
   return { lat: uav.home_lat, lon: uav.home_lon, src: 'UAV arm point' };
@@ -1473,11 +1529,12 @@ function uavHome() {
 async function analyze(keep = false, why = 'home') {
   // keep = update for a new home without clearing the current results first
   const known = uavHome();
-  if (known && (!homeOverride || homeOverride.src === 'UAV arm point')) homeOverride = known;   // arm point first: no second run
+  if (known && (!homeOverride || homeOverride !== mapHome)) homeOverride = known;   // arm point first: no second run
   const text = $('text').value, preset = $('presetSel').value, home = homeOverride;
-  // A moved WP1 can also move the implicit home. Never send ground from the previous location.
-  const previous = keep && why === 'edit' ? M?.homePt : null;
-  const resolved = previous?.src === 'WP1' ? EDIT?.wps?.[0] : previous;
+  // A moved WP1 can also move the implicit home. Never send ground from the previous location, and
+  // only the place of WP1: its altitude is the flight's, not a height of the ground station.
+  const previous = keep && why === 'edit' ? M?.homePt : null, wp1 = EDIT?.wps?.[0];
+  const resolved = previous?.src === 'WP1' ? wp1 && { lat: wp1.lat, lon: wp1.lon } : previous;
   const heights = altBody(home || resolved || null);
   const ta = performance.now();
   trace('check_start', { why: keep ? why : 'new', chars: text.length });
@@ -1487,10 +1544,11 @@ async function analyze(keep = false, why = 'home') {
   busy = true;
   // route check and line of sight run at the same time (line of sight only when it is on)
   let shown = false, newLos = null, losErr = null;
+  const withLos = losOn;
   updateEstimate();
   // re-checks while waypoints are edited are drafts: the app keeps only the newest of them
   const draft = keep && why === 'edit';
-  if (losOn) {
+  if (withLos) {
     losPillStart(mine);
     post('/api/los', text, preset, home, { ...heights, draft, page: TRACE.page }).then(r => { newLos = unpackLos(r); }, e => { losErr = e.message; }).then(() => {
       losPillEnd(mine, losErr);
@@ -1508,7 +1566,7 @@ async function analyze(keep = false, why = 'home') {
     // the same mission checked again (edit, new home): the UAV's place in it is kept
     res._sameWps = !!(keep && M && res.wps && res.wps.length === M.wps.length);
     clearView();
-    losMsg = !losOn ? 'Line of sight: off (route check only). Calculate now works it out for this mission.'
+    losMsg = !withLos ? 'Line of sight: off (route check only). Calculate now works it out for this mission.'
       : losErr ? 'Line of sight failed: ' + losErr : newLos ? '' : 'Calculating line of sight…';
     LOS = matchingLos(newLos, res);
     shown = true;
@@ -1528,6 +1586,7 @@ async function analyze(keep = false, why = 'home') {
     }
     else say('banner', e.message, '#b71c1c');
   } finally { if (mine === ticket) busy = false; }
+  if (mine === ticket && shown && losOn && !withLos) calcLos();   // switched on meanwhile
 }
 // line of sight progress at the top left of the map ("LOS 62%" and a thin line):
 // waiting for Earth Engine = moving line, rays = percent, done = "✓ 23 s" for LOS_PILL_DONE_MS,
@@ -1602,7 +1661,7 @@ map.on('click', async e => {
   if (!picking) return;
   pickedAt = Date.now();   // this click sets home: no building popup for it
   picking = false; $('sethome').textContent = 'Set home on map'; $('map').classList.remove('picking');
-  const choice = homeOverride = { lat: e.latlng.lat, lon: e.latlng.lng, src: 'set on map', alt: null };
+  const choice = homeOverride = mapHome = { lat: e.latlng.lat, lon: e.latlng.lng, src: 'set on map', alt: null };
   // ground station on that spot: roof height above sea level if it is a city building
   try {
     const r = await request(`/api/city_at?lat=${e.latlng.lat}&lon=${e.latlng.lng}`);
@@ -1610,9 +1669,11 @@ map.on('click', async e => {
   } catch (err) { /* no city data here: the ground at home is used */ }
   if (choice !== homeOverride) return;
   if (homeOverride.alt != null) { $('home').value = homeOverride.alt.toFixed(1); if (M) render(); }
-  if (M) analyze(true); else homeInfo();
+  if (M) analyze(true);
+  else if ($('text').value.trim()) analyze(false);   // opened, but it could not be checked without a home
+  else homeInfo();
 });
-$('resethome').onclick = () => { homeOverride = null; if (M) analyze(true); else homeInfo(); };
+$('resethome').onclick = () => { homeOverride = mapHome = null; if (M) analyze(true); else homeInfo(); };
 // INAV sets home where the UAV arms: follow it when the radio feed reports one
 // re-analyze (line of sight from the new home) only when a NEW home arrives,
 // i.e. when the flight controller sets one at arming
@@ -1625,7 +1686,7 @@ function followUavHome() {
   }
   if (!pendingHome || !M || busy) return;
   const nh = pendingHome; pendingHome = null;
-  if (homeOverride && homeOverride.src === 'set on map') {   // your choice wins: say so
+  if (homeOverride && homeOverride === mapHome) {   // your choice wins: say so
     homeInfo();
     $('homeinfo').textContent += ' · the UAV armed elsewhere: Reset to use its arm point';
     return;
@@ -1639,6 +1700,12 @@ function followUavHome() {
   analyze(true);
 }
 let armMark = null;   // the new home while the analysis for it runs
+// 0.578 took the altitude of WP1 for the home height after WP1 (being home) was moved, deleted or got
+// a waypoint before it, and saved it (WP1 may have another altitude since): too good a radio result
+function wrongHomeHeight(m) {
+  return m.result_version === 6 && m.home_pt?.src === 'WP1' && m.home_alt != null
+    && m.wps.some(w => w.alt === m.home_alt);
+}
 $('saved').onchange = async () => {
   const key = $('saved').value;
   if (!key) return;
@@ -1650,11 +1717,19 @@ $('saved').onchange = async () => {
     homeOverride = h && !['WP1', 'mission file'].includes(h.src) ? { ...h, alt: m.home_alt ?? null } : null;
     $('file').value = '';
     $('text').value = m.text || '';
-    $('mode').value = m.alt_mode || m.los?.info?.alt?.alt_mode || 'auto';
+    // the altitude mode and home height of the line of sight saved with it (worked out last)
+    const at = m.los?.info?.alt;
+    if (at) { m.home_alt = at.home_alt ?? null; m.alt_mode = at.alt_mode; }
+    $('mode').value = m.alt_mode || 'auto';
     if (m.preset) $('presetSel').value = m.preset === 'CUSTOM' ? 'CUSTOM' : 'AUTO';
     losMsg = 'No saved line of sight. Calculate now works it out.';
+    if (wrongHomeHeight(m)) {
+      m.home_alt = null; m.los = null;
+      losMsg = 'Saved by 0.578 with a waypoint altitude as the home height. Calculate now works the line of sight out again.';
+    }
     LOS = matchingLos(unpackLos(m.los || null), m);
     show(m);
+    if (mapHome && !sameHome(mapHome, M.homePt)) $('homeinfo').textContent += ' · of this saved check, not the one you set on the map';
     losButton(); updateEstimate();
   } catch (e) {
     if (id === documentId) say('banner', 'Cannot load saved mission. ' + e.message, '#b71c1c');
@@ -2424,6 +2499,7 @@ $('areamission').onclick = () => {
   areaChoose(padded, (missionName || 'Mission area').replace(/\.mission$/i, ''));
 };
 $('areadraw').onclick = () => {   // drag a box on the map; the map does not pan meanwhile
+  if (areaDrawing) return;   // pressed twice
   areaClearBox();
   areaDrawing = true; areaVisible();
   map.dragging.disable();
@@ -2745,8 +2821,6 @@ function wpDetails() {
     const act = ({ 1: 'WAYPOINT', 3: 'POSHOLD_TIME', 8: 'LAND' })[Number(a.action)]   // numeric actions, as the server reads them
       ?? (a.action ?? 'WAYPOINT').trim().toUpperCase();
     if (!(act in WP_TYPES)) continue;
-    const lat = parseFloat(a.lat), lon = parseFloat(a.lon), alt = parseFloat(a.alt);
-    if (![lat, lon, alt].every(isFinite) || Math.abs(lat) > 90 || Math.abs(lon) > 180 || !(lat || lon)) continue;
     out.push({ action: act, p1: Math.round(parseFloat(a.parameter1) || 0), p2: Math.round(parseFloat(a.parameter2) || 0) });
   }
   return out;
@@ -2760,7 +2834,7 @@ function drawWps(wps) {
       L.circleMarker([w.lat, w.lon], { radius: 16, color: '#26c6a6', weight: 1.5, dashArray: '4 4', fill: false, interactive: false }).addTo(routeLayer);
     // above the home marker (800): with home on WP1, WP1 must still be draggable
     const mk = L.marker([w.lat, w.lon], { icon: WP_ICON, draggable: true, keyboard: false, zIndexOffset: 850 })
-      .bindTooltip('WP' + (i + 1), { direction: 'top', offset: [0, -8] }).addTo(routeLayer);
+      .bindTooltip('WP' + (i + 1) + (w.at_home ? ' (flown to home)' : ''), { direction: 'top', offset: [0, -8] }).addTo(routeLayer);
     let line = null;
     mk.on('dragstart', () => {
       wpDragging = true; lastDragEvent = Date.now();
@@ -2794,11 +2868,20 @@ function drawWps(wps) {
 function holdIfFlying(i, ll) {
   if (!M || !uav || problem(uav) || target) return;
   const shown = scopeIdx !== null ? scopeIdx : pinIdx !== null ? pinIdx : nextIdx;
-  if (i === shown || map.distance([uav.lat, uav.lon], [ll.lat, ll.lng]) <= 2 * SCOPE_ON_M) { pinWp(i); live(); }
+  const k = visitOf(i, shown);
+  if (k === null) return;
+  if (k === shown || map.distance([uav.lat, uav.lon], [ll.lat, ll.lng]) <= 2 * SCOPE_ON_M) { pinWp(k); live(); }
 }
-function editOp(op, done) {
+// INAV flies fly-by-home waypoints to home: the map shows them there until the new check is in
+function putAtHome(wps) {
+  const h = M?.homePt?.src === 'WP1' ? wps[0] : M?.homePt;
+  if (h && !h.at_home) wps.filter(w => w.at_home).forEach(w => { w.lat = h.lat; w.lon = h.lon; });
+  return wps;
+}
+function editOp(op, done, refused) {
   const id = documentId, segment = missionNo;
-  const field = op.op + '/' + op.index;
+  // only typed values: after any other refused edit the map shows the mission as it is
+  const field = ['alt', 'set'].includes(op.op) ? op.op + '/' + op.index : null;
   busy = false;
   clearTimeout(editTimer);
   if (['insert', 'delete', 'add'].includes(op.op)) { pinIdx = null; scopeIdx = null; scopeDone = null; }   // numbers change
@@ -2820,14 +2903,15 @@ function editOp(op, done) {
       trace('edit_done', { ...what, took_ms: Math.round(performance.now() - t0), wps: r.wps.length });
       $('text').value = r.mission;
       ticket++;
-      EDIT = { wps: r.wps };
+      EDIT = { wps: putAtHome(r.wps) };
       if (M) render();
       if (done) done(r);
       clearTimeout(editTimer);
       editTimer = setTimeout(() => analyze(true, 'edit'), recheckDelayMs);
     } catch (e) {
       if (id !== documentId) return;
-      editErrors.set(field, e.message || 'Edit failed');
+      if (field) editErrors.set(field, String(e.message || 'edit failed').replace(/[.]?$/, '.'));
+      if (refused) refused();
       trace('edit_failed', { ...what, took_ms: Math.round(performance.now() - t0), error: String(e.message).slice(0, 300) });
       say('banner', 'Edit not applied: ' + e.message, '#b71c1c');
       if (M) { const keep = $('banner').textContent; render(); say('banner', keep, '#b71c1c'); }
@@ -2925,16 +3009,18 @@ function wpPopup(wps, i, mk) {
     if (id !== documentId || !dirtyAlt) return;
     const v = parseFloat(inp.value);
     if (!isFinite(v) || (!absAlt(w) && g === null)) {
-      const error = 'Enter a valid altitude and home elevation.';
+      const error = 'enter a valid altitude and home elevation.';
       editErrors.set('alt/' + i, error);
-      say('banner', error, '#b71c1c');
+      say('banner', `WP${i + 1}: ${error}`, '#b71c1c');
       return;
     }
-    const raw = Math.round(rawAlt(w, v));
+    const raw = Math.round(rawAlt(w, v)), was = lastRaw;
     dirtyAlt = false;
-    if (raw === lastRaw && !editErrors.has('alt/' + i)) return;
+    editErrors.delete('alt/' + i);   // this value is the one that counts now
+    if (raw === was) return;
     lastRaw = raw;
-    editOp({ op: 'alt', index: i, alt: raw, alt_mode: $('mode').value });
+    editOp({ op: 'alt', index: i, alt: raw, alt_mode: $('mode').value }, null,
+      () => { if (lastRaw === raw) { lastRaw = was; dirtyAlt = true; } });   // refused: still to be corrected
   };
   const soon = () => { dirtyAlt = true; showRel(); clearTimeout(timer); timer = setTimeout(send, 700); };
   const step = d => { inp.value = (parseFloat(inp.value) || 0) + d; soon(); };
@@ -2949,10 +3035,11 @@ function wpPopup(wps, i, mk) {
   const sendSet = () => {
     clearTimeout(t2);
     if (id !== documentId) return;
-    const b = setBody(), key = JSON.stringify(b);
-    if (key === lastSet) return;
+    const b = setBody(), key = JSON.stringify(b), was = lastSet;
+    if (key === was) return;
+    editErrors.delete('set/' + i);
     lastSet = key;
-    editOp(b);
+    editOp(b, null, () => { if (lastSet === key) lastSet = was; });   // refused: tried again when the box closes
   };
   const setSoon = () => { clearTimeout(t2); t2 = setTimeout(sendSet, 700); };
   [spd, hold].forEach(f => {
@@ -3026,7 +3113,7 @@ $('savemission').onclick = async () => {
   if (!text.trim()) return say('banner', 'Nothing to save: load a mission first', '#b71c1c');
   trace('save_start', { edits_pending: TRACE.editsPending });
   const id = documentId;
-  if (!await finishEdits(id)) return;
+  if (!await finishEdits(id, 'press Save')) return;
   const revision = editChain, mode = $('mode').value;
   try {
     const r = await postJson('/api/mission_export', { mission: $('text').value, mission_no: missionNo, alt_mode: mode,

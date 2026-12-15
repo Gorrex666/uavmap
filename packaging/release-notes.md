@@ -12,12 +12,16 @@ The 32-bit version works out the line of sight on the processor only (no graphic
 
 ### Fixes in VERSION
 
-- Mission export preserves the altitude shown in the editor and waits for pending input. Switching files or segments discards stale replies.
-- The checker follows JUMP legs, including one repeated cycle for infinite loops. It refuses unsupported jumps and date-line crossings instead of showing partial results as clear.
-- New offline maps support heights above 3,276.7 m. Recheck older saved missions and download any area flagged for clipped heights again. Missing waypoint data now displays a question mark.
-- Radio profiles account for the interior of flat obstructions. Saved checks restore their home and reject profiles from a different location. Large terrain extents fall back to uniform sampling.
-- Replay restores the recorded mission number and skips damaged frames. Older recordings default to mission 1. Switching ports resets telemetry. Expired ADS-B references no longer affect current aircraft.
-- Building database replacement can recover from locked or invalid files. The chart finds the nearest sample by binary search, and identical obstacle profiles share encoding.
-- Silent Windows uninstall preserves shared Earth Engine sign-in data. Linux releases now test clean installation and the legacy CPU upgrade path.
+**If you have 0.578, please update: its radio result can be too good.**
+
+- **Wrong home height (0.578).** With home on WP1, moving or deleting WP1, or adding a waypoint before it, used the waypoint's altitude as the height of the ground station. A weak link could show as OK. Fixed. Saved checks made that way are recognised when you open them: press Calculate now.
+- A home set with "Set home on map" stays when you open another mission file. Open a saved mission after arming and it follows the arm point again.
+- Save works again after a refused edit, such as deleting a waypoint that a JUMP goes to.
+- Missions with JUMP: moving a waypoint in flight no longer puts another waypoint on the card. A loop inside a loop is followed as INAV flies it.
+- Fly-by-home waypoints are checked at home, where INAV flies them. Files that have them open again.
+- The page now says that the flight home of an RTH is not checked.
+- Radio numbers are redrawn about 4 times faster than in 0.578 on long routes, with the same results.
+- Replay keeps the whole flight when the computer's clock was corrected in flight. New recordings do not jump.
+- A saved mission opens with its last home height and altitude mode. Downloaded areas use half the memory again.
 
 UAVMap is a planning aid. Building and terrain datasets can omit obstacles.

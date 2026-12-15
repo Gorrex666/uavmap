@@ -40,6 +40,25 @@ status = {"open": False, "error": None, "frames": 0, "rate": {}, "forwarded": 0,
           "from": None}
 _lock = threading.Lock()
 
+
+class Clock:
+    """time.time() that never goes back. A laptop without internet can have a wrong clock: when it
+    is corrected in flight (set back), the recording and the decoder go on from the last time."""
+
+    def __init__(self):
+        self.shift, self.last = 0.0, 0.0
+
+    def __call__(self, wall=None):
+        now = (time.time() if wall is None else wall) + self.shift
+        if now < self.last:
+            self.shift += self.last - now
+            now = self.last
+        self.last = now
+        return now
+
+
+clock = Clock()
+
 SYNC = (0xC8, 0xEA, 0xEE, 0xEC)
 DISARMED = {"WAIT", "!ERR", "OK"}          # INAV telemetry/crsf.c, disarmed texts
 TX_MW = [0, 10, 25, 100, 500, 1000, 2000, 250, 50]
@@ -264,11 +283,11 @@ def run(my_gen):
     rec = Recorder(src)
     fd = sock = None
     bufs = {}
-    last_report = time.time()
+    last_report = clock()
     status.update(open=False, error=None, frames=0, rate={}, forwarded=0, **{"from": None})
     try:
         while gen == my_gen:
-            now = time.time()
+            now = clock()
             if fd is None and sock is None:   # (re)open
                 try:
                     if src == "usb":
@@ -303,7 +322,7 @@ def run(my_gen):
                 r = bool(data)
             else:
                 r, _, _ = select.select([fd if fd is not None else sock], [], [], 0.5)
-            now = time.time()
+            now = clock()
             if r:
                 if fd is not None:
                     if data is None:
@@ -401,8 +420,9 @@ class Recorder:
         except Exception:
             mission = None
         selection = mission if isinstance(mission, dict) else {"text": mission}
-        self.fh.write(json.dumps({"type": "header", "version": 2, "start": self.t0,
-                                  "started": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(self.t0)),
+        start = time.time() - (now - self.t0)   # by the computer's clock as it is now, like the file name
+        self.fh.write(json.dumps({"type": "header", "version": 2, "start": start,
+                                  "started": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(start)),
                                   "source": self.source, "home_rule": settings["home_rule"],
                                   "mission": selection.get("text"), "mission_no": selection.get("mission", 1)}) + "\n")
         for t, f in self.pre:
@@ -518,19 +538,28 @@ def load_replay(name):
             start = float(head.get("start", 0))
             if not math.isfinite(start):
                 raise ValueError("invalid start time")
-            frs = []
+            raw = []   # [(time as written, frame)]
             skipped = 0
             for line in fh:
                 try:
                     d = json.loads(line)
                     t, frame = float(d["t"]), bytes.fromhex(d["x"])
-                    if not math.isfinite(t) or t < 0 or (frs and t < frs[-1][0]):
+                    if not math.isfinite(t):
                         raise ValueError("invalid frame time")
                     if len(frame) < 4 or frame[1] + 2 != len(frame) or frames(bytearray(frame)) != [frame]:
                         raise ValueError("invalid frame")
-                    frs.append((t, frame))
+                    if raw and t < raw[-1][0]:
+                        before = raw[-2][0] if len(raw) > 1 else 0.0
+                        if t >= before and raw[-1][0] - before > POWER_OFF_S:
+                            raw.pop()   # one time far ahead of both its neighbours: that line is damaged
+                            skipped += 1
+                    raw.append((t, frame))
                 except (ValueError, KeyError, TypeError, OverflowError):
                     skipped += 1
+            # Frames are in the order they came in. Before 0.579 their times could jump back (the
+            # computer's clock was corrected in flight): the replay goes on from the last time.
+            follow = Clock()
+            frs = [(follow(t), frame) for t, frame in raw]
             replay["skipped"] = skipped
             if not frs:
                 raise ValueError("no valid telemetry frames")

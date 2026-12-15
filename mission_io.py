@@ -70,6 +70,8 @@ def parse(text):
       {"kind": "comment", "text": ...}
       {"kind": "raw", "xml": ...}           (e.g. <fwapproach>, kept as written)
     """
+    if isinstance(text, str):
+        text = text.lstrip("\ufeff \t\r\n")   # XML allows nothing before <?xml ...?>: a blank line is harmless
     raw = text if isinstance(text, bytes) else text.encode("utf-8")
     if re.search(rb"<!(DOCTYPE|ENTITY)", raw, re.I):
         raise MissionError("mission files must not contain DOCTYPE/ENTITY declarations")
@@ -162,17 +164,31 @@ def selected(m, mission=1):
     return segs[mission - 1]
 
 
+def flies_home(it):
+    """INAV flies this waypoint to home, whatever position the file holds for it: the fly-by-home
+    flag (72), or no position (0, 0). INAV navigation.c, mapWaypointToLocalPosition()."""
+    return it["action"] in ALT_MODE_ACTIONS and (
+        it["flag"] == FLAG_FLYBY_HOME or (round(it["lat"], 7) == 0 and round(it["lon"], 7) == 0))
+
+
 def geographic(seg):
     """Editable waypoints in file order, shared by analysis and the editor."""
     geo = []
     for i, it in enumerate(seg, 1):
         if it["action"] not in ALT_MODE_ACTIONS:
             continue
-        lat, lon = it["lat"], it["lon"]
-        if not (abs(lat) <= 90 and abs(lon) <= 180 and (lat or lon)):
-            raise MissionError(f"WP {i}: missing or invalid position. Route not checked.")
+        if not flies_home(it) and not (abs(it["lat"]) <= 90 and abs(it["lon"]) <= 180):
+            raise MissionError(f"WP {i}: position out of range. Route not checked.")
         geo.append(it)
     return geo
+
+
+def make_last(it):
+    """This waypoint ends its mission (flag 165). A waypoint has one flag: a fly-by-home one (72)
+    keeps its meaning with the position 0, 0, which INAV also flies to home."""
+    if it["flag"] == FLAG_FLYBY_HOME and it["action"] in ALT_MODE_ACTIONS:
+        it["lat"] = it["lon"] = 0.0
+    it["flag"] = FLAG_LAST
 
 
 def _segment_of(m, index):
@@ -286,7 +302,7 @@ def delete_item(m, index):
             raise MissionError(f"a JUMP goes to this waypoint ({pos}): change or delete the JUMP first")
     gone = its[index]
     if gone["flag"] == FLAG_LAST and len(seg) > 1:
-        seg[pos - 2]["flag"] = FLAG_LAST          # the one before becomes the last
+        make_last(seg[pos - 2])                   # the one before becomes the last
     for it in seg:
         if it["action"] == "JUMP" and it["p1"] > pos:
             it["p1"] -= 1
@@ -309,6 +325,8 @@ def check(m):
             if it["action"] in POSITION_ACTIONS and it["flag"] != FLAG_FLYBY_HOME:
                 if not (abs(it["lat"]) <= 90 and abs(it["lon"]) <= 180):
                     out.append(f"{w}: position out of range")
+                elif flies_home(it):
+                    out.append(f"{w}: position 0, 0: INAV flies it to home")
                 elif it["lat"] == 0 and it["lon"] == 0:
                     out.append(f"{w}: no position (0, 0)")
             if it["action"] == "POSHOLD_UNLIM":
@@ -374,7 +392,7 @@ def to_xml(m, mode="keep", home_ground=None, stamp=True):
     if not its:
         raise MissionError("no waypoints to save")
     if its[-1]["flag"] != FLAG_LAST:
-        its[-1]["flag"] = FLAG_LAST
+        make_last(its[-1])
     reset = m.get("numbering") == "reset" and len(segments(m)) > 1
     out = ['<?xml version="1.0" encoding="utf-8"?>', f"<mission{_attrs(m.get('attrs'))}>",
            f"  <version value={quoteattr(m.get('version') or DEFAULT_VERSION)}></version>"]

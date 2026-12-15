@@ -68,7 +68,7 @@ TILES = None      # process pool drawing map tiles (keeps the server responsive)
 PRE = None        # one low-priority process pre-drawing zoomed-out tiles
 GROUND_FILE = None
 files = threading.Lock()   # cache file writes (analyses themselves run in parallel)
-RESULT_VERSION = 6   # bump when results gain new data, so old saved ones are recalculated
+RESULT_VERSION = 7   # bump when results gain new data, so old saved ones are recalculated
 current = None   # most recently selected mission, shared by the demo and recorder
 selection_lock = threading.Lock()
 selection_id = None
@@ -725,9 +725,8 @@ def compute_result(path, body, progress=None):
     text = body["mission"]
     analysis.set_preset(body.get("preset") or args.preset)   # this thread only; values read now
     mission = mission_no(body)
-    wps = analysis.parse_mission(text, mission)
     home = body.get("home")
-    hp = analysis.choose_home(text, wps, home)
+    hp, wps, _ = analysis.read_route(text, mission, home)
     analysis.check_extent(hp, wps)
     datasets = analysis.dataset_stamp()
     parts = [RESULT_VERSION, analysis.P.name(), analysis.P.values(), datasets, hp["lat"], hp["lon"], hp["src"]]
@@ -735,7 +734,9 @@ def compute_result(path, body, progress=None):
     # and other missions that are absent from the parsed waypoints.
     document = hashlib.sha256(text.encode("utf-8")).hexdigest()
     alts = alt_args(body)
-    check_stem = hashlib.sha256(json.dumps(parts + [document, mission, alts["home_alt"], alts["alt_mode"]]).encode()).hexdigest()[:32]
+    # Not the home height and altitude mode: the route check does not depend on them, and a line of
+    # sight worked out later with another height must find this check to be linked to it (link_los).
+    check_stem = hashlib.sha256(json.dumps(parts + [document, mission]).encode()).hexdigest()[:32]
     stem = check_stem
     if path == "/api/los":
         precision = los_settings.value("performance", "gpu_precision")
@@ -743,6 +744,7 @@ def compute_result(path, body, progress=None):
         stem = hashlib.sha256(json.dumps(parts + [wps, alts, precision, device]).encode()).hexdigest()[:32]
     save = not args.fake_obstacles   # never save made-up heights
     draft = body.get("draft") is True   # a re-check while waypoints are edited
+    shown = {"home_alt": alts["home_alt"], "alt_mode": alts["alt_mode"]}   # restored when it is opened again
     result = None
     if save and path == "/api/analyze":
         source = saved_file(stem, promote=not draft)
@@ -751,6 +753,15 @@ def compute_result(path, body, progress=None):
                 result = json.loads(source.read_text())
         except (OSError, ValueError):
             result = None
+        if result is not None and any(result.get(k) != v for k, v in shown.items()):
+            result.update(shown)
+            try:
+                with files:
+                    tmp = source.with_suffix(".tmp")
+                    tmp.write_text(json.dumps(result))
+                    tmp.replace(source)
+            except OSError:   # disk full, or (Windows) the file is being sent: only these two are not kept
+                pass
     elif save and path == "/api/los":
         result = read_los(stem, promote=not draft)
     if result is None:
@@ -767,7 +778,7 @@ def compute_result(path, body, progress=None):
             result = analysis.analyze(text, fake=args.fake_obstacles, home=home, mission=mission)
             if home:
                 print(f"Analysis done in {time.time() - t0:.0f} s")
-            result.update(text=text, result_version=RESULT_VERSION, home_alt=alts["home_alt"], alt_mode=alts["alt_mode"])
+            result.update(shown, text=text, result_version=RESULT_VERSION)
         else:
             t0 = time.time()
             result = analysis.line_of_sight(text, fake=args.fake_obstacles, home=home, progress=progress,
@@ -1140,8 +1151,11 @@ def _run_job(kind, arg):
                 JOB.update(state="done", summary=result[1])
         except Exception as e:
             traceback.print_exc()
-            if build_city.OUT.exists():
-                build_city.list_from_data(build_city.OUT)
+            try:   # the list of datasets as it was for the data still in use
+                if build_city.OUT.exists():
+                    build_city.list_from_data(build_city.OUT)
+            except Exception:   # e.g. the disk is full: the job must still end, or no other can start
+                traceback.print_exc()
             with JOB_LOCK:
                 JOB.update(state="error", error=f"{e}")
     else:

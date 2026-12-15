@@ -22,7 +22,7 @@ User docs: README.md (GitHub), README.txt (full manual), FIELD_INSTALL.txt.
 - Line of sight engine: the self-test in
   `packaging/windows/uavmap_win.py` compares rays.py with shapely (run `selftest()` directly to check).
 - Checks: `python3 -m py_compile *.py test/*.py`, `sh -n *.sh`, `node --check static/app.js`,
-  the tests (`python3 -m unittest discover -s test`, `node --test test/test_adsb_render.js test/test_page_los.js`),
+  the tests (`python3 -m unittest discover -s test`, `node --test test/test_*.js`),
   then start the app in demo mode.
 
 ## Layout
@@ -86,8 +86,13 @@ User docs: README.md (GitHub), README.txt (full manual), FIELD_INSTALL.txt.
   Earth Engine would count is read and nothing farther than one pixel; `python3 areas.py compare MISSION`.
 - `mission_io.py`: lossless read/write of INAV/mwp `.mission` files; `mission_edit.py`: waypoint edits through it.
   A file can hold several missions (each ends with flag 165): one is checked and edited at a time
-  (`mission_no` in the requests, `mission_io.selected()` / `analysis.parse_mission(text, mission)`; the page's mission menu).
-- `radio_feed.py`: CRSF reader (USB serial or UDP); reads config.ini (`config()`, which also converts an older
+  (`mission_no` in the requests, `mission_io.selected()` / `analysis.read_route(text, mission, home)`; the page's mission menu).
+  `read_route()` = (home, flown path, waypoints in file order or None without a JUMP): `wps` / `edit_wps` of a check. The page's
+  `nextIdx`, `pinIdx`, `scopeIdx` are places on the path (`M.wps`), the editor's numbers are file order: `visitOf()`, `liveWps()`.
+  Fly-by-home waypoints (`flies_home()`: flag 72 or 0, 0, as INAV) are put at home (`at_home`); a JUMP that ran out starts
+  again with its full count (INAV resetJumpCounter). The RTH flight home is not checked and the page says so (`rth`).
+- `radio_feed.py`: CRSF reader (USB serial or UDP); its time is `clock()` (never goes back: a laptop's clock may be
+  corrected in flight), also when an older recording is replayed; reads config.ini (`config()`, which also converts an older
   file once). `config_layout.py`: every setting, its default and its note; `render()` is the default config.ini
   (settings first, README at the end; config.ini.example is a copy). A new setting goes there; bump `MARK`
   (layout N) so existing files get it listed once (renamed settings: `RENAMED`, their value carried over).
@@ -112,6 +117,10 @@ User docs: README.md (GitHub), README.txt (full manual), FIELD_INSTALL.txt.
   Next-waypoint card (app.js `showNext()`): `nextIdx` from route matching; `pinIdx` holds a waypoint (◀ ▶, or a
   waypoint moved near the UAV in flight: `holdIfFlying()`) until reached and left; `target` = a point placed by
   hand (right-click the map, ⌖), shown instead of the waypoints, kept in localStorage, never sent to the server.
+  Home: `homeOverride` is what a check uses; `mapHome` is the one set on the map (kept for the next files, wins over the arm
+  point), a saved check's own home does neither. Never pass a waypoint to `altBody()`: its `alt` is not a home height (0.578).
+  `editErrors`: refused typed values only; they stop Save once. `worstEdge()` skips flat stretches that cannot matter
+  (`cannotBeat()`): must give the numbers of looking at every step (test/test_page_los.js).
   A re-check of the same mission after an edit keeps the progress (`_sameWps`, `syncProgress()`). Waypoint markers
   sit above the home marker (zIndexOffset 850 > 800). Re-check box = `[waypoints] recheck_delay_s` (`/api/recheck_delay`).
 - `test/`: hand-run tools (fake flight, GPS rate test, radio probe), not unit tests
@@ -134,13 +143,14 @@ User docs: README.md (GitHub), README.txt (full manual), FIELD_INSTALL.txt.
   waypoints are drafts in `missions/drafts/`, newest `KEEP_DRAFTS` kept; the list reads `<stem>.meta.json`).
 - `mission_io` must keep every part of a mission file it doesn't understand (load + save = same mission).
   Find nodes by identity (`_node_index()`, `is`), never `list.index()` / `remove()`: alike waypoints exist
-  (test/test_mission_identity.py). `analysis.parse_mission()` (text scan) must see the same waypoints as
-  mission_io: comments skipped (`no_comments()`), both quote styles (`attr_text()`), numeric actions
-  (test/test_route_parsing.py). Read and write config.ini as UTF-8 (surrogateescape when rewriting it);
+  (test/test_mission_identity.py). The route check and the editor read a file with the same parser
+  (`mission_io.parse()`, `geographic()`; test/test_route_parsing.py). Read and write config.ini as UTF-8 (surrogateescape when rewriting it);
   the Windows build runs in UTF-8 mode (uavmap.spec, checked by --selftest).
 - INAV reports pitch with the opposite sign: `config.ini [horizon] invert_pitch = yes` is correct.
 - Never commit generated or personal data: see `.gitignore` (sqlite, ground and edges npz, city_tiles,
   city_sources, missions, recordings, logs, config.ini, timing.json, telemetry_settings.json, project_id.txt, .venv).
+- The route check's saved name (`check_stem`) must not hold the home height or altitude mode: the line of sight is
+  linked to it. Bump `RESULT_VERSION` when the same file gives another result.
 - Line of sight: never show a ray-less or partly checked result as "clear"; say what was not checked
   (below 5 m, Open Buildings inside the city, altitudes below the adaptive margin).
 - FABDEM ground data is non-commercial (CC BY-NC-SA); `--ground copernicus` is the commercial option.
