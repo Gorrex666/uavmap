@@ -60,8 +60,8 @@ whole route inside the city data, from opening the file to the radio result on t
 | Route | Rays | 0.579 | 0.580 |
 |---|---|---|---|
 | 7 km | 3,500 | 3.5 s | 0.5 s |
-| 16 km | 8,200 | 11.7 s | 1.1 s |
-| 36 km | 17,300 | 39 s | 2.7 s |
+| 16 km | 8,200 | 11.7 s | 1.2 s |
+| 36 km | 17,300 | 39 s | 2.8 s |
 
 Outside the city data the time is Earth Engine's: that did not change. Download the area once
 (Building data > Downloaded areas) and it is as fast as inside the city. Very long rays (home

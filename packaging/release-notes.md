@@ -17,10 +17,10 @@ The same results as 0.579, number by number, in a fraction of the time. Measured
 | Route | 0.579 | VERSION |
 |---|---|---|
 | 7 km | 3.5 s | 0.5 s |
-| 16 km | 11.7 s | 1.1 s |
-| 36 km | 39 s | 2.7 s |
+| 16 km | 11.7 s | 1.2 s |
+| 36 km | 39 s | 2.8 s |
 
-- **Moving a waypoint** shows the new result 6 to 17 times sooner. **Changing the home height or the radio** redraws 6 to 20 times faster: the page no longer stops for seconds on long routes.
+- **Moving a waypoint** shows the new result 6 to 16 times sooner, after the Re-check wait (3 s; you can set it to 0 or 1 now, next to Calculation precision). **Changing the home height or the radio** redraws 6 to 19 times faster: the page no longer stops for seconds on long routes.
 - Rays in a downloaded area are worked out about 10 times faster too.
 - A long check needs far less memory (the 36 km one: 265 MB instead of 1,450 MB). Saved lines of sight are new, smaller files; the ones you have still open.
 - How: the heavy work is now done by a small library of the app itself, on the processor. It is in the Linux download and in both Windows installers; there is nothing to install. A graphics card is no longer needed for speed (`ray_device = gpu` still uses it).
