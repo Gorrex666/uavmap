@@ -47,7 +47,8 @@ const HOME_SVG = `<svg width="28" height="28" viewBox="-14 -14 28 28" style="dis
 const STALE_S = 10;
 let M = null, uav = null, onRoute = null;
 let EDIT = null;          // waypoint editor: {wps} while the edited route is checked again
-let documentId = 0, selectionId = 0, flushPopup = null, editError = null;
+let documentId = 0, selectionId = 0, flushPopup = null;
+const editErrors = new Map();
 let wpPopupRefresh = null;   // the open waypoint popup's clearance update (set by wpPopup)
 let missionName = null;   // file name for Save
 let wpDragging = false, renderAfterDrag = false, lastDragEvent = 0;
@@ -1332,7 +1333,7 @@ function compactRuns(d, H, incomplete, step) {
       d[n] = d[i + 1]; H[n++] = H[i + 1];
     }
   }
-  return { d: d.subarray(0, n), H: H.subarray(0, n), incomplete,
+  return { d: n === d.length ? d : d.subarray(0, n), H: n === H.length ? H : H.subarray(0, n), incomplete,
     step: Number.isFinite(step) && step >= 0.1 ? step : 5 };
 }
 function compactProf(x, step = 5) {
@@ -1413,7 +1414,7 @@ function beginDocument() {
   editChain = Promise.resolve();
   flushPopup = null;
   wpPopupRefresh = null;
-  editError = null;
+  editErrors.clear();
   pendingHome = null;
   homeOverride = null;
   $('home').value = '';
@@ -1430,8 +1431,8 @@ async function finishEdits(id) {
     await pending;
   } while (id === documentId && pending !== editChain);
   if (id !== documentId) return false;
-  if (editError) {
-    say('banner', 'Edit not applied. Correct it before saving or changing segment. ' + editError, '#b71c1c');
+  if (editErrors.size) {
+    say('banner', 'Edit not applied. Correct it before saving or changing segment. ' + editErrors.values().next().value, '#b71c1c');
     return false;
   }
   return true;
@@ -2797,6 +2798,7 @@ function holdIfFlying(i, ll) {
 }
 function editOp(op, done) {
   const id = documentId, segment = missionNo;
+  const field = op.op + '/' + op.index;
   busy = false;
   clearTimeout(editTimer);
   if (['insert', 'delete', 'add'].includes(op.op)) { pinIdx = null; scopeIdx = null; scopeDone = null; }   // numbers change
@@ -2810,7 +2812,11 @@ function editOp(op, done) {
       if (id !== documentId) return;
       const r = await postJson('/api/mission_edit', { mission: $('text').value, mission_no: segment, ...op });
       if (id !== documentId) return;
-      editError = null;
+      editErrors.delete(field);
+      if (op.op === 'delete') {
+        editErrors.delete('alt/' + op.index);
+        editErrors.delete('set/' + op.index);
+      }
       trace('edit_done', { ...what, took_ms: Math.round(performance.now() - t0), wps: r.wps.length });
       $('text').value = r.mission;
       ticket++;
@@ -2821,7 +2827,7 @@ function editOp(op, done) {
       editTimer = setTimeout(() => analyze(true, 'edit'), recheckDelayMs);
     } catch (e) {
       if (id !== documentId) return;
-      editError = e.message || 'Edit failed';
+      editErrors.set(field, e.message || 'Edit failed');
       trace('edit_failed', { ...what, took_ms: Math.round(performance.now() - t0), error: String(e.message).slice(0, 300) });
       say('banner', 'Edit not applied: ' + e.message, '#b71c1c');
       if (M) { const keep = $('banner').textContent; render(); say('banner', keep, '#b71c1c'); }
@@ -2919,13 +2925,14 @@ function wpPopup(wps, i, mk) {
     if (id !== documentId || !dirtyAlt) return;
     const v = parseFloat(inp.value);
     if (!isFinite(v) || (!absAlt(w) && g === null)) {
-      editError = 'Enter a valid altitude and home elevation.';
-      say('banner', editError, '#b71c1c');
+      const error = 'Enter a valid altitude and home elevation.';
+      editErrors.set('alt/' + i, error);
+      say('banner', error, '#b71c1c');
       return;
     }
     const raw = Math.round(rawAlt(w, v));
     dirtyAlt = false;
-    if (raw === lastRaw && !editError) return;
+    if (raw === lastRaw && !editErrors.has('alt/' + i)) return;
     lastRaw = raw;
     editOp({ op: 'alt', index: i, alt: raw, alt_mode: $('mode').value });
   };

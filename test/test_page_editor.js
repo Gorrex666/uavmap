@@ -27,7 +27,7 @@ function page() {
     losPillEnd(){ ctx.losPill.state='done'; }, losPillSet: noop, missionMenu: noop, homeInfo: noop,
     losEstTicket: 0, losEstTimer: null, onRoute: null, onGraph: null, armMark: null, wpPopupRefresh: null,
     trace: noop, TRACE: {editsPending: 0}, render: noop, updateEstimate: noop, reset: () => ctx.map.closePopup(),
-    missionNo: 1, missionName: null, documentId: 1, selectionId: 0, flushPopup: null, editError: null,
+    missionNo: 1, missionName: null, documentId: 1, selectionId: 0, flushPopup: null, editErrors: new Map(),
     clearTimeout: noop, setTimeout: noop, recheckDelayMs: 100, WP_CLR_WINDOW_M: 25, say: noop,
     editChain: Promise.resolve(), editTimer: null, wpDetails: () => [], wpMarkers: [], clrCol: noop
   });
@@ -90,6 +90,20 @@ test('a rejected change prevents stale download and leaves the checked waypoint 
   await p.$('savemission').onclick();
   assert.deepEqual(calls,['/api/mission_edit']);
   assert.equal(p.M.wps[0].alt,60);
+});
+
+test('a successful settings edit cannot mask a failed altitude in the same save', async () => {
+  const p=page(), calls=[];
+  p.postJson=async (url,b)=>{
+    calls.push(b.op);
+    if (b.op==='alt') throw Error('altitude out of range');
+    return {mission:'settings changed',wps:[]};
+  };
+  p.editOp({op:'alt',index:1,alt:20001});
+  p.editOp({op:'set',index:1,speed:'4.5'});
+  await p.$('savemission').onclick();
+  assert.deepEqual(calls,['alt','set']);
+  assert.equal(p.editErrors.get('alt/1'),'altitude out of range');
 });
 
 test('saved loads finish out of order and recalculate from the displayed home', async () => {

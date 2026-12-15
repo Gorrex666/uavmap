@@ -141,6 +141,14 @@ class MissionAndTerrainTest(unittest.TestCase):
         other, = a.build_profiles_many({}, [{}], [1000], [None], g, g - 1, as_json=True)
         self.assertNotEqual(other["ob"], other["max"])
 
+    def test_old_analysis_cannot_change_the_recorded_selection(self):
+        with patch.object(app, "current", None), patch.object(app, "selection_id", None):
+            a_request = app.begin_selection()
+            b_request = app.begin_selection()
+            app.finish_selection(b_request, {"text": "B", "mission": 2})
+            app.finish_selection(a_request, {"text": "A", "mission": 1})
+            self.assertEqual(app.current, {"text": "B", "mission": 2})
+
     def test_saved_replies_are_local_during_an_interleaving(self):
         replies = {}
         for key in ("A", "B"):

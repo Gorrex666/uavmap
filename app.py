@@ -69,7 +69,25 @@ PRE = None        # one low-priority process pre-drawing zoomed-out tiles
 GROUND_FILE = None
 files = threading.Lock()   # cache file writes (analyses themselves run in parallel)
 RESULT_VERSION = 6   # bump when results gain new data, so old saved ones are recalculated
-current = None   # last analyzed mission, used by the demo flight
+current = None   # most recently selected mission, shared by the demo and recorder
+selection_lock = threading.Lock()
+selection_id = None
+
+
+def begin_selection():
+    global selection_id
+    with selection_lock:
+        selection_id = object()
+        return selection_id
+
+
+def finish_selection(token, result):
+    global current
+    with selection_lock:
+        if token is selection_id:
+            current = result
+
+
 LOS_IDLE = {"stage": None, "done": 0, "total": 0, "started": None, "stage_started": None, "owner": None}
 los_progress = LOS_IDLE   # unscoped progress for older clients
 # Line of sight per page (the page sends its id): a newer request from the same page stops the
@@ -177,7 +195,6 @@ class Handler(mwp_feed.Handler):
         return ok
 
     def do_GET(self):
-        global current
         if not self.local():
             return
         if self.path in FILES:
@@ -271,11 +288,12 @@ class Handler(mwp_feed.Handler):
             self.reply(saved_missions())
         elif self.path.startswith("/api/mission/"):
             key = self.path.rsplit("/", 1)[1]
+            selection = begin_selection()
             f = saved_file(key, promote=True) if key.isalnum() else None   # opened: not a draft now
             if not f:
                 return self.reply({"error": "Not found"}, 404)
             loaded = json.loads(f.read_text())
-            current = loaded
+            finish_selection(selection, loaded)
             los = linked_los(key, promote=True)
             if los is None:
                 return self.reply(loaded)
@@ -292,7 +310,6 @@ class Handler(mwp_feed.Handler):
             trace_log.end(tok)
 
     def _do_post(self):
-        global current
         if not self.local():
             return
         if self.path.startswith("/api/buildings/import?"):
@@ -458,9 +475,10 @@ class Handler(mwp_feed.Handler):
             if size > 1_000_000:
                 raise ValueError("Mission file too large")
             body = json.loads(self.rfile.read(size))
+            selection = begin_selection() if self.path == "/api/analyze" else None
             result = compute(self.path, body)
-            if self.path == "/api/analyze":
-                current = result
+            if selection is not None:
+                finish_selection(selection, result)
         except analysis.Stopped as e:   # the page asked again meanwhile: nothing to show
             print("Line of sight: stopped,", e)
             return self.reply({"error": str(e), "stopped": True}, 409)

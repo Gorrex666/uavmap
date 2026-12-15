@@ -156,6 +156,7 @@ class AdsbLiveTest(unittest.TestCase):
              patch.object(adsb_live, "HTTPSConnection", Conn):
             with self.assertRaises(HTTPError) as caught:
                 adsb_live.Link().get("https://example.org/x", 3)
+        self.addCleanup(caught.exception.close)
         self.assertEqual(caught.exception.code, 429)
         self.assertEqual(caught.exception.headers.get("Retry-After"), "60")
 
