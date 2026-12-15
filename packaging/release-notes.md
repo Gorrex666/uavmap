@@ -10,11 +10,15 @@ Installing over an existing copy keeps your settings and saved missions. You can
 
 The 32-bit version can use at most 2 GB of memory on 32-bit Windows (4 GB on 64-bit Windows). Use the 64-bit version when the computer can run it.
 
-### Much faster: VERSION
+### Fix in VERSION
+
+- **Map at zoom 12.5:** the area of the city data was black. It shows the city buildings again.
+
+### Much faster since 0.580
 
 The same results as 0.579, number by number, in a fraction of the time. Measured on one computer, from opening the mission file to the radio result on the map, route inside the city data:
 
-| Route | 0.579 | VERSION |
+| Route | 0.579 | 0.580 and later |
 |---|---|---|
 | 7 km | 3.5 s | 0.5 s |
 | 16 km | 11.7 s | 1.2 s |

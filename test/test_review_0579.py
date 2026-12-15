@@ -190,6 +190,7 @@ class SavedChecksAndDataTest(unittest.TestCase):
 
     def test_a_saved_mission_keeps_its_last_line_of_sight_and_heights(self):
         self.save(300)
+        self.addCleanup(lambda: app.SAVER.submit(int).result())   # the last file is written before the folder goes
         text = mission(wp(1, 10, 20), wp(2, 10.005, 20.004, flag=165))
 
         def ask(path, home_alt, mode="auto"):
