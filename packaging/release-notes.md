@@ -12,6 +12,10 @@ The 32-bit version works out the line of sight on the processor only (no graphic
 
 ### New in VERSION
 
-- **Runs on older computers again (processors from before 2009, like Core 2 and Athlon 64 X2).** NumPy 2.4 and newer need SSE4.2, so 0.575 and earlier stopped at start there. The Windows installers now use NumPy 2.3.5; on Linux the installer picks NumPy 2.3 only when the processor needs it (run the install line again to update). Newer computers stay about as fast: NumPy still picks their faster instructions while running.
+- **Waypoint editor: deleting or adding a waypoint could change the wrong one.** When two waypoints were exactly alike (for example a loop that ends where it started), deleting the later one deleted the first, and adding after it could put the new waypoint in the wrong place or split the mission in two. Fixed.
+- **Route check: a waypoint inside a comment (`<!-- ... -->`) was checked as part of the route**, although INAV does not fly it, and editing that file then failed. Files written with 'single quotes' or with action numbers (1, 3, 8) now work too.
+- Windows: config.ini is read as UTF-8 everywhere (a capital accented letter typed in a comment could make the app ignore its settings).
+- WiFi telemetry: the manual and the test tools now use port 14550, like the app (they said 14551).
+- Includes 0.576: runs on processors from before 2009 (Core 2, Athlon 64 X2).
 
 UAVMap is a planning aid. Building and terrain datasets can omit obstacles.

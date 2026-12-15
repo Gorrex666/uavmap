@@ -748,7 +748,7 @@ _config = {"mtime": None, "values": {"invert_pitch": True, "invert_roll": False,
 def _set_map_line(key, value):
     """Rewrite only the `key = value` line of config.ini [map] (comments and other settings stay)."""
     config()   # creates config.ini if it is missing
-    text = CONFIG_FILE.read_text()
+    text = CONFIG_FILE.read_text(encoding="utf-8", errors="surrogateescape")
     line = f"{key} = {value}"
     pattern = rf"(?m)^{key}\s*=.*$"
     if re.search(pattern, text):
@@ -758,7 +758,7 @@ def _set_map_line(key, value):
     else:
         text = text.rstrip("\n") + "\n\n[map]\n" + line + "\n"
     tmp = CONFIG_FILE.with_name(CONFIG_FILE.name + ".tmp")
-    tmp.write_text(text)
+    tmp.write_text(text, encoding="utf-8", errors="surrogateescape")
     tmp.replace(CONFIG_FILE)
 
 
@@ -820,39 +820,39 @@ def config():
     import configparser
     try:
         if not CONFIG_FILE.exists():
-            CONFIG_FILE.write_text(CONFIG_TEXT)
+            CONFIG_FILE.write_text(CONFIG_TEXT, encoding="utf-8", errors="surrogateescape")
         mtime = config_file.cache_stamp(CONFIG_FILE)
         if mtime != _config["mtime"]:
             original = CONFIG_FILE.read_bytes()   # the backup if this start converts it (below)
-            cp = configparser.ConfigParser()
-            cp.read_string(CONFIG_FILE.read_text())
+            cp = configparser.ConfigParser(interpolation=None)
+            cp.read_string(CONFIG_FILE.read_text(encoding="utf-8", errors="surrogateescape"))
             if not cp.has_option("telemetry", "hud_max_rate"):   # from before the rate limits: add them once
-                text = CONFIG_FILE.read_text()
+                text = CONFIG_FILE.read_text(encoding="utf-8", errors="surrogateescape")
                 if cp.has_section("telemetry"):
                     text = re.sub(r"(?m)^(udp_port\s*=.*)$", lambda m: m.group(1) + "\n" + RATE_TEXT, text, count=1) \
                         if re.search(r"(?m)^udp_port\s*=", text) else \
                         re.sub(r"(?m)^\[telemetry\]\s*$", lambda m: "[telemetry]\n" + RATE_TEXT, text, count=1)
                 else:
                     text += "\n[telemetry]\n" + RATE_TEXT
-                CONFIG_FILE.write_text(text)
-                cp = configparser.ConfigParser()
+                CONFIG_FILE.write_text(text, encoding="utf-8", errors="surrogateescape")
+                cp = configparser.ConfigParser(interpolation=None)
                 cp.read_string(text)
                 mtime = config_file.cache_stamp(CONFIG_FILE)
             if cp.has_section("horizon") and not cp.has_option("horizon", "altitude_marker"):
                 # from before the waypoint altitude marker: add its settings once, after panel_style
-                text = CONFIG_FILE.read_text()
+                text = CONFIG_FILE.read_text(encoding="utf-8", errors="surrogateescape")
                 if re.search(r"(?m)^panel_style\s*=", text):
                     text = re.sub(r"(?m)^(panel_style\s*=.*)$", lambda m: m.group(1) + "\n" + MARKER_TEXT, text, count=1)
                 else:
                     text = re.sub(r"(?m)^\[horizon\]\s*$", lambda m: "[horizon]\n" + MARKER_TEXT, text, count=1)
-                CONFIG_FILE.write_text(text)
-                cp = configparser.ConfigParser()
+                CONFIG_FILE.write_text(text, encoding="utf-8", errors="surrogateescape")
+                cp = configparser.ConfigParser(interpolation=None)
                 cp.read_string(text)
                 mtime = config_file.cache_stamp(CONFIG_FILE)
             if cp.has_option("telemetry", "map_max_rate") and not cp.has_option("telemetry", "waypoint_max_rate"):
                 # written by the version before the split: add the waypoint limit; a map limit still at
                 # that version's 30 becomes the new 10 (the waypoint part keeps 30)
-                text = CONFIG_FILE.read_text()
+                text = CONFIG_FILE.read_text(encoding="utf-8", errors="surrogateescape")
                 text = re.sub(r"(?m)^#   map_max_rate: aircraft on the map, clearance, distance to the next waypoint and\n"
                               r"#\s+the approach scope, on each new GPS position.*\n", "", text, count=1)
                 text = re.sub(r"(?m)^map_max_rate\s*=\s*(\S+).*$",
@@ -860,21 +860,21 @@ def config():
                                          "waypoint_max_rate = 30\n# map_max_rate: aircraft on the map, clearance, graph\n"
                                          "map_max_rate = " + ("10" if m.group(1) in ("30", "30.0") else m.group(1))),
                               text, count=1)
-                CONFIG_FILE.write_text(text)
-                cp = configparser.ConfigParser()
+                CONFIG_FILE.write_text(text, encoding="utf-8", errors="surrogateescape")
+                cp = configparser.ConfigParser(interpolation=None)
                 cp.read_string(text)
                 mtime = config_file.cache_stamp(CONFIG_FILE)
             if not cp.has_section("battery"):   # config.ini from before [battery]: add it once
-                with CONFIG_FILE.open("a") as f:
+                with CONFIG_FILE.open("a", encoding="utf-8", errors="surrogateescape") as f:
                     f.write("\n" + BATTERY_TEXT)
                 cp.read_string(BATTERY_TEXT)
                 mtime = config_file.cache_stamp(CONFIG_FILE)
             if not cp.has_section("adsb"):   # config.ini from before [adsb]: add it once
-                with CONFIG_FILE.open("a") as f:
+                with CONFIG_FILE.open("a", encoding="utf-8", errors="surrogateescape") as f:
                     f.write("\n" + ADSB_TEXT)
                 cp.read_string(ADSB_TEXT)
                 mtime = config_file.cache_stamp(CONFIG_FILE)
-            new_layout = config_layout.migrate(CONFIG_FILE.read_text(encoding="utf-8", errors="replace"))
+            new_layout = config_layout.migrate(CONFIG_FILE.read_text(encoding="utf-8", errors="surrogateescape"))
             if new_layout:
                 # once: every setting in order with its default, notes at the end. Every value set
                 # and every line this version does not use are kept; the old file is saved first.
@@ -885,10 +885,10 @@ def config():
                     backup = CONFIG_FILE.with_name(f"config.ini.bak{n}")
                 backup.write_bytes(original)   # the file as it was, before any step above
                 tmp = CONFIG_FILE.with_name(CONFIG_FILE.name + ".tmp")
-                tmp.write_text(new_layout, encoding="utf-8")
+                tmp.write_text(new_layout, encoding="utf-8", errors="surrogateescape")
                 tmp.replace(CONFIG_FILE)
                 print(f"config.ini: all settings listed in order, notes at the end (old file: {backup.name})")
-                cp = configparser.ConfigParser()
+                cp = configparser.ConfigParser(interpolation=None)
                 cp.read_string(new_layout)
                 mtime = config_file.cache_stamp(CONFIG_FILE)
             h = cp["horizon"] if cp.has_section("horizon") else {}

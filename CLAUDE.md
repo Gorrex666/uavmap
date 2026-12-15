@@ -133,6 +133,11 @@ User docs: README.md (GitHub), README.txt (full manual), FIELD_INSTALL.txt.
 - Keep the app working offline for missions already analyzed (cached in `missions/`; re-checks while editing
   waypoints are drafts in `missions/drafts/`, newest `KEEP_DRAFTS` kept; the list reads `<stem>.meta.json`).
 - `mission_io` must keep every part of a mission file it doesn't understand (load + save = same mission).
+  Find nodes by identity (`_node_index()`, `is`), never `list.index()` / `remove()`: alike waypoints exist
+  (test/test_mission_identity.py). `analysis.parse_mission()` (text scan) must see the same waypoints as
+  mission_io: comments skipped (`no_comments()`), both quote styles (`attr_text()`), numeric actions
+  (test/test_route_parsing.py). Read and write config.ini as UTF-8 (surrogateescape when rewriting it);
+  the Windows build runs in UTF-8 mode (uavmap.spec, checked by --selftest).
 - INAV reports pitch with the opposite sign: `config.ini [horizon] invert_pitch = yes` is correct.
 - Never commit generated or personal data: see `.gitignore` (sqlite, ground and edges npz, city_tiles,
   city_sources, missions, recordings, logs, config.ini, timing.json, telemetry_settings.json, project_id.txt, .venv).

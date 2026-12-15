@@ -388,7 +388,7 @@ def save(path, m, mode="keep", home_ground=None):
 # ---------------------------------------------------------------- command line
 def _config_mode():
     import configparser
-    cp = configparser.ConfigParser()
+    cp = configparser.ConfigParser(interpolation=None)
     try:
         cp.read(DATA / "config.ini")
         mode = cp.get("waypoints", "altitude_mode", fallback="asl").strip().lower()

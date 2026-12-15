@@ -98,8 +98,8 @@ def from_config():
     """[earthengine] project in config.ini, or '' if not there."""
     import configparser
     try:
-        cp = configparser.ConfigParser()
-        cp.read_string(CONFIG_FILE.read_text())
+        cp = configparser.ConfigParser(interpolation=None)
+        cp.read_string(CONFIG_FILE.read_text(encoding="utf-8", errors="surrogateescape"))
         return _clean(cp.get("earthengine", "project", fallback=""))
     except (OSError, configparser.Error):
         return ""
@@ -129,8 +129,8 @@ def save(p):
         check_id(p)
     if not CONFIG_FILE.exists():
         import radio_feed   # the full default file, with this section in it
-        CONFIG_FILE.write_text(radio_feed.CONFIG_TEXT)
-    text = CONFIG_FILE.read_text()
+        CONFIG_FILE.write_text(radio_feed.CONFIG_TEXT, encoding="utf-8", errors="surrogateescape")
+    text = CONFIG_FILE.read_text(encoding="utf-8", errors="surrogateescape")
     lines = text.splitlines(keepends=True)
     start = next((i for i, l in enumerate(lines) if l.strip().lower() == "[earthengine]"), None)
     if start is None:   # older config.ini: add the section at the end
@@ -144,7 +144,7 @@ def save(p):
             lines[at] = f"project = {p}".rstrip() + "\n"
         text = "".join(lines)
     tmp = CONFIG_FILE.with_suffix(".tmp")
-    tmp.write_text(text)
+    tmp.write_text(text, encoding="utf-8", errors="surrogateescape")
     tmp.replace(CONFIG_FILE)
     return CONFIG_FILE
 
@@ -261,7 +261,7 @@ def check(p, at=TEST_POINT, out=print):
 
 def has_section():
     try:
-        return any(l.strip().lower() == "[earthengine]" for l in CONFIG_FILE.read_text().splitlines())
+        return any(l.strip().lower() == "[earthengine]" for l in CONFIG_FILE.read_text(encoding="utf-8", errors="surrogateescape").splitlines())
     except OSError:
         return False
 
