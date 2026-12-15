@@ -63,6 +63,8 @@ def edit(body):
         t = target()
         t["lat"] = _number(body.get("lat"), "latitude", -90, 90)
         t["lon"] = _number(body.get("lon"), "longitude", -180, 180)
+        if t["flag"] == mio.FLAG_FLYBY_HOME:   # a place of its own now: no longer flown to home
+            t["flag"] = 0
     elif op == "alt":
         _interpret(target(), body.get("alt_mode"))
         target()["alt"] = int(round(_number(body.get("alt"), "altitude", -1000, 20000)))

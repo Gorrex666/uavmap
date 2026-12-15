@@ -6,7 +6,8 @@ on long flights, and they work offline).
 One area = one file in DATA/areas/: <id>.npz (the grids) and <id>.json (name, box, size).
 - ob: the obstacle image of analysis.layers() (Open Buildings 2.5D roof heights on the
   Copernicus surface model, or the surface itself: metres above sea level) on a STEP_M grid,
-  stored in decimetres as int32 (NODATA where Earth Engine had nothing).
+  stored in decimetres (NODATA where Earth Engine had nothing): int16, or int32 where something
+  is higher than 3,276 m (compact()).
 - g: the ground image (FABDEM or Copernicus, as the app's --ground) on the city ground grid
   (city.GRID_DEG, about 25 m; the source is 30 m). An area is used only with the same ground.
 
@@ -36,7 +37,7 @@ SCALE = 10         # obstacle stored in decimetres
 NODATA = -32768
 TILE = 1024        # pixels per side of one download request: 4 km, 4 MB as int32 (Earth Engine allows
                    # 48 MB); small enough that reading it at 2 m stays well inside Earth Engine's limits
-MAX_KM2 = 1000     # largest area (30 x 33 km): about 250 MB on disk before compression
+MAX_KM2 = 1000     # largest area (30 x 33 km): about 125 MB in memory (250 MB in high mountains)
 MIN_KM2 = 0.01
 KX, KY = 111320.0, 110574.0   # metres per degree of longitude (x cos lat) and of latitude, as analysis.py
 BATCH = 400_000    # samples per batch: about 50 MB at the peak, per thread (up to 8: [performance] threads)
@@ -99,7 +100,7 @@ def estimate(bbox):
     """What a download of this box would be: for the page, before it is confirmed."""
     bbox = check_bbox(bbox)
     *_, width, height = ob_grid(bbox)
-    return {"bbox": list(bbox), "km2": round(box_km2(bbox), 1), "mb": round(width * height * 4 / 1e6, 1),
+    return {"bbox": list(bbox), "km2": round(box_km2(bbox), 1), "mb": round(width * height * 2 / 1e6, 1),
             "requests": len(tiles(width, height)) + 1, "step_m": STEP_M}
 
 
@@ -174,6 +175,15 @@ class Area:
         return np.where(np.isnan(v), -np.inf, v).astype(float)
 
 
+def compact(ob):
+    """The obstacle grid in 2 bytes per pixel when every height fits (up to 3,276.6 m), half the
+    memory of 4: up to 3 areas are kept loaded. 32767 itself never goes into int16: there it marks
+    the clipped heights of areas downloaded before 0.578 (Area.ob_at())."""
+    if ob.dtype != np.int16 and ob.size and ob.min() >= NODATA and ob.max() < 32767:
+        return ob.astype(np.int16)
+    return ob
+
+
 def load(area_id):
     with _lock:
         if area_id in _cache:
@@ -181,7 +191,7 @@ def load(area_id):
             return _cache[area_id]
     with np.load(DIR / f"{area_id}.npz") as z:
         meta = json.loads((DIR / f"{area_id}.json").read_text())
-        area = Area(meta, z["ob"], z["g"])
+        area = Area(meta, compact(z["ob"]), z["g"])
     with _lock:
         while len(_cache) >= 3:
             _cache.pop(next(iter(_cache)))
@@ -515,6 +525,7 @@ def download(bbox, name, progress=None):
 def save(bbox, name, ob, g, ob_grid_, g_grid_, ground):
     global _metas
     DIR.mkdir(parents=True, exist_ok=True)
+    ob = compact(ob)
     area_id = uuid.uuid4().hex[:12]
     meta = {"id": area_id, "name": name, "bbox": [round(v, 7) for v in bbox], "ground": ground,
             "ob_grid": list(ob_grid_), "g_grid": list(g_grid_), "step_m": STEP_M,

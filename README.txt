@@ -55,8 +55,8 @@ BUILDING DATA (optional but much better inside a city)
     Downloaded areas on the map   switch: draws them as dashed boxes with their
                             names (hover a name: details; click: zoom to it).
                             config.ini [map] show_areas
-  New offline areas store 32-bit obstacle heights. Download an older area again
-  if the app reports clipped heights. Recheck older saved missions before using them.
+  Heights above 3,276 m are kept in full. Download an older area again if the app
+  reports clipped heights. Recheck older saved missions before using them.
   A date-line crossing needs separate checks on each side of the boundary.
   Map tiles, ground heights and missions update by themselves, no restart.
   Buenos Aires: the installer offers it; later download tejido.zip and Import file.
@@ -278,6 +278,8 @@ FLIGHT RECORDINGS AND REPLAY
   disarming, in the recordings folder (one file per flight, about 4 MB per 15 min).
   It keeps the radio messages and the selected mission number at arming.
   Earlier recordings without a segment number open mission 1 by default.
+  If the computer's clock is corrected in flight, recording and replay go on
+  without a jump.
   Turn it off in config.ini: [recording] record_flights = no.
   The left panel shows "recording this flight" while it records.
   Replay: Telemetry from the radio > Replay a recording, pick the flight (date and
@@ -307,8 +309,13 @@ HOME POSITION (used for line of sight, radio link and "relative to home" altitud
        analysis is in (online it can take a while; the terminal logs it).
     2. "Set home on map", then click the take-off spot. It wins over the arm
        point (the panel says so when the UAV arms elsewhere); Reset clears it.
+       It stays for the next mission files you open, until Reset or a reload.
     3. The planned home mwp saves in the mission file.
     4. WP1.
+  A saved mission opens with the home it was checked from (not the one set on the
+  map). If the UAV armed more than 15 m from it, it is analyzed again from there.
+  Home m ASL empty = the ground at home. It is emptied when home moves with WP1 or to
+  the arm point.
   Tip: set the real take-off spot before the field, so saved results match.
 
 MAP AND GRAPH
@@ -423,6 +430,13 @@ MAP AND GRAPH
   JUMP paths show repeated visits. Editing a waypoint updates every visit to it.
   Infinite repeats are shown through one repeated cycle. Checks stop with a warning
   if the sequence is too long or has an unsupported target.
+  Fly-by-home waypoints (flag 72, or position 0, 0) are checked at home: INAV flies
+  them there and ignores the position in the file. Dragging one gives it a place of
+  its own.
+  RTH: the flight home is NOT checked. INAV flies it at its own RTH altitude, which
+  is not in the mission file. Check that altitude yourself.
+  If a typed value is refused (e.g. an altitude out of range), Save stops once and
+  says why. Correct it, or press Save again to save without that change.
   Home m ASL = height of the ground station (line of sight and radio only).
   Relative waypoint altitudes are always measured from the ground at home.
   "Set home on map" fills Home m ASL with the roof height ASL of the city

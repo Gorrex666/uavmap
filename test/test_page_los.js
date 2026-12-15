@@ -128,3 +128,54 @@ test("missing interior terrain suppresses a radio estimate, including on a share
     assert.ok(v2.incomplete && Number.isNaN(v2.H[2]));
     assert.deepEqual({ ...linkProf(v2, 100, 10, R, 50) }, { m: null, st: null, edge: null });
 });
+
+// 0.579: whole stretches that cannot be the worst edge are skipped. The same numbers as looking at
+// every step (the loops of 0.578, kept here as the reference).
+function everyStep(P, D, homeEle, R, B) {
+    const lam = 299.792458 / R.f, A = homeEle + 2, Hat = (H, x) => H + x * (D - x) / 1.7e7;
+    const worst = (dA, hA, dB, hB, ignA, ignB) => {
+        let best = { v: -99, x: null, h: null };
+        const left = dA + ignA, right = dB - ignB;
+        const see = (x, hc, ties) => {
+            const a = x - dA, b = dB - x, v = (hc - hA - (hB - hA) * a / (dB - dA)) * Math.sqrt(2 * (a + b) / (lam * a * b));
+            if (v > best.v || (ties && v === best.v && x < best.x)) best = { v, x, h: hc };
+        };
+        for (let i = 0; i < P.d.length; i++) if (P.d[i] > left && P.d[i] < right) see(P.d[i], Hat(P.H[i], P.d[i]));
+        for (let i = 0; i + 1 < P.d.length; i += 2) {
+            const lo = P.d[i], hi = P.d[i + 1], end = Math.min(hi, right);
+            if (hi <= left || lo >= right) continue;
+            let x = lo + Math.max(1, Math.floor((left - lo) / P.step) + 1) * P.step;
+            if (dA === 0 && dB === D && x >= end && lo <= left && hi >= right) x = (left + right) / 2;
+            for (; x < end; x += P.step) see(x, Hat(P.H[i], x), true);
+        }
+        return best;
+    };
+    const e = worst(0, A, D, B, 10, 10);
+    let loss = J(e.v);
+    if (e.v > -0.78) loss += J(worst(0, A, e.x, e.h, 10, 1).v) + J(worst(e.x, e.h, D, B, 1, 10).v);
+    const D3 = Math.sqrt(D * D + (B - A) * (B - A));
+    return { m: R.tx + R.gt + R.gr - (20 * Math.log10(D3 / 1000) + 20 * Math.log10(R.f) + 32.44) - loss - R.sens,
+             edge: e.v > -0.78 ? e.x : null };
+}
+
+test("skipping stretches gives the same link margins as looking at every step", () => {
+    let seed = 5, edges = 0;
+    const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    for (let n = 0; n < 1500; n++) {
+        const D = Math.round(20 + 9000 * rnd() ** 2) + (n % 3 ? 0 : 0.3), end = Math.round(D * 10), long = rnd() < 0.5 ? 6 : 300;
+        const b = [0], h = [];
+        while (b[b.length - 1] < end) {
+            h.push(Math.round(200 + (rnd() < 0.6 ? 0 : 500 * rnd() ** 2)));
+            b.push(Math.min(end, b[b.length - 1] + 50 * (1 + Math.floor(long * rnd()))));
+        }
+        const P = unpackLos({ v: 3, prof: { city: { 0: [b, h] } }, info: { bin_m: 5 } }).prof.city[0];
+        const R = { f: [915, 2440, 5800][n % 3], tx: 20, gt: 2, gr: 2, sens: -108 };
+        for (const B of [21, 45 + 60 * rnd(), 400]) {
+            const got = linkProf(P, D, 20, R, B), want = everyStep(P, D, 20, R, B);
+            assert.equal(got.edge, want.edge, `ray ${n}`);
+            assert.ok(Math.abs(got.m - want.m) < 1e-9, `ray ${n}: ${got.m} ${want.m}`);
+            if (got.edge !== null) edges++;
+        }
+    }
+    assert.ok(edges > 1000);
+});
