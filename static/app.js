@@ -2119,7 +2119,7 @@ function masksFor(name, z) {   // data of the switched-on layers that win over t
   const i = buildingOrder.indexOf(name);
   const above = i < 0 ? buildingOrder : buildingOrder.slice(0, i);   // not listed: below all the listed ones
   return above.filter(n => buildingLayers[n] && map.hasLayer(buildingLayers[n])
-                           && z >= (buildingLayers[n].options.minZoom || 0))   // city: nothing drawn below zoom 13
+                           && z >= (buildingLayers[n].options.minZoom || 0))   // city: no squares below CITY_TILE_ZOOM
     .map(coverOf).filter(Boolean);
 }
 function hiddenTile(coords, size, masks) {   // true: every part of the tile is cut out, so don't load it
@@ -2276,7 +2276,11 @@ function wouldMask(upper, name) {   // is layer `upper` above layer `name` in bu
   return j >= 0 && (i < 0 || j < i);
 }
 map.on('layeradd layerremove', e => { if (Object.values(buildingLayers).includes(e.layer)) redrawBuildings(e.layer); });
-const cityLayer = new BuildingTiles('/city/{z}/{x}/{y}.png', 'city', { minZoom: 13, maxZoom: MAP_MAX_ZOOM, opacity: .9, keepBuffer: 2,
+// City squares are drawn from zoom 13 on (city.py MIN_ZOOM). The map shows them from 12.5 on: it rounds
+// half zooms up to the next square size. With 13 here the layer took its squares away at 12.5, while
+// Open Buildings was still cut out under them (masksFor): the city was black.
+const CITY_TILE_ZOOM = 13;
+const cityLayer = new BuildingTiles('/city/{z}/{x}/{y}.png', 'city', { minZoom: CITY_TILE_ZOOM - 0.5, maxZoom: MAP_MAX_ZOOM, opacity: .9, keepBuffer: 2,
   zIndex: Z_CITY, attribution: '' });   // attribution: the data's own name (build_city.py --source)
 function applyCityInfo(i) {   // at start, and after building data is installed or removed
   hasCity = !!i.city; groundGrid = !!i.ground_grid;
@@ -2625,7 +2629,7 @@ areaRefresh();
 function setLegend() {
   const city = hasCity && map.hasLayer(cityLayer);
   $('legend').firstChild.textContent = city
-    ? (map.getZoom() < 13 ? 'city: zoom in' : groundGrid ? 'm ASL' : 'm above ground!') : 'm ASL';
+    ? (map.getZoom() < cityLayer.options.minZoom ? 'city: zoom in' : groundGrid ? 'm ASL' : 'm above ground!') : 'm ASL';
 }
 window.onresize = draw;
 $('err').oninput = live;
