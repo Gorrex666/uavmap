@@ -76,7 +76,7 @@ def selftest():
     os.environ["UAVMAP_DATA"] = tmp
     import importlib
     if getattr(sys, "frozen", False) and not sys.flags.utf8_mode:
-        raise SystemExit("selftest: not in UTF-8 mode (uavmap.spec: X utf8_mode=1)")
+        raise SystemExit("selftest: not in UTF-8 mode (uavmap.spec: X utf8=1)")
     for name in ("ee", "googleapiclient.discovery", "shapely", "shapefile", "PIL.Image", "numpy", "serial",
                  "app", "analysis", "ee_setup", "radio_feed", "mission_io", "mission_edit", "feed", "trace_log",
                  "rays", "los_settings", "areas"):
