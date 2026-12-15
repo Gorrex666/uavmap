@@ -153,8 +153,8 @@ LIVE TELEMETRY (panel "Telemetry from the radio", remembered between starts)
                          System > Hardware > USB-VCP = Telemetry Mirror. Device
                          usually /dev/ttyACM0. Needs the dialout group once:
                            sudo usermod -aG dialout $USER   (log out and in)
-  Radio over WiFi (UDP): ELRS backpack telemetry; port 14551. If mwp is also
-                         open, it must not listen on 14551: start it on 3000
+  Radio over WiFi (UDP): ELRS backpack telemetry; port 14550. If mwp is also
+                         open, it must not listen on 14550: start it on 3000
                          and tick "Also send to mwp".
   The app only listens: it never sends anything to the radio or the aircraft.
   "Also send to mwp" (optional): every valid frame is copied to mwp, if you
@@ -236,7 +236,7 @@ LIVE TELEMETRY (panel "Telemetry from the radio", remembered between starts)
   Start with a given source: ./run_auto.sh --source usb   (or udp)
 
 TRY IT AT THE DESK (no radio, no UAV): test/fake_flight.py pretends to be the radio
-  1. Start the app. Telemetry from the radio = Radio over WiFi (UDP), port 14551
+  1. Start the app. Telemetry from the radio = Radio over WiFi (UDP), port 14550
      (close mwp first: it would hold that port).
   2. Choose File > test/dummy_mission.mission (it is analyzed by itself).
      Keep "Follow UAV home" ticked.
@@ -265,7 +265,7 @@ TRY IT AT THE DESK (no radio, no UAV): test/fake_flight.py pretends to be the ra
 GPS UPDATE RATE TEST (telemetry ratio): test/gps_rate_test.py, listen-only, offline
   Measures how often GPS positions arrive, in milliseconds (average, median, fastest,
   slowest, 95 %), and how often the coordinates really change. Close the app and mwp.
-    python3 test/gps_rate_test.py --label 1:16                     (WiFi, UDP 14551)
+    python3 test/gps_rate_test.py --label 1:16                     (WiFi, UDP 14550)
     python3 test/gps_rate_test.py --usb /dev/ttyACM0 --label 1:16  (USB)
   Change the ELRS telemetry ratio, run again with a new label: each run is added to
   test/gps_rate_results.csv to compare. Move the UAV to measure "new coords".

@@ -5,9 +5,9 @@ never sends anything to the radio or the aircraft. Works offline.
 Use it to compare ELRS telemetry ratios (1:2, 1:4 ... 1:128, set in the ELRS Lua script):
 change the ratio, run the test, repeat. Each run adds one line to gps_rate_results.csv.
 
-  python3 test/gps_rate_test.py --label 1:16                     radio over WiFi, UDP 14551
+  python3 test/gps_rate_test.py --label 1:16                     radio over WiFi, UDP 14550
   python3 test/gps_rate_test.py --usb /dev/ttyACM0 --label 1:16  radio over USB
-  options: --seconds 60 (how long), --port 14551
+  options: --seconds 60 (how long), --port 14550
 
 Close uavmap and mwp first: they would hold the port.
 Measures:
@@ -95,7 +95,7 @@ def main():
     ap = argparse.ArgumentParser(description="GPS update interval test (listen-only)")
     ap.add_argument("--label", default="", help="what you are testing, e.g. the telemetry ratio 1:16")
     ap.add_argument("--seconds", type=float, default=60)
-    ap.add_argument("--port", type=int, default=14551, help="UDP port (WiFi)")
+    ap.add_argument("--port", type=int, default=14550, help="UDP port (WiFi)")
     ap.add_argument("--usb", metavar="DEVICE", help="read the radio's USB port instead, e.g. /dev/ttyACM0")
     args = ap.parse_args()
 

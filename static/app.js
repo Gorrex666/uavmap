@@ -2588,7 +2588,8 @@ function wpDetails() {
     const mine = n === missionNo;
     if (parseFloat(a.flag) === 165) n++;
     if (!mine) continue;
-    const act = (a.action ?? 'WAYPOINT').toUpperCase();
+    const act = ({ 1: 'WAYPOINT', 3: 'POSHOLD_TIME', 8: 'LAND' })[(a.action ?? '').trim()]   // numeric actions, as the server reads them
+      ?? (a.action ?? 'WAYPOINT').trim().toUpperCase();
     if (!(act in WP_TYPES)) continue;
     const lat = parseFloat(a.lat), lon = parseFloat(a.lon), alt = parseFloat(a.alt);
     if (![lat, lon, alt].every(isFinite) || Math.abs(lat) > 90 || Math.abs(lon) > 180 || !(lat || lon)) continue;

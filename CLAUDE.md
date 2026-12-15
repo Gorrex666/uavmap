@@ -133,6 +133,11 @@ User docs: README.md (GitHub), README.txt (full manual), FIELD_INSTALL.txt.
 - Keep the app working offline for missions already analyzed (cached in `missions/`; re-checks while editing
   waypoints are drafts in `missions/drafts/`, newest `KEEP_DRAFTS` kept; the list reads `<stem>.meta.json`).
 - `mission_io` must keep every part of a mission file it doesn't understand (load + save = same mission).
+  Find nodes by identity (`_node_index()`, `is`), never `list.index()` / `remove()`: alike waypoints exist
+  (test/test_mission_identity.py). `analysis.parse_mission()` (text scan) must see the same waypoints as
+  mission_io: comments skipped (`no_comments()`), both quote styles (`attr_text()`), numeric actions
+  (test/test_route_parsing.py). Read and write config.ini as UTF-8 (surrogateescape when rewriting it);
+  the Windows build runs in UTF-8 mode (uavmap.spec, checked by --selftest).
 - INAV reports pitch with the opposite sign: `config.ini [horizon] invert_pitch = yes` is correct.
 - Never commit generated or personal data: see `.gitignore` (sqlite, ground and edges npz, city_tiles,
   city_sources, missions, recordings, logs, config.ini, timing.json, telemetry_settings.json, project_id.txt, .venv).
@@ -153,8 +158,3 @@ User docs: README.md (GitHub), README.txt (full manual), FIELD_INSTALL.txt.
 Update `version.py` and `packaging/release-notes.md`, merge, and push one tag `vX.Y` matching the version. The Linux job and both Windows jobs (matrix: x64 = `windows-64bit`, x86 = `windows-32bit`, each built with a Python of its own bits) must pass before the publish job creates one GitHub release with three files: `uavmap-X.Y-linux.tar.gz`, `uavmap-X.Y-windows-64bit-setup.exe`, `uavmap-X.Y-windows-32bit-setup.exe`. PyOpenCL has no 32-bit Windows package: the 32-bit build uses numpy for the line of sight (rays.py falls back by itself). `uavmap.iss` takes `/DArch=x64|x86`; both share the AppId, so one replaces the other, and every install first removes `{app}\_internal` where uavmap.exe already is (old libraries). Manual workflow runs build artifacts for inspection. `packaging/release-notes-linux.md` / `-windows.md` are the older per-platform notes (history), not used by the workflow. NumPy is held at 2.3.x (build-constraints.txt; 1install.sh adds `numpy<2.4` through `PIP_CONSTRAINT` only when /proc/cpuinfo lacks sse4_2 or popcnt): 2.4+ needs x86-64-v2 and crashed on the user's pre-2009 Sony Vaio. Do not raise it without keeping old processors working. Platform differences in code go through `paths.WINDOWS`; the USB radio uses pyserial
 on Windows only.
 
-## Known issue
-
-The WiFi telemetry UDP port is inconsistent: `config.ini` / `radio_feed.py` default to 14550
-(what the TX12 backpack actually uses), but the page's port box, README.txt and the test tools
-default to 14551.
