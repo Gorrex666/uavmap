@@ -17,6 +17,16 @@ class AdsbLiveTest(unittest.TestCase):
         self.row = dict(hex="abc012", lat=0, lon=0.01, seen_pos=1,
                         alt_baro=1000, track=90, t="C172")
 
+    def test_expired_reference_cannot_hide_current_aircraft(self):
+        self.settings["max_altitude_m"] = "1000"
+        fresh = dict(self.row, alt_baro=3200)
+        old = dict(self.row, hex="000002", seen_pos=50, alt_geom=1200)
+        with patch.object(adsb_feed, "geoid_near", return_value=0):
+            results = [adsb_live.normalize(dict(now=self.now, ac=rows), self.center, self.settings, self.now)
+                       for rows in ([fresh], [fresh, old])]
+        self.assertEqual(len(results[0]), 1)
+        self.assertEqual(*results)
+
     def test_normalize_selects_newest_valid_in_range(self):
         rows = [
             dict(self.row, seen_pos=2, alt_baro=2000),
@@ -146,6 +156,7 @@ class AdsbLiveTest(unittest.TestCase):
              patch.object(adsb_live, "HTTPSConnection", Conn):
             with self.assertRaises(HTTPError) as caught:
                 adsb_live.Link().get("https://example.org/x", 3)
+        self.addCleanup(caught.exception.close)
         self.assertEqual(caught.exception.code, 429)
         self.assertEqual(caught.exception.headers.get("Retry-After"), "60")
 

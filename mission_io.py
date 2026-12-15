@@ -82,7 +82,7 @@ def parse(text):
         raise MissionError(f"not a valid mission file (XML error: {e})")
     if _local(root.tag) != "mission":
         raise MissionError("not a mission file (no <mission> element)")
-    m = {"version": None, "nodes": []}
+    m = {"version": None, "nodes": [], "attrs": dict(root.attrib)}
     for el in root:
         if el.tag is ET.Comment:
             m["nodes"].append({"kind": "comment", "text": el.text or ""})
@@ -98,7 +98,10 @@ def parse(text):
             if act not in ACTIONS:
                 raise MissionError(f"waypoint {a.get('no', '?')}: unknown action {a.get('action')!r}")
             no = a.get("no", "?")
+            known = {"no", "action", "lat", "lon", "alt", "parameter1", "parameter2", "parameter3", "flag"}
             m["nodes"].append({
+                "extra": {k: v for k, v in el.attrib.items() if k.lower() not in known},
+                "inner": "".join(ET.tostring(c, encoding="unicode") for c in el),
                 "kind": "item", "action": act,
                 "lat": _num(a.get("lat", 0), f"WP {no} lat"),
                 "lon": _num(a.get("lon", 0), f"WP {no} lon"),
@@ -149,6 +152,27 @@ def segments(m):
     if cur:
         segs.append(cur)
     return segs
+
+
+def selected(m, mission=1):
+    segs = segments(m)
+    if type(mission) is not int or not 1 <= mission <= len(segs):
+        count = len(segs)
+        raise MissionError(f"This file holds {count} mission{'s' if count > 1 else ''}: there is no mission {mission}")
+    return segs[mission - 1]
+
+
+def geographic(seg):
+    """Editable waypoints in file order, shared by analysis and the editor."""
+    geo = []
+    for i, it in enumerate(seg, 1):
+        if it["action"] not in ALT_MODE_ACTIONS:
+            continue
+        lat, lon = it["lat"], it["lon"]
+        if not (abs(lat) <= 90 and abs(lon) <= 180 and (lat or lon)):
+            raise MissionError(f"WP {i}: missing or invalid position. Route not checked.")
+        geo.append(it)
+    return geo
 
 
 def _segment_of(m, index):
@@ -336,6 +360,13 @@ def _fmt_deg(v):
     return f"{v:.7f}"
 
 
+def _attrs(attrs):
+    # ElementTree also writes namespace declarations for namespaced extension attributes.
+    if not attrs:
+        return ""
+    return ET.tostring(ET.Element("x", attrs), encoding="unicode")[2:-3]
+
+
 def to_xml(m, mode="keep", home_ground=None, stamp=True):
     """Mission -> file text that INAV Configurator and mwp open."""
     m = convert_altitudes(m, mode, home_ground)
@@ -345,7 +376,7 @@ def to_xml(m, mode="keep", home_ground=None, stamp=True):
     if its[-1]["flag"] != FLAG_LAST:
         its[-1]["flag"] = FLAG_LAST
     reset = m.get("numbering") == "reset" and len(segments(m)) > 1
-    out = ['<?xml version="1.0" encoding="utf-8"?>', "<mission>",
+    out = ['<?xml version="1.0" encoding="utf-8"?>', f"<mission{_attrs(m.get('attrs'))}>",
            f"  <version value={quoteattr(m.get('version') or DEFAULT_VERSION)}></version>"]
     no = 0
     stamped = False
@@ -360,15 +391,15 @@ def to_xml(m, mode="keep", home_ground=None, stamp=True):
             if stamp and not stamped:
                 attrs["save-date"] = datetime.datetime.now().astimezone().strftime("%Y-%m-%dT%H:%M:%S%z")
                 stamped = True
-            a = "".join(f" {key}={quoteattr(str(v))}" for key, v in attrs.items())
+            a = _attrs(attrs)
             out.append(f"  <{n['tag']}{a}>{n['inner']}</{n['tag']}>")
         else:
             no += 1
             out.append(
                 f'  <missionitem no="{no}" action="{n["action"]}" lat="{_fmt_deg(n["lat"])}"'
                 f' lon="{_fmt_deg(n["lon"])}" alt="{int(n["alt"])}" parameter1="{int(n["p1"])}"'
-                f' parameter2="{int(n["p2"])}" parameter3="{int(n["p3"])}" flag="{int(n["flag"])}">'
-                f"</missionitem>")
+                f' parameter2="{int(n["p2"])}" parameter3="{int(n["p3"])}" flag="{int(n["flag"])}"{_attrs(n.get("extra"))}>'
+                f'{n.get("inner", "")}</missionitem>')
             if reset and n["flag"] == FLAG_LAST:
                 no = 0
     out.append("</mission>")

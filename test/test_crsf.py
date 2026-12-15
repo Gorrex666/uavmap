@@ -83,6 +83,41 @@ class CrsfTest(unittest.TestCase):
         dec.frame(frame(0x21, b"ACRO"), 12.2 + 2 * gap)
         self.assertEqual(feed.state["home_lat"], -34.7)
 
+    def test_switching_devices_resets_session_and_unchanged_input_keeps_it(self):
+        with patch.object(radio_feed, "info"), patch.object(radio_feed, "DEC", radio_feed.Decoder()), \
+                patch.object(radio_feed, "gen", 0), patch.object(radio_feed, "settings", dict(radio_feed.DEFAULTS)):
+            old = radio_feed.DEC
+            old.armed_once = True
+            feed.home(10, 20)
+            feed.position(10, 20, 60, fix=3)
+            radio_feed.apply({"udp_port": 18000}, save=False)
+            self.assertIs(radio_feed.DEC, old)
+            radio_feed.apply({"usb_dev": "COM8" if radio_feed.WINDOWS else "/dev/ttyACM8"}, save=False)
+            self.assertIsNot(radio_feed.DEC, old)
+            self.assertFalse(radio_feed.DEC.armed_once)
+            self.assertFalse(feed.state["connected"])
+            self.assertIsNone(feed.state["home_lat"])
+
+    def test_recorded_segment_and_partial_recovery(self):
+        selection = {"text": "<mission/>", "mission": 2}
+        with tempfile.TemporaryDirectory() as folder, patch.object(radio_feed, "REC_DIR", Path(folder)), \
+                patch.object(radio_feed, "mission_text", return_value=selection):
+            r = radio_feed.Recorder("test")
+            r.open(1000)
+            name = radio_feed.recording_now["name"]
+            r.write(gps(1, 8), 1000)
+            r.fh.write('{"t":0.5,"x":"01"}\n')
+            r.write(gps(2, 8), 1001)
+            r.close()
+            self.assertEqual(radio_feed.recording_selection(name), {"mission": "<mission/>", "mission_no": 2})
+            radio_feed.load_replay(name)
+            self.assertEqual(len(radio_feed.replay["frames"]), 2)
+            self.assertEqual(radio_feed.replay["skipped"], 1)
+            (Path(folder) / name).write_text('{}\n{"t":1,"x":"01"}\n')
+            radio_feed.load_replay(name)
+            self.assertIn("no valid", radio_feed.replay["error"])
+            self.assertIsNone(radio_feed.recording_selection(name)["mission_no"])
+
     def test_replay_uses_recorded_home_rule_or_current_rule_for_older_recordings(self):
         radio_feed.settings.update(source="replay", replay_file="flight_test.jsonl", home_rule="FIRST_ARM")
         events = [(0, frame(0x21, b"OK")), (.1, gps(1, 8)), (.2, frame(0x21, b"ACRO")),

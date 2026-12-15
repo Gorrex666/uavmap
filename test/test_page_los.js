@@ -14,6 +14,19 @@ vm.runInContext("const HOME_AGL = 2, IGNORE_M = 10, WEAK_DB = 10;\n"
     + "\nthis.out = { linkProf, unpackLos, EMPTY_PROF };", ctx);
 const { linkProf, unpackLos, EMPTY_PROF } = ctx.out;
 
+test("a plateau crossing both ignored endpoints is visible and invariant to compression", () => {
+    const R = {tx:12,gt:0,gr:0,f:2400,sens:-100};
+    const calc = profile => linkProf(unpackLos({v:3,prof:{city:{0:profile}}}).prof.city[0],1000,0,R,30);
+    const long = calc([[0,100,9900,10000],[0,400,0]]);
+    const split = calc([[0,100,5000,9900,10000],[0,400,400,0]]);
+    const dense = Array.from({length:201}, (_,i)=>({ d:i*5, H:i>=2 && i<=198 ? 40 : 0 }));
+    assert.equal(long.st,2);
+    assert.equal(long.edge,15);
+    assert.deepEqual(split,long);
+    assert.ok(Math.abs(long.m-oldLinkProf(dense,1000,0,R,30).m)<1e-9);
+    assert.notEqual(calc([[0,10000],[0]]).st,long.st);
+});
+
 // the version before compact profiles, kept here as the reference
 function J(v) { return v > -0.78 ? 6.9 + 20 * Math.log10(Math.sqrt((v - 0.1) * (v - 0.1) + 1) + v - 0.1) : 0; }
 function oldWorst(pts, dA, hA, dB, hB, lam, ignA, ignB) {

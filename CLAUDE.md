@@ -86,7 +86,7 @@ User docs: README.md (GitHub), README.txt (full manual), FIELD_INSTALL.txt.
   Earth Engine would count is read and nothing farther than one pixel; `python3 areas.py compare MISSION`.
 - `mission_io.py`: lossless read/write of INAV/mwp `.mission` files; `mission_edit.py`: waypoint edits through it.
   A file can hold several missions (each ends with flag 165): one is checked and edited at a time
-  (`mission_no` in the requests, `analysis.mission_items()` / `parse_mission(text, mission)`; the page's mission menu).
+  (`mission_no` in the requests, `mission_io.selected()` / `analysis.parse_mission(text, mission)`; the page's mission menu).
 - `radio_feed.py`: CRSF reader (USB serial or UDP); reads config.ini (`config()`, which also converts an older
   file once). `config_layout.py`: every setting, its default and its note; `render()` is the default config.ini
   (settings first, README at the end; config.ini.example is a copy). A new setting goes there; bump `MARK`
@@ -120,8 +120,8 @@ User docs: README.md (GitHub), README.txt (full manual), FIELD_INSTALL.txt.
 - `packaging/windows/`: `uavmap_win.py` (entry of uavmap.exe: browser, project ID, `--sign-in`,
   `--selftest`, building file drop), PyInstaller spec, Inno Setup script, icon. Uninstalling removes everything
   uavmap made (the user's choice): stops uavmap.exe, deletes `%LOCALAPPDATA%\uavmap` and `%TEMP%\uavmap-*`, the
-  program folder only at the default install path, and after a question (none when
-  silent) the Earth Engine sign-in. release.yml tests both cases, and an update (old libraries go, data stays). Updates keep the data.
+  program folder only at the default install path. Silent uninstalls preserve the shared Earth Engine
+  directory. Interactive uninstall offers to remove its credentials file. Updates keep the data.
 - `.github/workflows/checks.yml`: the checks above on every pull request and push to main (Linux: everything
   plus the Windows self-test's library/city/rays part; Windows, 64-bit and 32-bit Python: the Python tests).
 - `.github/workflows/release.yml`: builds and publishes releases (see Releases below)

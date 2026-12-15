@@ -6,7 +6,6 @@ Every edit is applied to the WHOLE mission with mission_io, so everything else i
 file (RTH, JUMP, parameters, flags, home, comments) stays as it was.
 """
 import math
-import re
 
 import analysis
 import mission_io as mio
@@ -16,24 +15,15 @@ SETTABLE = ("WAYPOINT", "POSHOLD_TIME", "LAND")
 
 
 def _geo(text, m, mission=1):
-    """The mission_io items the route check shows, in the same order as analysis.parse_mission
-    (of one mission of the file: mission 1 is the first)."""
-    tags = analysis.mission_items(text)
-    its = mio.items(m)
-    if len(tags) != len(its):
-        raise mio.MissionError("could not match the waypoints of this file")
-    out = []
-    for (n, tag), it in zip(tags, its):
-        if n != mission:
-            continue
-        a = analysis.attr_text(tag, "action")
-        if a is not None and not re.fullmatch("WAYPOINT|POSHOLD_TIME|LAND|[138]", a.strip(), re.I):
-            continue
-        lat, lon, alt = (analysis.attr(tag, n) for n in ("lat", "lon", "alt"))
-        if (all(map(math.isfinite, (lat, lon, alt))) and abs(lat) <= 90
-                and abs(lon) <= 180 and (lat or lon)):
-            out.append(it)
-    return out
+    return mio.geographic(mio.selected(m, mission))
+
+
+def _interpret(it, override):
+    # Only bit 0 denotes the altitude reference. Other P3 flags are user data.
+    if override in ("rel", "asl"):
+        it["p3"] = (it["p3"] & ~1) | int(override == "asl")
+    elif override not in (None, "auto"):
+        raise mio.MissionError("unknown input altitude mode")
 
 
 def _pos(m, item):
@@ -74,6 +64,7 @@ def edit(body):
         t["lat"] = _number(body.get("lat"), "latitude", -90, 90)
         t["lon"] = _number(body.get("lon"), "longitude", -180, 180)
     elif op == "alt":
+        _interpret(target(), body.get("alt_mode"))
         target()["alt"] = int(round(_number(body.get("alt"), "altitude", -1000, 20000)))
     elif op == "delete":
         if len(geo) <= 2:
@@ -134,16 +125,19 @@ def edit(body):
     else:
         raise mio.MissionError(f"unknown edit {op!r}")
     out = mio.to_xml(m, "keep", stamp=False)
-    return {"mission": out, "wps": analysis.parse_mission(out, mission)}
+    return {"mission": out, "wps": analysis.edit_points(mio.selected(mio.parse(out), mission))}
 
 
 def export(body, mode):
     """{mission, home_ground, home:{lat,lon,src}} -> {mission, mode, problems}"""
     m = mio.parse(body["mission"])
+    for it in mio.geographic(mio.selected(m, body.get("mission_no", 1))):
+        _interpret(it, body.get("alt_mode"))
     h = body.get("home")
     if isinstance(h, dict) and h.get("src") != "WP1":
         mio.set_home(m, _number(h.get("lat"), "home latitude", -90, 90),
                      _number(h.get("lon"), "home longitude", -180, 180))
     hg = body.get("home_ground")
     hg = None if hg is None else _number(hg, "home ground height", -1000, 10000)
-    return {"mission": mio.to_xml(m, mode, hg), "mode": mode, "problems": mio.check(m)}
+    converted = mio.convert_altitudes(m, mode, hg)
+    return {"mission": mio.to_xml(converted), "mode": mode, "problems": mio.check(converted)}

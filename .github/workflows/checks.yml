@@ -41,7 +41,11 @@ jobs:
       - name: Python tests
         run: .venv/bin/python -m unittest discover -s test
       - name: Page tests
-        run: node --test test/test_adsb_render.js test/test_page_los.js
+        run: node --test test/test_*.js
+      - name: Check clean Linux install and legacy CPU upgrade
+        run: |
+          git archive --prefix=uavmap/ HEAD | tar -xf - -C "$RUNNER_TEMP"
+          sh packaging/check-linux-install.sh "$RUNNER_TEMP/uavmap"
       - name: Self-test (libraries, city data, drawing, line of sight engine vs shapely)
         run: |
           cd packaging/windows

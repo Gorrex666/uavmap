@@ -30,6 +30,8 @@ from concurrent.futures import TimeoutError as FutureTimeout
 
 import numpy as np
 
+import mission_io as mio
+
 import los_settings
 from paths import DATA
 
@@ -139,73 +141,63 @@ def configure(preset="AUTO", ground="fabdem"):
         print("City data not used:", e)
 
 
-def attr_text(item, name):
-    """An attribute of one tag as text ("..." or '...', both are XML), or None."""
-    m = re.search(r'\b%s\s*=\s*(["\'])(.*?)\1' % name, item, re.I | re.S)
-    return m.group(2) if m else None
-
-
-def attr(item, name):
-    v = attr_text(item, name)
-    try:
-        return float(v) if v is not None else math.nan
-    except ValueError:
-        return math.nan
-
-
-def no_comments(text):
-    """The file without <!-- ... --> (a waypoint commented out is not flown; mission_io skips it too)."""
-    return re.sub(r"<!--.*?-->", "", text, flags=re.S)
-
-
-def mission_items(text):
-    """Every <missionitem> tag with its mission number: a file can hold several missions, each
-    one ending with flag 165 (as mission_io.segments)."""
-    out, n = [], 1
-    for item in re.findall(r"<missionitem\b[^>]*>", no_comments(text), re.I):
-        out.append((n, item))
-        if attr(item, "flag") == 165:
-            n += 1
-    return out
-
-
 def mission_count(text):
-    """How many missions the file holds (the mission of its last item)."""
-    items = mission_items(text)
-    return items[-1][0] if items else 1
+    return len(mio.segments(mio.parse(text)))
+
+
+def edit_points(seg):
+    return [{k: it[k] for k in ("lat", "lon", "alt", "p3")} for it in mio.geographic(seg)]
+
+
+def mission_path(seg):
+    """Visit JUMPs in execution order, keeping file indices for the waypoint editor."""
+    points = edit_points(seg)
+    if len(points) < 2:
+        raise mio.MissionError("Need at least 2 waypoints")
+    if not any(it["action"] == "JUMP" for it in seg):
+        return points, None
+    index = {id(it): i for i, it in enumerate(mio.geographic(seg))}
+    path, remaining, looped = [], {}, set()
+    pc = 0
+    for _ in range(20000):
+        if pc >= len(seg):
+            break
+        it = seg[pc]
+        if it["action"] == "JUMP":
+            dest = it["p1"] - 1
+            if not path or not 0 <= dest < len(seg) or id(seg[dest]) not in index or it["p2"] < -1:
+                raise mio.MissionError(f"Invalid or unsupported JUMP at item {pc + 1}. Route not checked.")
+            left = remaining.get(pc, it["p2"])
+            if left == -1:
+                # With no intervening counter change this cycle repeats identically.
+                if pc in looped:
+                    break
+                looped.add(pc)
+            elif left > 0:
+                remaining[pc] = left - 1
+                looped.clear()
+            if left:
+                pc = dest
+                continue
+        elif id(it) in index:
+            j = index[id(it)]
+            path.append(dict(points[j], wp_index=j))
+        pc += 1
+    else:
+        raise mio.MissionError("JUMP sequence too long to check. Reduce the repeat count.")
+    if len(path) < 2:
+        raise mio.MissionError("JUMP sequence leaves fewer than two waypoints to check.")
+    return path, points
 
 
 def parse_mission(text, mission=1):
-    """Waypoints the route check uses (WAYPOINT, POSHOLD_TIME, LAND with a position) of one
-    mission of the file (1 = the first; most files hold one)."""
-    count = mission_count(text)
-    if not 1 <= mission <= count:
-        raise ValueError(f"This file holds {count} mission{'s' if count > 1 else ''}: there is no mission {mission}")
-    wps = []
-    for n, item in mission_items(text):
-        if n != mission:
-            continue
-        a = attr_text(item, "action")
-        if a is not None and not re.fullmatch("WAYPOINT|POSHOLD_TIME|LAND|[138]", a.strip(), re.I):
-            continue
-        lat, lon, alt, p3 = (attr(item, n) for n in ("lat", "lon", "alt", "parameter3"))
-        if (all(map(math.isfinite, (lat, lon, alt))) and abs(lat) <= 90
-                and abs(lon) <= 180 and (lat or lon)):
-            wps.append({"lat": lat, "lon": lon, "alt": alt,
-                        "p3": int(p3) if math.isfinite(p3) else 0})
-    if len(wps) < 2:
-        raise ValueError("Need at least 2 waypoints" if wps else "No valid waypoints found")
-    return wps
+    """The checked path, including repeated waypoint visits in execution order."""
+    return mission_path(mio.selected(mio.parse(text), mission))[0]
 
 
 def mission_home(text):
-    """Planned home saved by mwp in the mission file (home-x = lon, home-y = lat)."""
-    m = re.search(r"<(?:mwp|meta)\b[^>]*>", no_comments(text), re.I)
-    if m:
-        lon, lat = attr(m.group(0), "home-x"), attr(m.group(0), "home-y")
-        if math.isfinite(lat) and math.isfinite(lon) and (lat or lon) and abs(lat) <= 90 and abs(lon) <= 180:
-            return {"lat": lat, "lon": lon, "src": "mission file"}
-    return None
+    h = mio.home(mio.parse(text))
+    return {"lat": h[0], "lon": h[1], "src": "mission file"} if h else None
 
 
 def choose_home(text, wps, home=None):
@@ -226,6 +218,17 @@ def dist(a, b):
     return 2 * 6371000 * math.asin(min(1, math.sqrt(h)))
 
 
+def wrap_lon(deg):
+    return deg if -180 <= deg <= 180 else (deg + 180) % 360 - 180
+
+
+def check_extent(h0, wps):
+    # The city, downloaded grids and Earth Engine strips all require a contiguous box.
+    lons = [h0["lon"]] + [w["lon"] for w in wps]
+    if max(lons) - min(lons) > 180:
+        raise ValueError("This map cannot check a route or home across the date line. Split the route at ±180°.")
+
+
 def sample_route(wps):
     cum = [0.0]
     for a, b in zip(wps, wps[1:]):
@@ -239,7 +242,7 @@ def sample_route(wps):
             t = k / n
             pts.append({"leg": i, "t": t, "d": cum[i] + t * length,
                         "lat": a["lat"] + (b["lat"] - a["lat"]) * t,
-                        "lon": a["lon"] + (b["lon"] - a["lon"]) * t})
+                        "lon": wrap_lon(a["lon"] + wrap_lon(b["lon"] - a["lon"]) * t)})
     add_strips(pts)
     return pts, cum[-1]
 
@@ -247,7 +250,7 @@ def sample_route(wps):
 def add_strips(pts):
     """Each sample covers the route from halfway to its neighbours."""
     def mid(p, q):
-        return [(p["lon"] + q["lon"]) / 2, (p["lat"] + q["lat"]) / 2]
+        return [wrap_lon(p["lon"] + wrap_lon(q["lon"] - p["lon"]) / 2), (p["lat"] + q["lat"]) / 2]
 
     for i, p in enumerate(pts):
         line = [[p["lon"], p["lat"]]]
@@ -553,8 +556,10 @@ def city_on_line(wps, pts):
 
 def analyze(text, fake=False, home=None, mission=1):
     t0 = time.time()
-    wps = parse_mission(text, mission)
+    document = mio.parse(text)
+    wps, editable = mission_path(mio.selected(document, mission))
     home_pt = choose_home(text, wps, home)
+    check_extent(home_pt, wps)
     pts, total = sample_route(wps)
     n = len(pts)
     local = local_route(pts)
@@ -600,16 +605,16 @@ def analyze(text, fake=False, home=None, mission=1):
           + f"; city buildings {t_city:.1f} s; "
           f"total {time.time() - t0:.1f} s")
     return {"wps": wps, "pts": pts, "total": total, "home": home_g, "home_pt": home_pt,
-            "city_line": city_line,
+            "city_line": city_line, "edit_wps": editable,
             "corridor": CORRIDOR_M, "local_pts": len(local), "area_pts": len(in_area),
             "fake": fake, "preset": P.name(), "ground_src": GROUND,
-            "city": CITY.source if CITY else None, "mission": mission, "missions": mission_count(text)}
+            "city": CITY.source if CITY else None, "mission": mission, "missions": len(mio.segments(document))}
 
 
 # ------------------------------------------------------------- line of sight
 def ray_geom(h0, tg):
     kx = 111320 * math.cos(math.radians(h0["lat"]))
-    dx, dy = (tg["lon"] - h0["lon"]) * kx, (tg["lat"] - h0["lat"]) * 110574
+    dx, dy = wrap_lon(tg["lon"] - h0["lon"]) * kx, (tg["lat"] - h0["lat"]) * 110574
     d = math.hypot(dx, dy)
     return {"D": d, "brg": math.degrees(math.atan2(dx, dy)),
             "ax": kx * dx / d if d else 0, "ay": 110574 * dy / d if d else 0}
@@ -638,6 +643,10 @@ def roof_grid(h0, xy, cell=50.0):
     x0, y0 = np.minimum(xy.min(0), 0) - 100
     x1, y1 = np.maximum(xy.max(0), 0) + 100
     nx, ny = int((x1 - x0) // cell) + 1, int((y1 - y0) // cell) + 1
+    # Coordinates, masks and intermediate heights coexist. Stop before allocating any grid.
+    # The estimate runs concurrently with the check and Windows x86 has limited address space.
+    if nx * ny > (750_000 if struct.calcsize("P") == 4 else 2_000_000):
+        return None
     cxs = x0 + (np.arange(nx) + 0.5) * cell
     cys = y0 + (np.arange(ny) + 0.5) * cell
     gx, gy = np.meshgrid(cxs, cys)
@@ -697,7 +706,9 @@ def ray_lengths(h0, pts):
     kx = 111320 * math.cos(math.radians(h0["lat"]))
     lon = np.array([p["lon"] for p in pts])
     lat = np.array([p["lat"] for p in pts])
-    return np.hypot((lon - h0["lon"]) * kx, (lat - h0["lat"]) * 110574)
+    delta = lon - h0["lon"]
+    delta = np.where(np.abs(delta) > 180, (delta + 180) % 360 - 180, delta)
+    return np.hypot(delta * kx, (lat - h0["lat"]) * 110574)
 
 
 def rays_work(Dall, rays_):
@@ -727,6 +738,10 @@ def make_rays(h0, pts, total, A=None, plan=None):
         loc = Local(h0["lat"], h0["lon"])
         xy = np.array([((p["lon"] - loc.lon0) * loc.kx, (p["lat"] - loc.lat0) * loc.ky) for p in pts])
         grid = roof_grid(h0, xy)
+        if grid is None:
+            info["grid_limited"] = True
+            adaptive = False
+    if adaptive:
         B = plan - P["adaptive_alt_margin_m"]
         reach = danger_reach(grid, xy, A, B)
         th = np.arctan2(xy[:, 0], xy[:, 1])
@@ -1207,7 +1222,10 @@ def build_profiles_many(h0, tgs, Ds, city_profs, g_all, ob_all, all_city=False, 
     mx = np.maximum(np.maximum(ob, g), cg)
     vals = {"ob": ob, "max": mx, "city": np.where(cov == 2, np.maximum(g, cg), np.where(cov == 1, mx, ob))}
     out = [{} for _ in range(n)]
-    for name, H in vals.items():
+    # No buildings from the city, and the obstacle already includes terrain.
+    # Encode a single table only when all three sources provably coincide.
+    shared = as_json and not CITY and not have and np.array_equal(ob, mx, equal_nan=True)
+    for name, H in ({"city": ob} if shared else vals).items():
         H = np.where(np.isfinite(g), np.round(H, 1), -np.inf)
         cut = np.ones(tot, bool)
         cut[1:] = H[1:] != H[:-1]
@@ -1233,6 +1251,9 @@ def build_profiles_many(h0, tgs, Ds, city_profs, g_all, ob_all, all_city=False, 
         for r in range(n):
             a, b = 2 * first[r], 2 * first[r + 1]
             out[r][name] = [dd[a:b], hh[a:b]]
+    if shared:
+        for result in out:
+            result.update(ob=result["city"], max=result["city"])
     return out
 
 
@@ -1266,6 +1287,7 @@ def line_of_sight(text, fake=False, home=None, progress=None, alt_mode="auto", h
     wps = parse_mission(text, mission)
     pts, total = sample_route(wps)
     h0 = choose_home(text, wps, home)
+    check_extent(h0, wps)
     note("choosing rays", 0, 0)
     hg = home_g if home_g is not None else home_ground(h0)
     A, plan = plan_heights(wps, pts, alt_mode, home_alt, hg)
@@ -1397,13 +1419,15 @@ def line_of_sight(text, fake=False, home=None, progress=None, alt_mode="auto", h
           f"{len(reused)} reused from the last check; "
           f"{stats.get('device', 'no city data')}; {workers} thread{'s' if workers > 1 else ''}; preset {P.name()}"
           + (f", adaptive: {len(chosen)} rays instead of {info['uniform']}" if info.get("adaptive") else "") + ")")
+    if info.get("grid_limited"):
+        warnings = [*warnings, "Home and route span a large area. Using uniform rays to limit memory."]
     info.update(terrain_coverage=True, rays=len(chosen), local_rays=n_kind["local"], area_rays=n_kind["area"], ee_rays=n_kind["ee"],
                 reused_rays=len(reused),
                 device=stats.get("device") or (LAST_DEVICE[0] if reused else None),
                 ray_km=round(ray_km, 2), bin_m=P["bin_m"], full_km=P["full_km"],
                 below_5m=bool(info.get("step_m", 5) > 5.0 + 1e-6 or P["bin_m"] > 5 + 1e-6),
                 alt_margin=P["adaptive_alt_margin_m"] if info.get("adaptive") else None,
-                alt={"alt_mode": alt_mode, "home_alt": home_alt}, warnings=warnings,
+                alt={"alt_mode": alt_mode, "home_alt": home_alt, "home_ground": hg}, warnings=warnings,
                 seconds={"choose": round(t_choose, 2), "ee": round(t_ee, 2), "area": round(t_area, 2),
                          "rays": round(t_rays, 2),
                          "profiles": round(t_prof, 2), "total": round(time.time() - t0, 2)})
@@ -1452,6 +1476,7 @@ def estimate(text, home=None, alt_mode="auto", home_alt=None, home_g=None, missi
     wps = parse_mission(text, mission)
     pts, total = sample_route(wps)
     h0 = choose_home(text, wps, home)
+    check_extent(h0, wps)
     hg = home_g if home_g is not None else home_ground(h0)
     A, plan = plan_heights(wps, pts, alt_mode, home_alt, hg)
     chosen, info = make_rays(h0, pts, total, A, plan)
@@ -1481,7 +1506,8 @@ def estimate(text, home=None, alt_mode="auto", home_alt=None, home_g=None, missi
     work = los_work(items)
     return {"preset": P.name(), "label": preset_label(P.name(), P.values()), "route_km": round(total / 1000, 2),
             "far_km": round(far / 1000, 2), "rays": len(chosen), "uniform": info["uniform"], "ray_step_m": P["los_step_m"],
-            "adaptive": info.get("adaptive", False), "step_m": info["step_m"], "bin_m": P["bin_m"],
+            "adaptive": info.get("adaptive", False), "grid_limited": info.get("grid_limited", False),
+            "step_m": info["step_m"], "bin_m": P["bin_m"],
             "full_km": P["full_km"], "below_5m": bool(info["step_m"] > 5 + 1e-6 or P["bin_m"] > 5 + 1e-6),
             "over_length": bool(total / 1000 > P["full_km"] + 1e-9), "local_rays": int(local),
             "widened": bool(info.get("widened")),

@@ -32,9 +32,8 @@ jobs:
       - name: Smoke test packaged app (demo mode)
         run: |
           cd "$RUNNER_TEMP/uavmap"
-          python3 -m venv .venv
-          .venv/bin/pip install -q -c "$GITHUB_WORKSPACE/packaging/build-constraints.txt" earthengine-api shapely pyshp pillow numpy
-          .venv/bin/pip install -q -c "$GITHUB_WORKSPACE/packaging/build-constraints.txt" pyopencl || echo 'PyOpenCL not installed: the line of sight uses numpy'
+          sh "$GITHUB_WORKSPACE/packaging/check-linux-install.sh" "$PWD"
+          node --test test/test_*.js
           .venv/bin/python -m py_compile *.py test/*.py
           for f in *.sh; do sh -n "$f"; done
           (.venv/bin/python app.py --fake-obstacles --demo --port 8766 > app.log 2>&1 &)
@@ -163,7 +162,7 @@ jobs:
           if (-not (Test-Path "$env:LOCALAPPDATA\uavmap\users_file.txt")) { throw "an update removed user data" }
           & "$app\uavmap.exe" --selftest
           if ($LASTEXITCODE -ne 0) { throw "selftest after update failed" }
-      - name: "Uninstall test (silent): removes everything"
+      - name: "Silent uninstall removes app data and preserves shared Earth Engine settings"
         run: |
           $data = "$env:LOCALAPPDATA\uavmap"
           $app = "$env:LOCALAPPDATA\Programs\uavmap"
@@ -172,14 +171,18 @@ jobs:
           Set-Content "$data\config.ini" "[adsb]"
           Set-Content "$data\areas\x.npz" "x"
           Set-Content "$ee\credentials" "{}"
+          Set-Content "$ee\other-app.txt" "preserve"
           Set-Content "$app\left_behind.txt" "x"
           New-Item -ItemType Directory -Force "$env:TEMP\uavmap-import-test" | Out-Null
           Start-Process -FilePath "$app\unins000.exe" -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -Wait
           # the uninstaller copies itself to a temporary folder and runs from there: wait for it
-          $all = @($app, $data, $ee, "$env:TEMP\uavmap-import-test")
+          $all = @($app, $data, "$env:TEMP\uavmap-import-test")
           for ($i = 0; $i -lt 90 -and @($all | Where-Object { Test-Path $_ }).Count -gt 0; $i++) { Start-Sleep 1 }
           foreach ($p in $all) {
             if (Test-Path $p) { Get-ChildItem -Recurse $p | Out-Host; throw "not removed: $p" }
+          }
+          if ((Get-Content "$ee\credentials") -ne "{}" -or (Get-Content "$ee\other-app.txt") -ne "preserve") {
+            throw "Silent uninstall altered shared Earth Engine data"
           }
       - name: "Uninstall test: a folder the user picked keeps their other files"
         run: |

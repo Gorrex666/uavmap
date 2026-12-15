@@ -68,8 +68,26 @@ TILES = None      # process pool drawing map tiles (keeps the server responsive)
 PRE = None        # one low-priority process pre-drawing zoomed-out tiles
 GROUND_FILE = None
 files = threading.Lock()   # cache file writes (analyses themselves run in parallel)
-RESULT_VERSION = 5   # bump when results gain new data, so old saved ones are recalculated
-current = None   # last analyzed mission, used by the demo flight
+RESULT_VERSION = 6   # bump when results gain new data, so old saved ones are recalculated
+current = None   # most recently selected mission, shared by the demo and recorder
+selection_lock = threading.Lock()
+selection_id = None
+
+
+def begin_selection():
+    global selection_id
+    with selection_lock:
+        selection_id = object()
+        return selection_id
+
+
+def finish_selection(token, result):
+    global current
+    with selection_lock:
+        if token is selection_id:
+            current = result
+
+
 LOS_IDLE = {"stage": None, "done": 0, "total": 0, "started": None, "stage_started": None, "owner": None}
 los_progress = LOS_IDLE   # unscoped progress for older clients
 # Line of sight per page (the page sends its id): a newer request from the same page stops the
@@ -177,7 +195,6 @@ class Handler(mwp_feed.Handler):
         return ok
 
     def do_GET(self):
-        global current
         if not self.local():
             return
         if self.path in FILES:
@@ -266,19 +283,21 @@ class Handler(mwp_feed.Handler):
             self.reply(radio_feed.list_recordings())
         elif self.path.startswith("/api/recording_mission?"):
             name = parse_qs(self.path.split("?", 1)[1]).get("name", [""])[0]
-            self.reply({"mission": radio_feed.recording_mission(name)})
+            self.reply(radio_feed.recording_selection(name))
         elif self.path == "/api/missions":
             self.reply(saved_missions())
         elif self.path.startswith("/api/mission/"):
             key = self.path.rsplit("/", 1)[1]
+            selection = begin_selection()
             f = saved_file(key, promote=True) if key.isalnum() else None   # opened: not a draft now
             if not f:
                 return self.reply({"error": "Not found"}, 404)
-            current = json.loads(f.read_text())
+            loaded = json.loads(f.read_text())
+            finish_selection(selection, loaded)
             los = linked_los(key, promote=True)
             if los is None:
-                return self.reply(current)
-            head = json.dumps(current, separators=(",", ":"))
+                return self.reply(loaded)
+            head = json.dumps(loaded, separators=(",", ":"))
             self.reply_los(los, before=head[:-1] + ',"los":', after="}")
         else:
             super().do_GET()   # /latest and /stream
@@ -291,7 +310,6 @@ class Handler(mwp_feed.Handler):
             trace_log.end(tok)
 
     def _do_post(self):
-        global current
         if not self.local():
             return
         if self.path.startswith("/api/buildings/import?"):
@@ -457,9 +475,10 @@ class Handler(mwp_feed.Handler):
             if size > 1_000_000:
                 raise ValueError("Mission file too large")
             body = json.loads(self.rfile.read(size))
+            selection = begin_selection() if self.path == "/api/analyze" else None
             result = compute(self.path, body)
-            if self.path == "/api/analyze":
-                current = result
+            if selection is not None:
+                finish_selection(selection, result)
         except analysis.Stopped as e:   # the page asked again meanwhile: nothing to show
             print("Line of sight: stopped,", e)
             return self.reply({"error": str(e), "stopped": True}, 409)
@@ -709,15 +728,16 @@ def compute_result(path, body, progress=None):
     wps = analysis.parse_mission(text, mission)
     home = body.get("home")
     hp = analysis.choose_home(text, wps, home)
+    analysis.check_extent(hp, wps)
     datasets = analysis.dataset_stamp()
-    parts = [RESULT_VERSION, analysis.P.name(), analysis.P.values(), datasets, hp["lat"], hp["lon"]]
+    parts = [RESULT_VERSION, analysis.P.name(), analysis.P.values(), datasets, hp["lat"], hp["lon"], hp["src"]]
     # Reopening a check restores the entire input file and selected mission, including actions
     # and other missions that are absent from the parsed waypoints.
     document = hashlib.sha256(text.encode("utf-8")).hexdigest()
-    check_stem = hashlib.sha256(json.dumps(parts + [document, mission]).encode()).hexdigest()[:32]
+    alts = alt_args(body)
+    check_stem = hashlib.sha256(json.dumps(parts + [document, mission, alts["home_alt"], alts["alt_mode"]]).encode()).hexdigest()[:32]
     stem = check_stem
     if path == "/api/los":
-        alts = alt_args(body)
         precision = los_settings.value("performance", "gpu_precision")
         device = los_settings.value("performance", "ray_device")
         stem = hashlib.sha256(json.dumps(parts + [wps, alts, precision, device]).encode()).hexdigest()[:32]
@@ -747,7 +767,7 @@ def compute_result(path, body, progress=None):
             result = analysis.analyze(text, fake=args.fake_obstacles, home=home, mission=mission)
             if home:
                 print(f"Analysis done in {time.time() - t0:.0f} s")
-            result["text"] = text
+            result.update(text=text, result_version=RESULT_VERSION, home_alt=alts["home_alt"], alt_mode=alts["alt_mode"])
         else:
             t0 = time.time()
             result = analysis.line_of_sight(text, fake=args.fake_obstacles, home=home, progress=progress,
@@ -983,36 +1003,74 @@ def stop_pools():
     TILES = PRE = None
 
 
+def _replace_city_file(src, dest):
+    for attempt in range(20):
+        try:
+            os.replace(src, dest)
+            return
+        except PermissionError:
+            if attempt == 19:
+                raise OSError("The building data file is still in use. Close other readers and try again.")
+            time.sleep(0.5)
+
+
 def swap_city(new_file):
-    """Put new building data in place (or none, new_file=None) while the app runs: close the
-    old file everywhere first (Windows cannot replace an open file), then start again."""
+    """Validate first, replace the active path atomically, then commit the backup."""
     global GROUND_FILE
     import build_city
     import city
-    old = analysis.CITY
-    analysis.CITY = None
-    stop_pools()
-    if old:
-        old.close()
-    time.sleep(0.5)   # let the stopped workers let go of the file
-    _cover.clear()
-    GROUND_FILE = None
+
     out = build_city.OUT
-    for attempt in range(20):
-        try:
-            if out.exists():   # the data you had stays one step back
-                os.replace(out, out.with_name(out.name + ".bak"))
-            if new_file:
-                os.replace(new_file, out)
-            break
-        except PermissionError:   # Windows: a reader has not let go yet
-            time.sleep(0.5)
-    else:
-        raise OSError("the building data file is still in use: restart uavmap")
-    if out.exists():
-        analysis.CITY = city.City()
-        start_city()
-    print("Building data:", analysis.CITY.source if analysis.CITY else "none (Open Buildings only)")
+    backup = out.with_name(out.name + ".bak")
+    rollback = out.with_name(out.name + "." + uuid.uuid4().hex + ".rollback")
+    if new_file:
+        city.City(new_file).close()
+    old = analysis.CITY
+    had_file = out.exists()
+    changed = False
+
+    def close():
+        global GROUND_FILE
+        active, analysis.CITY = analysis.CITY, None
+        stop_pools()
+        if active:
+            active.close()
+        _cover.clear()
+        GROUND_FILE = None
+
+    def reopen():
+        if out.exists():
+            analysis.CITY = city.City(out)
+            start_city()
+
+    try:
+        close()
+        if new_file is None:
+            if had_file:
+                _replace_city_file(out, backup)
+            return
+        if had_file:
+            try:
+                os.link(out, rollback)
+            except OSError:  # volumes without hard links
+                shutil.copyfile(out, rollback)
+        _replace_city_file(new_file, out)
+        changed = True
+        reopen()
+        if had_file:
+            _replace_city_file(rollback, backup)
+    except Exception:
+        close()
+        if changed:
+            if had_file:
+                _replace_city_file(rollback, out)
+            else:
+                _replace_city_file(out, new_file)
+        elif rollback.exists():
+            rollback.unlink()
+        if old or had_file:
+            reopen()
+        raise
 
 
 def buildings_status():
@@ -1073,19 +1131,17 @@ def _run_job(kind, arg):
         else:
             result = (what, value)
     proc.join(5)
-    if result[0] == "empty":   # the last dataset was removed
-        swap_city(None)
-        with JOB_LOCK:
-            JOB.update(state="done", summary=None)
-    elif result[0] == "done":
+    if result[0] in ("empty", "done"):
         try:
             with JOB_LOCK:
                 JOB["lines"].append("Switching to the new data…")
-            swap_city(build_city.OUT.with_name(build_city.OUT.name + ".part"))
+            swap_city(None if result[0] == "empty" else build_city.OUT.with_name(build_city.OUT.name + ".part"))
             with JOB_LOCK:
                 JOB.update(state="done", summary=result[1])
         except Exception as e:
             traceback.print_exc()
+            if build_city.OUT.exists():
+                build_city.list_from_data(build_city.OUT)
             with JOB_LOCK:
                 JOB.update(state="error", error=f"{e}")
     else:
@@ -1179,12 +1235,18 @@ def buildings_restore():
             return {"error": "Building data is being installed"}, 409
         if not bak.exists():
             return {"error": "There is no earlier building data"}, 400
-        JOB.update(state="idle", lines=[], summary=None, error=None)
+        JOB.update(state="running", lines=[], summary=None, error=None)
     part = build_city.OUT.with_name(build_city.OUT.name + ".part")
-    os.replace(bak, part)
-    swap_city(part)   # the current data becomes the .bak
-    build_city.list_from_data(build_city.OUT)   # the datasets it was made from, if they are still kept
-    return {"ok": True}, 200
+    try:
+        shutil.copyfile(bak, part)
+        swap_city(part)
+        build_city.list_from_data(build_city.OUT)
+        return {"ok": True}, 200
+    except Exception as e:
+        return {"error": str(e)}, 500
+    finally:
+        with JOB_LOCK:
+            JOB.update(state="idle")
 
 
 def buildings_order(body):
@@ -1199,11 +1261,17 @@ def buildings_remove():
     with JOB_LOCK:
         if JOB["state"] == "running":
             return {"error": "Building data is being installed"}, 409
-        JOB.update(state="idle", lines=[], summary=None, error=None)
-    swap_city(None)
-    import build_city
-    build_city.rebuild([])   # the datasets go too (the data stays one step back, .bak)
-    return {"ok": True}, 200
+        JOB.update(state="running", lines=[], summary=None, error=None)
+    try:
+        swap_city(None)
+        import build_city
+        build_city.rebuild([])
+        return {"ok": True}, 200
+    except Exception as e:
+        return {"error": str(e)}, 500
+    finally:
+        with JOB_LOCK:
+            JOB.update(state="idle")
 
 
 def load_ground_now(path):
@@ -1400,7 +1468,7 @@ def main():
     server.daemon_threads = True
     threading.Thread(target=server.serve_forever, daemon=True).start()
     mwp_feed.state["demo"] = args.demo
-    radio_feed.mission_text = lambda: (current or {}).get("text")   # saved with each flight recording
+    radio_feed.mission_text = lambda: current   # recorder snapshots text and selected segment together
     radio_feed.start(args.source, demo=args.demo)
     trace_log.start()
     print("telemetry source:", "simulated" if args.demo else radio_feed.settings["source"])

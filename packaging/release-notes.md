@@ -10,12 +10,14 @@ Installing over an existing copy keeps your settings and saved missions. You can
 
 The 32-bit version works out the line of sight on the processor only (no graphics card: there is no 32-bit PyOpenCL) and can use at most 2 GB of memory on 32-bit Windows (4 GB on 64-bit Windows), so very long line-of-sight checks may not fit. Use the 64-bit version when the computer can run it.
 
-### New in VERSION
+### Fixes in VERSION
 
-- **Waypoint editor: deleting or adding a waypoint could change the wrong one.** When two waypoints were exactly alike (for example a loop that ends where it started), deleting the later one deleted the first, and adding after it could put the new waypoint in the wrong place or split the mission in two. Fixed.
-- **Route check: a waypoint inside a comment (`<!-- ... -->`) was checked as part of the route**, although INAV does not fly it, and editing that file then failed. Files written with 'single quotes' or with action numbers (1, 3, 8) now work too.
-- Windows: config.ini is read as UTF-8 everywhere (a capital accented letter typed in a comment could make the app ignore its settings).
-- WiFi telemetry: the manual and the test tools now use port 14550, like the app (they said 14551).
-- Includes 0.576: runs on processors from before 2009 (Core 2, Athlon 64 X2).
+- Mission export preserves the altitude shown in the editor and waits for pending input. Switching files or segments discards stale replies.
+- The checker follows JUMP legs, including one repeated cycle for infinite loops. It refuses unsupported jumps and date-line crossings instead of showing partial results as clear.
+- New offline maps support heights above 3,276.7 m. Recheck older saved missions and download any area flagged for clipped heights again. Missing waypoint data now displays a question mark.
+- Radio profiles account for the interior of flat obstructions. Saved checks restore their home and reject profiles from a different location. Large terrain extents fall back to uniform sampling.
+- Replay restores the recorded mission number and skips damaged frames. Older recordings default to mission 1. Switching ports resets telemetry. Expired ADS-B references no longer affect current aircraft.
+- Building database replacement can recover from locked or invalid files. The chart finds the nearest sample by binary search, and identical obstacle profiles share encoding.
+- Silent Windows uninstall preserves shared Earth Engine sign-in data. Linux releases now test clean installation and the legacy CPU upgrade path.
 
 UAVMap is a planning aid. Building and terrain datasets can omit obstacles.

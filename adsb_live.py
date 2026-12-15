@@ -233,8 +233,8 @@ def normalize(payload, center, settings, received_at, hidden=None):
     # tens of metres (and below zero near the runway on a high-pressure day). Aircraft that
     # send only alt_baro get the offset seen on the aircraft that send both.
     geoid = adsb_feed.geoid_near(round(center[0], 2), round(center[1], 2))
-    offsets = sorted(g * 0.3048 - geoid - b * 0.3048 for _, _, _, ground, b, g, _ in reports.values()
-                     if not ground and b is not None and g is not None)
+    offsets = sorted(g * 0.3048 - geoid - b * 0.3048 for age, _, _, ground, b, g, _ in reports.values()
+                     if not ground and b is not None and g is not None and (response_age + age) * 1000 < expire)
     offset = offsets[len(offsets) // 2] if offsets else None
 
     aircraft = []
