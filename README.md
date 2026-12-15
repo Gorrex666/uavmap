@@ -9,9 +9,8 @@ Mission planner and live telemetry map for ELRS radios, tested with Buenos Aires
   map and a flight panel.
 - **Line of sight with a ray every 2 m** along the whole route, whatever its length (**Automatic**
   precision, or Custom), with **adaptive rays** (dense where the view from home
-  changes fast, sparse where nothing can get in the way) and an optional **graphics card**
-  (NVIDIA, AMD or Intel, through OpenCL). Inside the city data it needs **no Earth Engine** and
-  works offline.
+  changes fast, sparse where nothing can get in the way). Inside the city data a 16 km route
+  takes about a second, needs **no Earth Engine** and works offline.
 - **Mission editor**, **flight recordings**, and **works offline** for missions already checked.
 - **Demo flight:** the **Load demo flight** button (bottom of the left panel) replays a recorded
   flight with its mission, so you can try the map and the flight panel with no radio.
@@ -28,7 +27,7 @@ Mission planner and live telemetry map for ELRS radios, tested with Buenos Aires
 - Internet for the install and for checking new missions
 - A free Google Earth Engine project ID (see below), for checking new missions outside the city
   data (inside it, only once, to download the city's ground heights)
-- Optional: a graphics card with OpenCL for faster line of sight ([docs/GRAPHICS_CARD.md](docs/GRAPHICS_CARD.md))
+- No graphics card needed ([docs/GRAPHICS_CARD.md](docs/GRAPHICS_CARD.md))
 - For live telemetry: an EdgeTX radio with ELRS (USB or WiFi)
 
 ## Install

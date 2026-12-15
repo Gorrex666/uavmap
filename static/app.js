@@ -348,119 +348,167 @@ function rayGeom(h0, tg) {
   return { D: Math.hypot(dx, dy) };
 }
 function J(v) { return v > -0.78 ? 6.9 + 20 * Math.log10(Math.sqrt((v - 0.1) * (v - 0.1) + 1) + v - 0.1) : 0; }
-// A ray's obstacle profile, as unpackLos() keeps it: {d, H} typed arrays (distance from home, top in m ASL).
-// Hc: H plus the earth bulge for a ray of length D, worked out once per ray (not on every link test).
-const EMPTY_PROF = { d: new Float64Array(0), H: new Float64Array(0) };
-function bulged(P, D) {
-  if (P.hcD !== D) {
-    const Re = 8.5e6, n = P.d.length, Hc = P.Hc && P.Hc.length === n ? P.Hc : new Float64Array(n);
-    for (let i = 0; i < n; i++) Hc[i] = P.H[i] + P.d[i] * (D - P.d[i]) / (2 * Re);
-    P.Hc = Hc; P.hcD = D;
-  }
-  return P.Hc;
+// A ray's obstacle profile, as unpackLos() keeps it: the height at every step of `step` metres,
+// h[at .. at + n - 1] in decimetres above sea level (GAP: no terrain data), end = its length in m.
+// The worst knife edge is looked for at every boundary between two steps (x = k * step, the higher
+// of both). A ray of 10 km has 2,000 of them, and a redraw asks about 60 times per ray: so the
+// highest place of every BLOCK of them, and of every GROUP of blocks, is kept too (top, topG, with
+// the earth bulge), and those that cannot hold the worst edge are left out at once. Checks saved by
+// the first versions have points {d, H} instead.
+const GAP = -32768, BLOCK = 16, GROUP = 8, EMPTY_PROF = { d: new Float64Array(0), H: new Float64Array(0) };
+const bulge = (x, D) => x * (D - x) / 1.7e7;   // 2 x 8,500 km: earth radius with refraction
+function stepProf(h, at, n, step, end) {
+  return { h, at, n, step, end, top: null, topG: null, incomplete: false };
 }
-// Can a flat stretch x1..x2 (top H) not beat the worst edge found so far (b.v)? Its top over the path
-// at most, with the Fresnel zone where it is the most unfavourable: compared as squares (b.lim), with
-// room for rounding, so there is no root or division per stretch.
-function cannotBeat(b, H, D, dA, hA, dB, slope, x1, x2) {
-  const a1 = x1 - dA, a2 = x2 - dA, p1 = a1 * (dB - x1), p2 = a2 * (dB - x2), half = (dB - dA) / 2;
-  const u1 = x1 * (D - x1), u2 = x2 * (D - x2);
-  const bulge = x1 <= D / 2 && x2 >= D / 2 ? D * D / 4 : Math.max(u1, u2);
-  const top = H + bulge / 1.7e7 - hA - (slope > 0 ? slope * a1 : slope * a2);
-  const r = b.lim * (top > 0 ? Math.min(p1, p2) : a1 <= half && a2 >= half ? half * half : Math.max(p1, p2));
-  return top * Math.abs(top) < r - 1e-9 * (Math.abs(r) + 1);
+// once per ray, when it is first needed
+function prepare(P) {
+  const { h, at, n, step, end } = P, m = Math.ceil(n / BLOCK), top = new Float64Array(m);
+  let gap = false;
+  for (let q = 0, i = at, before = GAP; q < m; q++) {
+    const stop = Math.min(i + BLOCK, at + n), x1 = q * BLOCK * step, x2 = x1 + BLOCK * step;
+    let high = before, low = 0;   // a block's first place is the boundary with the step before it
+    for (; i < stop; i++) {
+      const v = h[i];
+      if (v > high) high = v;
+      if (v < low) low = v;
+    }
+    before = h[i - 1];
+    if (low <= GAP) gap = true;
+    // + 1 mm: the page's ray may be up to 5 cm longer than the saved one
+    top[q] = high / 10 + bulge(x2 < end / 2 ? x2 : x1 > end / 2 ? x1 : end / 2, end) + 0.001;
+  }
+  if (gap) {   // missing terrain must never read as 0 m; only next to both ends it does not matter
+    for (let k = 0; k < n; k++)
+      if (h[at + k] <= GAP && Math.min((k + 1) * step, end) > IGNORE_M && k * step < end - IGNORE_M) P.incomplete = true;
+  }
+  P.topG = new Float64Array(Math.ceil(m / GROUP)).fill(-1e9);
+  for (let q = 0; q < m; q++) if (top[q] > P.topG[Math.floor(q / GROUP)]) P.topG[Math.floor(q / GROUP)] = top[q];
+  P.top = top;
 }
-// The worst of the points x0, x0 + step ... (m of them) inside flat stretch i, if it beats b. The ends
-// and the likely worst place first; then the rest, leaving out every part that cannot beat those.
-function insideRun(b, P, i, x0, m, step, dA, hA, dB, hB, lam, slope) {
-  const H = P.H[i], D = P.hcD;
-  const at = k => {
-    const x = x0 + k * step, d1 = x - dA, d2 = dB - x, hc = H + x * (D - x) / 1.7e7;
-    const v = (hc - hA - (hB - hA) * d1 / (dB - dA)) * Math.sqrt(2 * (d1 + d2) / (lam * d1 * d2));
-    if (v > b.v || (v === b.v && x < b.x)) { b.v = v; b.i = i; b.x = x; b.height = hc; b.lim = v * Math.abs(v) * lam / (2 * (dB - dA)); }
-  };
-  if (m > 4) {
-    at(0); at(m - 1);
-    const gA = H + dA * (D - dA) / 1.7e7 - hA, gB = H + dB * (D - dB) / 1.7e7 - hB;
-    if (gA < 0 && gB < 0) at(Math.max(0, Math.min(m - 1, Math.round((dA + (dB - dA) * gA / (gA + gB) - x0) / step))));
-  }
-  for (let k = 0, size = m; k < m;) {
-    const n = Math.min(size, m - k), x1 = x0 + k * step;
-    if (cannotBeat(b, H, D, dA, hA, dB, slope, x1, x1 + (n - 1) * step)) { k += n; size = 2 * n; }
-    else if (n > 2) size = n >> 1;
-    else { at(k); if (n > 1) at(k + 1); k += n; }
-  }
+// Can no place between x1 and x2, at most `top` high, beat the worst edge so far (lim, see worstEdge)?
+// Its highest place against the lowest place of the line, where it counts most.
+function tooLow(top, x1, x2, dA, hA, dB, slope, lim) {
+  const a1 = x1 - dA, a2 = x2 - dA, over = top - hA - (slope > 0 ? slope * a1 : slope * a2);
+  if (over <= 0 && lim > 0) return true;
+  const p1 = a1 * (dB - x1), p2 = a2 * (dB - x2);
+  if (over > 0) return lim > 0 && over * over < lim * (p1 < p2 ? p1 : p2) * (1 - 1e-9);
+  const half = (dB - dA) / 2, p = a1 <= half && a2 >= half ? half * half : p1 > p2 ? p1 : p2;
+  return -over * over < lim * p * (1 + 1e-9);
 }
-// worst knife edge between two points of the path (dA,hA) -> (dB,hB)
-function worstEdge(P, Hc, dA, hA, dB, hB, lam, ignA, ignB) {
-  let bv = -99, bi = -1, bx = null, bh = null;
-  const d = P.d, n = d.length;
-  for (let i = 0; i < n; i++) {
-    const x = d[i];
-    if (x <= dA + ignA || x >= dB - ignB) continue;
-    const d1 = x - dA, d2 = dB - x, h = Hc[i] - (hA + (hB - hA) * d1 / (dB - dA));
-    const v = h * Math.sqrt(2 * (d1 + d2) / (lam * d1 * d2));
-    if (v > bv) { bv = v; bi = i; bx = x; bh = Hc[i]; }
-  }
-  // Runs store only their two boundaries: the bin edges inside them count too, also for the two
-  // secondary paths. A ray of 10 km has 2,000: whole runs that cannot matter are left out at once.
-  const best = { v: bv, i: bi, x: bx, height: bh, lim: 0 };
-  if (P.step) {
-    const left = dA + ignA, right = dB - ignB, step = P.step, slope = (hB - hA) / (dB - dA);
-    best.lim = bv * Math.abs(bv) * lam / (2 * (dB - dA));
-    for (let i = 0; i + 1 < n; i += 2) {
-      const lo = d[i], hi = d[i + 1];
-      if (hi <= left || lo >= right || !Number.isFinite(P.H[i])) continue;
-      const end = hi < right ? hi : right;
-      if (cannotBeat(best, P.H[i], P.hcD, dA, hA, dB, slope, lo > left ? lo : left, end)) continue;
-      let x = lo + Math.max(1, Math.floor((left - lo) / step) + 1) * step;
-      if (dA === 0 && dB === P.hcD && x >= end && lo <= left && hi >= right) x = (left + right) / 2;
-      if (!(x < end)) continue;
-      let m = Math.ceil((end - x) / step);
-      if (x + (m - 1) * step >= end) m--;
-      insideRun(best, P, i, x, m, step, dA, hA, dB, hB, lam, slope);
+// Worst knife edge between two points of the path (dA, hA) -> (dB, hB) of a ray D m long, not
+// nearer than ignA, ignB to them. Written into out: v (-99: none), x, height (with the earth bulge),
+// H (without), k (its step). first: the step where it probably is (the last answer for this ray):
+// its block is looked at before the others.
+// Compared without roots or divisions: v grows with h |h| / (d1 d2), h = height above the line.
+function worstEdge(out, P, D, dA, hA, dB, hB, lam, ignA, ignB, first) {
+  out.v = -99; out.k = -1; out.x = out.height = out.H = null;
+  if (!P.h) return worstPoint(out, P, D, dA, hA, dB, hB, lam, ignA, ignB);
+  const { h, at, step, top } = P, left = dA + ignA, right = dB - ignB, slope = (hB - hA) / (dB - dA);
+  let k0 = Math.max(1, Math.floor(left / step)), k1 = Math.min(P.n - 1, Math.ceil(right / step));
+  while (k0 * step <= left) k0++;
+  while (k1 * step >= right) k1--;
+  const q0 = Math.floor(k0 / BLOCK), q1 = Math.floor(k1 / BLOCK), start = first >= k0 && first <= k1 ? Math.floor(first / BLOCK) : -1;
+  let bk = -1, lim = 0;   // lim: h |h| / (d1 d2) of the best so far
+  for (let i = start < 0 ? q0 : q0 - 1; i <= q1; i++) {
+    let q = i;
+    if (i < q0) q = start;
+    else if (i === start) continue;
+    else if (bk >= 0) {
+      if (i % GROUP === 0 && i > q0 && i + GROUP <= q1
+        && tooLow(P.topG[i / GROUP], i * BLOCK * step, ((i + GROUP) * BLOCK - 1) * step, dA, hA, dB, slope, lim)) { i += GROUP - 1; continue; }
+    }
+    const a = q * BLOCK, from = a > k0 ? a : k0, to = a + BLOCK - 1 < k1 ? a + BLOCK - 1 : k1;
+    if (bk >= 0 && tooLow(top[q], from * step, to * step, dA, hA, dB, slope, lim)) continue;
+    for (let k = from, below = h[at + from - 1]; k <= to; k++) {
+      const v = h[at + k], x = k * step, d1 = x - dA, p = d1 * (dB - x);
+      const over = (v > below ? v : below) / 10 + x * (D - x) / 1.7e7 - hA - slope * d1, w = over < 0 ? -over * over : over * over;
+      below = v;
+      if (bk >= 0) {   // equal (within rounding): the one nearer to home
+        const r = lim * p, same = 1e-12 * (r < 0 ? -r : r);
+        if (w < r - same || (w <= r + same && k > bk)) continue;
+      }
+      bk = k; lim = w / p;
     }
   }
-  return best;
+  if (bk >= 0) { out.x = bk * step; out.H = Math.max(h[at + bk - 1], h[at + bk]) / 10; }
+  else {   // a whole short ray inside one step: its middle
+    const k = Math.floor(left / step);
+    if (dA !== 0 || dB !== D || !(left < right) || k >= P.n) return;
+    out.x = (left + right) / 2; out.H = h[at + k] / 10;
+  }
+  const d1 = out.x - dA, d2 = dB - out.x;
+  out.k = bk; out.height = out.H + bulge(out.x, D);
+  out.v = (out.height - hA - (hB - hA) * d1 / (dB - dA)) * Math.sqrt(2 * (d1 + d2) / (lam * d1 * d2));
+}
+function worstPoint(out, P, D, dA, hA, dB, hB, lam, ignA, ignB) {   // the profiles of the first versions
+  for (let i = 0; i < P.d.length; i++) {
+    const x = P.d[i], d1 = x - dA, d2 = dB - x;
+    if (x <= dA + ignA || x >= dB - ignB) continue;
+    const height = P.H[i] + bulge(x, D), v = (height - (hA + (hB - hA) * d1 / (dB - dA))) * Math.sqrt(2 * (d1 + d2) / (lam * d1 * d2));
+    if (v > out.v) { out.v = v; out.k = i; out.x = x; out.height = height; out.H = P.H[i]; }
+  }
 }
 function profOf(j) {
   const prof = LOS.prof[source()] || LOS.prof;   // older saves have one profile
   return prof[j] || EMPTY_PROF;
 }
-function linkFor(j, homeEle, R, alt) {   // alt: UAV altitude to test (default: the planned one)
-  const tg = M.pts[j];
-  return linkProf(profOf(j), Math.max(rayGeom(M.homePt, tg).D, 1), homeEle, R, alt === undefined ? tg.plan : alt);
-}
 // link margin along one obstacle profile to a point D m from home at B m ASL;
-// edge = distance from home (m) of the main knife edge, or null
-function linkProf(P, D, homeEle, R, B) {
+// edge = distance from home (m) of the main knife edge, or null.
+// seen (newSeen): kept for several altitudes of one ray: the last edges, where the next ones probably
+// are, and the loss between home and the main edge, which does not depend on the aircraft's altitude
+const newSeen = () => ({ main: {}, near: {}, far: {}, x: null, loss: 0 });
+function linkProf(P, D, homeEle, R, B, seen = newSeen()) {
+  if (P.h && !P.top) prepare(P);
   if (P.incomplete) return { m: null, st: null, edge: null };
-  const lam = 299.792458 / R.f, A = homeEle + HOME_AGL, ig = IGNORE_M;
-  const Hc = bulged(P, D);                                           // earth bulge
-  const e = worstEdge(P, Hc, 0, A, D, B, lam, ig, ig);               // Deygout 3-edge
-  let loss = J(e.v);
-  if (e.i >= 0 && e.v > -0.78) {
-    const Ed = e.x, Eh = e.height;
-    loss += J(worstEdge(P, Hc, 0, A, Ed, Eh, lam, ig, 1).v) + J(worstEdge(P, Hc, Ed, Eh, D, B, lam, 1, ig).v);
-  }
-  const D3 = Math.sqrt(D * D + (B - A) * (B - A));
-  const fspl = D3 < 1 ? 0 : 20 * Math.log10(D3 / 1000) + 20 * Math.log10(R.f) + 32.44;
-  const m = R.tx + R.gt + R.gr - fspl - loss - R.sens;
-  return { m, st: m < 0 ? 2 : (m < WEAK_DB ? 1 : 0), edge: e.i >= 0 && e.v > -0.78 ? e.x : null };
+  const m = marginAt(P, D, homeEle + HOME_AGL, R, 299.792458 / R.f, B, seen), e = seen.main;
+  return { m, st: m < 0 ? 2 : (m < WEAK_DB ? 1 : 0), edge: e.v > -0.78 ? e.x : null };
 }
-// lowest UAV altitude (m ASL) at this ray with a margin of at least `need` dB
-// (0: not lost, WEAK_DB: full signal); null if not even LINK_FLOOR_MAX m is enough
-const LINK_FLOOR_MAX = 1000;
-function linkFloor(j, homeEle, R, need) {
-  const tg = M.pts[j];
-  let lo = (tg.ground !== null && tg.ground !== undefined ? tg.ground : 0) + 1, hi = LINK_FLOOR_MAX;
-  if (linkFor(j, homeEle, R, lo).m >= need) return lo;
-  if (linkFor(j, homeEle, R, hi).m < need) return null;
-  for (let i = 0; i < 12; i++) {   // to about 0.25 m
-    const mid = (lo + hi) / 2;
-    if (linkFor(j, homeEle, R, mid).m >= need) hi = mid; else lo = mid;
+// need: an answer below it may be too high (the main edge alone already takes the margin below it)
+function marginAt(P, D, A, R, lam, B, seen, need = -Infinity) {
+  const ig = IGNORE_M, e = seen.main, f = seen.far, D3 = Math.sqrt(D * D + (B - A) * (B - A));
+  const fspl = D3 < 1 ? 0 : 20 * Math.log10(D3 / 1000) + 20 * Math.log10(R.f) + 32.44;
+  worstEdge(e, P, D, 0, A, D, B, lam, ig, ig, e.k);                  // Deygout 3-edge
+  let loss = J(e.v);
+  if (R.tx + R.gt + R.gr - fspl - loss - R.sens < need - 0.001) return R.tx + R.gt + R.gr - fspl - loss - R.sens;
+  if (e.v > -0.78) {
+    if (seen.x !== e.x) {
+      worstEdge(seen.near, P, D, 0, A, e.x, e.height, lam, ig, 1, seen.near.k);
+      seen.x = e.x; seen.loss = J(seen.near.v);
+    }
+    worstEdge(f, P, D, e.x, e.height, D, B, lam, 1, ig, f.k);
+    loss += seen.loss + J(f.v);
   }
-  return hi;
+  return R.tx + R.gt + R.gr - fspl - loss - R.sens;
+}
+// everything about one ray: the margin at the planned altitude, and the lowest altitude (m ASL) with
+// a margin of 0 dB (lostBelow) and of WEAK_DB (fullFrom: full signal), from 1 m above the ground to
+// LINK_FLOOR_MAX; null if not even that is enough. To about 0.25 m.
+const LINK_FLOOR_MAX = 1000, FLOOR_TRIES = 12;
+const triedAt = new Float64Array(FLOOR_TRIES), tried = new Float64Array(FLOOR_TRIES);
+function linkRay(j, homeEle, R) {
+  const tg = M.pts[j], P = profOf(j), D = Math.max(rayGeom(M.homePt, tg).D, 1), seen = newSeen();
+  const out = linkProf(P, D, homeEle, R, tg.plan, seen);
+  out.ray = j;                                           // the ray that decides (radio obstacle list)
+  out.plan = tg.plan;
+  if (out.m === null) return out;
+  const at = (alt, need) => marginAt(P, D, homeEle + HOME_AGL, R, 299.792458 / R.f, alt, seen, need);
+  const ground = (tg.ground !== null && tg.ground !== undefined ? tg.ground : 0) + 1;
+  const low = at(ground, 0), high = at(LINK_FLOOR_MAX, 0);
+  triedAt.fill(NaN);
+  const floor = need => {
+    if (low >= need) return ground;
+    if (high < need) return null;
+    let lo = ground, hi = LINK_FLOOR_MAX;
+    for (let i = 0; i < FLOOR_TRIES; i++) {
+      const mid = (lo + hi) / 2;
+      if (triedAt[i] !== mid) { triedAt[i] = mid; tried[i] = at(mid, need); }   // both searches start alike
+      if (tried[i] >= need) hi = mid; else lo = mid;
+    }
+    return hi;
+  };
+  out.lostBelow = floor(0);
+  out.fullFrom = floor(WEAK_DB);
+  return out;
 }
 // The radio numbers of one ray only change with the building source, the radio, the home and
 // the planned altitude there: kept per ray, so a redraw for anything else (margin, theme, a
@@ -476,13 +524,7 @@ function linkMargins(homeEle) {
   rays.forEach(j => {
     const plan = M.pts[j].plan, hit = cache.get(j);
     if (hit && hit.plan === plan) { at[j] = hit; return; }
-    at[j] = linkFor(j, homeEle, R);
-    if (at[j].m !== null) {
-      at[j].lostBelow = linkFloor(j, homeEle, R, 0);
-      at[j].fullFrom = linkFloor(j, homeEle, R, WEAK_DB);
-    }
-    at[j].ray = j;                                       // the ray that decides (radio obstacle list)
-    at[j].plan = plan;
+    at[j] = linkRay(j, homeEle, R);
     cache.set(j, at[j]);
   });
   let k = 0;
@@ -500,17 +542,20 @@ function linkMargins(homeEle) {
 // Each building is credited with the route samples whose link is weak or lost and whose deciding
 // ray has it as main edge; the list shows the OBST_SHOW that ruin the most route (km).
 const OBST_MERGE_M = 30, OBST_SHOW = 3, OBST_STRIP_GAP_M = 40;   // strip: gaps up to this are joined
-function mainEdge(j, homeEle, R) {   // same geometry as linkFor, at the planned altitude
-  if (profOf(j).incomplete) return null;
+function mainEdge(j, homeEle, R) {   // same geometry as linkProf, at the planned altitude
+  const P = profOf(j);
+  if (P.h && !P.top) prepare(P);
+  if (P.incomplete) return null;
   const cache = rayCache(homeEle, R).edge, tg = M.pts[j], hit = cache.get(j);
   if (hit && hit.plan === tg.plan) return hit.e;
   const lam = 299.792458 / R.f, A = homeEle + HOME_AGL, B = tg.plan;
-  const D = Math.max(rayGeom(M.homePt, tg).D, 1), P = profOf(j), Hc = bulged(P, D);
-  const e = worstEdge(P, Hc, 0, A, D, B, lam, IGNORE_M, IGNORE_M);
+  const D = Math.max(rayGeom(M.homePt, tg).D, 1);
+  const e = {};
+  worstEdge(e, P, D, 0, A, D, B, lam, IGNORE_M, IGNORE_M, -1);
   let out = null;
-  if (e.i >= 0 && e.v > -0.78) {   // else: no diffraction loss on this ray
+  if (e.v > -0.78) {   // else: no diffraction loss on this ray
     const f = e.x / D, h = M.homePt;
-    out = { lat: h.lat + (tg.lat - h.lat) * f, lon: h.lon + (tg.lon - h.lon) * f, H: P.H[e.i], db: J(e.v), dHome: e.x };
+    out = { lat: h.lat + (tg.lat - h.lat) * f, lon: h.lon + (tg.lon - h.lon) * f, H: e.H, db: J(e.v), dHome: e.x };
   }
   cache.set(j, { plan: tg.plan, e: out });
   return out;
@@ -524,7 +569,7 @@ function radioObstacles(home, lk) {
   // groups by grid square (OBST_MERGE_M across): only the 9 squares around an edge can hold a group
   // within OBST_MERGE_M of it; of those, the oldest group wins, as when every group was checked
   const ky = 110574, kx = 111320 * Math.cos(M.homePt.lat * Math.PI / 180), grid = new Map();
-  const cell = (a, b) => `${a},${b}`;
+  const cell = (a, b) => a * 4194304 + b;
   edges.forEach(([j, e]) => {   // strongest edge first: it names the building
     const cx = Math.floor(e.lon * kx / OBST_MERGE_M), cy = Math.floor(e.lat * ky / OBST_MERGE_M);
     let g = null;
@@ -1327,7 +1372,9 @@ function draw() {
 }
 
 async function request(url, options) {
-  const res = await fetch(url, options), body = await res.json();
+  const res = await fetch(url, options);
+  if (/octet-stream/.test(res.headers.get('Content-Type'))) return res.arrayBuffer();   // a line of sight (losFile)
+  const body = await res.json();
   if (!res.ok) throw new Error(body.error);
   return body;
 }
@@ -1369,55 +1416,69 @@ function matchingLos(r, m) {
   }
   return r;
 }
-// Each ray's profile, kept as two typed arrays {d, H} (8 bytes a number; an object per point took
-// about 6x the memory: a 16 km route used 390 MB). 0.5 sends [distances, heights] (runs of equal
-// height: start and end of each, its height twice), later versions ("v": 3) [boundaries, heights] in
-// whole decimetres (each run's start then the ray's end, one height per run: half the numbers),
-// "max" (and in v3 "ob") as 0 where it is the same as "city"; older saves have [{d, H}, ...] lists,
-// and the oldest one profile table without sources.
-function compactRuns(d, H, incomplete, step) {
-  // Coalesce equal adjacent runs before sampling. Redundant boundaries cannot change the result.
-  let n = 0;
-  for (let i = 0; i + 1 < d.length; i += 2) {
-    if (n && d[n - 1] === d[i] && H[n - 1] === H[i]) d[n - 1] = d[i + 1];
-    else {
-      d[n] = d[i]; H[n++] = H[i];
-      d[n] = d[i + 1]; H[n++] = H[i + 1];
-    }
+// A line of sight as the app keeps it: r.prof[source][sample] = a ray's profile (stepProf). Since 0.58
+// it comes as bytes (losFile); up to 0.579 as text, still read for the saved missions: per ray
+// [boundaries, heights] of runs of equal height in whole decimetres ("v": 3), [start and end of each
+// run, its height twice] in metres (0.5), [{d, H}, ...] points before, and first one table without sources.
+const SOURCES = ['city', 'ob', 'max'];
+// The format is described in los_profiles.py. The heights are used where they are, not copied.
+function losFile(buf) {
+  const n = new DataView(buf).getUint32(0, true), r = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, n)));
+  const s = r.steps;
+  let pos = 4 + n;
+  const read = (Type, m) => { const a = new Type(buf, pos, m); pos += a.byteLength; return a; };
+  const ids = read(Int32Array, s.rays), steps = read(Int32Array, s.rays), ends = read(Int32Array, s.rays);
+  const own = read(Uint8Array, s.rays);
+  pos += -s.rays & 3;
+  const [city, ob, max] = s.total.map(m => read(s.wide ? Int32Array : Int16Array, m));
+  if (pos !== buf.byteLength) throw new Error('the line of sight file is damaged');
+  r.prof = { city: {}, ob: {}, max: {} };
+  for (let i = 0, c = 0, o = 0, x = 0; i < s.rays; i++) {
+    const m = steps[i], end = ends[i] / 10, P = stepProf(city, c, m, s.bin_m, end), j = ids[i];
+    c += m;
+    r.prof.city[j] = r.prof.ob[j] = r.prof.max[j] = P;   // the other two only where they differ
+    if (own[i] & 1) { r.prof.ob[j] = stepProf(ob, o, m, s.bin_m, end); o += m; }
+    if (own[i] & 2) { r.prof.max[j] = stepProf(max, x, m, s.bin_m, end); x += m; }
   }
-  return { d: n === d.length ? d : d.subarray(0, n), H: n === H.length ? H : H.subarray(0, n), incomplete,
-    step: Number.isFinite(step) && step >= 0.1 ? step : 5 };
+  return r;
 }
-function compactProf(x, step = 5) {
-  if (!x) return EMPTY_PROF;
-  if (x.d instanceof Float64Array) return x;
-  if (Array.isArray(x) && x.length === 2 && Array.isArray(x[0]) && Array.isArray(x[1])
-      && x[0].length === x[1].length + 1) {   // "v": 3: run boundaries (one more), one height per run, in dm
-    const [b, h] = x, n = h.length, d = new Float64Array(2 * n), H = new Float64Array(2 * n);
-    let incomplete = false;
-    for (let k = 0; k < n; k++) {
-      d[2 * k] = b[k] / 10; d[2 * k + 1] = b[k + 1] / 10;
-      H[2 * k] = H[2 * k + 1] = h[k] === null ? NaN : h[k] / 10;
-      if (h[k] === null && b[k + 1] / 10 > IGNORE_M && b[k] / 10 < b[n] / 10 - IGNORE_M) incomplete = true;
-    }
-    return compactRuns(d, H, incomplete, step);
+// runs of equal height (boundaries b, one more than heights h, null = no terrain data), both in dm
+function runProf(b, h, step) {
+  const n = h.length, end = b[n] / 10;
+  if (!n) return EMPTY_PROF;
+  const at = b.map(v => Math.round(v / 10 / step));
+  at[n] = Math.max(at[n - 1] + 1, Math.ceil(end / step - 1e-9));
+  if (b.every((v, k) => k === n || (Math.abs(v / 10 - at[k] * step) < 0.06 && at[k] < at[k + 1]))) {
+    const all = new Int32Array(at[n]);
+    h.forEach((v, k) => all.fill(v === null ? GAP : v, at[k], at[k + 1]));
+    return stepProf(all, 0, at[n], step, end);
   }
-  if (Array.isArray(x) && x.length === 2 && Array.isArray(x[0]) && Array.isArray(x[1])) {   // v2: start, end of each run
-    const d = Float64Array.from(x[0]), H = Float64Array.from(x[1], v => v === null ? NaN : v), end = d[d.length - 1];
-    let incomplete = false;   // null (missing terrain) must never read as 0 m
-    for (let k = 0; k + 1 < H.length; k += 2)
-      if (Number.isNaN(H[k]) && d[k + 1] > IGNORE_M && d[k] < end - IGNORE_M) incomplete = true;
-    return compactRuns(d, H, incomplete, step);
-  }
-  if (Array.isArray(x)) return { d: Float64Array.from(x, p => p.d), H: Float64Array.from(x, p => p.H) };
-  return EMPTY_PROF;
+  const d = [], H = [];   // another step length than the check says: every boundary, and points between them
+  let incomplete = false;
+  h.forEach((v, k) => {
+    const from = b[k] / 10, to = b[k + 1] / 10;
+    if (v === null) { if (to > IGNORE_M && from < end - IGNORE_M) incomplete = true; return; }
+    for (let x = from; x < to; x += step) { d.push(x); H.push(v / 10); }
+    d.push(to); H.push(v / 10);
+  });
+  return { d: Float64Array.from(d), H: Float64Array.from(H), incomplete };
+}
+function savedProf(x, step) {
+  if (!Array.isArray(x)) return EMPTY_PROF;
+  if (x.length !== 2 || !Array.isArray(x[0])) return { d: Float64Array.from(x, p => p.d), H: Float64Array.from(x, p => p.H) };
+  const [d, h] = x;
+  if (d.length === h.length + 1) return runProf(d, h, step);
+  const starts = h.map((_, k) => 2 * k).filter(k => k < h.length);
+  return runProf([...starts.map(k => Math.round(d[k] * 10)), Math.round(d[d.length - 1] * 10)],
+    starts.map(k => h[k] === null ? null : Math.round(h[k] * 10)), step);
 }
 function unpackLos(r) {
+  if (r instanceof ArrayBuffer) return losFile(r);
   if (!r || !r.prof) return r;
-  const SRC = ['city', 'ob', 'max'];
-  const table = t => { const out = {}; for (const [j, x] of Object.entries(t)) out[j] = compactProf(x, r.info?.bin_m); return out; };
-  if (!Object.keys(r.prof).some(k => SRC.includes(k))) { r.prof = table(r.prof); return r; }   // oldest saves
-  for (const src of SRC) if (r.prof[src]) r.prof[src] = table(r.prof[src]);
+  const step = r.info?.bin_m >= 0.1 ? r.info.bin_m : 5;
+  const table = t => { const out = {}; for (const [j, x] of Object.entries(t)) out[j] = savedProf(x, step); return out; };
+  if (!Object.keys(r.prof).some(k => SOURCES.includes(k))) { r.prof = table(r.prof); return r; }   // oldest saves
+  for (const src of SOURCES) if (r.prof[src]) r.prof[src] = table(r.prof[src]);
   // 0 = same as city (sent once): "max" since 0.5, "ob" too since "v": 3
   for (const src of r.v >= 3 ? ['max', 'ob'] : ['max']) {
     const t = r.prof[src];
@@ -1712,6 +1773,11 @@ $('saved').onchange = async () => {
   const id = beginDocument();
   try {
     const m = await request('/api/mission/' + key);
+    m.los = null;
+    if (m.has_los && id === documentId) {
+      say('banner', 'Opening the saved line of sight…');
+      try { m.los = unpackLos(await request('/api/mission_los/' + key)); } catch (e) { trace('saved_los', { error: String(e.message).slice(0, 200) }); }
+    }
     if (id !== documentId) return;
     const h = m.home_pt;
     homeOverride = h && !['WP1', 'mission file'].includes(h.src) ? { ...h, alt: m.home_alt ?? null } : null;
@@ -1727,7 +1793,7 @@ $('saved').onchange = async () => {
       m.home_alt = null; m.los = null;
       losMsg = 'Saved by 0.578 with a waypoint altitude as the home height. Calculate now works the line of sight out again.';
     }
-    LOS = matchingLos(unpackLos(m.los || null), m);
+    LOS = matchingLos(m.los, m);
     show(m);
     if (mapHome && !sameHome(mapHome, M.homePt)) $('homeinfo').textContent += ' · of this saved check, not the one you set on the map';
     losButton(); updateEstimate();

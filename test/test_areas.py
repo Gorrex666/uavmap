@@ -1,6 +1,7 @@
 """Downloaded areas (areas.py): the same maxima as Earth Engine, no Earth Engine for what they cover."""
 import json
 import math
+import os
 import sys
 import tempfile
 import unittest
@@ -150,7 +151,12 @@ class AreaTest(unittest.TestCase):
             tgs.append(tg)
             Ds.append(dist)
         bm, w = 5.0, 15.0
-        ob, g = areas.los_bins(a, h0, tgs, Ds, bm, w)
+        # both ways: native/fast.c, and numpy in batches
+        ends = [np.array([t[k] for t in tgs]) for k in ("lon", "lat")]
+        ob, g = areas.los_bins(a, h0, *ends, Ds, bm, w)
+        with patch.dict(os.environ, {"UAVMAP_NO_FAST": "1"}), patch.object(areas, "BATCH", 20_000):
+            for mine, numpys in zip((ob, g), areas.los_bins(a, h0, *ends, Ds, bm, w)):
+                np.testing.assert_array_equal(mine, numpys)
         at = 0
         for tg, D in zip(tgs, Ds):
             nb = max(1, math.ceil(D / bm - 1e-9))
@@ -237,18 +243,16 @@ class AreaTest(unittest.TestCase):
         self.assertTrue(areas.holds(wps, h0, "fabdem"))
         self.assertFalse(areas.holds(wps, dict(h0, lon=h0["lon"] - 0.2), "fabdem"))   # home far outside
         self.assertFalse(areas.holds(wps, h0, "copernicus"))
-        pts, _ = analysis.sample_route(wps)
-        items = [(j, analysis.ray_geom(h0, pts[j])["D"]) for j in range(0, len(pts), 3)]
         seen = []
 
-        def progress(done, total):
-            seen.append((done, total))
-            if len(seen) == 2:
-                raise analysis.Stopped("newer check")
-        with patch.object(areas, "BATCH", 20_000), self.assertRaises(analysis.Stopped):
-            areas.los(h0, pts, items, 5.0, 15.0, "fabdem", analysis.run_parallel, 2, progress=progress)
-        self.assertEqual(seen[0][1], len(items))
-        self.assertTrue(0 < seen[0][0] < seen[1][0] < len(items))
+        def progress(stage, done, total):
+            if stage == "profiles":
+                seen.append((done, total))
+                if len(seen) == 3:
+                    raise analysis.Stopped("newer check")
+        with patch.object(analysis, "BATCH_STEPS", 20_000), self.assertRaises(analysis.Stopped):
+            analysis.line_of_sight(MISSION, progress=progress)
+        self.assertTrue(0 == seen[0][0] < seen[1][0] < seen[2][0] < seen[2][1], seen)
 
     # ------------------------------------------------------------ download: tiles put together right
     def test_download_puts_the_tiles_together(self):

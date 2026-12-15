@@ -98,6 +98,8 @@ fi
 
 step "4/6 Checks"
 .venv/bin/python -c "import ee, shapely, shapefile, PIL, numpy; print('Python libraries: OK')"
+# the line of sight in C: ready for 64-bit PCs; on others it is compiled here if there is a compiler
+.venv/bin/python fast.py || { command -v cc >/dev/null && .venv/bin/python fast.py build; } || echo "That is fine, only slower."
 if [ -n "$NEW_DIALOUT" ]; then echo "Radio over USB: allowed now. Log out and in once (or restart the PC) before using it."
 elif id -nG "$USER" | grep -qw dialout; then echo "Radio over USB (serial port access): OK"
 else echo "For telemetry from the radio over USB run once: sudo usermod -aG dialout $USER   (then log out and in)"; fi

@@ -27,6 +27,7 @@ import uuid
 
 import numpy as np
 
+import fast
 from paths import DATA
 
 DIR = DATA / "areas"
@@ -41,6 +42,8 @@ MAX_KM2 = 1000     # largest area (30 x 33 km): about 125 MB in memory (250 MB i
 MIN_KM2 = 0.01
 KX, KY = 111320.0, 110574.0   # metres per degree of longitude (x cos lat) and of latitude, as analysis.py
 BATCH = 400_000    # samples per batch: about 50 MB at the peak, per thread (up to 8: [performance] threads)
+
+CLIPPED = "This older offline area may have clipped heights. Download it again to check this route."
 
 _lock = threading.Lock()
 _cache = {}        # id -> Area (loaded grids), the last few used
@@ -162,7 +165,7 @@ class Area:
         v = np.full(len(r), NODATA, self.ob.dtype)
         v[ok] = self.ob[r[ok], c[ok]]
         if self.ob.dtype.itemsize == 2 and np.any(v == 32767):
-            raise ValueError("This older offline area may have clipped heights. Download it again to check this route.")
+            raise ValueError(CLIPPED)
         return np.where(v == NODATA, -np.inf, v / SCALE)
 
     def g_at(self, lon, lat):
@@ -213,29 +216,39 @@ def owner(boxes, ground):
 
 
 # ---------------------------------------------------------------- line of sight
-def ray_boxes(h0, tgs, margin_m):
-    """Each ray's box (both ends) grown by margin_m."""
-    tlon = np.array([t["lon"] for t in tgs], float)
-    tlat = np.array([t["lat"] for t in tgs], float)
+def ray_boxes(h0, tlon, tlat, margin_m):
+    """The box of each ray from h0 to (tlon, tlat), grown by margin_m."""
     mx = margin_m / (KX * math.cos(math.radians(h0["lat"])))
     my = margin_m / KY
     return np.column_stack((np.minimum(tlon, h0["lon"]) - mx, np.minimum(tlat, h0["lat"]) - my,
                             np.maximum(tlon, h0["lon"]) + mx, np.maximum(tlat, h0["lat"]) + my))
 
 
-def los_bins(area, h0, tgs, Ds, bm, half_w):
-    """Like Earth Engine in analysis.query_los_ee(): per ray and bm step along it, the highest
-    obstacle and ground inside the strip (half_w each side). All rays' steps in a row, as
-    analysis.local_ground_bins_many() (NaN where nothing was read)."""
+def los_bins(area, h0, tlon, tlat, Ds, bm, half_w):
+    """Like Earth Engine in analysis.query_los_ee(): per ray from h0 to (tlon, tlat) and bm step along
+    it, the highest obstacle and ground inside the strip (half_w each side). All rays' steps in a
+    row, as analysis.local_ground_bins_many() (NaN where nothing was read)."""
     Ds = np.asarray(Ds, float)
     nb = np.maximum(1, np.ceil(Ds / bm - 1e-9).astype(np.int64))
-    starts = np.cumsum(nb) - nb
     kx = KX * math.cos(math.radians(h0["lat"]))
-    tlon = np.array([t["lon"] for t in tgs], float)
-    tlat = np.array([t["lat"] for t in tgs], float)
+    offs = np.linspace(-half_w, half_w, int(math.ceil(2 * half_w / SAMPLE_M)) + 1)
+    L = fast.lib()
+    if L:
+        got, clipped = fast.area_rays(L, area, h0, kx, KY, tlon, tlat, Ds, nb, bm, offs, SAMPLE_M, NODATA)
+        if clipped:
+            raise ValueError(CLIPPED)
+        return got
+    size = np.cumsum((Ds / SAMPLE_M + 2) * len(offs))   # numpy: batches of about BATCH samples
+    cuts = np.searchsorted(size, np.arange(BATCH, size[-1], BATCH)) + 1 if len(size) else []
+    parts = [_los_bins(area, h0, tlon[r], tlat[r], Ds[r], nb[r], bm, offs, kx)
+             for r in np.split(np.arange(len(Ds)), cuts) if len(r)]
+    return tuple(np.concatenate([p[k] for p in parts]) for k in (0, 1)) if parts else (np.zeros(0), np.zeros(0))
+
+
+def _los_bins(area, h0, tlon, tlat, Ds, nb, bm, offs, kx):
+    starts = np.cumsum(nb) - nb
     Dm = np.maximum(Ds, 1e-9)
     ux, uy = (tlon - h0["lon"]) * kx / Dm, (tlat - h0["lat"]) * KY / Dm
-    offs = np.linspace(-half_w, half_w, int(math.ceil(2 * half_w / SAMPLE_M)) + 1)
     nr = np.ceil(Ds / SAMPLE_M).astype(np.int64) + 1          # along the ray, both ends included
     # samples in order (ray, along, across): their step number never goes down, so each step's
     # highest value is one maximum.reduceat
@@ -253,54 +266,6 @@ def los_bins(area, h0, tgs, Ds, bm, half_w):
     ob[key[first]] = np.maximum.reduceat(area.ob_at(lon, lat), first)
     g[key[first]] = np.maximum.reduceat(area.g_at(lon, lat), first)
     return np.where(np.isfinite(ob), ob, np.nan), np.where(np.isfinite(g), g, np.nan)
-
-
-def los(h0, pts, items, bm, half_w, ground, run_parallel=None, workers=1, progress=None):
-    """Rays [(j, D)] that lie inside a downloaded area: {j: (obstacle per step, ground per step)},
-    the shape of analysis.query_los_ee(). Rays not inside one are left out (Earth Engine).
-    progress(rays done, rays): after each batch; it may raise to stop the work."""
-    if not items:
-        return {}
-    who = owner(ray_boxes(h0, [pts[j] for j, _ in items], half_w + STEP_M), ground)
-    out = {}
-    total = sum(a is not None for a in who)
-    done_before = 0
-    for area_id in sorted({a for a in who if a is not None}):
-        area = load(area_id)
-        mine = [it for it, a in zip(items, who) if a == area_id]
-        batches, cur, size = [], [], 0
-        for j, D in mine:   # batches of about BATCH samples
-            cur.append((j, D))
-            size += (D / SAMPLE_M + 1) * (2 * half_w / SAMPLE_M + 2)
-            if size >= BATCH:
-                batches.append(cur)
-                cur, size = [], 0
-        if cur:
-            batches.append(cur)
-
-        def one(batch):
-            Ds = [D for _, D in batch]
-            ob, g = los_bins(area, h0, [pts[j] for j, _ in batch], Ds, bm, half_w)
-            res, at = {}, 0
-            for (j, D) in batch:
-                n = max(1, int(math.ceil(D / bm - 1e-9)))
-                res[j] = (ob[at:at + n], g[at:at + n])
-                at += n
-            return res
-        sizes = [len(b) for b in batches]
-        tick = progress and (lambda m: progress(done_before + sum(sizes[:m]), total))
-        if run_parallel:
-            parts = run_parallel(one, batches, workers, done=tick)
-        else:
-            parts = []
-            for m, b in enumerate(batches):
-                parts.append(one(b))
-                if tick:
-                    tick(m + 1)
-        for part in parts:
-            out.update(part)
-        done_before += len(mine)
-    return out
 
 
 # ---------------------------------------------------------------- route check
@@ -557,7 +522,12 @@ def compare(mission_file, area_id=None, rays=40):
         global usable
         keep = usable
         usable = lambda ground: [m for m in keep(ground) if m["id"] == area_id]   # noqa: E731
-    local = los(h0, pts, items, analysis.P["bin_m"], analysis.P["los_half_w"], analysis.GROUND)
+    bm, half_w, local = analysis.P["bin_m"], analysis.P["los_half_w"], {}
+    for j, D in items:
+        end = np.array([pts[j]["lon"]]), np.array([pts[j]["lat"]])
+        area, = owner(ray_boxes(h0, *end, half_w + STEP_M), analysis.GROUND)
+        if area is not None:
+            local[j] = los_bins(load(area), h0, *end, [D], bm, half_w)
     if not local:
         print("No ray of this mission is inside a downloaded area.")
         return

@@ -133,13 +133,12 @@ class MissionAndTerrainTest(unittest.TestCase):
 
     def test_equal_sources_are_encoded_once_but_different_sources_stay_distinct(self):
         g = np.arange(a.n_bins(1000), dtype=float)
-        with patch.object(a, "profile_heights", wraps=a.profile_heights) as encode:
-            row, = a.build_profiles_many({}, [{}], [1000], [None], g, g + 2, as_json=True)
-        self.assertEqual(encode.call_count, 1)
-        self.assertIs(row["ob"], row["city"])
-        self.assertIs(row["max"], row["city"])
-        other, = a.build_profiles_many({}, [{}], [1000], [None], g, g - 1, as_json=True)
-        self.assertNotEqual(other["ob"], other["max"])
+        ends = dict(lat=0, lon=0), np.zeros(1), np.zeros(1), [1000]
+        with patch.object(a, "CITY", None):
+            same = a.build_profiles_many(*ends, [None], g, g + 2)
+            other = a.build_profiles_many(*ends, [None], g, g - 1)
+        self.assertEqual([len(h) for h in same.h], [len(g), 0, 0])
+        self.assertEqual([len(h) for h in other.h], [len(g), 0, len(g)])   # "max" is the ground here
 
     def test_old_analysis_cannot_change_the_recorded_selection(self):
         with patch.object(app, "current", None), patch.object(app, "selection_id", None):

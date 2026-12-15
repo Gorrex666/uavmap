@@ -39,7 +39,7 @@ function page() {
     part('function homeAlt()', 'function homeInfo()'),
     part('function obsFor(', 'function source('),
     part('function staleHeights(', '// radio obstacle list'),
-    part('function sameHome(', '// Each ray'),
+    part('function sameHome(', '// A line of sight as the app keeps it'),
     part('async function calcLos()', '// drop the old mission'),
     part('function beginDocument()', '// home: null'),
     part('function uavHome()', '// line of sight progress at the top left'),
@@ -279,12 +279,19 @@ test('a mission opened after arming gets the arm point; a home set on the map st
 test('a check saved by 0.578 with a waypoint altitude as home height is not trusted', async () => {
   const p=page();
   const check=v=>({text:'S',result_version:v,wps:[{lat:1,lon:1,alt:90},{lat:2,lon:1,alt:80}],home_pt:{src:'WP1',lat:1,lon:1},home:20,
-    home_alt:null,alt_mode:'auto',los:{home_pt:{lat:1,lon:1},info:{terrain_coverage:true,alt:{home_alt:90,alt_mode:'rel'}}}});
-  const open=async m=>{ p.request=async()=>m; p.$('saved').value='s'; await p.$('saved').onchange(); };
+    home_alt:null,alt_mode:'auto',has_los:true});
+  const los={home_pt:{lat:1,lon:1},info:{terrain_coverage:true,alt:{home_alt:90,alt_mode:'rel'}}};
+  let broken=false;
+  const open=async m=>{
+    p.request=async url=>{ if (!url.startsWith('/api/mission_los/')) return m; if (broken) throw Error('damaged'); return los; };
+    p.$('saved').value='s'; await p.$('saved').onchange();
+  };
   await open(check(6));
   assert.equal(p.LOS,null); assert.equal(p.$('home').value,''); assert.match(p.losMsg,/0\.578/);
   await open(check(7));                    // the heights of the line of sight saved with the check come back
   assert.ok(p.LOS); assert.equal(p.$('home').value,'90'); assert.equal(p.$('mode').value,'rel');
+  broken=true; await open(check(7));       // its file cannot be read: the route check still opens, without it
+  assert.equal(p.LOS,null); assert.ok(p.M); assert.match(p.losMsg,/No saved line of sight/);
 });
 
 test('on a JUMP route the card holds the waypoint that was moved, at the right visit', () => {

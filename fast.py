@@ -1,0 +1,291 @@
+"""The heavy loops in C (native/fast.c), loaded with ctypes. Optional: without the library the
+same work is done in numpy (rays.py, analysis.py), with the same results, about 20x slower.
+
+The library lies ready in native/ for 64-bit Linux; the Windows installers bring their own, built
+by GitHub (.github/workflows/release.yml). Another system, or after a change of fast.c:
+    python3 fast.py build      (needs a C compiler)
+    python3 fast.py            says which one is used (exit code 1: none)
+UAVMAP_NO_FAST=1 in the environment switches it off.
+"""
+import ctypes
+import hashlib
+import math
+import os
+import platform
+import struct
+import subprocess
+import sys
+import threading
+from ctypes import POINTER, Structure, c_char_p, c_double, c_int, c_int32, c_int64, c_void_p
+from pathlib import Path
+
+import numpy as np
+
+from paths import APP, WINDOWS
+
+NATIVE = APP / "native"
+SOURCE = NATIVE / "fast.c"
+SAVED = {"lib": None, "note": None}
+_lock = threading.Lock()
+
+
+def source_id():
+    """Which fast.c a library was built from (line ends do not count: git changes them on Windows)."""
+    return hashlib.sha256(SOURCE.read_bytes().replace(b"\r\n", b"\n")).hexdigest()[:16]
+
+
+def library():
+    """The library's file for this computer."""
+    bits = struct.calcsize("P") * 8
+    if WINDOWS:
+        return NATIVE / f"fast-windows-{bits}bit.dll"
+    machine = {"amd64": "x86_64"}.get(platform.machine().lower(), platform.machine().lower())
+    return NATIVE / f"fast-{sys.platform}-{machine}-{bits}bit.so"
+
+
+class CityC(Structure):
+    _fields_ = [(k, c_void_p) for k in ("X", "Y", "h", "box", "nxt", "bstart", "cell_start", "cell_b")] \
+        + [("cx", c_double), ("cy", c_double)] \
+        + [(k, c_int32) for k in ("i_min", "j_min", "ni", "nj", "n", "max_vertices")]
+
+
+class RaysC(Structure):
+    _fields_ = [("n", c_int32)] \
+        + [(k, c_void_p) for k in ("ux", "uy", "D", "dlon", "dlat", "first")] \
+        + [(k, c_double) for k in ("lon0", "lat0", "kx", "ky", "w", "bm", "suspect")] \
+        + [("all_city", c_int32), ("gin", c_void_p), ("obin", c_void_p), ("grid", c_void_p)] \
+        + [(k, c_double) for k in ("glon0", "glat1", "gstep")] \
+        + [("rows", c_int32), ("cols", c_int32), ("cov", c_void_p), ("cov_cell", c_double),
+           ("cov_x0", c_int64), ("cov_y0", c_int64), ("cov_rows", c_int32), ("cov_cols", c_int32),
+           ("has_city", c_int32), ("city", CityC),
+           ("height", c_void_p * 3), ("own", c_void_p), ("tallest", c_void_p), ("total", c_int64 * 3),
+           ("wide", c_int32)]
+
+
+class AreaC(Structure):
+    _fields_ = [("ob", c_void_p), ("g", c_void_p)] \
+        + [(k, c_double) for k in ("lon0", "lat1", "dlon", "dlat", "glon0", "glat1", "gstep")] \
+        + [(k, c_int32) for k in ("rows", "cols", "grows", "gcols", "wide", "nodata")]
+
+
+def _open(path):
+    lib = ctypes.CDLL(str(path))
+    P, D, I, L = c_void_p, c_double, c_int32, c_int64
+    for name, args, res in (
+            ("uf_source", [], c_char_p),
+            ("uf_size", [I], I),
+            ("uf_rays", [POINTER(RaysC)], c_int),
+            ("uf_full_city", [I, P, P, P, D, D, P, D, L, L, I, I, P], None),
+            ("uf_reach", [I, P, P, P, D, D, P, I, I, D, D, D, P, P], None),
+            ("uf_select", [I, P, P, P, P, P, P, D, D, D, D, P], I),
+            ("uf_strips", [I, P, P, P, D, D, D, D, POINTER(CityC), P, P, P, P], c_int),
+            ("uf_near", [D, D, D, D, D, D, D, POINTER(CityC), P], I),
+            ("uf_area_rays", [POINTER(AreaC), I, P, P, P, P, D, D, D, D, D, P, I, D, P, P], c_int)):
+        f = getattr(lib, name)
+        f.argtypes, f.restype = args, res
+    for k, struct_ in enumerate((CityC, RaysC, AreaC)):   # the same layout here and there, or a call would crash
+        if lib.uf_size(k) != ctypes.sizeof(struct_):
+            raise OSError(f"{struct_.__name__} differs between fast.py and {path.name}")
+    return lib
+
+
+def lib():
+    """The loaded library, or None: numpy is used."""
+    if os.environ.get("UAVMAP_NO_FAST") == "1":
+        return None
+    with _lock:
+        if SAVED["note"] is None:
+            path = library()
+            try:
+                if not path.is_file():
+                    raise OSError(f"{path.name} is not there")
+                got = _open(path)
+                made = got.uf_source().decode()
+                if not SOURCE.is_file() or made != source_id():   # never run one built from another fast.c
+                    raise OSError(f"{path.name} is not from this fast.c")
+                SAVED.update(lib=got, note="C")
+            except (OSError, AttributeError) as e:
+                SAVED.update(lib=None, note=str(e)[:200])
+        return SAVED["lib"]
+
+
+def note():
+    """Which library is used, or why none is."""
+    if os.environ.get("UAVMAP_NO_FAST") == "1":
+        return "switched off (UAVMAP_NO_FAST)"
+    return library().name if lib() else SAVED["note"]
+
+
+def build(out=None):
+    """Compile native/fast.c for this computer. Only instructions every processor of its kind has."""
+    out = Path(out or library())
+    if WINDOWS:   # Microsoft's compiler, found by setuptools (GitHub's Windows computers have it)
+        from setuptools._distutils.ccompiler import new_compiler
+        import tempfile
+        cc = new_compiler(compiler="msvc")
+        with tempfile.TemporaryDirectory() as tmp:
+            objs = cc.compile([str(SOURCE)], output_dir=tmp, macros=[("SOURCE_ID", source_id())],
+                              extra_preargs=["/O2", "/fp:precise"])
+            cc.link_shared_object(objs, str(out))
+    else:
+        for cc in (os.environ.get("CC"), "cc", "gcc", "clang"):
+            if not cc:
+                continue
+            cmd = [cc, "-std=c99", "-O2", "-fPIC", "-shared", "-fvisibility=hidden", "-ffp-contract=off",
+                   "-DSOURCE_ID=" + source_id(), "-o", str(out) + ".tmp", str(SOURCE), "-s"]
+            try:
+                subprocess.run(cmd, check=True)
+            except FileNotFoundError:
+                continue
+            os.replace(str(out) + ".tmp", out)
+            break
+        else:
+            raise SystemExit("No C compiler found (Linux Mint: sudo apt-get install gcc libc6-dev).")
+    _open(out)
+    print(f"built {out} ({out.stat().st_size // 1024} KB)")
+    return out
+
+
+# ------------------------------------------------------------------------- the calls
+def ptr(a):
+    return a.ctypes.data
+
+
+def city_c(e, X, Y, box):
+    """The C view of rays.Edges e, its vertices and boxes in the units of X, Y. Keep them alive."""
+    g = e.tight()
+    c = CityC(ptr(X), ptr(Y), ptr(e.h), ptr(box), ptr(e.nxt), ptr(e.bstart), ptr(g.start), ptr(g.b), e.cx, e.cy,
+              g.i_min, g.j_min, g.ni, g.nj, e.n, e.max_vertices)
+    c.keep = (e, g, X, Y, box)
+    return c
+
+
+class Frame:
+    """The city's outlines around one home, for the rays from it (metres east and north of it)."""
+    def __init__(self, e, h0, kx, ky):
+        X, Y = (e.vx - h0["lon"]) * kx, (e.vy - h0["lat"]) * ky
+        box = np.ascontiguousarray(np.column_stack(((e.box[:, :2] - h0["lon"]) * kx, (e.box[:, 2:] - h0["lat"]) * ky)))
+        self.c = city_c(e, X, Y, box)
+
+
+def rays(L, h0, kx, ky, half_w, bm, lon, lat, D, steps, suspect, frame=None, all_city=False, ground=None,
+         given=None, cover=None):
+    """Profiles of a batch of rays from h0 to (lon, lat), D metres away, steps per ray (analysis.bins_of).
+    frame: the buildings (Frame); ground: the city's ground grid (whole rays inside the city), or
+    given = (ground, obstacle) per step, all rays in a row; cover: City.cover_grid().
+    Returns (own, [city, ob, max], tallest) as los_profiles.Block holds them."""
+    n, total = len(D), int(steps.sum())
+    dlon, dlat = lon - h0["lon"], lat - h0["lat"]
+    Dm = np.maximum(D, 1e-9)
+    first = np.concatenate(([0], np.cumsum(steps, dtype=np.int64)))
+    keep = [np.ascontiguousarray(a, float) for a in (dlon * kx / Dm, dlat * ky / Dm, D, dlon, dlat)]
+    q = RaysC()
+    q.n = n
+    q.ux, q.uy, q.D, q.dlon, q.dlat = map(ptr, keep)
+    q.first = ptr(first)
+    q.lon0, q.lat0, q.kx, q.ky, q.w, q.bm, q.suspect, q.all_city = h0["lon"], h0["lat"], kx, ky, half_w, bm, suspect, all_city
+    if given is not None:
+        given = [np.ascontiguousarray(a, float) for a in given]
+        q.gin, q.obin = map(ptr, given)
+    else:
+        grid = ground.grid32()
+        q.grid, q.glon0, q.glat1, q.gstep = ptr(grid), ground.lon0, ground.lat1, ground.step
+        q.rows, q.cols = grid.shape
+    if cover is not None:
+        cells, x0, y0, size = cover
+        q.cov, q.cov_x0, q.cov_y0, q.cov_cell = ptr(cells), int(x0), int(y0), size
+        q.cov_rows, q.cov_cols = cells.shape
+    if frame is not None:
+        q.has_city, q.city = 1, frame.c
+    own, tallest = np.empty(n, np.uint8), np.empty(n)
+    q.own, q.tallest = ptr(own), ptr(tallest)
+    for kind in (np.int16, np.int32):
+        h = [np.empty(total, kind) for _ in range(3)]
+        for t in range(3):
+            q.height[t] = ptr(h[t])
+        q.wide = kind is np.int32
+        answer = L.uf_rays(ctypes.byref(q))
+        if answer == 1:
+            raise MemoryError("not enough memory for the line of sight")
+        if answer == 0:   # else: a height over 3,276.7 m, again with 4 bytes
+            break
+    return own, [a if m == total else a[:m].copy() for a, m in zip(h, q.total)], tallest
+
+
+def full_city(L, h0, lon, lat, D, cover):
+    """Per ray: all of it inside full city coverage (analysis.ray_full_city)."""
+    cells, x0, y0, size = cover
+    dlon, dlat, D = (np.ascontiguousarray(a, float) for a in (lon - h0["lon"], lat - h0["lat"], D))
+    out = np.empty(len(D), np.uint8)
+    L.uf_full_city(len(D), ptr(dlon), ptr(dlat), ptr(D), h0["lon"], h0["lat"], ptr(cells), size, int(x0), int(y0),
+                   *cells.shape, ptr(out))
+    return out.astype(bool)
+
+
+def reach(L, grid, xy, A, B, lam):
+    """analysis.danger_reach()"""
+    roof, x0, y0, cell = grid
+    x, y, B, roof = (np.ascontiguousarray(a, float) for a in (xy[:, 0], xy[:, 1], B, roof))
+    D, out = np.hypot(x, y), np.empty(len(x))
+    L.uf_reach(len(x), ptr(x), ptr(y), ptr(B), A, lam, ptr(roof), *roof.shape, x0, y0, cell, ptr(D), ptr(out))
+    return out
+
+
+def select(L, th, reach_, D, slope, d, must, gl, gv, smax, wide):
+    """The adaptive choice of rays in analysis.make_rays()."""
+    a = [np.ascontiguousarray(v, float) for v in (th, reach_, D, slope, d)]
+    must = np.ascontiguousarray(must, np.uint8)
+    out = np.empty(2 * len(d) + 1, np.int32)
+    n = L.uf_select(len(d), *map(ptr, a), ptr(must), gl, gv, smax, wide, ptr(out))
+    return out[:n]
+
+
+def strips(L, e, pts, first, half_w, ky, suspect):
+    """City.strip_max() for many strips, pts (lon, lat) in a row, strip i from first[i] to first[i + 1]:
+    (tallest, suspect, unsure: too close to the edge of the strip to tell, for strip_max_many())."""
+    n = len(first) - 1
+    kx = 111320 * np.cos(np.radians(pts[first[:-1], 1]))
+    out = [np.empty(n) for _ in range(4)]
+    c = city_c(e, e.vx, e.vy, e.box)
+    sure = half_w * math.cos(math.pi / 64) - 0.002   # shapely's circle is a polygon with 64 corners
+    if L.uf_strips(n, ptr(pts), ptr(first), ptr(kx), ky, sure, half_w + 0.02, suspect, ctypes.byref(c), *map(ptr, out)):
+        raise MemoryError("not enough memory for the route check")
+    best, big, maybe, maybe_big = out
+    return best, big, (maybe > best) | (maybe_big > big)
+
+
+def near(L, e, a, b, dist):
+    """Database ids of the buildings within dist metres of the straight line from a to b."""
+    c, out = city_c(e, e.vx, e.vy, e.box), np.empty(e.n + 1, np.int32)
+    kx = 111320 * math.cos(math.radians(a["lat"]))
+    n = L.uf_near(a["lon"], a["lat"], b["lon"], b["lat"], kx, 110574.0, dist, ctypes.byref(c), ptr(out))
+    if n < 0:
+        raise MemoryError("not enough memory for the route check")
+    return e.ids[out[:n]].tolist()
+
+
+def area_rays(L, area, h0, kx, ky, lon, lat, D, steps, bm, offs, sample, nodata):
+    """areas.los_bins(): (obstacle, ground) per step, nan where nothing was read."""
+    ob, g = np.ascontiguousarray(area.ob), np.ascontiguousarray(area.g, np.float32)
+    if ob.dtype not in (np.int16, np.int32):
+        ob = ob.astype(np.int32)
+    a = AreaC(ptr(ob), ptr(g), area.lon0, area.lat1, area.dlon, area.dlat, area.glon0, area.glat1, area.gstep,
+              *ob.shape, *g.shape, ob.itemsize == 4, nodata)
+    Dm = np.maximum(D, 1e-9)
+    ux, uy, D, offs = (np.ascontiguousarray(v, float) for v in (
+        (lon - h0["lon"]) * kx / Dm, (lat - h0["lat"]) * ky / Dm, D, offs))
+    first = np.concatenate(([0], np.cumsum(steps, dtype=np.int64)))
+    got = np.empty(first[-1]), np.empty(first[-1])
+    clipped = L.uf_area_rays(ctypes.byref(a), len(D), ptr(ux), ptr(uy), ptr(D), ptr(first), h0["lon"], h0["lat"], kx, ky,
+                             bm, ptr(offs), len(offs), sample, ptr(got[0]), ptr(got[1]))
+    if clipped == 2:
+        raise MemoryError("not enough memory for the line of sight")
+    return got, bool(clipped)
+
+
+if __name__ == "__main__":
+    if sys.argv[1:2] == ["build"]:
+        build(*sys.argv[2:3])
+    else:
+        print("Fast line of sight:", note() if lib() else f"no, {note()}: numpy is used (same results, slower)")
+        sys.exit(0 if lib() else 1)
