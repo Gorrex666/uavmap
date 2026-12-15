@@ -41,38 +41,58 @@ _lock = threading.Lock()
 
 # ------------------------------------------------------------------------- packing
 class Edges:
-    """All building outlines of the city data as flat arrays (degrees)."""
-    def __init__(self, vx, vy, nxt, bstart, h, box, lat_ref):
+    """All building outlines of the city data as flat arrays (degrees); ids: their database ids."""
+    def __init__(self, vx, vy, nxt, bstart, h, box, lat_ref, ids):
+        self.ids = ids
         self.vx, self.vy, self.nxt, self.bstart, self.h, self.box = vx, vy, nxt, bstart, h, box
         self.n = len(h)
         self.lat_ref = lat_ref
         self.cx = CELL_M / (111320 * math.cos(math.radians(lat_ref)))   # cell size in degrees
         self.cy = CELL_M / 110574
-        gx, gy = self.cx / 2, self.cy / 2   # grow every box by half a cell
-        i0 = np.floor((box[:, 0] - gx) / self.cx).astype(np.int64)
-        i1 = np.floor((box[:, 1] + gx) / self.cx).astype(np.int64)
-        j0 = np.floor((box[:, 2] - gy) / self.cy).astype(np.int64)
-        j1 = np.floor((box[:, 3] + gy) / self.cy).astype(np.int64)
-        self.i_min, self.j_min = (int(i0.min()), int(j0.min())) if self.n else (0, 0)
-        self.ni = int(i1.max()) - self.i_min + 1 if self.n else 1
-        self.nj = int(j1.max()) - self.j_min + 1 if self.n else 1
+        self.max_vertices = int(np.diff(bstart).max(initial=0))
+        self._grids = {}
+        self._grids_lock = threading.Lock()
+
+    def grid(self, grow):
+        """Buildings per cell: each in every cell its box, grown by `grow` cells, touches."""
+        with self._grids_lock:
+            if grow not in self._grids:
+                self._grids[grow] = Grid(self, grow)
+            return self._grids[grow]
+
+    def tight(self):
+        """The index the C library walks (native/fast.c looks at every cell the strip touches)."""
+        return self.grid(0.0)
+
+
+class Grid:
+    def __init__(self, e, grow):
+        box, n = e.box, e.n
+        gx, gy = e.cx * grow, e.cy * grow
+        i0 = np.floor((box[:, 0] - gx) / e.cx).astype(np.int64)
+        i1 = np.floor((box[:, 1] + gx) / e.cx).astype(np.int64)
+        j0 = np.floor((box[:, 2] - gy) / e.cy).astype(np.int64)
+        j1 = np.floor((box[:, 3] + gy) / e.cy).astype(np.int64)
+        self.i_min, self.j_min = (int(i0.min()), int(j0.min())) if n else (0, 0)
+        self.ni = int(i1.max()) - self.i_min + 1 if n else 1
+        self.nj = int(j1.max()) - self.j_min + 1 if n else 1
         ni, nj = i1 - i0 + 1, j1 - j0 + 1
         cnt = (ni * nj).astype(np.intp)   # repeat counts: the platform's index type (32-bit Windows)
-        b = np.repeat(np.arange(self.n), cnt)
+        b = np.repeat(np.arange(n), cnt)
         k = np.arange(cnt.sum()) - np.repeat(np.cumsum(cnt) - cnt, cnt)
         ci = np.repeat(i0, cnt) + k % np.repeat(ni, cnt) - self.i_min
         cj = np.repeat(j0, cnt) + k // np.repeat(ni, cnt) - self.j_min
         cell = cj * self.ni + ci
         order = np.argsort(cell, kind="stable")
-        self.cell_b = b[order].astype(np.int32)
-        self.cell_start = np.searchsorted(cell[order], np.arange(self.ni * self.nj + 1)).astype(np.int64)
+        self.b = b[order].astype(np.int32)
+        self.start = np.searchsorted(cell[order], np.arange(self.ni * self.nj + 1)).astype(np.int32)
 
 
 def pack(city):
     """Edges for a City, from its database (about 1-2 s for 300,000 buildings)."""
-    vx, vy, nxt, bstart, hs, boxes = [], [], [], [0], [], []
+    vx, vy, nxt, bstart, hs, boxes, ids = [], [], [], [0], [], [], []
     n = 0
-    for _id, h, blob in city.conn().execute("SELECT id, h, geom FROM b ORDER BY id"):
+    for bid, h, blob in city.conn().execute("SELECT id, h, geom FROM b ORDER BY id"):
         a = np.frombuffer(zlib.decompress(blob), dtype=np.int32)
         nparts = int(a[0])
         xy = a[1 + nparts:].reshape(-1, 2) / 1e7
@@ -91,15 +111,16 @@ def pack(city):
         allxy = np.concatenate(rings)
         boxes.append((allxy[:, 0].min(), allxy[:, 0].max(), allxy[:, 1].min(), allxy[:, 1].max()))
         hs.append(h)
+        ids.append(bid)
         bstart.append(n)
         assert n > m0
     if not hs:
         z = np.zeros(0)
-        return Edges(z, z, np.zeros(0, np.int32), np.zeros(1, np.int32), z, np.zeros((0, 4)), -34.6)
+        return Edges(z, z, np.zeros(0, np.int32), np.zeros(1, np.int32), z, np.zeros((0, 4)), -34.6, np.zeros(0, np.int64))
     box = np.asarray(boxes, float)
     return Edges(np.concatenate(vx), np.concatenate(vy), np.concatenate(nxt).astype(np.int32),
                  np.asarray(bstart, np.int32), np.asarray(hs, float), box,
-                 float((box[:, 2].min() + box[:, 3].max()) / 2))
+                 float((box[:, 2].min() + box[:, 3].max()) / 2), np.asarray(ids, np.int64))
 
 
 def edges_for(city):
@@ -112,7 +133,8 @@ def edges_for(city):
             if EDGES_FILE.exists():
                 with np.load(EDGES_FILE) as d:   # closed at once: Windows cannot replace an open file
                     if str(d["stamp"]) == city.stamp:
-                        e = Edges(d["vx"], d["vy"], d["nxt"], d["bstart"], d["h"], d["box"], float(d["lat_ref"]))
+                        e = Edges(d["vx"], d["vy"], d["nxt"], d["bstart"], d["h"], d["box"], float(d["lat_ref"]),
+                                  d["ids"])
         except Exception as ex:   # a damaged or old file: pack again
             print("city_edges.npz not used:", ex)
         if e is None:
@@ -121,7 +143,7 @@ def edges_for(city):
             try:
                 tmp = EDGES_FILE.with_name("city_edges.tmp.npz")
                 np.savez(tmp, stamp=np.array(city.stamp), vx=e.vx, vy=e.vy, nxt=e.nxt, bstart=e.bstart,
-                         h=e.h, box=e.box, lat_ref=np.array(e.lat_ref))
+                         h=e.h, box=e.box, lat_ref=np.array(e.lat_ref), ids=e.ids)
                 tmp.replace(EDGES_FILE)
             except OSError as ex:
                 print("city_edges.npz not saved:", ex)
@@ -167,6 +189,8 @@ def pairs(e, home, targets, w, threads=1, tick=None):
     if group:
         groups.append(group)
 
+    g = e.grid(0.5)   # every box grown by half a cell
+
     def one(group):
         """Candidates of one group of rays, after the box test (sorted by ray)."""
         rr = np.asarray(group)
@@ -179,15 +203,15 @@ def pairs(e, home, targets, w, threads=1, tick=None):
         xs = np.concatenate([t * ux - s * uy for s in offs])
         ys = np.concatenate([t * uy + s * ux for s in offs])
         ray3 = np.tile(ray, len(offs))
-        ci = np.floor((lon0 + xs / kx) / e.cx).astype(np.int64) - e.i_min
-        cj = np.floor((lat0 + ys / ky) / e.cy).astype(np.int64) - e.j_min
-        ok = (ci >= 0) & (cj >= 0) & (ci < e.ni) & (cj < e.nj)
-        key = np.unique(ray3[ok].astype(np.int64) * (e.ni * e.nj) + cj[ok] * e.ni + ci[ok])
-        ray_c, cell = key // (e.ni * e.nj), key % (e.ni * e.nj)
-        a, b = e.cell_start[cell], e.cell_start[cell + 1]
+        ci = np.floor((lon0 + xs / kx) / e.cx).astype(np.int64) - g.i_min
+        cj = np.floor((lat0 + ys / ky) / e.cy).astype(np.int64) - g.j_min
+        ok = (ci >= 0) & (cj >= 0) & (ci < g.ni) & (cj < g.nj)
+        key = np.unique(ray3[ok].astype(np.int64) * (g.ni * g.nj) + cj[ok] * g.ni + ci[ok])
+        ray_c, cell = key // (g.ni * g.nj), key % (g.ni * g.nj)
+        a, b = g.start[cell].astype(np.int64), g.start[cell + 1].astype(np.int64)
         cnt = (b - a).astype(np.intp)
         idx = np.repeat(a, cnt) + (np.arange(cnt.sum()) - np.repeat(np.cumsum(cnt) - cnt, cnt))
-        pk = np.unique(np.repeat(ray_c, cnt) * e.n + e.cell_b[idx])
+        pk = np.unique(np.repeat(ray_c, cnt) * e.n + g.b[idx])
         pr, pb = (pk // e.n).astype(np.int32), (pk % e.n).astype(np.int32)
         # quick test: the building's box, turned into the ray's frame, must overlap the strip
         bx = (e.box[pb][:, :2] - lon0) * kx
@@ -382,6 +406,9 @@ def device(choice="auto", name="", precision="double"):
 
 def describe(choice="auto", name="", precision="double"):
     """One line for the start-up message and --selftest."""
+    import fast
+    if choice in ("auto", "cpu") and fast.lib():
+        return "processor (fast library)"
     if choice == "shapely":
         return "processor (shapely, as 0.45)"
     if choice == "cpu":

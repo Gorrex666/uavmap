@@ -21,6 +21,7 @@ import shapely
 from shapely.geometry import LineString, Polygon
 from shapely.ops import unary_union
 
+import fast
 from paths import DATA, WINDOWS
 
 PATH = DATA / "city_buildings.sqlite"
@@ -124,9 +125,8 @@ class City:
             self._cov[(cx, cy)] = c
         return c
 
-    def coverage_many(self, lons, lats):
-        """coverage() for many points at once (numpy arrays)."""
-        import numpy as np
+    def cover_grid(self):
+        """coverage() of every cell: (grid, first cell x, y, cell size in degrees)."""
         if getattr(self, "_covgrid", None) is None:
             cells = np.array(sorted(self.cover), dtype=np.int64).reshape(-1, 2)
             grid = np.zeros((0, 0), np.int8)
@@ -143,8 +143,12 @@ class City:
                 full[[0, -1], :] = False
                 full[:, [0, -1]] = False
                 grid = has.astype(np.int8) + full
-            self._covgrid = (grid, x0, y0)
-        grid, x0, y0 = self._covgrid
+            self._covgrid = (np.ascontiguousarray(grid), x0, y0, self.cell)
+        return self._covgrid
+
+    def coverage_many(self, lons, lats):
+        """coverage() for many points at once (numpy arrays)."""
+        grid, x0, y0, _ = self.cover_grid()
         cx = np.floor(np.asarray(lons) / self.cell).astype(np.int64) - x0
         cy = np.floor(np.asarray(lats) / self.cell).astype(np.int64) - y0
         inside = (cx >= 0) & (cy >= 0) & (cx < grid.shape[1]) & (cy < grid.shape[0])
@@ -162,12 +166,16 @@ class City:
     def buildings(self, lon0, lat0, lon1, lat1, local, cache=None):
         """{id: (polygon in local metres, height above ground)} touching a lon/lat box.
         cache: {id: (polygon, h)} already decoded in the same local frame (reused)."""
-        db = self.conn()
-        hits = db.execute(
+        hits = self.conn().execute(
             "SELECT id FROM idx WHERE maxx >= ? AND minx <= ? AND maxy >= ? AND miny <= ?",
             (min(lon0, lon1), max(lon0, lon1), min(lat0, lat1), max(lat0, lat1))).fetchall()
+        return self.decode([bid for bid, in hits], local, cache)
+
+    def decode(self, hits, local, cache=None):
+        """buildings() for the database ids `hits`."""
+        db = self.conn()
         out, todo = {}, []
-        for (bid,) in hits:
+        for bid in hits:
             if cache is not None and bid in cache:
                 out[bid] = cache[bid]
             else:
@@ -275,15 +283,20 @@ class City:
             return []
         ux, uy = bx / length, by / length
         strip = LineString([(0, 0), (bx, by)]).buffer(half_w)   # round ends: no gap at turns
-        n = max(1, math.ceil(length / chunk_m))
-        pad_lon, pad_lat = (half_w + 1) / local.kx, (half_w + 1) / local.ky
-        found = {}
-        for k in range(n):
-            f0, f1 = k / n, (k + 1) / n
-            lo = [a["lon"] + (b["lon"] - a["lon"]) * f for f in (f0, f1)]
-            la = [a["lat"] + (b["lat"] - a["lat"]) * f for f in (f0, f1)]
-            found.update(self.buildings(min(lo) - pad_lon, min(la) - pad_lat,
-                                        max(lo) + pad_lon, max(la) + pad_lat, local))
+        L = fast.lib()
+        if L:   # only the buildings on the line
+            import rays
+            found = self.decode(fast.near(L, rays.edges_for(self), a, b, half_w + 0.02), local)
+        else:
+            n = max(1, math.ceil(length / chunk_m))
+            pad_lon, pad_lat = (half_w + 1) / local.kx, (half_w + 1) / local.ky
+            found = {}
+            for k in range(n):
+                f0, f1 = k / n, (k + 1) / n
+                lo = [a["lon"] + (b["lon"] - a["lon"]) * f for f in (f0, f1)]
+                la = [a["lat"] + (b["lat"] - a["lat"]) * f for f in (f0, f1)]
+                found.update(self.buildings(min(lo) - pad_lon, min(la) - pad_lat,
+                                            max(lo) + pad_lon, max(la) + pad_lat, local))
         out = []
         for poly, h in found.values():
             part = poly.intersection(strip)
@@ -498,6 +511,12 @@ class Ground:
             v = float(self.grid[r, c])
             return v if v == v else None   # NaN = no data
         return None
+
+    def grid32(self):
+        """The grid as fast.py needs it: float32 (as it is downloaded), row after row."""
+        if getattr(self, "_grid32", None) is None:
+            self._grid32 = np.ascontiguousarray(self.grid, np.float32)
+        return self._grid32
 
     def save(self, path):
         import numpy as np

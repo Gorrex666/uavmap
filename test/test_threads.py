@@ -1,5 +1,4 @@
 """Line of sight in batches on threads: the same numbers as one ray at a time."""
-import json
 import math
 import random
 import threading
@@ -14,6 +13,7 @@ except ImportError:   # the app's own libraries (the .venv): skip without them
 
 import analysis
 import city
+import los_profiles
 import los_settings
 
 H0 = {"lat": -34.58, "lon": -58.42}
@@ -61,22 +61,27 @@ class BatchTest(unittest.TestCase):
         a[[i for i in range(nb) if self.rnd.random() < holes]] = np.nan
         return a
 
+    @staticmethod
+    def ends(rays):
+        return [np.array(v) for v in zip(*((t["lon"], t["lat"], D) for t, D, *_ in rays))]
+
     def test_local_ground_bins_match(self):
         rays = self.rays()
-        many = analysis.local_ground_bins_many(H0, [t for t, _, _ in rays], [D for _, D, _ in rays])
+        many = analysis.local_ground_bins_many(H0, *self.ends(rays))
         one = np.concatenate([analysis.local_ground_bins(H0, t, D) for t, D, _ in rays])
         np.testing.assert_array_equal(many, one)
 
     def test_missing_terrain_survives_profile_encoding(self):
         g = np.array([0, -3, np.nan, np.nan, 4, 4, 4, 4], dtype=float)
         tg = {"lon": -58.42, "lat": -34.57964}
-        profiles = analysis.build_profiles_many(
-            H0, [tg, tg], [40, 40], [None, None], np.r_[g, np.full_like(g, np.nan)],
-            np.full(16, np.nan), all_city=True, as_json=True)
+        block = analysis.build_profiles_many(
+            H0, *self.ends([(tg, 40), (tg, 40)]), [None, None], np.r_[g, np.full_like(g, np.nan)],
+            np.full(16, np.nan), all_city=True)
+        prof, gap = los_profiles.Profiles(5.0, [([0, 1], block)]), los_profiles.GAP
         for source in ("ob", "city", "max"):
             # Measured sea-level and below-sea-level terrain remain distinct from a gap.
-            self.assertEqual(json.loads(profiles[0][source]), [[0, 50, 100, 200, 400], [0, -30, None, 40]])
-            self.assertEqual(json.loads(profiles[1][source]), [[0, 400], [None]])
+            self.assertEqual(prof[source][0].tolist(), [0, -30, gap, gap, 40, 40, 40, 40])
+            self.assertEqual(prof[source][1].tolist(), [gap] * 8)
 
     def test_profiles_match_for_local_and_earth_engine_rays(self):
         rays = self.rays()
@@ -84,21 +89,14 @@ class BatchTest(unittest.TestCase):
             g = [self.bins(D, 0.1 if all_city else 0.3) for _, D, _ in rays]
             g[3][:] = np.nan                       # a ray with no ground pixel at all
             ob = [np.full(len(x), np.nan) if all_city else self.bins(len(x) * 5.0, 0.4)[:len(x)] for x in g]
-            many = analysis.build_profiles_many(H0, [t for t, _, _ in rays], [D for _, D, _ in rays],
-                                                [p for _, _, p in rays], np.concatenate(g), np.concatenate(ob),
-                                                all_city=all_city)
-            one = [analysis.build_profiles(H0, t, D, p, gg, oo, all_city=all_city)
-                   for (t, D, p), gg, oo in zip(rays, g, ob)]
-            self.assertEqual(json.dumps(many), json.dumps(one), all_city)
-            # as text ("v": 3, what the check keeps): the same runs in half the numbers
-            text = analysis.build_profiles_many(H0, [t for t, _, _ in rays], [D for _, D, _ in rays],
-                                                [p for _, _, p in rays], np.concatenate(g), np.concatenate(ob),
-                                                all_city=all_city, as_json=True)
-            self.assertTrue(all(isinstance(v, analysis.RawJSON) for per in text for v in per.values()))
-            self.assertEqual([{k: analysis.v3_to_v2(v) for k, v in per.items()} for per in text], many, all_city)
-            v3 = sum(len(v) for per in text for v in per.values())
-            v2 = sum(len(json.dumps(v, separators=(",", ":"))) for per in many for v in per.values())
-            self.assertLess(v3, 0.6 * v2)
+            block = analysis.build_profiles_many(H0, *self.ends(rays), [p and (p, None) for _, _, p in rays],
+                                                 np.concatenate(g), np.concatenate(ob), all_city=all_city)
+            prof = los_profiles.Profiles(5.0, [(range(len(rays)), block)])
+            for r, ((t, D, p), gg, oo) in enumerate(zip(rays, g, ob)):
+                one = analysis.build_profiles(H0, t, D, p, gg, oo, all_city=all_city)
+                for source, want in one.items():
+                    want = np.where(np.isfinite(want), np.rint(np.nan_to_num(want) * 10), los_profiles.GAP)
+                    self.assertEqual(prof[source][r].tolist(), want.tolist(), (r, source, all_city))
 
     def test_worker_threads_use_this_requests_precision(self):
         custom = dict(los_settings.parse("")[0])

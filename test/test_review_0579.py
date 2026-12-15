@@ -20,6 +20,7 @@ import analysis
 import app
 import areas
 import build_city
+import los_profiles
 import los_settings
 import mission_edit
 import mission_io as mio
@@ -198,7 +199,7 @@ class SavedChecksAndDataTest(unittest.TestCase):
             ask("/api/los", None)
             (saved,) = app.saved_missions()
             ask("/api/los", 45.0)                        # a height typed later, then Calculate now
-            los = json.loads("".join(app.los_text(app.linked_los(saved["id"]))))
+            los = los_profiles.unpack(app.linked_los(saved["id"]).data())
             self.assertEqual(los["info"]["alt"]["home_alt"], 45.0)
             # checked again with other heights: still one saved mission, with the last ones
             self.assertEqual(ask("/api/analyze", 45.0, "rel")["home_alt"], 45.0)

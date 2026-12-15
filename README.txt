@@ -73,7 +73,7 @@ RUN (all use http://127.0.0.1:8766, one at a time)
              too big for memory (over 50 million steps along the rays) gets
              rays further apart, just enough to fit; the line under the menu
              and the result say so. Long routes take longer: see the time
-             estimate; a graphics card helps.
+             estimate.
     Custom:  your own numbers, config.ini [custom_preset] (steps from 1 m; the
              menu shows them). A check too big for memory is refused with a
              message. A route longer than its full_km: rays and samples get
@@ -121,11 +121,11 @@ SPEED
   Inside the city data no Earth Engine is needed (since 0.5): ground heights
   come from the city ground file on this computer (config.ini [earthengine]
   inside_city = local). Earth Engine is only asked for the parts outside it.
-  Line of sight (since 0.5): all rays at once, on an OpenCL graphics card
-  (NVIDIA, AMD or Intel), OpenCL on the processor, or plain processor maths;
-  config.ini [performance] ray_device. The terminal says which at start
-  ("Rays: ..."). docs/GRAPHICS_CARD.md. On the processor it uses every core
-  (config.ini [performance] threads, 0 = one per core up to 8); Earth Engine
+  Line of sight: all rays at once, on the processor with the app's own fast
+  library (since 0.580; a 16 km route in about a second, inside the city data
+  or a downloaded area). It uses every core (config.ini [performance] threads,
+  0 = one per core up to 8). The terminal says what is used at start ("Rays:
+  ..."). A graphics card is not needed; docs/GRAPHICS_CARD.md. Earth Engine
   requests go 4 at a time (ee_parallel).
   Adaptive rays: seen from home, a high or far aircraft hardly moves, and
   buildings can only reach the first part of the line; a low or close one sweeps

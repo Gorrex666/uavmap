@@ -14,6 +14,7 @@ except ImportError:   # the app's own libraries (the .venv): skip without them
 
 import analysis
 import app
+import los_profiles
 import los_settings
 
 MISSION = (Path(__file__).resolve().parent.parent / "demo" / "demo_flight.mission").read_text()
@@ -24,7 +25,7 @@ def slow_line_of_sight(text, fake=False, home=None, progress=None, **alts):
     for k in range(50):
         progress("profiles", k, 50)
         time.sleep(0.01)
-    return {"rays": [], "prof": {}, "home_pt": {"lat": 0, "lon": 0}, "info": {}}
+    return {"rays": [], "prof": los_profiles.Profiles(5.0), "home_pt": {"lat": 0, "lon": 0}, "info": {}}
 
 
 class StopTest(unittest.TestCase):

@@ -19,8 +19,10 @@ User docs: README.md (GitHub), README.txt (full manual), FIELD_INSTALL.txt.
   and checks every dataset (`python3 ee_setup.py`).
 - Fake radio over WiFi: start the app with source "Radio over WiFi (UDP)", load
   `test/dummy_mission.mission`, then `python3 test/fake_flight.py`.
-- Line of sight engine: the self-test in
-  `packaging/windows/uavmap_win.py` compares rays.py with shapely (run `selftest()` directly to check).
+- Line of sight engine: `python3 fast.py build` after every change of `native/fast.c` (and commit
+  `native/fast-linux-x86_64-64bit.so`: the library carries a hash of its source, an old one is not used);
+  `test/test_fast.py` compares it with numpy and shapely; `UAVMAP_NO_FAST=1` runs anything without it. The
+  self-test in `packaging/windows/uavmap_win.py` compares rays.py with shapely (run `selftest()` directly to check).
 - Checks: `python3 -m py_compile *.py test/*.py`, `sh -n *.sh`, `node --check static/app.js`,
   the tests (`python3 -m unittest discover -s test`, `node --test test/test_*.js`),
   then start the app in demo mode.
@@ -30,6 +32,18 @@ User docs: README.md (GitHub), README.txt (full manual), FIELD_INSTALL.txt.
 - `app.py`: HTTP server and `/api/*` routes, start-up, Earth Engine init (through `ee_setup.py`)
 - `ee_setup.py`: Earth Engine project ID (config.ini), plain error messages, dataset check; used by
   app.py, 1install.sh and the Windows launcher. Add new Earth Engine datasets to its DATASETS list.
+- `native/fast.c` + `fast.py` (0.580): the heavy loops in C, loaded with ctypes (no Python headers, so one file
+  per system works with every Python): `uf_rays` (buildings along the rays, ground, the three tables),
+  `uf_reach` / `uf_select` (adaptive rays), `uf_full_city`, `uf_strips` / `uf_near` (route check), `uf_area_rays`
+  (downloaded areas). The same arithmetic in the same order as the numpy code, which stays as fallback and
+  reference: change both, the results must be equal to the last digit. Called in batches on threads (ctypes frees
+  Python's lock). Only SSE2, no `-ffast-math`, no FMA (processors of 2006). The struct sizes are checked at load.
+  64-bit Linux: in the repository; Windows: built in the workflows (`uavmap.spec` refuses to pack without it); other
+  systems: 1install.sh compiles it when there is a compiler.
+- `los_profiles.py` (0.580): a line of sight result. One height per `bin_m` step, whole decimetres in 2 bytes (4 over
+  3,276.7 m), `GAP` = no terrain; tables city / ob / max, the last two only for rays where they differ (`own`).
+  `Block` = some rays worked out together, `Profiles` = the result, `pack()` = the bytes of the file and of the
+  answer (`"v": 4`, layout in its docstring; the page: `losFile()`), `encode()` = the numpy way to make a Block.
 - `analysis.py`: mission parsing, route sampling, obstacle and line-of-sight checks. PRESETS AUTO and CUSTOM:
   2 m route samples and rays, 5 m `bin_m` steps along rays. AUTO keeps that on any route (`full_km` = `AUTO_KM`,
   100); `fit_work`: `make_rays()` spreads rays just enough to stay within `WORK_LIMIT` (info `widened`) instead
@@ -39,31 +53,32 @@ User docs: README.md (GitHub), README.txt (full manual), FIELD_INSTALL.txt.
   from the city ground file (`inside_city_local()`, `local_route()`, `local_ground_bins()`); only the rest goes
   to Earth Engine (`query_route(only=...)`, `query_los_ee()` in chunks of `EE_CHUNK`, fixed bins). `make_rays()`:
   rays by distance, adaptive (danger reach: roof + Fresnel + 2 m vs the line; docs/v0.5/ADAPTIVE_RAYS.md).
-  `build_profiles()` returns runs of equal height `[[d...], [H...]]` (start and end of each run, its height twice: `"v": 2`).
-  The check uses `build_profiles_many(as_json=True)`: each ray's profile as `RawJSON` text in the `"v": 3` form
-  `[[boundaries...], [heights...]]` in whole decimetres (each run's start, then the ray's end; one height per run:
-  half the numbers, and whole numbers are written 4x faster; `v3_to_v2()` expands it). Python lists of floats took ~10x the memory of their text (25 km: 4.7 GB).
-  `"max"` is `0` where it equals `"city"`. `los_json_chunks()` writes a result piece by piece; app.py saves it to
-  `missions/<stem>.los.json.gz` and sends that file as it is (`LosFile`, gzip); `<check stem>.los-link` ties a route
-  check to its line of sight (`/api/mission` sends both). The page's `unpackLos()` reads v1, v2 and v3 into `{d, H}`
-  Float64Arrays, radio results cached per ray in `rayCache()`. `build_profiles_many()` / `local_ground_bins_many()`:
-  the same numbers as the one-ray functions for a batch of rays (`chunks_of()`), batches on threads
-  (`run_parallel()`, `[performance] threads`; it passes the thread-local precision `P` to the workers). Earth Engine chunks go `ee_parallel` at a time. Every Earth Engine request goes through `ee_call()`: one `EE_LIMIT` for the whole app (route + line of sight), halved on busy answers ("Too many concurrent aggregations", 429) and tried again (`EE_WAITS`), growing back on success; `ask_split()` halves a ray chunk that stays busy (down to `MIN_EE_CHUNK`). test/test_ee_busy.py.
+  `samples()` gives the route as arrays (`Samples`; `pts[i]` is a dict), `sample_route()` the list of dicts of the route
+  check. `planned()`: the rays of a check (`plan_check()`: chosen samples, ends, lengths, `kind` LOCAL / AREA / EE), made
+  once for the line of sight and the estimate the page asks for at the same moment. `line_of_sight()`: Earth Engine
+  answers first, then `work()` per batch of rays (`batches()`, `run_parallel()`, `[performance] threads`; it passes the
+  thread-local precision `P` to the workers): `fast.rays()`, or numpy: `local_ground_bins_many()` +
+  `build_profiles_many()` (a Block) with the buildings of rays.py; `build_profiles()` / `local_ground_bins()` are the
+  one-ray references for the tests. app.py sends the result from memory (`NewLos`) while `save_los()` writes
+  `missions/<stem>.los.gz` (`unsaved` until then); a saved one goes out as it is (`LosFile`). `<check stem>.los-link` ties a
+  route check to its line of sight (`/api/mission/<id>` says `has_los`, `/api/mission_los/<id>` sends it). Files of
+  before (`.los.json.gz`, text, v1-v3) are sent as they are and read by `unpackLos()` in the page.
+  Earth Engine chunks go `ee_parallel` at a time. Every Earth Engine request goes through `ee_call()`: one `EE_LIMIT` for the whole app (route + line of sight), halved on busy answers ("Too many concurrent aggregations", 429) and tried again (`EE_WAITS`), growing back on success; `ask_split()` halves a ray chunk that stays busy (down to `MIN_EE_CHUNK`). test/test_ee_busy.py.
   test/test_threads.py checks the batched results equal the one-ray functions. A newer `/api/los` from the same
   page (`page` = the page's id) stops the older one: its progress callback raises `analysis.Stopped` (409),
   checked between stages, Earth Engine chunks, profile batches and rays.py batches (`tick`). `estimate()` + `DATA/timing.json` for the page's time estimate.
   Reuse between checks (0.571): `ROUTE_MEMO` (Earth Engine route answers per exact sample strip, `route_from_ee()`)
-  and `LOS_MEMO` (finished ray profiles per exact home + ray end, `los_memo_ns()` = every setting and data version
+  and `LOS_MEMO` (finished rays, (Block, number), per exact home + ray end, `los_memo_ns()` = every setting and data version
   they use) are in-memory `Memo`s (oldest dropped); after a waypoint edit only the legs next to it are worked out.
   Never for made-up heights (`fake`). Checks that reused rays are not used to learn the speed (`record_timing`).
-  test/test_reuse.py: reused results equal a fresh check. `add_city()` uses `CITY.strip_max_many()` (pieces of
-  ~200 m read once, all strips tested at once with an STRtree): the same numbers as `strip_max()` one by one
-  (test/test_strip_many.py), ~10x faster. `ob_at()`: Open Buildings at one point for the mouse readout
+  test/test_reuse.py: reused results equal a fresh check. `add_city()` uses `tallest_near()`: `fast.strips()`, and
+  `CITY.strip_max_many()` for the few samples with a building within 2 cm of the corridor's edge (or for all without the
+  library): the same numbers as `strip_max()` one by one (test/test_strip_many.py). `ob_at()`: Open Buildings at one point for the mouse readout
   (`/api/ob_at`): a downloaded area first (`areas.at_point()`, offline), else Earth Engine (`OB_EE_TIMEOUT_S`,
   then no new tries for `OB_EE_PAUSE_S`). The page reads areas also when the map has no Open Buildings layer (offline start).
 - `rays.py`: city buildings along all rays at once (0.5): packed outlines + grid index (`DATA/city_edges.npz`, per
-  data stamp), Liang-Barsky clip per (ray, building), numpy or the OpenCL kernel (PyOpenCL, optional; any GPU or
-  PoCL). Must give the same buildings as `City.ray_profile()` (shapely, kept as `ray_device = shapely`).
+  data stamp; `Edges.tight()` is the index fast.c walks), Liang-Barsky clip per (ray, building): in fast.c (`auto`, `cpu`),
+  else numpy or the OpenCL kernel (PyOpenCL, optional; any GPU or PoCL). Must give the same buildings as `City.ray_profile()` (shapely, kept as `ray_device = shapely`).
   With numpy, `pairs()` groups and `clip_numpy()` batches run on `threads` threads.
 - `los_settings.py`: `[earthengine] inside_city`, `[performance]`, `[custom_preset]` from config.ini, re-read when
   the file changes; bad values are clamped / defaulted with a warning, never an error. `set_option()` writes one.
@@ -78,7 +93,7 @@ User docs: README.md (GitHub), README.txt (full manual), FIELD_INSTALL.txt.
   (closes the old file first: Windows cannot replace an open file). Page: Building data box.
 - `areas.py`: downloaded areas: Earth Engine's obstacle (Open Buildings on the surface model, read at `FINE_M` 2 m,
   highest of each `STEP_M` 4 m pixel kept: never lower than Earth Engine) and ground for a box, `computePixels` tiles
-  through `ee_call()`, kept in `DATA/areas/<id>.npz` + `.json` (`MAX_KM2`). `los()` / `route()` sample them like
+  through `ee_call()`, kept in `DATA/areas/<id>.npz` + `.json` (`MAX_KM2`). `los_bins()` / `route()` sample them like
   Earth Engine (every `SAMPLE_M`, below one pixel: no pixel skipped), so `analysis.line_of_sight()` / `analyze()` /
   `estimate()` send only what no area holds to Earth Engine; an area is used only with the ground model it was
   downloaded with. `/api/areas` (estimate, download job, cancel, remove); page: Building data box, switch
@@ -119,8 +134,10 @@ User docs: README.md (GitHub), README.txt (full manual), FIELD_INSTALL.txt.
   hand (right-click the map, ⌖), shown instead of the waypoints, kept in localStorage, never sent to the server.
   Home: `homeOverride` is what a check uses; `mapHome` is the one set on the map (kept for the next files, wins over the arm
   point), a saved check's own home does neither. Never pass a waypoint to `altBody()`: its `alt` is not a home height (0.578).
-  `editErrors`: refused typed values only; they stop Save once. `worstEdge()` skips flat stretches that cannot matter
-  (`cannotBeat()`): must give the numbers of looking at every step (test/test_page_los.js).
+  `editErrors`: refused typed values only; they stop Save once. Radio maths: a ray's profile is
+  `stepProf()` (a window on the heights as they came); `worstEdge()` leaves out blocks of steps that cannot matter
+  (`prepare()`, `tooLow()`), `linkRay()` works out everything about a ray and reuses what does not depend on the altitude:
+  must give the numbers of looking at every step (test/test_page_los.js).
   A re-check of the same mission after an edit keeps the progress (`_sameWps`, `syncProgress()`). Waypoint markers
   sit above the home marker (zIndexOffset 850 > 800). Re-check box = `[waypoints] recheck_delay_s` (`/api/recheck_delay`).
 - `test/`: hand-run tools (fake flight, GPS rate test, radio probe), not unit tests
@@ -165,6 +182,6 @@ User docs: README.md (GitHub), README.txt (full manual), FIELD_INSTALL.txt.
 
 ## Releases
 
-Update `version.py` and `packaging/release-notes.md`, merge, and push one tag `vX.Y` matching the version. The Linux job and both Windows jobs (matrix: x64 = `windows-64bit`, x86 = `windows-32bit`, each built with a Python of its own bits) must pass before the publish job creates one GitHub release with three files: `uavmap-X.Y-linux.tar.gz`, `uavmap-X.Y-windows-64bit-setup.exe`, `uavmap-X.Y-windows-32bit-setup.exe`. PyOpenCL has no 32-bit Windows package: the 32-bit build uses numpy for the line of sight (rays.py falls back by itself). `uavmap.iss` takes `/DArch=x64|x86`; both share the AppId, so one replaces the other, and every install first removes `{app}\_internal` where uavmap.exe already is (old libraries). Manual workflow runs build artifacts for inspection. `packaging/release-notes-linux.md` / `-windows.md` are the older per-platform notes (history), not used by the workflow. NumPy is held at 2.3.x (build-constraints.txt; 1install.sh adds `numpy<2.4` through `PIP_CONSTRAINT` only when /proc/cpuinfo lacks sse4_2 or popcnt): 2.4+ needs x86-64-v2 and crashed on the user's pre-2009 Sony Vaio. Do not raise it without keeping old processors working. Platform differences in code go through `paths.WINDOWS`; the USB radio uses pyserial
+Update `version.py` and `packaging/release-notes.md`, merge, and push one tag `vX.Y` matching the version. The Linux job and both Windows jobs (matrix: x64 = `windows-64bit`, x86 = `windows-32bit`, each built with a Python of its own bits) must pass before the publish job creates one GitHub release with three files: `uavmap-X.Y-linux.tar.gz`, `uavmap-X.Y-windows-64bit-setup.exe`, `uavmap-X.Y-windows-32bit-setup.exe`. PyOpenCL has no 32-bit Windows package: the fast library (both bits) does not need it. `uavmap.iss` takes `/DArch=x64|x86`; both share the AppId, so one replaces the other, and every install first removes `{app}\_internal` where uavmap.exe already is (old libraries). Manual workflow runs build artifacts for inspection. `packaging/release-notes-linux.md` / `-windows.md` are the older per-platform notes (history), not used by the workflow. NumPy is held at 2.3.x (build-constraints.txt; 1install.sh adds `numpy<2.4` through `PIP_CONSTRAINT` only when /proc/cpuinfo lacks sse4_2 or popcnt): 2.4+ needs x86-64-v2 and crashed on the user's pre-2009 Sony Vaio. Do not raise it without keeping old processors working. Platform differences in code go through `paths.WINDOWS`; the USB radio uses pyserial
 on Windows only.
 

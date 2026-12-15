@@ -31,10 +31,11 @@ SECTIONS = [
          "check (rays). no = route check only (buildings and ground along the route): faster; the page "
          "shows 'Line of sight: off' with a Calculate now button. The Line of sight box next to "
          "Calculation precision changes this. The next check uses it, no restart."),
-        ("ray_device", "auto", "Where the rays are worked out. auto = an OpenCL graphics card if one works "
-         "(NVIDIA, AMD or Intel), else OpenCL on the processor, else plain processor maths (numpy). gpu = "
-         "the graphics card only (else the processor; the terminal says why). cpu = plain processor maths, "
-         "no OpenCL. shapely = the method of 0.45 (slow; for comparison). docs/GRAPHICS_CARD.md."),
+        ("ray_device", "auto", "Where the rays are worked out. auto = the processor with the fast library (since 0.580 the "
+         "fastest; every installer has it); without it an OpenCL graphics card if one works, else plain "
+         "processor maths (numpy). gpu = the graphics card (else the processor; the terminal says why). "
+         "cpu = the processor, no OpenCL. shapely = the method of 0.45 (slow; for comparison). "
+         "docs/GRAPHICS_CARD.md."),
         ("gpu_name", "", "With several OpenCL devices: part of the name of the one to use (like RTX or "
          "Radeon). Empty = the first graphics card found."),
         ("gpu_precision", "double", "Number size on the OpenCL device. double = 64-bit, the same results as "

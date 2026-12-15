@@ -79,7 +79,7 @@ def selftest():
         raise SystemExit("selftest: not in UTF-8 mode (uavmap.spec: X utf8=1)")
     for name in ("ee", "googleapiclient.discovery", "shapely", "shapefile", "PIL.Image", "numpy", "serial",
                  "app", "analysis", "ee_setup", "radio_feed", "mission_io", "mission_edit", "feed", "trace_log",
-                 "rays", "los_settings", "areas"):
+                 "rays", "los_settings", "los_profiles", "areas", "fast"):
         importlib.import_module(name)
         print("import", name, "OK")
     import shapefile
@@ -112,7 +112,11 @@ def selftest():
     assert h > 0 and drawn > 1000, (h, drawn)
     print(f"city data OK: tallest {h} m, tile with {drawn} building pixels")
     # line of sight (0.5): the new ray engine gives the same buildings as shapely, numpy and OpenCL
+    import fast
     import rays
+    print("fast line of sight:", fast.note())
+    if getattr(sys, "frozen", False):
+        assert fast.lib(), "the fast library is missing or not for this computer"
     home = {"lat": -34.6125, "lon": -58.4120}
     targets = [(-58.3960 + k * 0.0003, -34.6000 - k * 0.0002) for k in range(20)]
     ref = [c.ray_profile(home, {"lon": x, "lat": y}, 15)[0] for x, y in targets]
@@ -122,6 +126,23 @@ def selftest():
         for (a, _), b in zip(got, ref):
             assert sorted(np.round(a[2], 2)) == sorted(np.round(b[2], 2)), (choice, "different buildings")
         print(f"rays OK on {st['device']}" + (f" ({st['note']})" if st.get("note") else ""))
+    if fast.lib():   # the whole check, both ways: every height the same
+        import analysis
+        analysis.CITY = c
+        c.ground = city.fake_ground(c)
+        route = "<mission>" + "".join(
+            f'<missionitem no="{n}" action="WAYPOINT" lat="{y}" lon="{x}" alt="60" parameter1="0" parameter2="0" '
+            f'parameter3="0" flag="{165 if n == 3 else 0}"/>'
+            for n, (x, y) in enumerate(((-58.4095, -34.6095), (-58.3965, -34.6), (-58.4095, -34.597)), 1)) + "</mission>"
+        got = []
+        for off in ("", "1"):
+            os.environ["UAVMAP_NO_FAST"] = off
+            analysis.LOS_MEMO.clear()
+            # made-up heights where the city data ends: no Earth Engine here
+            got.append(analysis.line_of_sight(route, fake=True, home={"lat": -34.6025, "lon": -58.4025}))
+        os.environ["UAVMAP_NO_FAST"] = ""
+        assert got[0]["prof"] == got[1]["prof"] and got[0]["info"]["local_rays"] > 100, "fast library: other heights"
+        print("line of sight the same with the fast library and with numpy:", len(got[0]["rays"]), "rays")
     from paths import APP
     assert (APP / "static" / "index.html").is_file(), "static files missing"
     import adsb_feed

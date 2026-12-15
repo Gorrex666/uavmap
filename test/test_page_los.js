@@ -1,5 +1,5 @@
-// The page's radio maths on compact profiles: same numbers as the old per-point objects,
-// and every saved line-of-sight format still loads (node --test test/test_page_los.js).
+// The page's radio maths on the heights along a ray: the same numbers as looking at every step, and
+// every saved line-of-sight format still loads (node --test test/test_page_los.js).
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -7,68 +7,165 @@ const test = require("node:test");
 const vm = require("node:vm");
 
 const app = fs.readFileSync(path.join(__dirname, "..", "static", "app.js"), "utf8");
-const part = (from, to) => app.slice(app.indexOf(from), app.indexOf(to));
-const ctx = vm.createContext({ Float64Array, Math, Map, Object, Array });
-vm.runInContext("const HOME_AGL = 2, IGNORE_M = 10, WEAK_DB = 10;\n"
-    + part("function J(v)", "// lowest UAV altitude") + part("// Each ray's profile, kept as", "// the line of sight for the loaded mission")
-    + "\nthis.out = { linkProf, unpackLos, EMPTY_PROF };", ctx);
-const { linkProf, unpackLos, EMPTY_PROF } = ctx.out;
+const part = (from, to) => {
+    assert.ok(app.includes(from) && app.indexOf(to) > app.indexOf(from), `${from} ... ${to}`);
+    return app.slice(app.indexOf(from), app.indexOf(to));
+};
+const ctx = vm.createContext({ ArrayBuffer, DataView, TextDecoder, Float64Array, Int32Array, Int16Array, Uint8Array, Math, Map, Object, Array, JSON });
+vm.runInContext("const HOME_AGL = 2, IGNORE_M = 10, WEAK_DB = 10; let M, LOS; const source = () => 'city';\n"
+    + part("function rayGeom(", "// The radio numbers of one ray only change")
+    + part("const SOURCES = [", "// the line of sight for the loaded mission, now")
+    + "\nthis.out = { linkProf, linkRay, unpackLos, EMPTY_PROF, GAP, set(m, l) { M = m; LOS = l; } };", ctx);
+const { linkProf, linkRay, unpackLos, EMPTY_PROF, GAP } = ctx.out;
+const R = { f: 2440, tx: 20, gt: 2, gr: 2, sens: -108 };
+const v3 = (b, h, bin_m = 5) => unpackLos({ v: 3, prof: { city: { 0: [b, h] } }, info: { bin_m } }).prof.city[0];
+const random = seed => () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+// heights per step, in metres (NaN: no terrain data)
+const heights = P => Array.from(P.h.subarray(P.at, P.at + P.n), v => v <= GAP ? NaN : v / 10);
 
-test("a plateau crossing both ignored endpoints is visible and invariant to compression", () => {
-    const R = {tx:12,gt:0,gr:0,f:2400,sens:-100};
-    const calc = profile => linkProf(unpackLos({v:3,prof:{city:{0:profile}}}).prof.city[0],1000,0,R,30);
-    const long = calc([[0,100,9900,10000],[0,400,0]]);
-    const split = calc([[0,100,5000,9900,10000],[0,400,400,0]]);
-    const dense = Array.from({length:201}, (_,i)=>({ d:i*5, H:i>=2 && i<=198 ? 40 : 0 }));
-    assert.equal(long.st,2);
-    assert.equal(long.edge,15);
-    assert.deepEqual(split,long);
-    assert.ok(Math.abs(long.m-oldLinkProf(dense,1000,0,R,30).m)<1e-9);
-    assert.notEqual(calc([[0,10000],[0]]).st,long.st);
+// ---- the reference: every boundary between two steps, the higher of both (the loops up to 0.579)
+function J(v) { return v > -0.78 ? 6.9 + 20 * Math.log10(Math.sqrt((v - 0.1) * (v - 0.1) + 1) + v - 0.1) : 0; }
+function everyStep(H, step, D, homeEle, R, B) {
+    const lam = 299.792458 / R.f, A = homeEle + 2, bulge = x => x * (D - x) / 1.7e7;
+    const worst = (dA, hA, dB, hB, ignA, ignB) => {
+        let best = { v: -99, x: null, h: null };
+        const left = dA + ignA, right = dB - ignB;
+        const see = (x, h) => {
+            const a = x - dA, b = dB - x, hc = h + bulge(x);
+            const v = (hc - hA - (hB - hA) * a / (dB - dA)) * Math.sqrt(2 * (a + b) / (lam * a * b));
+            if (v > best.v) best = { v, x, h: hc };
+        };
+        for (let k = 1; k < H.length; k++) {
+            const h = Number.isNaN(H[k]) ? H[k - 1] : Number.isNaN(H[k - 1]) ? H[k] : Math.max(H[k - 1], H[k]);
+            if (k * step > left && k * step < right && !Number.isNaN(h)) see(k * step, h);
+        }
+        if (best.x === null && dA === 0 && dB === D && left < right) {   // all of it inside one step
+            const k = Math.floor(left / step);
+            if (k < H.length && !Number.isNaN(H[k])) see((left + right) / 2, H[k]);
+        }
+        return best;
+    };
+    const e = worst(0, A, D, B, 10, 10);
+    let loss = J(e.v);
+    if (e.v > -0.78) loss += J(worst(0, A, e.x, e.h, 10, 1).v) + J(worst(e.x, e.h, D, B, 1, 10).v);
+    const D3 = Math.sqrt(D * D + (B - A) * (B - A));
+    return { m: R.tx + R.gt + R.gr - (D3 < 1 ? 0 : 20 * Math.log10(D3 / 1000) + 20 * Math.log10(R.f) + 32.44) - loss - R.sens,
+             edge: e.v > -0.78 ? e.x : null };
+}
+// a made-up ray in v3 form: long flat stretches or city blocks
+function madeUp(rnd, n) {
+    const D = Math.round(20 + 9000 * rnd() ** 2) + (n % 3 ? 0 : 0.3), end = Math.round(D * 10), long = rnd() < 0.5 ? 6 : 300;
+    const b = [0], h = [];
+    while (b[b.length - 1] < end) {
+        h.push(Math.round(200 + (rnd() < 0.6 ? 0 : 500 * rnd() ** 2)));
+        b.push(Math.min(end, b[b.length - 1] + 50 * (1 + Math.floor(long * rnd()))));
+    }
+    return { D, b, h };
+}
+
+test("leaving stretches out gives the same link margins as looking at every step", () => {
+    const rnd = random(5);
+    let edges = 0;
+    for (let n = 0; n < 1500; n++) {
+        const { D, b, h } = madeUp(rnd, n), P = v3(b, h), H = heights(P);
+        const radio = { ...R, f: [915, 2440, 5800][n % 3] };
+        for (const B of [21, 45 + 60 * rnd(), 400]) {
+            const got = linkProf(P, D, 20, radio, B), want = everyStep(H, 5, D, 20, radio, B);
+            assert.equal(got.edge, want.edge, `ray ${n}`);
+            assert.ok(Math.abs(got.m - want.m) < 1e-9, `ray ${n}: ${got.m} ${want.m}`);
+            assert.equal(got.st, got.m < 0 ? 2 : got.m < 10 ? 1 : 0);
+            if (got.edge !== null) edges++;
+        }
+    }
+    assert.ok(edges > 1000);
 });
 
-// the version before compact profiles, kept here as the reference
-function J(v) { return v > -0.78 ? 6.9 + 20 * Math.log10(Math.sqrt((v - 0.1) * (v - 0.1) + 1) + v - 0.1) : 0; }
-function oldWorst(pts, dA, hA, dB, hB, lam, ignA, ignB) {
-    const best = { v: -99, i: -1 };
-    for (let i = 0; i < pts.length; i++) {
-        const d = pts[i].d;
-        if (d <= dA + ignA || d >= dB - ignB) continue;
-        const d1 = d - dA, d2 = dB - d, h = pts[i].Hc - (hA + (hB - hA) * d1 / (dB - dA));
-        const v = h * Math.sqrt(2 * (d1 + d2) / (lam * d1 * d2));
-        if (v > best.v) { best.v = v; best.i = i; }
+test("other step lengths, also longer than the part of the ray that counts", () => {
+    const rnd = random(9);
+    let middles = 0;
+    for (let n = 0; n < 600; n++) {
+        const step = [1, 2, 3.3, 12, 30][n % 5], D = 20.5 + 600 * rnd() ** 2, m = Math.ceil(D / step - 1e-9);
+        const b = Array.from({ length: m + 1 }, (_, k) => Math.round(10 * Math.min(k * step, D)));
+        const P = v3(b, Array.from({ length: m }, () => Math.round(200 + 300 * rnd())), step), H = heights(P);
+        assert.equal(P.n, m);
+        const got = linkProf(P, D, 20, R, 40), want = everyStep(H, step, D, 20, R, 40);
+        assert.equal(got.edge, want.edge, `ray ${n}, ${step} m`);
+        assert.ok(Math.abs(got.m - want.m) < 1e-9);
+        if (got.edge !== null && got.edge % step) middles++;
     }
-    return best;
-}
-function oldLinkProf(pts, D, homeEle, R, B) {
-    const lam = 299.792458 / R.f, A = homeEle + 2, Re = 8.5e6, ig = 10;
-    pts.forEach(p => { p.Hc = p.H + p.d * (D - p.d) / (2 * Re); });
-    const e = oldWorst(pts, 0, A, D, B, lam, ig, ig);
-    let loss = J(e.v);
-    if (e.i >= 0 && e.v > -0.78) {
-        const E = pts[e.i];
-        loss += J(oldWorst(pts, 0, A, E.d, E.Hc, lam, ig, 1).v) + J(oldWorst(pts, E.d, E.Hc, D, B, lam, 1, ig).v);
+    assert.ok(middles > 5);
+});
+
+test("the lowest altitudes are the ones found by trying every altitude from scratch", () => {
+    const rnd = random(21);
+    const seen = { low: 0, none: 0, between: 0 };
+    for (let n = 0; n < 250; n++) {
+        const { D, b, h } = madeUp(rnd, n), P = v3(b, h), H = heights(P);
+        const home = { lat: 0, lon: 0 }, pts = [{ lat: 0, lon: D / 111320, plan: 30 + 90 * rnd(), ground: n % 9 ? 20 : null }];
+        const radio = { ...R, sens: [-108, -95, -82][n % 3] };
+        ctx.out.set({ pts, homePt: home }, { prof: { city: [P] } });
+        const got = linkRay(0, 20, radio), L = Math.max(Math.hypot(D / 111320 * 111320, 0), 1);
+        const at = B => everyStep(H, 5, L, 20, radio, B).m;
+        const floor = need => {
+            let lo = (pts[0].ground ?? 0) + 1, hi = 1000;
+            if (at(lo) >= need) return lo;
+            if (at(hi) < need) return null;
+            for (let i = 0; i < 12; i++) { const mid = (lo + hi) / 2; if (at(mid) >= need) hi = mid; else lo = mid; }
+            return hi;
+        };
+        assert.ok(Math.abs(got.m - at(pts[0].plan)) < 1e-9, `ray ${n}`);
+        for (const [mine, want] of [[got.lostBelow, floor(0)], [got.fullFrom, floor(10)]]) {
+            assert.equal(mine, want, `ray ${n}`);
+            seen[want === null ? "none" : want <= 21 ? "low" : "between"]++;
+        }
     }
-    const D3 = Math.sqrt(D * D + (B - A) * (B - A));
-    const fspl = D3 < 1 ? 0 : 20 * Math.log10(D3 / 1000) + 20 * Math.log10(R.f) + 32.44;
-    const m = R.tx + R.gt + R.gr - fspl - loss - R.sens;
-    return { m, st: m < 0 ? 2 : (m < 10 ? 1 : 0), edge: e.i >= 0 && e.v > -0.78 ? pts[e.i].d : null };
+    assert.ok(seen.low > 20 && seen.none > 20 && seen.between > 20, JSON.stringify(seen));
+});
+
+test("a plateau crossing both ignored endpoints is visible and invariant to compression", () => {
+    const radio = { tx: 12, gt: 0, gr: 0, f: 2400, sens: -100 };
+    const calc = (b, h) => ({ ...linkProf(v3(b, h), 1000, 0, radio, 30) });
+    const long = calc([0, 100, 9900, 10000], [0, 400, 0]);
+    assert.equal(long.st, 2);
+    assert.equal(long.edge, 15);
+    assert.deepEqual(calc([0, 100, 5000, 9900, 10000], [0, 400, 400, 0]), long);
+    assert.notEqual(calc([0, 10000], [0]).st, long.st);
+});
+
+// ---- the bytes of los_profiles.py
+function bytes({ ids, steps, ends, own, tables, wide = false, bin_m = 5 }, head = {}) {
+    let text = JSON.stringify({ v: 4, rays: ids, ...head, steps: { bin_m, wide, rays: ids.length, total: tables.map(t => t.length) } });
+    text = Buffer.from(text);
+    text = Buffer.concat([text, Buffer.alloc((8 - (4 + text.length) % 8) % 8, " ")]);
+    const start = Buffer.alloc(4); start.writeUInt32LE(text.length);
+    const raw = a => Buffer.from(a.buffer, a.byteOffset, a.byteLength);
+    const all = Buffer.concat([start, text, ...[ids, steps, ends].map(a => raw(Int32Array.from(a))), Buffer.from(own),
+        Buffer.alloc((4 - own.length % 4) % 4), ...tables.map(t => raw((wide ? Int32Array : Int16Array).from(t)))]);
+    return all.buffer.slice(all.byteOffset, all.byteOffset + all.length);
 }
 
-test("link margins equal the old per-point version", () => {
-    let seed = 3;
-    const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-    const R = { f: 2440, tx: 20, gt: 2, gr: 2, sens: -108 };
-    for (let n = 0; n < 300; n++) {
-        const D = 50 + 3000 * rnd(), k = Math.floor(rnd() * 40);
-        const d = [], H = [];
-        for (let i = 0, x = 0; i < k && x < D; i++, x += 5 + 80 * rnd()) { d.push(+x.toFixed(1)); H.push(+(10 + 60 * rnd()).toFixed(1)); }
-        const objs = d.map((x, i) => ({ d: x, H: H[i] }));
-        const P = { d: Float64Array.from(d), H: Float64Array.from(H) };
-        for (const B of [20, 45 + 40 * rnd(), 300]) {
-            const a = linkProf(P, D, 12, R, B), b = oldLinkProf(objs, D, 12, R, B);
-            assert.deepEqual({ ...a }, b);
-        }
+test("the binary format: shared and own tables, missing terrain, high mountains", () => {
+    const r = unpackLos(bytes({ ids: [4, 9], steps: [3, 2], ends: [148, 100], own: [0, 3],
+        tables: [[10, 20, 30, 40, GAP], [41, GAP], [42, GAP]] }, { info: { a: 1 } }));
+    assert.equal(r.info.a, 1);
+    assert.deepEqual(heights(r.prof.city[4]), [1, 2, 3]);
+    assert.equal(r.prof.ob[4], r.prof.city[4]);
+    assert.equal(r.prof.max[4], r.prof.city[4]);
+    assert.deepEqual(["city", "ob", "max"].map(s => heights(r.prof[s][9])), [[4, NaN], [4.1, NaN], [4.2, NaN]]);
+    assert.equal(r.prof.city[4].end, 14.8);
+    const high = unpackLos(bytes({ ids: [0], steps: [2], ends: [100], own: [0], wide: true, tables: [[60000, -(2 ** 31)], [], []] }));
+    assert.deepEqual(heights(high.prof.city[0]), [6000, NaN]);
+    const whole = bytes({ ids: [0], steps: [2], ends: [100], own: [0], tables: [[1, 2], [], []] });
+    assert.throws(() => unpackLos(whole.slice(0, whole.byteLength - 2)));   // cut short
+    assert.deepEqual({ ...unpackLos(bytes({ ids: [], steps: [], ends: [], own: [], tables: [[], [], []] })).prof.city }, {});
+});
+
+test("the same ray from the binary format and from the text of 0.579", () => {
+    const rnd = random(3);
+    for (let n = 0; n < 60; n++) {
+        const { D, b, h } = madeUp(rnd, n), P = v3(b, h), all = Array.from(P.h);
+        const Q = unpackLos(bytes({ ids: [0], steps: [P.n], ends: [Math.round(D * 10)], own: [0], tables: [all, [], []] })).prof.city[0];
+        for (const B of [30, 80]) assert.deepEqual({ ...linkProf(Q, D, 20, R, B) }, { ...linkProf(P, D, 20, R, B) });
     }
 });
 
@@ -77,37 +174,40 @@ test("every saved line-of-sight format loads", () => {
         city: { 1: [[0, 5, 5, 10], [20, 20, 30, 30]], 2: [[0, 7], [12, 12]] },
         ob: { 1: [[0, 10], [15, 15]], 2: [[0, 7], [11, 11]] },
         max: { 1: 0, 2: [[0, 7], [13, 13]] } } });
-    assert.deepEqual([...v2.prof.city[1].d], [0, 5, 5, 10]);
+    assert.deepEqual(heights(v2.prof.city[1]), [20, 30]);
     assert.equal(v2.prof.max[1], v2.prof.city[1]);                 // 0 = the same as city
-    assert.deepEqual([...v2.prof.max[2].H], [13, 13]);
+    assert.deepEqual(heights(v2.prof.max[2]), [13, 13]);
     const v1 = unpackLos({ rays: [1], prof: { city: { 1: [{ d: 0, H: 5 }, { d: 9, H: 6 }] }, ob: {}, max: {} } });
     assert.deepEqual([...v1.prof.city[1].H], [5, 6]);
     const oldest = unpackLos({ rays: [1], prof: { 1: [{ d: 0, H: 5 }] } });   // one table, no sources
     assert.deepEqual([...oldest.prof[1].d], [0]);
     assert.equal(unpackLos(null), null);
     assert.equal(unpackLos({ v: 2, rays: [3], prof: { city: { 3: null } } }).prof.city[3], EMPTY_PROF);
-    // "v": 3: each run's start then the ray's end, one height per run, in whole decimetres:
-    // the same arrays as v2
-    const v3 = unpackLos({ v: 3, rays: [1, 2], prof: {
+    // "v": 3: each run's start then the ray's end, one height per run, in whole decimetres: as v2
+    const text = unpackLos({ v: 3, rays: [1, 2], prof: {
         city: { 1: [[0, 50, 100], [200, 300]], 2: [[0, 70], [120]] },
         ob: { 1: [[0, 100], [150]], 2: [[0, 70], [110]] },
         max: { 1: 0, 2: [[0, 70], [130]] } } });
     for (const src of ["city", "ob", "max"]) {
-        for (const j of [1, 2]) {
-            assert.deepEqual([...v3.prof[src][j].d], [...v2.prof[src][j].d], `${src} ${j}`);
-            assert.deepEqual([...v3.prof[src][j].H], [...v2.prof[src][j].H], `${src} ${j}`);
-        }
+        for (const j of [1, 2]) assert.deepEqual(heights(text.prof[src][j]), heights(v2.prof[src][j]), `${src} ${j}`);
     }
-    assert.equal(v3.prof.max[1], v3.prof.city[1]);
+    assert.equal(text.prof.max[1], text.prof.city[1]);
     const outside = unpackLos({ v: 3, rays: [6], prof: { city: { 6: [[0, 90], [55]] }, ob: { 6: 0 }, max: { 6: 0 } } });
     assert.equal(outside.prof.ob[6], outside.prof.city[6]);        // v3: "ob" 0 = the same as city too
     assert.equal(unpackLos({ v: 2, rays: [6], prof: { city: { 6: [[0, 9], [5, 5]] }, ob: { 6: 0 } } }).prof.ob[6],
                  EMPTY_PROF);                                     // not in v2
-    assert.deepEqual([...unpackLos({ v: 3, rays: [4], prof: { city: { 4: [[300], []] } } }).prof.city[4].d], []);
-    // decimetres / 10 = the number the decimal text gave (what the server's np.round makes)
-    const one = unpackLos({ v: 3, rays: [5], prof: { city: { 5: [[3, 12345, 98761], [123, 4567]] } } }).prof.city[5];
-    assert.deepEqual([...one.d], [0.3, 1234.5, 1234.5, 9876.1]);
-    assert.deepEqual([...one.H], [12.3, 12.3, 456.7, 456.7]);
+    assert.equal(unpackLos({ v: 3, rays: [4], prof: { city: { 4: [[300], []] } } }).prof.city[4], EMPTY_PROF);
+});
+
+test("a saved ray whose runs do not fit the step length is read point by point", () => {
+    const P = v3([0, 5033, 12345, 20000], [100, 400, 150]);   // 5 m steps, boundaries at 503.3 and 1234.5 m
+    assert.ok(!P.h && P.d.length > 300);
+    assert.deepEqual([P.d[0], Math.max(...P.H), P.d[P.d.length - 1]], [0, 40, 2000]);
+    assert.ok(P.d.every((x, i) => !i || x - P.d[i - 1] <= 5 + 1e-9));
+    const steps = v3([0, 5050, 12350, 20000], [100, 400, 150]);
+    assert.ok(Math.abs(linkProf(P, 2000, 10, R, 50).m - linkProf(steps, 2000, 10, R, 50).m) < 0.1);
+    assert.equal(v3([0, 33, 60, 20000], [100, null, 150]).incomplete, false);   // next to home only
+    assert.equal(linkProf(v3([0, 33, 260, 20000], [100, null, 150]), 2000, 10, R, 50).m, null);
 });
 
 test("missing interior terrain suppresses a radio estimate, including on a shared profile", () => {
@@ -116,7 +216,6 @@ test("missing interior terrain suppresses a radio estimate, including on a share
                 3: [[0, 1000], [0]], 4: [[0, 50, 1000], [null, 0]] },
         max: {1: 0, 2: 0, 3: 0, 4: 0}
     }}).prof.max;
-    const R = { f: 2440, tx: 20, gt: 2, gr: 2, sens: -108 };
     for (const j of [1, 2]) {
         assert.deepEqual({ ...linkProf(profiles[j], 100, 10, R, 50) }, { m: null, st: null, edge: null });
     }
@@ -124,58 +223,38 @@ test("missing interior terrain suppresses a radio estimate, including on a share
         assert.ok(Number.isFinite(linkProf(profiles[j], 100, 10, R, 50).m));
     }
     // the v2 form too: a missing height is not 0 m
-    const v2 = unpackLos({ v: 2, rays: [5], prof: { city: { 5: [[0, 450, 450, 500, 500, 1000], [0, 0, null, null, -30, -30]] } } }).prof.city[5];
-    assert.ok(v2.incomplete && Number.isNaN(v2.H[2]));
+    const v2 = unpackLos({ v: 2, rays: [5], prof: { city: { 5: [[0, 45, 45, 50, 50, 100], [0, 0, null, null, -30, -30]] } } }).prof.city[5];
     assert.deepEqual({ ...linkProf(v2, 100, 10, R, 50) }, { m: null, st: null, edge: null });
+    ctx.out.set({ pts: [{ lat: 0, lon: 0.0009, plan: 50, ground: 1 }], homePt: { lat: 0, lon: 0 } }, { prof: { city: [v2] } });
+    const ray = linkRay(0, 10, R);
+    assert.deepEqual([ray.m, ray.lostBelow, ray.fullFrom], [null, undefined, undefined]);
 });
 
-// 0.579: whole stretches that cannot be the worst edge are skipped. The same numbers as looking at
-// every step (the loops of 0.578, kept here as the reference).
-function everyStep(P, D, homeEle, R, B) {
-    const lam = 299.792458 / R.f, A = homeEle + 2, Hat = (H, x) => H + x * (D - x) / 1.7e7;
-    const worst = (dA, hA, dB, hB, ignA, ignB) => {
-        let best = { v: -99, x: null, h: null };
-        const left = dA + ignA, right = dB - ignB;
-        const see = (x, hc, ties) => {
-            const a = x - dA, b = dB - x, v = (hc - hA - (hB - hA) * a / (dB - dA)) * Math.sqrt(2 * (a + b) / (lam * a * b));
-            if (v > best.v || (ties && v === best.v && x < best.x)) best = { v, x, h: hc };
-        };
-        for (let i = 0; i < P.d.length; i++) if (P.d[i] > left && P.d[i] < right) see(P.d[i], Hat(P.H[i], P.d[i]));
-        for (let i = 0; i + 1 < P.d.length; i += 2) {
-            const lo = P.d[i], hi = P.d[i + 1], end = Math.min(hi, right);
-            if (hi <= left || lo >= right) continue;
-            let x = lo + Math.max(1, Math.floor((left - lo) / P.step) + 1) * P.step;
-            if (dA === 0 && dB === D && x >= end && lo <= left && hi >= right) x = (left + right) / 2;
-            for (; x < end; x += P.step) see(x, Hat(P.H[i], x), true);
-        }
+// the points of the first versions ({d, H} per point, no steps)
+test("link margins on the points of the first versions", () => {
+    const rnd = random(3);
+    const worst = (pts, dA, hA, dB, hB, lam, ignA, ignB) => {
+        const best = { v: -99, i: -1 };
+        pts.forEach(({ d, Hc }, i) => {
+            if (d <= dA + ignA || d >= dB - ignB) return;
+            const d1 = d - dA, d2 = dB - d, v = (Hc - (hA + (hB - hA) * d1 / (dB - dA))) * Math.sqrt(2 * (d1 + d2) / (lam * d1 * d2));
+            if (v > best.v) { best.v = v; best.i = i; }
+        });
         return best;
     };
-    const e = worst(0, A, D, B, 10, 10);
-    let loss = J(e.v);
-    if (e.v > -0.78) loss += J(worst(0, A, e.x, e.h, 10, 1).v) + J(worst(e.x, e.h, D, B, 1, 10).v);
-    const D3 = Math.sqrt(D * D + (B - A) * (B - A));
-    return { m: R.tx + R.gt + R.gr - (20 * Math.log10(D3 / 1000) + 20 * Math.log10(R.f) + 32.44) - loss - R.sens,
-             edge: e.v > -0.78 ? e.x : null };
-}
-
-test("skipping stretches gives the same link margins as looking at every step", () => {
-    let seed = 5, edges = 0;
-    const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-    for (let n = 0; n < 1500; n++) {
-        const D = Math.round(20 + 9000 * rnd() ** 2) + (n % 3 ? 0 : 0.3), end = Math.round(D * 10), long = rnd() < 0.5 ? 6 : 300;
-        const b = [0], h = [];
-        while (b[b.length - 1] < end) {
-            h.push(Math.round(200 + (rnd() < 0.6 ? 0 : 500 * rnd() ** 2)));
-            b.push(Math.min(end, b[b.length - 1] + 50 * (1 + Math.floor(long * rnd()))));
-        }
-        const P = unpackLos({ v: 3, prof: { city: { 0: [b, h] } }, info: { bin_m: 5 } }).prof.city[0];
-        const R = { f: [915, 2440, 5800][n % 3], tx: 20, gt: 2, gr: 2, sens: -108 };
-        for (const B of [21, 45 + 60 * rnd(), 400]) {
-            const got = linkProf(P, D, 20, R, B), want = everyStep(P, D, 20, R, B);
-            assert.equal(got.edge, want.edge, `ray ${n}`);
-            assert.ok(Math.abs(got.m - want.m) < 1e-9, `ray ${n}: ${got.m} ${want.m}`);
-            if (got.edge !== null) edges++;
+    for (let n = 0; n < 300; n++) {
+        const D = 50 + 3000 * rnd(), pts = [], lam = 299.792458 / R.f, A = 14;
+        for (let i = 0, x = 0; i < 40 && x < D; i++, x += 5 + 80 * rnd()) pts.push({ d: +x.toFixed(1), H: +(10 + 60 * rnd()).toFixed(1) });
+        const P = unpackLos({ rays: [0], prof: { 0: pts.map(p => ({ ...p })) } }).prof[0];
+        pts.forEach(p => { p.Hc = p.H + p.d * (D - p.d) / 1.7e7; });
+        for (const B of [20, 45 + 40 * rnd(), 300]) {
+            const e = worst(pts, 0, A, D, B, lam, 10, 10), got = linkProf(P, D, 12, R, B);
+            let loss = J(e.v);
+            if (e.v > -0.78) loss += J(worst(pts, 0, A, pts[e.i].d, pts[e.i].Hc, lam, 10, 1).v) + J(worst(pts, pts[e.i].d, pts[e.i].Hc, D, B, lam, 1, 10).v);
+            const D3 = Math.sqrt(D * D + (B - A) * (B - A));
+            const m = R.tx + R.gt + R.gr - (20 * Math.log10(D3 / 1000) + 20 * Math.log10(R.f) + 32.44) - loss - R.sens;
+            assert.ok(Math.abs(got.m - m) < 1e-9);
+            assert.equal(got.edge, e.v > -0.78 ? pts[e.i].d : null);
         }
     }
-    assert.ok(edges > 1000);
 });

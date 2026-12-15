@@ -1,5 +1,7 @@
 # PyInstaller spec for uavmap.exe (one folder, console window like the Linux terminal).
 # Build from the repository root:  pyinstaller --noconfirm packaging/windows/uavmap.spec
+import glob
+
 from PyInstaller.utils.hooks import collect_submodules, collect_data_files
 
 ROOT = SPECPATH + "/../.."
@@ -11,14 +13,21 @@ try:
 except ImportError:
     OPENCL, OPENCL_DATA = [], []
 
+# The line of sight in C (fast.py build, before this): without it the app would only be slower,
+# so a missing one is an error here
+FAST = glob.glob(ROOT + "/native/fast-windows-*bit.dll")
+assert len(FAST) == 1, f"python fast.py build first: {FAST}"
+
 a = Analysis(
     [SPECPATH + "/uavmap_win.py"],
     pathex=[ROOT],
+    binaries=[(FAST[0], "native")],
     datas=[
         (ROOT + "/static", "static"),
         (ROOT + "/airports.csv", "."),
         (ROOT + "/icao_aircraft.json", "."),
         (ROOT + "/demo", "demo"),
+        (ROOT + "/native/fast.c", "native"),   # fast.py checks that the library was made from it
     ] + collect_data_files("ee") + OPENCL_DATA,
     hiddenimports=collect_submodules("ee") + ["serial", "serial.tools.list_ports"] + OPENCL,
     excludes=["tkinter", "matplotlib", "IPython", "pytest"],

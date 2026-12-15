@@ -8,20 +8,25 @@ All downloads below contain the same version.
 
 Installing over an existing copy keeps your settings and saved missions. You can install the 32-bit one over the 64-bit one (or the other way round): it replaces it.
 
-The 32-bit version works out the line of sight on the processor only (no graphics card: there is no 32-bit PyOpenCL) and can use at most 2 GB of memory on 32-bit Windows (4 GB on 64-bit Windows), so very long line-of-sight checks may not fit. Use the 64-bit version when the computer can run it.
+The 32-bit version can use at most 2 GB of memory on 32-bit Windows (4 GB on 64-bit Windows). Use the 64-bit version when the computer can run it.
 
-### Fixes in VERSION
+### Much faster: VERSION
 
-**If you have 0.578, please update: its radio result can be too good.**
+The same results as 0.579, number by number, in a fraction of the time. Measured on one computer, from opening the mission file to the radio result on the map, route inside the city data:
 
-- **Wrong home height (0.578).** With home on WP1, moving or deleting WP1, or adding a waypoint before it, used the waypoint's altitude as the height of the ground station. A weak link could show as OK. Fixed. Saved checks made that way are recognised when you open them: press Calculate now.
-- A home set with "Set home on map" stays when you open another mission file. Open a saved mission after arming and it follows the arm point again.
-- Save works again after a refused edit, such as deleting a waypoint that a JUMP goes to.
-- Missions with JUMP: moving a waypoint in flight no longer puts another waypoint on the card. A loop inside a loop is followed as INAV flies it.
-- Fly-by-home waypoints are checked at home, where INAV flies them. Files that have them open again.
-- The page now says that the flight home of an RTH is not checked.
-- Radio numbers are redrawn about 4 times faster than in 0.578 on long routes, with the same results.
-- Replay keeps the whole flight when the computer's clock was corrected in flight. New recordings do not jump.
-- A saved mission opens with its last home height and altitude mode. Downloaded areas use half the memory again.
+| Route | 0.579 | VERSION |
+|---|---|---|
+| 7 km | 3.5 s | 0.5 s |
+| 16 km | 11.7 s | 1.1 s |
+| 36 km | 39 s | 2.7 s |
+
+- **Moving a waypoint** shows the new result 6 to 17 times sooner. **Changing the home height or the radio** redraws 6 to 20 times faster: the page no longer stops for seconds on long routes.
+- Rays in a downloaded area are worked out about 10 times faster too.
+- A long check needs far less memory (the 36 km one: 265 MB instead of 1,450 MB). Saved lines of sight are new, smaller files; the ones you have still open.
+- How: the heavy work is now done by a small library of the app itself, on the processor. It is in the Linux download and in both Windows installers; there is nothing to install. A graphics card is no longer needed for speed (`ray_device = gpu` still uses it).
+
+Not faster: the parts that Earth Engine works out (outside the city data). Download the area once (Building data > Downloaded areas) and they are.
+
+**If you have 0.578, please update: its radio result can be too good.** It could use a waypoint's altitude as the height of the ground station. Fixed in 0.579; checks saved that way are recognised when you open them.
 
 UAVMap is a planning aid. Building and terrain datasets can omit obstacles.
