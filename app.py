@@ -234,10 +234,13 @@ class Handler(mwp_feed.Handler):
             q = parse_qs(self.path.split("?", 1)[1])
             try:
                 lat, lon = float(q["lat"][0]), float(q["lon"][0])
+                near = float(q.get("near", ["0"])[0])   # m: one pixel of the map
+                if not (-90 <= lat <= 90 and -180 <= lon <= 180 and near >= 0):
+                    raise ValueError
             except (KeyError, ValueError):
                 return self.reply({"error": "lat and lon needed"}, 400)
             import city
-            self.reply(city.building_at(analysis.CITY, lon, lat) if analysis.CITY
+            self.reply(city.building_at(analysis.CITY, lon, lat, near) if analysis.CITY
                        else {"h": None, "ground": None, "asl": None})
         elif self.path.startswith("/api/ob_at?"):   # Open Buildings roof under the mouse
             q = parse_qs(self.path.split("?", 1)[1])

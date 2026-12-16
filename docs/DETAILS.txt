@@ -291,8 +291,9 @@ Map
   - Layers button, top right: black or street background. Streets get blurry
     beyond zoom 19, the city buildings do not.
   - Colours = height of the roof above sea level. The legend is at the right.
-  - Hold the mouse still over a building to see its roof height, from zoom 15.
-    Click to keep the label; close it with its cross.
+  - Move the mouse over a building to see the height of the roof under it, from
+    zoom 15: the same height as its colour. For Open Buildings from the internet,
+    hold the mouse still. Click to keep the label; close it with its cross.
   - "Show GPS coordinates" adds the position. A click copies it.
   - Your drone: white ring, the red dot is the exact position. The line points
     where it flies; longer = faster. Grey = old data.
