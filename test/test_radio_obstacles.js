@@ -42,7 +42,7 @@ function page(marks, answer) {
     ctx.out.set(place(marks));
     return { p: ctx.out, asked, place, settle: () => new Promise(r => setImmediate(r)) };
 }
-const run = (n, m) => Array.from({ length: n }, () => ({ ...m }));
+const run = (n, m) => Array.from({ length: n }, () => m && { ...m });
 const tower = (x, y) => Math.hypot(x, y) < 30 ? { top: 7, seed: x < 0 ? 8 : 9, parts: [7, 8, 9], x: 0, y: 0 } : null;
 
 test("two marks on one tower, 45 m apart, are one obstacle", async () => {
@@ -80,6 +80,16 @@ test("a building that only weakens the good part of the route is not in the list
     const { p, settle } = page([...run(5, { x: 0, y: 0, H: 50, db: 3, st: 0 }), ...run(5, { x: 200, y: 0, H: 50, db: 12, st: 1 })], null);
     await settle();
     assert.equal(p.peaks.length, 1); assert.equal(p.peaks[0].lost, 0);
+});
+
+test("a building is in the list when it blocks more than 5 m of the route", async () => {
+    const far = { x: 0, y: 0, H: 60, db: 20 }, gap = run(40, null);   // samples every 2 m
+    for (const [n, there] of [[1, 0], [2, 0], [3, 1], [4, 1]]) {
+        const { p, settle } = page([...gap, ...run(n, { ...far, x: 400 }), ...gap, ...run(30, far), null], null); await settle();
+        assert.equal(p.peaks.length, 1 + there, `${2 * n} m`);
+        assert.equal(p.M.pts[40].obk, there ? 1 : undefined);      // what is left out has no number on the route either
+        assert.equal(p.M.pts[80 + n].obk, 0);
+    }
 });
 
 test("the chosen building stays chosen when its number changes, and is dropped when it is gone", async () => {

@@ -622,6 +622,7 @@ function askShapes(marks) {
 // by itself, or if it is the main edge there.
 // Then the building with the most route first, and so on with what is left.
 const BESIDE_M = 15, SLIVER_M = 20;   // buildings this far beside a ray count (los_half_w); less than this next to a blocked part: the same part
+const LEAST_M = 5;   // a building is in the list when it blocks more than this of the route
 function hull(pts) {   // the corners that stick out: all that aloneOn() needs of an outline
   if (pts.length < 4) return pts;
   const sorted = [...pts].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
@@ -772,7 +773,7 @@ function radioObstacles(home, lk) {
     };
     add(g.weakRuns); if (a.st === 2) add(g.lostRuns);
   });
-  peaks = groups.filter(g => g.len > 0).sort((a, b) => b.len - a.len || b.db - a.db);   // all of them (3 at most until 0.585)
+  peaks = groups.filter(g => g.len > LEAST_M).sort((a, b) => b.len - a.len || b.db - a.db);   // all of them (3 at most until 0.585)
   // a few metres at the edge of a part that a bigger one blocks are the same part, not one more building
   const beside = (r, o) => o.weakRuns.some(x => r[0] <= x[1] + OBST_STRIP_GAP_M && r[1] >= x[0] - OBST_STRIP_GAP_M);
   for (let k = peaks.length - 1; k > 0; k--) {
@@ -794,6 +795,7 @@ function radioObstacles(home, lk) {
 // to remove it. Stays drawn through new route checks.
 const obLayer = L.layerGroup().addTo(map);
 let obSel = null, chosenOb = null;   // the number in the list, and that building
+const SHADOW = 0.58;   // how solid the area between the building and the route is (0.16 until 0.587)
 function obStretches(k) {   // consecutive ruined samples of obstacle k: [[p, p, …], …]
   const out = [];
   let last = null;
@@ -819,7 +821,7 @@ function drawObstacle() {
     const pts = run.map(ll);
     pts.forEach(q => bounds.extend(q));
     const lost = run.some(p => p.lst === 2);
-    L.polygon([bld, ...pts], { stroke: false, fillColor: lost ? t.bad : t.caution, fillOpacity: 0.16, interactive: false }).addTo(obLayer);
+    L.polygon([bld, ...pts], { stroke: false, fillColor: lost ? t.bad : t.caution, fillOpacity: SHADOW, interactive: false }).addTo(obLayer);
     // the stretch on the route: weak parts amber, lost parts red on top
     L.polyline(pts.length > 1 ? pts : [pts[0], pts[0]], { color: t.caution, weight: 7, opacity: 0.85, interactive: false }).addTo(obLayer);
     let seg = [];
