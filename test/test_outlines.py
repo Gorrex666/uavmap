@@ -24,6 +24,7 @@ import analysis  # noqa: E402
 import areas  # noqa: E402
 import city  # noqa: E402
 import outlines  # noqa: E402
+import route_file  # noqa: E402
 
 BOX = (-58.46, -34.60, -58.43, -34.58)   # 2.7 x 2.2 km
 KX = areas.KX * math.cos(math.radians(-34.59))
@@ -179,11 +180,11 @@ class OutlineTest(test_areas.AreaTest):   # its setUp(): a data folder of its ow
     def test_route_and_rays_do_not_change(self):
         at = (-58.45, -34.59)
         aid = self.area([(*at, 30, 30.0), (-58.4497, -34.59, 4, 90.0)])
-        pts = [{"lon": at[0], "lat": at[1], "strip": [list(at)]}]
+        pts = route_file.Points(*(np.array([v]) for v in (0, 0.0, 0.0, at[1], at[0])))
         h0 = {"lat": -34.585, "lon": -58.445}
 
         def check():
-            return (areas.route(pts, [0], 20, 1, "fabdem"),
+            return ([v.tolist() for v in areas.route(pts, [0], 20, 1, "fabdem")],
                     [v.tolist() for v in areas.los_bins(areas.load(aid), h0, np.array([at[0]]), np.array([at[1]]), np.array([700.0]), 5, 15)])
         before = json.dumps(check())
         self.put(aid, [square(*at, 30)])

@@ -38,7 +38,10 @@ take them again when the screen changes.
 - `native/fast.c` + `fast.py` (0.580): the heavy loops in C, loaded with ctypes (no Python headers, so one file
   per system works with every Python): `uf_rays` (buildings along the rays, ground, the three tables),
   `uf_reach` / `uf_select` (adaptive rays), `uf_full_city`, `uf_strips` / `uf_near` (route check), `uf_area_rays`
-  (downloaded areas). The same arithmetic in the same order as the numpy code, which stays as fallback and
+  (downloaded areas), `uf_area_route`, `uf_line_cuts` (buildings cut by the route line: the plain cases, the others
+  are named in `ask` and cut by shapely), `uf_roof_grid`. Neighbouring rays are looked at in bundles, tallest building
+  first (0.587); ground heights four at a time, exactly one by one near a cell's edge. The same arithmetic in the same
+  order as the numpy code, which stays as fallback and
   reference: change both, the results must be equal to the last digit. Called in batches on threads (ctypes frees
   Python's lock). Only SSE2, no `-ffast-math`, no FMA (processors of 2006). The struct sizes are checked at load.
   64-bit Linux: in the repository; Windows: built in the workflows (`uavmap.spec` refuses to pack without it); other
@@ -47,6 +50,10 @@ take them again when the screen changes.
   3,276.7 m), `GAP` = no terrain; tables city / ob / max, the last two only for rays where they differ (`own`).
   `Block` = some rays worked out together, `Profiles` = the result, `pack()` = the bytes of the file and of the
   answer (`"v": 4`, layout in its docstring; the page: `losFile()`), `encode()` = the numpy way to make a Block.
+- `route_file.py` (0.587): a route check's samples as columns (`Points`; `pts[i]` gives the dict of before, with its `strip`),
+  nan = no data. `pack()` = the bytes of `missions/<stem>.check` and of the answer to the page (`checkFile()` in app.js),
+  `plain()` = lists of dicts for tests. Checks saved before (`<stem>.json`) still open (`app.read_check()`); the oldest ones
+  (only `obs` per sample) go to the page as they are. No strips in the file: page and server work them out from the neighbours.
 - `analysis.py`: mission parsing, route sampling, obstacle and line-of-sight checks. PRESETS AUTO and CUSTOM:
   2 m route samples and rays, 5 m `bin_m` steps along rays. AUTO keeps that on any route (`full_km` = `AUTO_KM`,
   100); `fit_work`: `make_rays()` spreads rays just enough to stay within `WORK_LIMIT` (info `widened`) instead
@@ -65,7 +72,8 @@ take them again when the screen changes.
   one-ray references for the tests. app.py sends the result from memory (`NewLos`) while `save_los()` writes
   `missions/<stem>.los.gz` (`unsaved` until then); a saved one goes out as it is (`LosFile`). `<check stem>.los-link` ties a
   route check to its line of sight (`/api/mission/<id>` says `has_los`, `/api/mission_los/<id>` sends it). Files of
-  before (`.los.json.gz`, text, v1-v3) are sent as they are and read by `unpackLos()` in the page.
+  before (`.los.json.gz`, text, v1-v3) are sent as they are and read by `unpackLos()` in the page. `clear_missions()`
+  (`/api/missions/clear`, 0.587; button Clear all): removes all of these and what is in memory; a file still being written is dropped.
   Earth Engine chunks go `ee_parallel` at a time. Every Earth Engine request goes through `ee_call()`: one `EE_LIMIT` for the whole app (route + line of sight), halved on busy answers ("Too many concurrent aggregations", 429) and tried again (`EE_WAITS`), growing back on success; `ask_split()` halves a ray chunk that stays busy (down to `MIN_EE_CHUNK`). test/test_ee_busy.py.
   test/test_threads.py checks the batched results equal the one-ray functions. A newer `/api/los` from the same
   page (`page` = the page's id) stops the older one: its progress callback raises `analysis.Stopped` (409),
@@ -76,11 +84,15 @@ take them again when the screen changes.
   Never for made-up heights (`fake`). Checks that reused rays are not used to learn the speed (`record_timing`).
   test/test_reuse.py: reused results equal a fresh check. `add_city()` uses `tallest_near()`: `fast.strips()`, and
   `CITY.strip_max_many()` for the few samples with a building within 2 cm of the corridor's edge (or for all without the
-  library): the same numbers as `strip_max()` one by one (test/test_strip_many.py). `ob_at()`: Open Buildings at one point for the mouse readout
+  library): the same numbers as `strip_max()` one by one (test/test_strip_many.py). `forget()`: drop everything kept in memory. `ob_at()`: Open Buildings at one point for the mouse readout
   (`/api/ob_at`): a downloaded area first (`areas.at_point()`, offline), else Earth Engine (`OB_EE_TIMEOUT_S`,
   then no new tries for `OB_EE_PAUSE_S`). The page reads areas also when the map has no Open Buildings layer (offline start).
-- `rays.py`: city buildings along all rays at once (0.5): packed outlines + grid index (`DATA/city_edges.npz`, per
-  data stamp; `Edges.tight()` is the index fast.c walks), Liang-Barsky clip per (ray, building): in fast.c (`auto`, `cpu`),
+- `rays.py`: city buildings along all rays at once (0.5): packed outlines + grid index (`Edges`, `DATA/city_edges-<data>.bin`:
+  whole 1e-7 degrees, neighbours next to each other, mapped not read, so it takes hardly any memory; bump `LAYOUT` when the
+  arrays change; a file per data, because Windows cannot replace a mapped one; `Edges.tight()` is the index fast.c walks).
+  `odd` = several rings or crossing itself: those still go through the database and shapely. `city.packed()` gives the map
+  squares (`tile_png()`, also in the worker processes) and `City.decode()` the same outlines; without the file, both use the
+  database: same pixels, same polygons (test/test_packed.py); Liang-Barsky clip per (ray, building): in fast.c (`auto`, `cpu`),
   else numpy or the OpenCL kernel (PyOpenCL, optional; any GPU or PoCL). Must give the same buildings as `City.ray_profile()` (shapely, kept as `ray_device = shapely`).
   With numpy, `pairs()` groups and `clip_numpy()` batches run on `threads` threads.
 - `los_settings.py`: `[earthengine] inside_city`, `[performance]`, `[custom_preset]` from config.ini, re-read when
@@ -162,8 +174,11 @@ take them again when the screen changes.
   point), a saved check's own home does neither. Never pass a waypoint to `altBody()`: its `alt` is not a home height (0.578).
   `editErrors`: refused typed values only; they stop Save once. Radio maths: a ray's profile is
   `stepProf()` (a window on the heights as they came); `worstEdge()` leaves out blocks of steps that cannot matter
-  (`prepare()`, `tooLow()`), `linkRay()` works out everything about a ray and reuses what does not depend on the altitude:
+  (`prepare()`, `tooLow()`) and what does not depend on the altitude is reused:
   must give the numbers of looking at every step (test/test_page_los.js).
+  `Link` (0.587) = the radio numbers of one ray; `floor()` (lost below, full signal from) is worked out when asked for and stops
+  when it cannot be above `bar` any more (`floorBins()` for the graph). `radioNow()` keeps links and obstacles until something
+  they depend on changes. `routeLine()`: the route on the map with few points. test/test_check_file.js.
   Waypoint popup `wpPopup()`: ‹ › (`jump()`) wait for the edits typed in it, then open the next one; the map slides so the
   popup stays at the same place on the screen.
   Height at the mouse (`askRoof()`, `cityAt()`, `city.building_at()`): the roof whose colour is there, on the ground at
@@ -178,7 +193,7 @@ take them again when the screen changes.
   building are one (`askShapes()` -> `/api/building_shapes`, `city.Shapes`: the highest part, and what touches it, at least half as
   high, within `SHAPE_M`; without city data: within `OBST_MERGE_M`). `blockers()`: what each building blocks alone, then the one
   with the most route first and only what is left for the others; spare ones and slivers (`SLIVER_M`) go. All of them are listed, no
-  fixed number (the user's choice). Only for showing. test/test_radio_obstacles.js, test/test_building_shapes.py.
+  fixed number (the user's choice). The list is made when the buildings under all marks are known (0.587). Only for showing. test/test_radio_obstacles.js, test/test_building_shapes.py.
   A re-check of the same mission after an edit keeps the progress (`_sameWps`, `syncProgress()`). Waypoint markers
   sit above the home marker (zIndexOffset 850 > 800). Re-check box = `[waypoints] recheck_delay_s` (`/api/recheck_delay`).
 - `test/`: hand-run tools (fake flight, GPS rate test, radio probe), not unit tests
@@ -205,7 +220,7 @@ take them again when the screen changes.
   (`mission_io.parse()`, `geographic()`; test/test_route_parsing.py). Read and write config.ini as UTF-8 (surrogateescape when rewriting it);
   the Windows build runs in UTF-8 mode (uavmap.spec, checked by --selftest).
 - INAV reports pitch with the opposite sign: `config.ini [horizon] invert_pitch = yes` is correct.
-- Never commit generated or personal data: see `.gitignore` (sqlite, ground and edges npz, city_tiles,
+- Never commit generated or personal data: see `.gitignore` (sqlite, ground npz, edges bin, city_tiles,
   city_sources, missions, recordings, logs, config.ini, timing.json, telemetry_settings.json, project_id.txt, .venv).
 - The route check's saved name (`check_stem`) must not hold the home height or altitude mode: the line of sight is
   linked to it. Bump `RESULT_VERSION` when the same file gives another result.

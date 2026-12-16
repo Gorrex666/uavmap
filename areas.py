@@ -338,66 +338,76 @@ def disk(radius_m):
 
 
 def route(pts, idx, corridor_m, line_m, ground):
-    """Route samples (indices idx) inside a downloaded area: {i: (obstacle, ground, line obstacle)},
-    as analysis.query_route() asks Earth Engine: the highest obstacle and ground within corridor_m
-    of the sample's strip, and the highest obstacle within line_m of it."""
-    idx = list(idx)
-    if not idx or not pts:
-        return {}
-    lat0 = pts[0]["lat"]
-    kx = KX * math.cos(math.radians(lat0))
-    boxes = []
-    for i in idx:
-        s = np.asarray(pts[i]["strip"], float)
-        boxes.append((s[:, 0].min() - (corridor_m + STEP_M) / kx, s[:, 1].min() - (corridor_m + STEP_M) / KY,
-                      s[:, 0].max() + (corridor_m + STEP_M) / kx, s[:, 1].max() + (corridor_m + STEP_M) / KY))
-    who = owner(boxes, ground)
-    out = {}
+    """The route samples idx (of route_file.Points) that lie inside a downloaded area: (their indices,
+    obstacle, ground, obstacle on the line), as analysis.query_route() asks Earth Engine: the highest
+    obstacle and ground within corridor_m of the sample's strip, the highest obstacle within line_m of it."""
+    idx = np.asarray(idx, np.intp)
+    none = np.zeros(0, np.intp), np.zeros(0), np.zeros(0), np.zeros(0)
+    if not len(idx):
+        return none
+    xy, first = pts.strips
+    kx = KX * math.cos(math.radians(pts.lat[0]))
+    margin = corridor_m + STEP_M
+    low, high = np.minimum.reduceat(xy, first[:-1])[idx], np.maximum.reduceat(xy, first[:-1])[idx]
+    who = owner(np.column_stack((low - (margin / kx, margin / KY), high + (margin / kx, margin / KY))), ground)
     cx, cy = disk(corridor_m)
     lx, ly = disk(max(line_m, SAMPLE_M / 2))
     lx, ly = np.r_[lx, line_m, -line_m, 0, 0], np.r_[ly, 0, 0, line_m, -line_m]
+    wide, line = np.array([cx / kx, cy / KY]), np.array([lx / kx, ly / KY])
+    L, found = fast.lib(), []
     for area_id in {a for a in who if a is not None}:
-        area = load(area_id)
-        mine = [i for i, a in zip(idx, who) if a == area_id]
-        # points along each strip, every SAMPLE_M
-        plon, plat, owner_i = [], [], []
-        for n, i in enumerate(mine):
-            s = np.asarray(pts[i]["strip"], float)
-            if len(s) == 1:
-                seg = s
+        mine = idx[who == area_id]
+        size = np.diff(first)[mine]
+        new = np.concatenate(([0], np.cumsum(size)))
+        points = xy[np.arange(new[-1]) + np.repeat(first[mine] - new[:-1], size)]
+        if L:
+            got, clipped = fast.area_route(L, load(area_id), points, new, kx, KY, SAMPLE_M, wide, line, NODATA)
+            if clipped:
+                raise ValueError(CLIPPED)
+        else:
+            got = _route(load(area_id), points, new, kx, wide, line)
+        ok = (got[0] > -1e299) & (got[1] > -1e299)
+        found.append((mine[ok], got[0][ok], got[1][ok], np.where(got[2] > -1e299, got[2], got[0])[ok]))
+    if not found:
+        return none
+    order = np.argsort(np.concatenate([f[0] for f in found]), kind="stable")
+    return tuple(np.concatenate([f[k] for f in found])[order] for k in range(4))
+
+
+def _route(area, points, first, kx, wide, line):
+    """One area's samples, the numpy way."""
+    plon, plat, owner_i = [], [], []   # points along each strip, every SAMPLE_M
+    for n, (f, e) in enumerate(zip(first[:-1].tolist(), first[1:].tolist())):
+        s = points[f:e]
+        if len(s) == 1:
+            seg = s
+        else:
+            parts = []
+            for a, b in zip(s[:-1], s[1:]):
+                length = math.hypot((b[0] - a[0]) * kx, (b[1] - a[1]) * KY)
+                t = np.linspace(0, 1, max(2, int(math.ceil(length / SAMPLE_M)) + 1))
+                parts.append(a + (b - a) * t[:, None])
+            seg = np.concatenate(parts)
+        plon.append(seg[:, 0])
+        plat.append(seg[:, 1])
+        owner_i.append(np.full(len(seg), n))
+    plon, plat, owner_i = np.concatenate(plon), np.concatenate(plat), np.concatenate(owner_i)
+    res_ob, res_g, res_line = (np.full(len(first) - 1, -np.inf) for _ in range(3))
+    step = max(1, BATCH // wide.shape[1])
+    for a in range(0, len(plon), step):   # points in order of their sample: reduceat per sample
+        P = slice(a, a + step)
+        for (offx, offy), kind in ((wide, "corridor"), (line, "line")):
+            lon = (plon[P][:, None] + offx[None, :]).ravel()
+            lat = (plat[P][:, None] + offy[None, :]).ravel()
+            who_s = np.repeat(owner_i[P], len(offx))
+            start = np.flatnonzero(np.r_[True, who_s[1:] != who_s[:-1]])
+            ob = np.maximum.reduceat(area.ob_at(lon, lat), start)
+            if kind == "corridor":
+                np.maximum.at(res_ob, who_s[start], ob)
+                np.maximum.at(res_g, who_s[start], np.maximum.reduceat(area.g_at(lon, lat), start))
             else:
-                parts = []
-                for a, b in zip(s[:-1], s[1:]):
-                    length = math.hypot((b[0] - a[0]) * kx, (b[1] - a[1]) * KY)
-                    t = np.linspace(0, 1, max(2, int(math.ceil(length / SAMPLE_M)) + 1))
-                    parts.append(a + (b - a) * t[:, None])
-                seg = np.concatenate(parts)
-            plon.append(seg[:, 0])
-            plat.append(seg[:, 1])
-            owner_i.append(np.full(len(seg), n))
-        plon, plat, owner_i = np.concatenate(plon), np.concatenate(plat), np.concatenate(owner_i)
-        res_ob = np.full(len(mine), -np.inf)
-        res_g = np.full(len(mine), -np.inf)
-        res_line = np.full(len(mine), -np.inf)
-        step = max(1, BATCH // len(cx))
-        for a in range(0, len(plon), step):   # points in order of their sample: reduceat per sample
-            P = slice(a, a + step)
-            for offx, offy, kind in ((cx, cy, "corridor"), (lx, ly, "line")):
-                lon = (plon[P][:, None] + offx[None, :] / kx).ravel()
-                lat = (plat[P][:, None] + offy[None, :] / KY).ravel()
-                who_s = np.repeat(owner_i[P], len(offx))
-                first = np.flatnonzero(np.r_[True, who_s[1:] != who_s[:-1]])
-                ob = np.maximum.reduceat(area.ob_at(lon, lat), first)
-                if kind == "corridor":
-                    np.maximum.at(res_ob, who_s[first], ob)
-                    np.maximum.at(res_g, who_s[first], np.maximum.reduceat(area.g_at(lon, lat), first))
-                else:
-                    np.maximum.at(res_line, who_s[first], ob)
-        for n, i in enumerate(mine):
-            if np.isfinite(res_ob[n]) and np.isfinite(res_g[n]):
-                out[i] = (float(res_ob[n]), float(res_g[n]),
-                          float(res_line[n]) if np.isfinite(res_line[n]) else float(res_ob[n]))
-    return out
+                np.maximum.at(res_line, who_s[start], ob)
+    return res_ob, res_g, res_line
 
 
 def holds(wps, home, ground, margin_m=60):

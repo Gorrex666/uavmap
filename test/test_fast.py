@@ -28,6 +28,7 @@ import fast
 import los_profiles
 import los_settings
 import rays
+import route_file
 from test_strip_many import KY, LAT0, LON0, ll, make_city
 
 HERE_BY_DEFAULT = sys.platform == "linux" and platform.machine() == "x86_64" and sys.maxsize > 2 ** 32
@@ -82,7 +83,7 @@ class SameNumbersTest(unittest.TestCase):
         for p in (patch.object(analysis, "CITY", self.city), patch.object(areas, "DIR", Path(d.name) / "areas"),
                   patch.object(areas, "_metas", None), patch.dict(areas._cache, clear=True),
                   patch.object(analysis, "TIMING", Path(d.name) / "timing.json"),
-                  patch.object(rays, "EDGES_FILE", Path(d.name) / "edges.npz"),
+                  patch.object(rays, "EDGES_DIR", Path(d.name)),
                   patch.dict(rays._cache, {"stamp": None, "edges": None}),
                   patch.object(analysis, "query_los_ee", self.ask_los), patch.object(analysis, "query_route", self.ask_route),
                   patch.object(los_settings, "get", lambda: (self.values, []))):
@@ -122,7 +123,7 @@ class SameNumbersTest(unittest.TestCase):
     def check(self, text, home):
         def run():
             los = analysis.line_of_sight(text, home=home)
-            return los, analysis.estimate(text, home=home), json.dumps(analysis.analyze(text, home=home))
+            return los, analysis.estimate(text, home=home), json.dumps(route_file.plain(analysis.analyze(text, home=home)))
         (los, est, route), (los2, est2, route2) = self.both(run)
         self.assertEqual(los["rays"], los2["rays"])
         self.assertEqual(los["suspect"], los2["suspect"])

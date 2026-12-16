@@ -178,8 +178,9 @@ class AreaTest(unittest.TestCase):
         wps = analysis.parse_mission(MISSION)
         pts, _ = analysis.sample_route(wps)
         idx = list(range(0, len(pts), 7))
-        got = areas.route(pts, idx, analysis.CORRIDOR_M, analysis.LINE_M, "fabdem")
-        self.assertEqual(sorted(got), idx)      # the demo mission is inside the box
+        here, *values = areas.route(pts, idx, analysis.CORRIDOR_M, analysis.LINE_M, "fabdem")
+        self.assertEqual(here.tolist(), idx)    # the demo mission is inside the box
+        got = dict(zip(idx, zip(*values)))
         kx = areas.KX * math.cos(math.radians(pts[0]["lat"]))
         for i in idx[:40]:
             s = np.asarray(pts[i]["strip"], float)

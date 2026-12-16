@@ -24,6 +24,7 @@ import analysis
 import app
 import los_profiles
 import los_settings
+import route_file
 
 MISSION = (Path(__file__).resolve().parent.parent / "demo" / "demo_flight.mission").read_text()
 GAP = los_profiles.GAP
@@ -185,10 +186,11 @@ class SavedLosTest(unittest.TestCase):
         self.assertEqual(self.ask("/api/los", self.body()), new)     # from the file, gzipped
         self.assertEqual(self.ask("/api/los", self.body(), gz=False), new)
         self.assertEqual(self.calls, 1)
-        check = self.ask("/api/analyze", self.body())
-        stem = next(f.name[:-len(".json")] for f in self.cache.glob("*.json") if not f.name.endswith(".meta.json"))
-        self.assertEqual(json.loads((self.cache / f"{stem}.json").read_text()), check)
-        opened = self.ask(f"/api/mission/{stem}")
+        check = route_file.unpack(self.ask("/api/analyze", self.body()))
+        (file,) = self.cache.glob("*.check")
+        stem = file.stem
+        self.assertEqual(route_file.unpack(file.read_bytes()), check)
+        opened = route_file.unpack(self.ask(f"/api/mission/{stem}"))
         self.assertEqual((opened["wps"], opened["has_los"]), (check["wps"], True))
         self.assertEqual(self.ask(f"/api/mission_los/{stem}"), new)
         # a check saved up to 0.579: gzipped text, sent as it is for the page to read
@@ -199,7 +201,7 @@ class SavedLosTest(unittest.TestCase):
             json.dump(old, f)
         self.assertEqual(self.ask(f"/api/mission_los/{stem}"), old)
         (self.cache / f"{stem}.los.json.gz").unlink()
-        self.assertFalse(self.ask(f"/api/mission/{stem}")["has_los"])
+        self.assertFalse(route_file.unpack(self.ask(f"/api/mission/{stem}"))["has_los"])
         for path in (f"/api/mission_los/{stem}", "/api/mission_los/..%2Fx"):
             with self.assertRaises(urllib.error.HTTPError):
                 self.ask(path)

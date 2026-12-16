@@ -94,6 +94,7 @@ Before you go, with internet:
 
 1. Open each mission you will fly. It is then in **Saved missions** and opens without internet.
    (Made it on the map? Save it first, then open the file.)
+   **Clear all** removes everything in that list. Your mission files stay.
 2. Outside the city building data: **Building data > This mission's area > Download**. New
    missions there then work without internet too.
 

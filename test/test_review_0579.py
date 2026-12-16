@@ -205,7 +205,7 @@ class SavedChecksAndDataTest(unittest.TestCase):
             # checked again with other heights: still one saved mission, with the last ones
             self.assertEqual(ask("/api/analyze", 45.0, "rel")["home_alt"], 45.0)
         self.assertEqual(len(app.saved_missions()), 1)
-        on_disk = json.loads(app.saved_file(saved["id"]).read_text())
+        on_disk = app.read_check(app.saved_file(saved["id"]))
         self.assertEqual((on_disk["home_alt"], on_disk["alt_mode"]), (45.0, "rel"))
 
     def test_a_building_job_always_ends(self):

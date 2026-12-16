@@ -34,6 +34,7 @@ import mission_io as mio
 
 import fast
 import los_profiles
+import route_file
 import los_settings
 from paths import DATA
 
@@ -277,7 +278,7 @@ class Samples:
     @classmethod
     def of(cls, pts):
         """From Samples, or a list of dicts."""
-        return pts if isinstance(pts, cls) else cls(*(np.array([p[k] for p in pts]) for k in cls.KEYS))
+        return pts if hasattr(pts, "lat") else cls(*(np.array([p[k] for p in pts]) for k in cls.KEYS))
 
     def __len__(self):
         return len(self.d)
@@ -307,28 +308,9 @@ def samples(wps):
 
 
 def sample_route(wps):
-    """samples() as a list of dicts, each with its strip (add_strips)."""
+    """samples() for a route check: (route_file.Points, route length)."""
     S, total = samples(wps)
-    pts = S.dicts()
-    add_strips(pts)
-    return pts, total
-
-
-def add_strips(pts):
-    """Each sample covers the route from halfway to its neighbours."""
-    S = Samples.of(pts)
-    to = np.diff(S.lon)
-    lon = S.lon[:-1] + np.where(np.abs(to) > 180, (to + 180) % 360 - 180, to) / 2
-    lon = np.where(np.abs(lon) > 180, (lon + 180) % 360 - 180, lon)
-    half = np.column_stack((lon, (S.lat[:-1] + S.lat[1:]) / 2)).tolist()   # halfway to the next sample
-    last = len(pts) - 1
-    for i, p in enumerate(pts):
-        here = [p["lon"], p["lat"]]
-        strip = [half[i - 1]] if i and half[i - 1] != here else []
-        strip.append(here)
-        if i < last and half[i] != here:
-            strip.append(half[i])
-        p["strip"] = strip
+    return route_file.Points(S.leg, S.t, S.d, S.lat, S.lon), total
 
 
 # ---------------------------------------------------------------- Earth Engine
@@ -575,24 +557,26 @@ def query_route(home_pt, pts, only=None):
 
 
 def local_route(pts):
-    """Route samples fully inside the city data, with their ground from the local file:
-    {index: ground max within the corridor}. Empty when inside_city is not local."""
-    if not inside_city_local() or not pts:
-        return {}
+    """Route samples fully inside the city data, with their ground from the local file: the highest within
+    the corridor per sample, nan for the others. All nan when inside_city is not local."""
+    out = np.full(len(pts), np.nan)
+    if not inside_city_local() or not len(pts):
+        return out
     from city import Local
-    lon = np.array([c[0] for p in pts for c in p["strip"]])
-    lat = np.array([c[1] for p in pts for c in p["strip"]])
-    owner = np.repeat(np.arange(len(pts)), [len(p["strip"]) for p in pts])
-    cov = CITY.coverage_many(lon, lat)
-    full = np.ones(len(pts), bool)
-    np.logical_and.at(full, owner, cov == 2)
-    loc = Local(pts[0]["lat"], pts[0]["lon"])
+    xy, first = pts.strips
+    lon, lat, first = xy[:, 0], xy[:, 1], first[:-1]
+    full = np.logical_and.reduceat(CITY.coverage_many(lon, lat) == 2, first)
+    if not full.any():
+        return out
+    loc = Local(pts.lat[0], pts.lon[0])
     dx, dy = CORRIDOR_M / loc.kx, CORRIDOR_M / loc.ky
-    gmax = np.full(len(pts), -np.inf)
+    high = np.full(len(lon), -np.inf)
     for ox, oy in ((0, 0), (dx, 0), (-dx, 0), (0, dy), (0, -dy), (dx, dy), (-dx, -dy), (dx, -dy), (-dx, dy)):
-        np.maximum.at(gmax, owner, np.nan_to_num(ground_at(lon + ox, lat + oy), nan=-np.inf))
-    ok = full & np.isfinite(gmax)
-    return {int(i): float(gmax[i]) for i in np.flatnonzero(ok)}
+        high = np.fmax(high, ground_at(lon + ox, lat + oy))
+    high = np.maximum.reduceat(high, first)
+    ok = full & np.isfinite(high)
+    out[ok] = high[ok]
+    return out
 
 
 def home_ground(h0):
@@ -619,35 +603,36 @@ def ground_here(lat, lon, fake=False, ee_ok=True):
 
 def add_city(pts):
     """City data per route sample: coverage, tallest building within the corridor, suspect height.
-    All samples at once (tallest_near: the same numbers as CITY.strip_max() one by one)."""
-    for p in pts:
-        p["cov"], p["city_h"], p["suspect"] = 0, None, None
-    if not CITY or not pts:
+    All samples at once (the same numbers as CITY.strip_max() one by one)."""
+    if not CITY or not len(pts):
         return
-    cov = CITY.coverage_many([p["lon"] for p in pts], [p["lat"] for p in pts])
-    idx = np.flatnonzero(cov)
-    hs, sus = tallest_near([pts[i]["strip"] for i in idx.tolist()])
-    for i, c in zip(idx.tolist(), cov[idx].tolist()):
-        pts[i]["cov"] = c
-    for i, h, s in zip(idx.tolist(), hs, sus):
-        pts[i]["city_h"], pts[i]["suspect"] = h, s
+    pts.cov = CITY.coverage_many(pts.lon, pts.lat).astype(np.uint8)
+    idx = np.flatnonzero(pts.cov)
+    pts.city_h[idx], pts.suspect[idx] = tallest_near(pts, idx)
 
 
-def tallest_near(strips):
-    """Per strip (lon, lat points): tallest building within CORRIDOR_M, and suspect height or None."""
+def tallest_near(pts, idx):
+    """For these samples: tallest building within CORRIDOR_M of their strips, and suspect height (nan: none)."""
+    def one_by_one(which):
+        hs, sus = CITY.strip_max_many([pts.strip(i) for i in which], CORRIDOR_M)
+        return np.array(hs, float), np.array([np.nan if v is None else v for v in sus], float)
     L = fast.lib()
-    if not L or not strips:
-        return CITY.strip_max_many(strips, CORRIDOR_M)
+    if not L or not len(idx):
+        return one_by_one(idx.tolist())
     import rays
     from city import SUSPECT_M
-    first = np.concatenate(([0], np.cumsum([len(s) for s in strips]))).astype(np.int32)
-    pts = np.array([c for s in strips for c in s], float)
-    best, big, unsure = fast.strips(L, rays.edges_for(CITY), pts, first, CORRIDOR_M, 110574.0, SUSPECT_M)
-    hs, sus = best.tolist(), [v or None for v in big.tolist()]
-    again = np.flatnonzero(unsure).tolist()   # a building within about 2 cm of the corridor's edge
-    for i, h, s in zip(again, *CITY.strip_max_many([strips[i] for i in again], CORRIDOR_M)):
-        hs[i], sus[i] = h, s
-    return hs, sus
+    xy, first = pts.strips
+    if len(idx) < len(pts):   # only their points
+        size = np.diff(first)[idx]
+        new = np.concatenate(([0], np.cumsum(size)))
+        xy = xy[np.arange(new[-1]) + np.repeat(first[idx] - new[:-1], size)]
+        first = new.astype(np.int32)
+    best, big, unsure = fast.strips(L, rays.edges_for(CITY), xy, first, CORRIDOR_M, 110574.0, SUSPECT_M)
+    big[big == 0] = np.nan
+    again = np.flatnonzero(unsure)   # a building within about 2 cm of the corridor's edge
+    if len(again):
+        best[again], big[again] = one_by_one(idx[again].tolist())
+    return best, big
 
 
 def city_on_line(wps, pts):
@@ -658,8 +643,7 @@ def city_on_line(wps, pts):
     out, cum = [], 0.0
     for a, b in zip(wps, wps[1:]):
         length = dist(a, b)
-        for d0, d1, h in CITY.line_profile(a, b, LINE_M):
-            out.append([round(cum + d0, 2), round(cum + d1, 2), round(h, 2)])
+        out += sorted([round(cum + d0, 2), round(cum + d1, 2), round(h, 2)] for d0, d1, h in CITY.line_profile(a, b, LINE_M))
         cum += length
     return out
 
@@ -671,16 +655,16 @@ def analyze(text, fake=False, home=None, mission=1):
     check_extent(home_pt, wps)
     pts, total = sample_route(wps)
     n = len(pts)
-    local = local_route(pts)
-    rest = [i for i in range(n) if i not in local]
-    ob, g, line = [None] * n, [None] * n, [None] * n
+    pts.ground = local_route(pts)   # Open Buildings is not checked inside the city here
+    rest = np.flatnonzero(np.isnan(pts.ground))
+    n_local, n_area = n - len(rest), 0
     home_g = home_ground(home_pt)
-    in_area = {}
     t1 = time.time()
     if not fake:   # downloaded areas (areas.py): worked out here instead of by Earth Engine
         import areas
-        in_area = areas.route(pts, rest, CORRIDOR_M, LINE_M, GROUND)
-        rest = [i for i in rest if i not in in_area]
+        mine, *got = areas.route(pts, rest, CORRIDOR_M, LINE_M, GROUND)
+        pts.ob[mine], pts.ground[mine], pts.ob_line[mine] = got
+        rest, n_area = np.setdiff1d(rest, mine, assume_unique=True), len(mine)
         if home_g is None:
             home_g = areas.ground_at_point(home_pt["lon"], home_pt["lat"], GROUND)
     t_area = time.time() - t1
@@ -688,27 +672,23 @@ def analyze(text, fake=False, home=None, mission=1):
     reused = 0
     if fake:
         rnd = random.Random(1)
-        for i in rest:
-            ob[i] = 20 + rnd.random() * 25 + (30 if rnd.random() > .95 else 0)
-            line[i], g[i] = ob[i] - rnd.random() * 15, FAKE_GROUND_M
+        for i in rest.tolist():
+            pts.ob[i] = 20 + rnd.random() * 25 + (30 if rnd.random() > .95 else 0)
+            pts.ob_line[i], pts.ground[i] = pts.ob[i] - rnd.random() * 15, FAKE_GROUND_M
         if home_g is None:
             home_g = FAKE_GROUND_M
-    elif rest or home_g is None:
-        ob, g, line, ee_home, reused = route_from_ee(home_pt, pts, rest, home_g is None)
+    elif len(rest) or home_g is None:
+        ob, g, line, ee_home, reused = route_from_ee(home_pt, pts, rest.tolist(), home_g is None)
         home_g = home_g if home_g is not None else ee_home
+        for column, values in ((pts.ob, ob), (pts.ground, g), (pts.ob_line, line)):
+            column[rest] = [np.nan if values[i] is None else values[i] for i in rest.tolist()]   # no data, never "clear"
     t_ee = time.time() - t1
-    for i, (o, gr, ol) in in_area.items():
-        ob[i], g[i], line[i] = o, gr, ol
-    for i, gr in local.items():   # Open Buildings is not checked inside the city here
-        g[i] = gr
-    for p, o, gr, ol in zip(pts, ob, g, line):
-        p["ob"], p["ground"], p["ob_line"] = o, gr, ol
     t1 = time.time()
     add_city(pts)
     city_line = city_on_line(wps, pts)
     t_city = time.time() - t1
-    print(f"Route check times: {n} samples ({total / 1000:.1f} km): {len(local)} with local ground, "
-          f"{len(in_area)} in downloaded areas ({t_area:.1f} s), "
+    print(f"Route check times: {n} samples ({total / 1000:.1f} km): {n_local} with local ground, "
+          f"{n_area} in downloaded areas ({t_area:.1f} s), "
           + (f"{len(rest)} made up (testing)" if fake else
              f"{len(rest)} from Earth Engine ({reused} of them reused from the last check, {t_ee:.1f} s)")
           + f"; city buildings {t_city:.1f} s; "
@@ -716,7 +696,7 @@ def analyze(text, fake=False, home=None, mission=1):
     return {"wps": wps, "pts": pts, "total": total, "home": home_g, "home_pt": home_pt,
             "city_line": city_line, "edit_wps": editable,
             "rth": any(it["action"] == "RTH" for it in mio.selected(document, mission)),
-            "corridor": CORRIDOR_M, "local_pts": len(local), "area_pts": len(in_area),
+            "corridor": CORRIDOR_M, "local_pts": n_local, "area_pts": n_area,
             "fake": fake, "preset": P.name(), "ground_src": GROUND,
             "city": CITY.source if CITY else None, "mission": mission, "missions": len(mio.segments(document))}
 
@@ -765,22 +745,28 @@ def roof_grid(h0, xy, cell=50.0):
     cov = CITY.coverage_many(lon, lat).reshape(ny, nx)
     roof = np.where((cov == 2) & ~np.isnan(ground), ground, np.inf)
     e = rays.edges_for(CITY)
-    bx0, bx1 = (e.box[:, 0] - loc.lon0) * loc.kx, (e.box[:, 1] - loc.lon0) * loc.kx
-    by0, by1 = (e.box[:, 2] - loc.lat0) * loc.ky, (e.box[:, 3] - loc.lat0) * loc.ky
-    sel = (bx1 >= x0) & (bx0 <= x1) & (by1 >= y0) & (by0 <= y1)
-    j0 = np.clip(((bx0[sel] - w - x0) // cell).astype(int), 0, nx - 1)
-    j1 = np.clip(((bx1[sel] + w - x0) // cell).astype(int), 0, nx - 1)
-    i0 = np.clip(((by0[sel] - w - y0) // cell).astype(int), 0, ny - 1)
-    i1 = np.clip(((by1[sel] + w - y0) // cell).astype(int), 0, ny - 1)
-    h = e.h[sel]
-    flat = np.where(np.isfinite(roof), roof, -np.inf).ravel()
-    gflat = np.nan_to_num(ground, nan=-np.inf).ravel()
-    for di in range(int((i1 - i0).max(initial=0)) + 1):
-        for dj in range(int((j1 - j0).max(initial=0)) + 1):
-            m = (i0 + di <= i1) & (j0 + dj <= j1)
-            k = (i0[m] + di) * nx + (j0[m] + dj)
-            np.maximum.at(flat, k, gflat[k] + h[m])
-    roof = np.where(np.isfinite(roof), flat.reshape(ny, nx), np.inf)
+    top = np.where(np.isfinite(roof), roof, -np.inf)
+    ground = np.nan_to_num(ground, nan=-np.inf)
+    L = fast.lib()
+    if L:
+        top = fast.roof_grid(L, e, loc, w, x0, y0, x1, y1, cell, ground, top)
+    else:
+        bx0, bx1 = (e.deg[:, 0] - loc.lon0) * loc.kx, (e.deg[:, 1] - loc.lon0) * loc.kx
+        by0, by1 = (e.deg[:, 2] - loc.lat0) * loc.ky, (e.deg[:, 3] - loc.lat0) * loc.ky
+        sel = (bx1 >= x0) & (bx0 <= x1) & (by1 >= y0) & (by0 <= y1)
+        j0 = np.clip(np.floor((bx0[sel] - w - x0) / cell).astype(int), 0, nx - 1)
+        j1 = np.clip(np.floor((bx1[sel] + w - x0) / cell).astype(int), 0, nx - 1)
+        i0 = np.clip(np.floor((by0[sel] - w - y0) / cell).astype(int), 0, ny - 1)
+        i1 = np.clip(np.floor((by1[sel] + w - y0) / cell).astype(int), 0, ny - 1)
+        h = e.h[sel]
+        flat, gflat = top.ravel(), ground.ravel()
+        for di in range(int((i1 - i0).max(initial=0)) + 1):
+            for dj in range(int((j1 - j0).max(initial=0)) + 1):
+                m = (i0 + di <= i1) & (j0 + dj <= j1)
+                k = (i0[m] + di) * nx + (j0[m] + dj)
+                np.maximum.at(flat, k, gflat[k] + h[m])
+        top = flat.reshape(ny, nx)
+    roof = np.where(np.isfinite(roof), top, np.inf)
     return roof, x0, y0, cell
 
 
@@ -1342,6 +1328,14 @@ def plan_check(text, home, alt_mode, home_alt, home_g, mission):
 # same plan. The last few are kept; a second request for one being made waits for it.
 PLANS = collections.OrderedDict()
 _plans_lock = threading.Lock()
+
+
+def forget():
+    """Drop what is kept in memory of earlier checks: the next one is worked out from the start."""
+    LOS_MEMO.clear()
+    ROUTE_MEMO.clear()
+    with _plans_lock:
+        PLANS.clear()
 
 
 def planned(text, home, alt_mode, home_alt, home_g, mission):

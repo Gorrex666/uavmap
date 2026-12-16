@@ -69,12 +69,17 @@ Linux: the app folder (~/uavmap). Windows: Start menu > uavmap data folder.
   city_buildings.sqlite     the city data in use (.bak = the one before)
   city_sources/             each dataset you imported
   city_ground_fabdem.npz    ground heights of the city
-  city_edges.npz, city_tiles/   made by the app to be faster
+  city_edges-*.bin, city_tiles/   made by the app to be faster
   timing.json               how fast this computer is, for the time estimate
   logs/                     only if you turn on [debug] trace
 
-Delete missions/ to check everything again from zero. City tiles, edges and
-timing can be deleted too: the app makes them again.
+To check everything again from zero: "Clear all", next to Saved missions in the
+left panel. It asks first and says how much space comes free. It removes every
+saved mission and line of sight on this computer. A mission that you never saved
+as a file is lost. Your mission files, recordings, city data, downloaded areas
+and settings stay, and so does the mission on the map.
+City tiles, edges and timing can be deleted by hand: the app makes them again
+(the edges take about 10 seconds, once, at the next start).
 
 
 3. EARTH ENGINE
