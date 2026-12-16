@@ -12,12 +12,31 @@ The 32-bit version can use at most 2 GB of memory on 32-bit Windows (4 GB on 64-
 
 ### New in VERSION
 
+- **Much faster, with the same results.** Measured on one computer, from opening the mission file to the complete result on the map, routes inside the city data:
+
+| Route | 0.586 | VERSION |
+|---|---|---|
+| 5 km | 1.0 s | 0.4 s |
+| 21 km | 1.6 s | 0.6 s |
+| 48 km | 3.1 s | 1.2 s |
+| 96 km | 6.9 s | 3.0 s |
+
+- **Moving a waypoint** shows the new radio result about twice as fast.
+- **City buildings on the map** are drawn 2 to 5 times faster the first time you see a place (after that they are kept, as before).
+- **Less memory:** the app takes about 110 MB after the start (it was 630 MB), and 230 MB after a 48 km check (it was 780 MB).
+- Saved missions take a quarter of the space for the route check. The ones you have still open.
+- **Clear all**, next to Saved missions in the left panel: removes every saved mission and its line of sight from this computer. It asks first. Your mission files, recordings, city data and downloaded areas stay.
+
+The first start after the update prepares the city data once (about 10 seconds, in the background).
+
+### New in 0.586
+
 - **Radio obstacles, one mark per building:** a tower could get two triangles, because the city data holds it in many parts. Now its parts are one building: one outline and one triangle on the map.
 - **The list is as long as needed:** it was always the worst 3. Now every building that blocks a part of the route is in it, the worst first. Each part of the route belongs to one building: one that only blocks what another one already blocks is left out.
 - **Weak and lost radio link on the graph:** orange and red on the green flight line.
 - **City buildings and outlines at every zoom:** zoomed out they went black (outlines below 14.5, city below 12.5). Open Buildings outlines of a downloaded area are there at every zoom too.
 
-### Fixed in VERSION
+### Fixed in 0.586
 
 - **Telemetry froze when the computer's clock was set back** during a flight (time sync), and an old position did not show as old. Also: no aircraft on the map when the clock was 15 s or more ahead.
 - At half zoom steps (14.5, 15.5...) the buildings went black after changing "Map shows".

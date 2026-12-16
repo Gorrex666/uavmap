@@ -21,8 +21,10 @@ How:
   * With numpy, the candidate search and the clipping run in batches on several threads
     (config.ini [performance] threads): numpy works on big arrays without Python's lock.
 """
+import ctypes
 import json
 import math
+import sys
 import threading
 import time
 import zlib
@@ -234,8 +236,12 @@ def pack(city):
         return Edges(z.reshape(0, 2), z.astype(np.uint8), np.zeros(1, np.int32), np.zeros(0), z.reshape(0, 4),
                      z.astype(np.int64), np.zeros((0, 4), np.float32), z.astype(np.uint8), -34.6)
     xy, last, ids = np.concatenate(xy), np.concatenate(last), np.concatenate(ids)
-    index = np.array(city.conn().execute("SELECT id, minx, maxx, miny, maxy FROM idx ORDER BY id").fetchall(), float)
-    seen = index[np.searchsorted(index[:, 0], ids), 1:].astype(np.float32)
+    rows, index, boxes = iter(city.conn().execute("SELECT id, minx, maxx, miny, maxy FROM idx ORDER BY id")), [], []
+    while chunk := list(islice(rows, 50_000)):
+        chunk = np.array(chunk, float)
+        index.append(chunk[:, 0].astype(np.int64))
+        boxes.append(chunk[:, 1:].astype(np.float32))
+    seen = np.concatenate(boxes)[np.searchsorted(np.concatenate(index), ids)]
     bstart = np.concatenate(([0], np.cumsum(np.concatenate(count))))
     lo, hi = np.minimum.reduceat(xy, bstart[:-1]), np.maximum.reduceat(xy, bstart[:-1])
     box = np.column_stack((lo[:, 0], hi[:, 0], lo[:, 1], hi[:, 1]))
@@ -328,6 +334,11 @@ def edges_for(city):
             except OSError as ex:
                 print("The packed building outlines are not saved:", ex)
             print(f"Building outlines packed for the line of sight: {e.n:,} buildings in {time.time() - t0:.1f} s")
+            if sys.platform == "linux":   # give the memory of that back to the system (300 MB)
+                try:
+                    ctypes.CDLL(None).malloc_trim(0)
+                except (OSError, AttributeError):
+                    pass
         _cache.update(stamp=city.stamp, edges=e)
         for old in [*EDGES_DIR.glob("city_edges*.npz"), *EDGES_DIR.glob("city_edges-*.bin")]:   # of other data or before 0.587
             if old != edges_file(city.stamp):

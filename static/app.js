@@ -1521,7 +1521,7 @@ function drawFixed(g, W, H, X, Y, bottom, top, margin, compare) {
     const p = M.pts[i];
     let k = i;
     while (k + 1 < n && M.pts[k + 1].obs === p.obs) k++;
-    if (p.obs !== null) { const x = X(p.from); g.fillRect(x, Y(p.obs + margin), X(M.pts[k].to) - x + .5, 1.5); }
+    if (p.obs !== null) { const x = X(p.from); g.fillRect(x, Math.floor(Y(p.obs + margin)), X(M.pts[k].to) - x + .5, 2); }
     i = k + 1;
   }
   if (compare) {   // Open Buildings, for comparison (optional)
