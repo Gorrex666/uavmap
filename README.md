@@ -11,6 +11,8 @@ Mission planner and live telemetry map for ELRS radios, tested with Buenos Aires
   precision, or Custom), with **adaptive rays** (dense where the view from home
   changes fast, sparse where nothing can get in the way). Inside the city data a 16 km route
   takes about a second, needs **no Earth Engine** and works offline.
+- **Make a mission on the map:** double-click to place the first waypoint and each next one, or
+  press the middle mouse button for a small menu (waypoint, home, target).
 - **Mission editor**, **flight recordings**, and **works offline** for missions already checked.
 - **Demo flight:** the **Load demo flight** button (bottom of the left panel) replays a recorded
   flight with its mission, so you can try the map and the flight panel with no radio.

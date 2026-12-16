@@ -296,6 +296,22 @@ FLIGHT RECORDINGS AND REPLAY
   start comes back to your radio anyway. Its mission (demo/demo_flight.mission)
   is inside Aeroparque controlled airspace: demo only, do not fly it.
 
+NEW MISSION ON THE MAP
+  With nothing open, double-click the map: waypoint 1 goes there, 100 m above the
+  ground, and its box opens so you can change the altitude. Each double click adds
+  the next waypoint. With two waypoints the route is checked, as any mission you
+  open. Save mission (bottom of the panel) writes the .mission file.
+  Middle mouse button on the map: a small menu at that point, also with a mission
+  open: Add waypoint N here (New mission here when nothing is open), Home here,
+  Target here, New mission here. It asks first when the open mission has changes
+  that are not saved. Esc or a click elsewhere closes it. Dragging with the middle
+  button still moves the map.
+  Home is waypoint 1 until you set one or the UAV arms. Altitudes are kept relative
+  to home (above sea level when the menu in the panel says ASL). If the ground
+  height at home is not known yet (no internet, no data there), the box says
+  "m above home" instead of "m ASL". A new mission is only in the page until you
+  save it.
+
 HOME POSITION (used for line of sight, radio link and "relative to home" altitudes)
   First available of:
     1. UAV arm point: taken from the radio telemetry when the UAV arms
@@ -307,7 +323,8 @@ HOME POSITION (used for line of sight, radio link and "relative to home" altitud
        When it arms, a dashed cyan circle shows the new home at once and the
        panel says "updating the analysis"; the H marker moves there when the
        analysis is in (online it can take a while; the terminal logs it).
-    2. "Set home on map", then click the take-off spot. It wins over the arm
+    2. "Set home on map", then click the take-off spot (or middle mouse button on
+       the map > Home here). It wins over the arm
        point (the panel says so when the UAV arms elsewhere); Reset clears it.
        It stays for the next mission files you open, until Reset or a reload.
     3. The planned home mwp saves in the mission file.
@@ -411,7 +428,7 @@ MAP AND GRAPH
   Settings near the top of static/app.js: ZOOM_STEP, ZOOM_BAR_MIN.
   Roof / coordinate popups (click the map): dark like the app, and they stay open,
   several at once, also while you move or edit waypoints, until you close them
-  with their ✕. A double click (adds a waypoint) makes none.
+  with their ✕. A double click (adds a waypoint, or starts a mission) makes none.
   Waypoint popup: the number after "m ASL" is the building clearance at that
   waypoint (lowest within ±25 m along the route), coloured like the graph (green
   clear, amber below the margin, red below the roof). It updates as you type or
@@ -463,15 +480,21 @@ MAP AND GRAPH
   Realistic precision: about 2-3 m with open sky and low speed; worse between
   buildings and at speed (the position is a few tenths of a second old).
   INAV does not send which waypoint it flies to, so the app works it out from
-  where the UAV is on the route. To change it by hand: ◀ ▶ on the card hold it on
-  the waypoint before / after ("held"); A goes back to automatic. A held waypoint
-  stays until the UAV has reached it (within 15 m) and left it (25 m).
-  Moving a waypoint in flight: when you drag the waypoint the card shows, or one
-  within 100 m of the UAV, the card holds on it, so a waypoint dropped next to
-  the UAV is not taken as passed. The map shows the new position at once; the
+  where the UAV is on the route. A on the card switches between two ways:
+  - A orange = automatic (as it starts): the card and the scope go on to the next
+    waypoint once the UAV has reached the one shown.
+  - A in the normal colour = manual: they stay on the waypoint you chose, whatever
+    the UAV does, until you press A. ◀ ▶ choose the waypoint before / after and
+    switch to manual. Pressing A while it is orange keeps the one shown.
+  When you press A again with a waypoint still ahead of the UAV, the card stays on it
+  until it is reached (within 15 m, and 25 m away again), then goes on.
+  Moving a waypoint in flight (automatic): when you drag the waypoint the card shows,
+  or one within 100 m of the UAV, the card stays on it until it is reached, so a
+  waypoint dropped next to the UAV is not taken as passed. The map shows the new position at once; the
   check of the new route follows. Editing waypoints here does not change the
   mission on the flight controller: the UAV keeps flying what INAV has.
-  Target (e.g. a drop zone): right-click the map to place an orange target there
+  Target (e.g. a drop zone): right-click the map (or middle mouse button > Target
+  here) to place an orange target there
   (right-click again elsewhere to move it, drag it, right-click it to remove it),
   or ⌖ on the card to place it where the UAV is now. While a target exists the card
   shows the distance and direction to it, and within 50 m the approach scope is

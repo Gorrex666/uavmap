@@ -253,6 +253,16 @@ class Handler(mwp_feed.Handler):
                 self.reply(analysis.ob_at(lon, lat, ee_ok=not EE["problem"]))
             except Exception as e:
                 self.reply({"error": str(e)[:200]}, 400)
+        elif self.path.startswith("/api/ground_at?"):   # a mission started on the map: ground under WP1 / home
+            q = parse_qs(self.path.split("?", 1)[1])
+            try:
+                lat, lon = float(q["lat"][0]), float(q["lon"][0])
+                if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+                    raise ValueError
+            except (KeyError, ValueError):
+                return self.reply({"error": "lat and lon needed"}, 400)
+            g = analysis.ground_here(lat, lon, fake=args.fake_obstacles, ee_ok=not EE["problem"])
+            self.reply({"ground": None if g is None else round(g, 2)})
         elif self.path == "/api/info":
             if not args.fake_obstacles and ee_changed():   # page reload after editing config.ini
                 ee_test()

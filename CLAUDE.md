@@ -99,7 +99,8 @@ User docs: README.md (GitHub), README.txt (full manual), FIELD_INSTALL.txt.
   downloaded with. `/api/areas` (estimate, download job, cancel, remove); page: Building data box, switch
   `[map] show_areas` (overlay; labels take the mouse, the boxes do not). test/test_areas.py checks every pixel
   Earth Engine would count is read and nothing farther than one pixel; `python3 areas.py compare MISSION`.
-- `mission_io.py`: lossless read/write of INAV/mwp `.mission` files; `mission_edit.py`: waypoint edits through it.
+- `mission_io.py`: lossless read/write of INAV/mwp `.mission` files; `mission_edit.py`: waypoint edits through it
+  (op `new`: a mission of one waypoint; `to_one`: deleting down to one, only for a mission started on the map).
   A file can hold several missions (each ends with flag 165): one is checked and edited at a time
   (`mission_no` in the requests, `mission_io.selected()` / `analysis.read_route(text, mission, home)`; the page's mission menu).
   `read_route()` = (home, flown path, waypoints in file order or None without a JUMP): `wps` / `edit_wps` of a check. The page's
@@ -129,9 +130,16 @@ User docs: README.md (GitHub), README.txt (full manual), FIELD_INSTALL.txt.
   `radio_feed.load_demo()`) copies it to recordings/ as `flight_demo.jsonl` and replays it. Packaged in both builds.
 - `trace_log.py`: optional freeze/bug tracing to `logs/` (`config.ini [debug] trace`)
 - `static/`: the page (`index.html`, `app.js`, telemetry panel `panel.*`); Leaflet is vendored, don't edit it.
-  Next-waypoint card (app.js `showNext()`): `nextIdx` from route matching; `pinIdx` holds a waypoint (◀ ▶, or a
-  waypoint moved near the UAV in flight: `holdIfFlying()`) until reached and left; `target` = a point placed by
-  hand (right-click the map, ⌖), shown instead of the waypoints, kept in localStorage, never sent to the server.
+  Next-waypoint card (app.js `showNext()`): `nextIdx` from route matching. The A button is always shown: `autoNext`
+  on (orange) = on to the next waypoint once the one shown is reached (`goOn()`); off = manual, the card and scope stay
+  on the chosen one (`pinIdx`) whatever the UAV does, until A (the user's choice: no other release). ◀ ▶ choose and switch
+  to manual; `shiftPin()` keeps it when waypoints are added or deleted; a waypoint moved near the UAV in flight is held until
+  reached, in automatic only (`holdIfFlying()`, `pinMoved`). test/test_next_card.js flies a route. `target` = a point placed by
+  hand (right-click the map, middle button menu, ⌖), shown instead of the waypoints, kept in localStorage, never sent to the server.
+  Mission started on the map (`newMission()`): double click on the empty map (`mapEmpty`) or the middle button's menu
+  (`openMapMenu()`, on release, not after a drag). `NEW` is set until another document is opened; until the first check `M` is
+  null and `drawDraft()` draws `EDIT.wps`; no check, estimate or Save with one waypoint (`tooShort()`). WP1 = `NEW_ALT_M` above the
+  ground (`/api/ground_at`, `analysis.ground_here()`: the order of a check's home ground). No hint text on the map (the user's choice).
   Home: `homeOverride` is what a check uses; `mapHome` is the one set on the map (kept for the next files, wins over the arm
   point), a saved check's own home does neither. Never pass a waypoint to `altBody()`: its `alt` is not a home height (0.578).
   `editErrors`: refused typed values only; they stop Save once. Radio maths: a ray's profile is

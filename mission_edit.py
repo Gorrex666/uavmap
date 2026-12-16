@@ -40,9 +40,27 @@ def _number(v, name, lo, hi):
     return f
 
 
+def new_mission(body):
+    """A mission of one waypoint, started on the map: {lat, lon, alt, alt_mode: rel (default) | asl}
+    -> {mission, wps}. The next waypoints come with edit(); a route check needs two."""
+    mode = body.get("alt_mode") or "rel"
+    if mode not in ("rel", "asl"):
+        raise mio.MissionError("alt_mode must be rel or asl")
+    wp = mio.new_item("WAYPOINT", _number(body.get("lat"), "latitude", -90, 90),
+                      _number(body.get("lon"), "longitude", -180, 180),
+                      _number(body.get("alt"), "altitude", -1000, 20000))
+    wp["p3"] = int(mode == "asl")
+    m = {"version": None, "nodes": [], "attrs": {}}
+    mio.insert_item(m, 0, wp)
+    out = mio.to_xml(m, "keep", stamp=False)
+    return {"mission": out, "wps": analysis.edit_points(mio.items(mio.parse(out)))}
+
+
 def edit(body):
     """{mission, op: move|alt|set|delete|insert|add, index, where, lat, lon, alt,
-    type, speed (m/s, empty = default), hold (s)} -> {mission, wps}"""
+    type, speed (m/s, empty = default), hold (s)} -> {mission, wps}; op new: see new_mission()"""
+    if body.get("op") == "new":
+        return new_mission(body)
     text = body["mission"]
     mission = body.get("mission_no") or 1
     if isinstance(mission, bool) or not isinstance(mission, int) or mission < 1:
@@ -69,7 +87,8 @@ def edit(body):
         _interpret(target(), body.get("alt_mode"))
         target()["alt"] = int(round(_number(body.get("alt"), "altitude", -1000, 20000)))
     elif op == "delete":
-        if len(geo) <= 2:
+        # one is enough while a mission is being made on the map (to_one): the next one comes
+        if len(geo) <= (1 if body.get("to_one") is True else 2):
             raise mio.MissionError("a mission needs at least 2 waypoints")
         t = target()
         k = next(k for k, n in enumerate(m["nodes"]) if n is t)
