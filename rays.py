@@ -242,7 +242,7 @@ def pack(city):
         index.append(chunk[:, 0].astype(np.int64))
         boxes.append(chunk[:, 1:].astype(np.float32))
     seen = np.concatenate(boxes)[np.searchsorted(np.concatenate(index), ids)]
-    bstart = np.concatenate(([0], np.cumsum(np.concatenate(count))))
+    bstart = np.concatenate(([0], np.cumsum(np.concatenate(count)))).astype(np.intp)   # reduceat takes nothing larger (32-bit: int32)
     lo, hi = np.minimum.reduceat(xy, bstart[:-1]), np.maximum.reduceat(xy, bstart[:-1])
     box = np.column_stack((lo[:, 0], hi[:, 0], lo[:, 1], hi[:, 1]))
     odd = np.concatenate(many)
