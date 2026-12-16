@@ -1790,7 +1790,7 @@ async function setHomeAt(ll) {
   showLoneHome();
   // ground station on that spot: roof height above sea level if it is a city building
   try {
-    const r = await request(`/api/city_at?lat=${ll.lat}&lon=${ll.lng}`);
+    const r = await cityAt(ll);
     choice.alt = r.asl ?? r.ground ?? null;
   } catch (err) { /* no city data here: the ground at home is used */ }
   if (choice !== homeOverride) return;
@@ -1954,8 +1954,17 @@ $('chart').onpointerleave = () => {
   draw();
 };
 
-// hover over the map: height of the city building under the pointer
-let hoverSeq = 0, hoverTimer = null;
+// hover over the map: height of the building under the pointer, the one whose colour is there.
+// near: one pixel of the map, so thin structures can be read (they are drawn a pixel wide)
+function cityAt(ll) {
+  const near = 156543.034 * Math.cos(ll.lat * Math.PI / 180) / 2 ** map.getZoom();
+  return request(`/api/city_at?lat=${ll.lat}&lon=${ll.lng}&near=${near.toFixed(3)}`);
+}
+// hoverSeq changes when the label goes away (answers on their way are dropped). place: where the
+// pointer is now, {latlng, ev, src}; tipRoof: the height in the label and tipPlace: where it was asked
+let hoverSeq = 0, hoverTimer = null, place = null, asking = false, askedAt = -1e9, tipRoof = '', tipPlace = null;
+const ROOF_WAIT_MS = 250;   // an older height is not carried along with the mouse: "…" until the new one is in
+const ROOF_EVERY_MS = 40;
 function mapTip(text, ev) {
   const t = $('maptip');
   if (!text) { t.style.display = 'none'; return; }
@@ -2006,7 +2015,7 @@ async function roofTexts(ll, sources, click) {
   const parts = [];
   if (sources.city) {
     try {
-      const r = await request(`/api/city_at?lat=${ll.lat}&lon=${ll.lng}`);
+      const r = await cityAt(ll);
       if (!click || r.h !== null) parts.push(buildingText(r) + (sources.ob ? ' (city data)' : ''));
     } catch (err) { /* no city answer */ }
   }
@@ -2015,23 +2024,51 @@ async function roofTexts(ll, sources, click) {
   }
   return parts;
 }
+function showTip(roof = tipRoof) {
+  tipRoof = roof;
+  mapTip([roof, coordsOn() ? fmtLL(place.latlng) : ''].filter(Boolean).join('  ·  ') || null, place.ev);
+}
+const onThisComputer = p => (p.src.city || p.src.ob) && (!p.src.ob || inArea(p.latlng));
+const sameSpot = (a, b) => !!a && !!b && a.lat.toFixed(5) === b.lat.toFixed(5) && a.lng.toFixed(5) === b.lng.toFixed(5);
+// City data and downloaded areas are on this computer: asked while the mouse moves, one question at a
+// time and at most one every ROOF_EVERY_MS, the last one always for the place where it stopped.
+async function askRoof() {
+  clearTimeout(hoverTimer);
+  const at = place, seq = hoverSeq, local = onThisComputer(at);
+  if (local) {
+    if (asking) return;   // the answer on its way asks again for the new place
+    const wait = askedAt + ROOF_EVERY_MS - performance.now();
+    if (wait > 0) { hoverTimer = setTimeout(askRoof, wait); return; }
+    asking = true; askedAt = performance.now();
+  }
+  const slow = local && setTimeout(() => { if (seq === hoverSeq) showTip('…'); }, ROOF_WAIT_MS);
+  let parts = [];
+  try { parts = await roofTexts(at.latlng, at.src, false); }
+  finally { if (local) { clearTimeout(slow); asking = false; } }
+  if (!place) return;
+  if (seq === hoverSeq && (local ? onThisComputer(place) : sameSpot(at.latlng, place.latlng))) {
+    tipPlace = at.latlng;
+    showTip(parts.join('  ·  '));
+  }
+  if (local && place !== at && onThisComputer(place)) askRoof();
+}
 map.on('mousemove', e => {
   if (!$('mapmenu').hidden) return;   // the middle button's menu is open there
-  const ev = e.originalEvent, ll = coordsOn() ? fmtLL(e.latlng) : '';
   const src = roofSources(e.latlng);
-  if (!src.city && !src.ob) return mapTip(ll || null, ev);
-  if (ll) mapTip(ll, ev);   // coordinates at once, roof height once the pointer pauses
   clearTimeout(hoverTimer);
-  hoverTimer = setTimeout(async () => {   // ask only once the pointer pauses
-    const mine = ++hoverSeq;
-    const local = inArea(e.latlng);   // downloaded area: answered from this computer at once
-    if (src.ob && !src.city && !local) mapTip('Open Buildings: …' + (ll ? '  ·  ' + ll : ''), ev);
-    const parts = await roofTexts(e.latlng, src, false);
-    if (mine !== hoverSeq) return;       // the pointer has moved on
-    if (ll) parts.push(ll);
-    mapTip(parts.join('  ·  ') || null, ev);
-  }, src.ob && !inArea(e.latlng) ? 300 : 120);   // Earth Engine: wait a little longer before asking
-  if ($('maptip').style.display === 'block') mapTip($('maptip').textContent, ev);
+  place = { latlng: e.latlng, ev: e.originalEvent, src };
+  if (!src.city && !src.ob) { hoverSeq++; tipPlace = null; return showTip(''); }
+  if (onThisComputer(place)) {
+    if (!place.ev.buttons) { showTip(); askRoof(); return; }
+    showTip('');   // the map or a waypoint is being dragged: once it pauses
+    hoverTimer = setTimeout(askRoof, 120);
+    return;
+  }
+  // Earth Engine: asked once the pointer pauses (a spot of 1 m is asked once: obCache)
+  if (sameSpot(tipPlace, e.latlng)) return showTip();
+  hoverSeq++; tipPlace = null;
+  showTip(src.city ? '…' : 'Open Buildings: …');
+  hoverTimer = setTimeout(askRoof, 300);
 });
 // click: roof height (city data) and, with the option on, the coordinates (copied).
 // The popups stay open (several at once, also while waypoints are moved or edited) until you
@@ -2054,7 +2091,7 @@ map.on('click', async e => {
   if (parts.length) L.popup({ className: 'roofpop', autoClose: false, closeOnClick: false, closeOnEscapeKey: false, autoPan: false })
     .setLatLng(e.latlng).setContent(parts.map(t => t.replace(/&/g, '&amp;').replace(/</g, '&lt;')).join('<br>')).addTo(map);
 });
-function stopMapTip() { clearTimeout(hoverTimer); hoverSeq++; mapTip(null); }
+function stopMapTip() { clearTimeout(hoverTimer); hoverSeq++; place = tipPlace = null; tipRoof = ''; mapTip(null); }
 map.on('zoomstart movestart', stopMapTip);
 $('map').addEventListener('mouseleave', stopMapTip);   // not Leaflet's mouseout: that fires between tiles
 

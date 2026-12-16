@@ -484,18 +484,33 @@ def roof(city, h, lon, lat):
     return h + g if g is not None else h
 
 
-def building_at(city, lon, lat):
-    """{"h": building height above ground, "ground", "asl": roof above sea level}."""
+NEAR_MAX_M = 3.0
+
+
+def building_at(city, lon, lat, near=0.0):
+    """The roof the map shows at this point: {"h": building height above ground, "ground" (at the
+    point), "asl": roof above sea level}. h and asl None = no building.
+    As tile_png() draws it: a building stands on the ground at its centre, the highest roof is on top.
+    near (m, at most NEAR_MAX_M): a building this close counts too. One pixel of the map: thin
+    structures (masts as slices of a few cm) are drawn a pixel wide. Never more than what is seen: a
+    wider circle gave the edge of a roof the height of the higher part next to it (0.583)."""
     from shapely.geometry import Point
+    near = max(0.0, min(NEAR_MAX_M, near))
     local = Local(lat, lon)
-    best = None
-    pad_lon, pad_lat = 3 / local.kx, 3 / local.ky
-    for poly, h in city.buildings(lon - pad_lon, lat - pad_lat, lon + pad_lon, lat + pad_lat, local).values():
-        if poly.distance(Point(0, 0)) < 3:   # some structures are stacked thin slices
-            best = max(best or 0, h)
-    g = city.ground.at(lon, lat) if city.ground else None
-    return {"h": best, "ground": g,
-            "asl": best + g if best is not None and g is not None else None}
+    pad_lon, pad_lat = (near + 0.01) / local.kx, (near + 0.01) / local.ky
+    centre = {i: ((x0 + x1) / 2, (y0 + y1) / 2) for i, x0, x1, y0, y1 in city.conn().execute(
+        "SELECT id, minx, maxx, miny, maxy FROM idx WHERE maxx >= ? AND minx <= ? AND maxy >= ? AND miny <= ?",
+        (lon - pad_lon, lon + pad_lon, lat - pad_lat, lat + pad_lat))}
+    here, best = Point(0, 0), None
+    for bid, (poly, h) in city.decode(list(centre), local).items():
+        if poly.distance(here) <= near:
+            g = city.ground.at(*centre[bid]) if city.ground else None
+            top = (h + (g or 0), h, g)
+            if best is None or top[0] > best[0]:
+                best = top
+    _, h, g = best or (None, None, None)
+    return {"h": h, "ground": city.ground.at(lon, lat) if city.ground else None,
+            "asl": h + g if g is not None else None}
 
 
 # ------------------------------------------------------- ground (sea level)

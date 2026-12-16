@@ -151,6 +151,9 @@ take them again when the screen changes.
   must give the numbers of looking at every step (test/test_page_los.js).
   Waypoint popup `wpPopup()`: ‹ › (`jump()`) wait for the edits typed in it, then open the next one; the map slides so the
   popup stays at the same place on the screen.
+  Height at the mouse (`askRoof()`, `cityAt()`, `city.building_at()`): the roof whose colour is there, on the ground at
+  the building's centre like `tile_png()`, `near` = one map pixel. Never a wider circle, never an older height carried
+  along (test/test_roof_label.py compares label and tile pixels; test_roof_label.js moves the mouse).
   Building layers: `masksFor()` cuts Open Buildings out where the city layer is shown; map squares are those of the zoom
   rounded (12.5 -> 13), so the city layer's `minZoom` is 12.5 (`CITY_TILE_ZOOM` - 0.5; test/test_map_layers.js).
   A re-check of the same mission after an edit keeps the progress (`_sameWps`, `syncProgress()`). Waypoint markers
