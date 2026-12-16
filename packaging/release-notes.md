@@ -10,7 +10,11 @@ Installing over an existing copy keeps your settings and saved missions. You can
 
 The 32-bit version can use at most 2 GB of memory on 32-bit Windows (4 GB on 64-bit Windows). Use the 64-bit version when the computer can run it.
 
-### Fix in VERSION
+### New in VERSION
+
+- **Waypoint popup:** ‹ and › next to the add buttons open the waypoint before or after. The popup stays where it is and the map slides, so you can press › again and again. What you typed is kept.
+
+### Fix in 0.581
 
 - **Map at zoom 12.5:** the area of the city data was black. It shows the city buildings again.
 

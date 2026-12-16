@@ -3019,7 +3019,8 @@ function wpClearance(wps, i, v) {
   }
   return gap ? null : worst;
 }
-function wpPopup(wps, i, mk) {
+function editorWps() { return EDIT ? EDIT.wps : M ? M.edit_wps || M.wps : []; }   // file order, as drawWps() got them
+function wpPopup(wps, i, mk, jumped = false) {
   const id = documentId;
   trace('popup', { wp: i + 1 });
   const w = wps[i], g = homeGround();
@@ -3062,7 +3063,17 @@ function wpPopup(wps, i, mk) {
   addBefore.setAttribute('aria-label', addBefore.title); addAfter.setAttribute('aria-label', addAfter.title);
   addBefore.innerHTML = '<svg width="30" height="14" viewBox="0 0 30 14" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M2 7h6M5 4v6"/><path d="M12 7h10" stroke-dasharray="2 2"/><circle cx="25" cy="7" r="3.2" fill="currentColor" stroke="none"/></svg>';
   addAfter.innerHTML = '<svg width="30" height="14" viewBox="0 0 30 14" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="5" cy="7" r="3.2" fill="currentColor" stroke="none"/><path d="M8 7h10" stroke-dasharray="2 2"/><path d="M22 7h6M25 4v6"/></svg>';
-  ins.append(addBefore, addAfter);
+  // ‹ › at both ends: the popup of the waypoint before / after
+  const arrow = (n, d) => {
+    const b = el('button', 'go');
+    b.title = n < 0 || n >= wps.length ? (n < 0 ? 'This is the first waypoint' : 'This is the last waypoint') : `Go to waypoint ${n + 1}`;
+    b.setAttribute('aria-label', b.title);
+    b.disabled = n < 0 || n >= wps.length;
+    b.innerHTML = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"/></svg>`;
+    b.onclick = () => jump(n);
+    return b;
+  };
+  ins.append(arrow(i - 1, 'M15 5l-7 7 7 7'), addBefore, addAfter, arrow(i + 1, 'M9 5l7 7-7 7'));
   // everything you can set sits under ▾: open when the popup opens, ▾ closes it
   const menu = el('div', 'wpmenu');
   menu.append(row2, ins);
@@ -3151,14 +3162,27 @@ function wpPopup(wps, i, mk) {
     editOp({ op: 'insert', index: i, where, lat: p.lat, lon: p.lon },
       r => { if (wpMarkers[n]) wpPopup(r.wps, n, wpMarkers[n]); });
   };
+  // The map slides so that the popup stays where it is on the screen: ‹ or › can be pressed again
+  // without moving the mouse. Typed values go in first, so coming back shows them.
+  const jump = async n => {
+    const at = map.latLngToContainerPoint(mk.getLatLng());
+    map.closePopup();
+    await editChain;
+    const now = editorWps(), to = wpMarkers[n];
+    if (id !== documentId || !now[n] || !to) return;
+    const by = map.latLngToContainerPoint(to.getLatLng()).subtract(at), size = map.getSize();
+    wpPopup(now, n, to, true);
+    map.panBy(by, { animate: Math.abs(by.x) < size.x && Math.abs(by.y) < size.y, duration: 0.25 });
+  };
   addBefore.onclick = () => insert('before');
   addAfter.onclick = () => insert('after');
   showRel();
   wpPopupRefresh = showRel;   // the route check comes back while the popup is open: new clearance
   L.DomEvent.disableClickPropagation(wrap);
   L.DomEvent.disableScrollPropagation(wrap);
-  pop = L.popup({ closeButton: false, className: 'wppopup', offset: [0, -6], autoPanPadding: [20, 20] })
+  pop = L.popup({ closeButton: false, className: 'wppopup', offset: [0, -6], autoPanPadding: [20, 20], autoPan: !jumped })
     .setLatLng(mk.getLatLng()).setContent(wrap).openOn(map);
+  pop.options.autoPan = true;   // only not while the map slides there (jump)
   more.onclick = () => {
     menu.hidden = !menu.hidden;
     more.setAttribute('aria-expanded', String(!menu.hidden));
