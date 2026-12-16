@@ -15,7 +15,7 @@ const random = seed => () => (seed = (seed * 16807) % 2147483647) / 2147483647;
 const ctx = vm.createContext({ ArrayBuffer, DataView, TextDecoder, Float64Array, Int32Array, Int16Array, Uint8Array, Math, Map, Object, Array, JSON, Infinity, NaN, Error });
 vm.runInContext("const HOME_AGL = 2, IGNORE_M = 10, WEAK_DB = 10, GRAPH_NEAR_M = 60; let M, LOS, uav, uavCourse = 0; const source = () => 'city';\n"
     + "const $ = () => ({ value: '10' }), TelemetryPanel = { age: () => 0 }, problem = () => null, noteCourse = () => {};\n"
-    + part("// Each sample stands for the route", "function wpNumber(") + part("function rayGeom(", "// The radio numbers of one ray only change")
+    + part("// Each sample stands for the route", "// ---- the radio link on the route line") + part("function rayGeom(", "// The radio numbers of one ray only change")
     + part("// distance (m) from a position", "const SRC_NAME =") + part("// bearing of the route at a sample", "// ---- next waypoint (card under")
     + part("let located = null", "// the drone icon on the map: cheap") + part("// For the radio lines: the highest", "function drawFixed(")
     + part("// A route check: its samples", "// A line of sight as the app keeps it")

@@ -233,12 +233,21 @@ link, the worst first: as many as there are. For example
 Click one to see its shadow on the map. Esc hides it.
 Each part of the route is counted for one building. A building that only blocks
 what others in the list already block is left out, and so is one that adds less
-than 20 m to such a part. In the city data a tower is many parts: the ones that
+than 20 m to such a part. A building that blocks 5 m of the route or less is
+left out too. In the city data a tower is many parts: the ones that
 touch, at least half as high as its top and within 30 m of it, are one building.
 Outside the city data, marks within 30 m of each other are one building.
 
 On the graph the flight line is orange where the link is weak, red where it is
-lost.
+lost. On the map the route line shows it without another colour:
+  whole line   full signal (10 dB or more to spare), or no line of sight yet
+  dashes       weak: the less there is to spare, the wider the gaps. Also where
+               the ground height is missing and the link is not known
+  dots         lost
+Orange and red (buildings) go on as a thin line between the dashes and dots.
+Zoomed out, each dash or dot shows the worst of the route it stands for. A part
+flown twice, there and back, shows the worse of the two.
+A thin white line is a route that is not checked yet.
 
 The two grey lines on the graph (link lost, full signal) are exact down to 50 m
 below your planned altitude, and approximate below that

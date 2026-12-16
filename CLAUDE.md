@@ -179,6 +179,10 @@ take them again when the screen changes.
   `Link` (0.587) = the radio numbers of one ray; `floor()` (lost below, full signal from) is worked out when asked for and stops
   when it cannot be above `bar` any more (`floorBins()` for the graph). `radioNow()` keeps links and obstacles until something
   they depend on changes. `routeLine()`: the route on the map with few points. test/test_check_file.js.
+  Route line (0.588, the user's choice of four sketches): `SignalLine` draws itself on Leaflet's canvas; `signalMarks()`: whole = full
+  signal, dashes with growing gaps = weak, dots = lost, all in screen pixels, each mark the worst of what it covers; the colour is only
+  ever the buildings'. Legs flown twice are one line (`signalLegs()`), or their dashes would fill each other's gaps. Dashes mean the
+  radio: draw nothing else on the route dashed (`UNCHECKED` = thin). test/test_signal_line.js.
   Waypoint popup `wpPopup()`: ‹ › (`jump()`) wait for the edits typed in it, then open the next one; the map slides so the
   popup stays at the same place on the screen.
   Height at the mouse (`askRoof()`, `cityAt()`, `city.building_at()`): the roof whose colour is there, on the ground at
@@ -192,7 +196,7 @@ take them again when the screen changes.
   Radio obstacles (`radioObstacles()`, 0.586): the main edges of the rays that decide a weak or lost sample are the marks; marks on one
   building are one (`askShapes()` -> `/api/building_shapes`, `city.Shapes`: the highest part, and what touches it, at least half as
   high, within `SHAPE_M`; without city data: within `OBST_MERGE_M`). `blockers()`: what each building blocks alone, then the one
-  with the most route first and only what is left for the others; spare ones and slivers (`SLIVER_M`) go. All of them are listed, no
+  with the most route first and only what is left for the others; spare ones, slivers (`SLIVER_M`) and those of 5 m or less (`LEAST_M`, the user's choice) go. All the others are listed, no
   fixed number (the user's choice). The list is made when the buildings under all marks are known (0.587). Only for showing. test/test_radio_obstacles.js, test/test_building_shapes.py.
   A re-check of the same mission after an edit keeps the progress (`_sameWps`, `syncProgress()`). Waypoint markers
   sit above the home marker (zIndexOffset 850 > 800). Re-check box = `[waypoints] recheck_delay_s` (`/api/recheck_delay`).
