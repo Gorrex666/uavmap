@@ -12,6 +12,9 @@ The 32-bit version can use at most 2 GB of memory on 32-bit Windows (4 GB on 64-
 
 ### New in VERSION
 
+- **Make a mission on the map:** with nothing open, double-click the map. Waypoint 1 goes there, 100 m above the ground, and each double click adds the next one. The route is checked from two waypoints on. Save mission writes the file.
+- **Middle mouse button on the map:** a small menu at that point: add a waypoint, home here, target here, new mission here. Right-click still places the target, as before.
+- **Next waypoint card:** the A button is always there. Orange = automatic: the card and the zoomed view go to the next waypoint once the one shown is reached. Normal colour = manual: they stay on the waypoint you chose until you press A. ◀ and ▶ choose one and switch to manual.
 - **Waypoint popup:** ‹ and › next to the add buttons open the waypoint before or after. The popup stays where it is and the map slides, so you can press › again and again. What you typed is kept.
 
 ### Fix in 0.581

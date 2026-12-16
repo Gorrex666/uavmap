@@ -356,6 +356,7 @@ def roof_tile_url():
     return m["tile_fetcher"].url_format
 
 
+FAKE_GROUND_M = 20.0     # --fake-obstacles: made-up ground outside the city data
 OB_AT = collections.OrderedDict()   # (lon, lat to ~1 m) -> Earth Engine answer, newest last
 OB_AT_MAX = 5000
 OB_EE_TIMEOUT_S = 8      # a mouse readout waits this long for Earth Engine
@@ -594,6 +595,20 @@ def home_ground(h0):
     return None if np.isnan(v) else float(v)
 
 
+def ground_here(lat, lon, fake=False, ee_ok=True):
+    """Ground at one point, m ASL, from where a route check takes it for home: the city ground file,
+    a downloaded area, Earth Engine (waits at most OB_EE_TIMEOUT_S). None = not known."""
+    g = home_ground({"lat": lat, "lon": lon})
+    if g is not None:
+        return g
+    if fake:
+        return FAKE_GROUND_M
+    try:
+        return ob_at(lon, lat, ee_ok=ee_ok)["ground"]
+    except ValueError:   # no downloaded area, and Earth Engine did not answer
+        return None
+
+
 def add_city(pts):
     """City data per route sample: coverage, tallest building within the corridor, suspect height.
     All samples at once (tallest_near: the same numbers as CITY.strip_max() one by one)."""
@@ -667,9 +682,9 @@ def analyze(text, fake=False, home=None, mission=1):
         rnd = random.Random(1)
         for i in rest:
             ob[i] = 20 + rnd.random() * 25 + (30 if rnd.random() > .95 else 0)
-            line[i], g[i] = ob[i] - rnd.random() * 15, 20.0
+            line[i], g[i] = ob[i] - rnd.random() * 15, FAKE_GROUND_M
         if home_g is None:
-            home_g = 20.0
+            home_g = FAKE_GROUND_M
     elif rest or home_g is None:
         ob, g, line, ee_home, reused = route_from_ee(home_pt, pts, rest, home_g is None)
         home_g = home_g if home_g is not None else ee_home

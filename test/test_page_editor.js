@@ -23,7 +23,7 @@ function page() {
       popup: () => ({ options: {}, setLatLng(){ return this; }, setContent(){ return this; }, openOn(){ return this; } }) },
     map: { distance: () => 110, fitBounds: noop, closePopup(){ this.close?.(); }, once(k, fn) { this.close = fn; } },
     M: null, EDIT: null, LOS: null, homeOverride: null, mapHome: null, lastUavHome: null, pendingHome: null, losMsg: '', busy: false, ticket: 0,
-    uav: null, nextIdx: 0, pinIdx: null, scopeIdx: null, scopeDone: null, target: null, SCOPE_ON_M: 50, problem: () => null, live: noop,
+    uav: null, nextIdx: 0, autoNext: true, pinIdx: null, pinMoved: false, pinNear: null, pinNew: null, NEW: null, mapEmpty: false, unsaved: false, areaDrawing: false, scopeIdx: null, scopeDone: null, target: null, SCOPE_ON_M: 50, problem: () => null, live: noop,
     losOn: true, armMark: null, refreshSaved: noop, clearView(){ ctx.M = ctx.LOS = ctx.EDIT = null; },
     losPill: { ticket: 0, state: 'idle' }, losPillStart(t){ ctx.losPill = {ticket:t,state:'wait'}; },
     losPillEnd(){ ctx.losPill.state='done'; }, losPillSet: noop, missionMenu: noop, homeInfo: noop,
@@ -46,6 +46,7 @@ function page() {
     part('function followUavHome()', 'let armMark'),
     part('function wrongHomeHeight(', "$('chart').onclick"),
     part('function liveWps()', '// a new route check of the same mission'),
+    part('function unpin()', '// automatic: on to the next'),
     part('function pinWp(', 'function wpDistances('),
     part('function holdIfFlying(', '// INAV flies fly-by-home'),
     part('function absAlt(', 'function wpDetails()'),
@@ -355,4 +356,91 @@ test('‹ and › open the waypoint before and after, with what was typed, and s
   // another mission opened meanwhile: nothing pops up over it
   const before=p.inputs.length, go=button('Go to waypoint 2').onclick(); p.beginDocument(); await go;
   assert.equal(p.inputs.length,before);
+});
+
+// ---- a mission started on the map ----
+const ll=(lat,lng)=>({lat,lng,wrap(){return this;}});
+function emptyPage(ground) {   // ground: 'lat,lon' -> m ASL, or null
+  const p=page(), sent=[], timers=[];
+  p.$('text').value=''; p.mapEmpty=true; p.wpMarkers=[{getLatLng:()=>[1,1]}];
+  p.map.distance=([a,b],[c,d])=>Math.hypot(a-c,b-d)*1e5;
+  p.request=async url=>{const q=new URLSearchParams(url.split('?')[1]); return {ground:ground[`${+q.get('lat')},${+q.get('lon')}`]??null};};
+  p.setTimeout=(f,ms)=>{timers.push(ms); return timers.length;};
+  p.postJson=async (url,b)=>{
+    sent.push(b);
+    const wps=b.op==='new'?[{lat:b.lat,lon:b.lon,alt:b.alt,p3:+(b.alt_mode==='asl')}]
+      : b.op==='add'?[...p.EDIT.wps,{lat:b.lat,lon:b.lon,alt:p.EDIT.wps.at(-1).alt,p3:0}]
+      : b.op==='delete'?(p.EDIT||p.M).wps.filter((_,i)=>i!==b.index):p.EDIT.wps;
+    return {mission:'file'+sent.length,wps};
+  };
+  return Object.assign(p,{sent,timers});
+}
+const altBox=p=>p.inputs.findLast(e=>e.step==='1'&&!e.min);
+
+test('double click on the empty map: WP1 100 m above the ground, its box in m ASL, no check yet', async () => {
+  const p=emptyPage({'1,2':8.6});
+  await p.addHere(ll(1,2));
+  assert.deepEqual(p.sent.map(s=>[s.op,s.alt,s.alt_mode]),[['new',100,'rel']]);
+  assert.equal(p.mapEmpty,false); assert.equal(p.unsaved,true); assert.equal(p.missionNo,1);
+  assert.equal(altBox(p).value,109);                       // 8.6 + 100
+  assert.ok(!p.timers.includes(p.recheckDelayMs));         // one waypoint is no route
+  await p.$('savemission').onclick();
+  assert.equal(p.sent.length,1); assert.match(p.said.at(-1),/at least 2 waypoints/);
+  await p.addHere(ll(1.01,2));
+  assert.equal(p.sent[1].op,'add'); assert.ok(p.timers.includes(p.recheckDelayMs));
+});
+
+test('no ground height known: the altitude is shown and changed above home', async () => {
+  const p=emptyPage({});
+  await p.addHere(ll(1,2));
+  assert.equal(altBox(p).value,100);
+  altBox(p).value='80'; altBox(p).input();
+  p.flushPopup(); await p.editChain;
+  assert.deepEqual([p.sent[1].op,p.sent[1].alt],['alt',80]);
+});
+
+test('home set elsewhere: the altitude in the file makes up for the different ground', async () => {
+  const p=emptyPage({'1,2':30,'1.1,2':12});
+  p.mapHome={lat:1.1,lon:2,src:'set on map',alt:null};
+  await p.addHere(ll(1,2));
+  assert.equal(p.sent[0].alt,118);                         // 30 + 100 - 12
+  assert.equal(altBox(p).value,130);
+});
+
+test('ASL mode: ground + 100, and refused where the ground is not known', async () => {
+  const p=emptyPage({'1,2':30});
+  p.$('mode').value='asl';
+  await p.addHere(ll(1,2));
+  assert.deepEqual([p.sent[0].alt,p.sent[0].alt_mode],[130,'asl']);
+  const q=emptyPage({});
+  q.$('mode').value='asl';
+  await q.addHere(ll(1,2));
+  assert.equal(q.sent.length,0); assert.equal(q.mapEmpty,true); assert.equal(q.NEW,null);
+  assert.match(q.said.at(-1),/ground height here is not known/);
+});
+
+test('the second double click does not get lost while WP1 is on its way; another file opened meanwhile wins', async () => {
+  const p=emptyPage({'1,2':30});
+  p.$('mode').value='asl';                                 // waits for the ground
+  await Promise.all([p.addHere(ll(1,2)),p.addHere(ll(1.01,2))]);
+  assert.deepEqual(p.sent.map(s=>s.op),['new','add']);
+  const q=emptyPage({'1,2':30});
+  q.$('mode').value='asl';
+  const a=q.addHere(ll(1,2)); q.beginDocument(); q.$('text').value='other'; await a;
+  assert.equal(q.sent.length,0); assert.equal(q.$('text').value,'other'); assert.equal(q.NEW,null);
+});
+
+test('a new mission can go back to one waypoint; a file that was opened cannot', async () => {
+  const p=emptyPage({'1,2':30});
+  await p.addHere(ll(1,2)); await p.addHere(ll(1.01,2));
+  Object.assign(p,{M:{wps:p.EDIT.wps,pts:[],home:30,homePt:{lat:1,lon:2,src:'WP1'}},EDIT:null});   // checked
+  await p.editOp({op:'delete',index:1,to_one:true});
+  assert.equal(p.M,null); assert.equal(p.EDIT.wps.length,1); assert.equal(p.NEW.ground,30);
+  assert.equal(p.homeGround(),30);
+});
+
+test('not checked yet and a file that could not be checked: double click leaves it alone', async () => {
+  const p=emptyPage({}); p.mapEmpty=false; p.$('text').value='a file';
+  await p.addHere(ll(1,2));
+  assert.equal(p.sent.length,0); assert.equal(p.$('text').value,'a file');
 });

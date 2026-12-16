@@ -84,7 +84,7 @@
  #nextwp.wide{width:412px} #nextwp.wide .row{width:204px}   /* the distance keeps its small-card spot while the scope is open */
  #nextwp .scope{display:block;margin:4px auto 2px;color:#fff;overflow:visible} body.light #nextwp .scope{color:#222}
  #nextwp .nbar{display:flex;align-items:center;justify-content:space-between;gap:6px;min-height:20px;margin-top:1px}
- #nextwp .ntools{display:flex;gap:3px;flex:none} #nextwp .ntools button{padding:0 5px;font-size:12px;line-height:16px;min-width:20px}
+ #nextwp .ntools{display:flex;gap:3px;flex:none} #nextwp .ntools button{padding:0 5px;font-size:12px;line-height:16px;min-width:20px} #nextwp .ntools .nauto.on{background:#ff9800;border-color:#ff9800;color:#111;font-weight:bold}
  #nextwp.wide .nbar{width:204px}
  #nextwp.target .wp{color:#ff9800} body.light #nextwp.target .wp{color:#e65100}
  .tgticon{background:none;border:0;cursor:grab} .leaflet-dragging .tgticon{cursor:grabbing}
@@ -195,6 +195,14 @@
  .wpins .ins{width:44px;height:26px;padding:0;border-radius:13px;display:flex;align-items:center;justify-content:center;cursor:pointer}
  .wpins .go{width:26px;height:26px;padding:0;border-radius:50%;display:flex;align-items:center;justify-content:center}
  .wpins .go:disabled{opacity:.35;cursor:default;background:none}
+ #mapmenu{position:absolute;z-index:1200;display:flex;flex-direction:column;gap:1px;padding:4px;box-sizing:border-box;background:#1e1e1e;border:1px solid #555;border-radius:12px;box-shadow:0 3px 10px rgba(0,0,0,.6)}
+ #mapmenu[hidden],#mapspot[hidden]{display:none}
+ #mapmenu button{display:flex;align-items:center;gap:9px;height:28px;padding:0 14px 0 9px;border:0;border-radius:8px;background:none;color:#e0e0e0;font:13px system-ui,sans-serif;text-align:left;white-space:nowrap;cursor:pointer}
+ #mapmenu button:hover,#mapmenu button:focus{background:#183b37;color:#5fe0c6;outline:none}
+ #mapmenu .target svg{color:#ff9800} #mapmenu .apart{margin-top:7px;position:relative} #mapmenu .apart:before{content:"";position:absolute;left:4px;right:4px;top:-5px;border-top:1px solid #444}
+ #mapspot{position:absolute;z-index:1100;width:9px;height:9px;margin:-5px 0 0 -5px;box-sizing:border-box;border-radius:50%;border:2px solid #26c6a6;background:#05071f;pointer-events:none}
+ body.light #mapmenu{background:#fff;border-color:#bbb;box-shadow:0 3px 10px rgba(0,0,0,.25)} body.light #mapmenu button{background:none;color:#212121}
+ body.light #mapmenu button:hover,body.light #mapmenu button:focus{background:#d7f3ee;color:#00695c} body.light #mapmenu .target svg{color:#e65100} body.light #mapmenu .apart:before{border-top-color:#ddd}
  body.light .wpmenu{border-top-color:#ddd} body.light .wprow2 span{color:#616161}
  body.light .wppopup .leaflet-popup-content-wrapper,body.light .wppopup .leaflet-popup-tip{background:#fff;color:#212121;border-color:#bbb}
  body.light .roofpop .leaflet-popup-content-wrapper,body.light .roofpop .leaflet-popup-tip{background:#fff;color:#212121;border-color:#bbb}
@@ -312,7 +320,7 @@ body.light .arealegend{background:rgba(255,255,255,.92);border-color:#ccc;color:
  <p><button id="demoflight" title="Replays a recorded flight of a demo mission over Palermo (Buenos Aires) through the telemetry panel. Telemetry switches to Replay; choose your radio again in the Telemetry box when done.">Load demo flight</button></p>
  <div id="savebar"><button id="savemission" title="Save the mission as an INAV / mwp .mission file (altitudes: config.ini [waypoints])">Save mission</button></div>
 </aside>
-<div id="mapbox"><div id="map"></div><button class="panelbtn" id="show" title="Show panel">☰</button><div class="over" id="leftcol"><div id="osd"></div><div id="nextwp"></div></div><div class="over" id="legend">m ASL</div><div id="tpanel"></div>
+<div id="mapbox"><div id="map"></div><button class="panelbtn" id="show" title="Show panel">☰</button><div class="over" id="leftcol"><div id="osd"></div><div id="nextwp"></div></div><div class="over" id="legend">m ASL</div><div id="tpanel"></div><i id="mapspot" hidden></i><div id="mapmenu" role="menu" aria-label="Map menu" hidden></div>
  <div id="replaytag">REPLAY · not live</div>
  <div id="replaybar"><button id="rplay" title="Play / pause">▶</button><button id="rspeed" title="Replay speed">1×</button>
   <div id="rtrack"><input type="range" id="rpos" min="0" max="1" step="0.1" value="0"><div id="rmarks"></div></div>

@@ -47,6 +47,12 @@ const HOME_SVG = `<svg width="28" height="28" viewBox="-14 -14 28 28" style="dis
 const STALE_S = 10;
 let M = null, uav = null, onRoute = null;
 let EDIT = null;          // waypoint editor: {wps} while the edited route is checked again
+// NEW = the open mission was started on the map (double-click, or the middle button's menu). Until its
+// first route check, which needs two waypoints, M is null and EDIT.wps is drawn by drawDraft().
+// key, ground: the ground height at its home (the check's own takes over: M.home); placed: WP1 is on its way
+let NEW = null;
+let mapEmpty = true;      // nothing open and nothing being opened: a double click starts a mission
+let unsaved = false;      // the open mission was changed and not saved since
 let documentId = 0, selectionId = 0, flushPopup = null;
 const editErrors = new Map();
 let wpPopupRefresh = null;   // the open waypoint popup's clearance update (set by wpPopup)
@@ -177,8 +183,8 @@ function say(id, text, color) {   // an empty text hides the box (the route resu
 }
 // Home m ASL field = height of the ground station (line of sight and radio only);
 // empty = the ground at home. Relative waypoint altitudes always use the ground at home.
-function homeAlt() { const v = parseFloat($('home').value); return isFinite(v) ? v : (M ? M.home ?? null : null); }
-function homeGround() { return M.home ?? homeAlt(); }
+function homeAlt() { const v = parseFloat($('home').value); return isFinite(v) ? v : (M ? M.home : NEW?.ground) ?? null; }
+function homeGround() { return (M ? M.home : NEW?.ground) ?? homeAlt(); }
 
 function show(m, fit = true) {
   M = m; onRoute = null; onGraph = null; EDIT = null;
@@ -196,8 +202,24 @@ function show(m, fit = true) {
   homeInfo();
   render();
 }
+// the H mark (in routeLayer with the route; a home set on the map with no mission open: loneHome)
+let loneHome = null;
+function homeMark(h) {
+  return L.marker([h.lat, h.lon], { keyboard: false, zIndexOffset: 800,
+    icon: L.divIcon({ className: 'homeicon', iconSize: [28, 28], iconAnchor: [14, 14], html: HOME_SVG }) })
+    .bindTooltip('Home', { direction: 'top', offset: [0, -12] });
+}
+function showLoneHome() {
+  if (loneHome) loneHome.remove();
+  loneHome = !M && !EDIT && homeOverride ? homeMark(homeOverride).addTo(map) : null;
+}
 function homeInfo() {
-  if (!M) { $('homeinfo').textContent = homeOverride ? `Home: ${homeOverride.src} (used when a mission is checked)` : 'Home: from mission file, else WP1'; return; }
+  showLoneHome();
+  if (!M) {
+    $('homeinfo').textContent = NEW ? `Home: ${homeOverride ? homeOverride.src : 'WP1'}`
+      : homeOverride ? `Home: ${homeOverride.src} (used when a mission is checked)` : 'Home: from mission file, else WP1';
+    return;
+  }
   const h = M.homePt, d = map.distance([h.lat, h.lon], [M.wps[0].lat, M.wps[0].lon]);
   $('homeinfo').textContent = `Home: ${h.src}` + (h.src === 'WP1' ? '' : `, ${Math.round(d)} m from WP1`);
 }
@@ -262,7 +284,7 @@ function render() {
 function wpNumber(i) { return (M.wps[i]?.wp_index ?? i) + 1; }
 function renderNow() {
   losButton();
-  if (!M) return;
+  if (!M) return drawDraft();
   if (wpDragging) { renderAfterDrag = true; return; }   // a waypoint is being dragged: redraw when it is dropped
   graphVer++;   // the graph's fixed layer is redrawn
   const home = homeAlt(), ground = homeGround(), margin = parseFloat($('clr').value) || 0, mode = $('mode').value;
@@ -309,9 +331,7 @@ function renderNow() {
     L.polyline(EDIT.wps.map(w => [w.lat, w.lon]), { color: '#fff', weight: 2, dashArray: '6 6', interactive: false }).addTo(routeLayer);
   }
   drawWps(EDIT ? EDIT.wps : M.edit_wps || M.wps);
-  L.marker([M.homePt.lat, M.homePt.lon], { keyboard: false, zIndexOffset: 800,
-    icon: L.divIcon({ className: 'homeicon', iconSize: [28, 28], iconAnchor: [14, 14], html: HOME_SVG }) })
-    .bindTooltip('Home', { direction: 'top', offset: [0, -12] }).addTo(routeLayer);
+  homeMark(M.homePt).addTo(routeLayer);
   const worst = Object.values(legs).filter(p => p.st > 0).sort((a, b) => a.clr - b.clr);
   const unsafe = worst.filter(p => p.st === 2).length;
   if (unsafe) say('banner', `UNSAFE: below obstacles on ${unsafe} leg(s)`, '#b71c1c');
@@ -813,11 +833,15 @@ function legBearing(p) {
 // for (WP1 at the start). After the last waypoint: home.
 let nextIdx = 0, nextMission = null;   // index into M.wps, or -1 = home
 let nextOpen = true;   // – folds the card to a small tab, + opens it
-// pinIdx: the waypoint the card and the scope stay on, whatever the route matching says. Set by
-// ◀ ▶ on the card, and by moving a waypoint close to the UAV in flight (dropped on the UAV, the
-// route matching would count it as passed at once and jump to the next one). Released once the
-// UAV has reached it (SCOPE_PASS_M) and left it (SCOPE_OFF_M), or with A on the card.
-let pinIdx = null;
+// autoNext: A on the card. On (orange) = automatic: the card and the scope go on to the next waypoint
+// once the UAV has reached the one shown. Off = manual: they stay on the waypoint you chose, whatever
+// the UAV does. ◀ ▶ choose one and switch to manual.
+// pinIdx: the waypoint they are on, whatever the route matching says: the chosen one, or (automatic)
+// one that was moved close to the UAV in flight (pinMoved: dropped on the UAV, the route matching would
+// count it as passed at once). pinNear: nextIdx when the UAV was there last, null = not there yet.
+// pinNew: its number in the edited file after waypoints were added or deleted, until the check of that
+// file is in.
+let autoNext = true, pinIdx = null, pinMoved = false, pinNear = null, pinNew = null;
 // target: a point placed by hand (right-click on the map, or ⌖ on the card = where the UAV is now),
 // e.g. a drop zone. While it exists the card and the approach scope show it instead of the
 // waypoints; ✕ on the card (or right-click on it) removes it and the waypoints come back.
@@ -846,13 +870,44 @@ function visitOf(i, shown) {
 // where the UAV is in the mission; any other new mission starts again from WP1
 function syncProgress() {
   if (nextMission === M) return;
-  const keep = M._sameWps && nextMission;
+  const keep = M._sameWps && nextMission, edited = M._sameFile && nextMission;
   nextMission = M;
-  if (!keep) { nextIdx = 0; pinIdx = null; scopeIdx = null; scopeDone = null; }
-  if (pinIdx !== null && pinIdx >= M.wps.length) pinIdx = null;
+  if (!keep) {
+    if (!edited || autoNext || nextIdx !== -1) nextIdx = 0;   // (manual, on Home: it stays there)
+    scopeIdx = null; scopeDone = null;
+    if (!edited) unpin();
+  }
+  if (pinIdx !== null && pinNew !== null) pinIdx = M.edit_wps ? M.wps.findIndex(w => w.wp_index === pinNew) : pinNew;
+  pinNew = null;
+  if (pinIdx !== null && !M.wps[pinIdx]) unpin();
+  if (!autoNext && pinIdx === null && nextIdx !== -1) pinWp(0);   // manual: a new mission starts on WP1 and stays there
 }
-function pinWp(i) {
-  pinIdx = i;
+function unpin() { pinIdx = pinNew = pinNear = null; pinMoved = false; }
+// waypoints were added or deleted (n left): the chosen one stays, under its new number; when that one
+// was deleted, the one in its place
+function shiftPin(op, n) {
+  if (pinIdx === null) return;
+  const was = pinNew ?? M?.wps[pinIdx]?.wp_index ?? pinIdx;
+  if (autoNext && op.op === 'delete' && op.index === was) return unpin();
+  pinNew = op.op === 'insert' && op.index + (op.where === 'after' ? 1 : 0) <= was ? was + 1
+    : op.op === 'delete' && op.index < was ? was - 1 : Math.min(was, n - 1);
+  if (!M?.edit_wps) pinIdx = pinNew;   // with a JUMP the old route is shown until the check is in
+}
+// automatic: on to the next waypoint once the UAV has been at the one shown (SCOPE_PASS_M) and left it
+// (SCOPE_OFF_M), or the route matching has it behind. way: on the route 1 forward, -1 backward; 0 = off it
+function goOn(u, way) {
+  if (pinIdx === null) return;
+  const w = liveWps()[pinIdx], d = w ? map.distance([u.lat, u.lon], [w.lat, w.lon]) : Infinity, last = M.wps.length - 1;
+  if (d <= SCOPE_PASS_M) pinNear = nextIdx;
+  if (!autoNext) return;
+  const passed = !pinMoved && (nextIdx === -1 ? pinIdx === last : way > 0 ? pinIdx < nextIdx : way < 0 && pinIdx > nextIdx);
+  if (!passed && !(pinNear !== null && d > SCOPE_OFF_M)) return;
+  // off the route: the one after it, unless the UAV has flown on along the route since
+  if (!way && (pinNear === null || pinNear === nextIdx)) nextIdx = pinIdx < last ? pinIdx + 1 : -1;
+  unpin();
+}
+function pinWp(i, moved = false) {
+  pinIdx = i; pinNew = pinNear = null; pinMoved = moved;
   if (scopeIdx !== null && scopeIdx !== i) scopeIdx = null;
   if (scopeDone === i) scopeDone = null;
 }
@@ -896,17 +951,14 @@ function scopeFor(u) {   // the waypoint index to show in the scope, or null
   const dist = i => (W[i] ? map.distance([u.lat, u.lon], [W[i].lat, W[i].lon]) : Infinity);
   if (scopeIdx !== null) {
     // passed = it got within SCOPE_PASS_M, or the distance is growing again (it is moving away);
-    // a held waypoint only counts as passed once the UAV really got to it
-    const d = dist(scopeIdx), held = scopeIdx === pinIdx;
+    // the chosen one is never done: the scope shows whenever the UAV is within SCOPE_ON_M of it
+    const d = dist(scopeIdx), chosen = scopeIdx === pinIdx;
     scopeMin = Math.min(scopeMin, d);
-    const passed = scopeMin <= SCOPE_PASS_M || (!held && d > scopeMin + 5);
-    if (d > (passed ? SCOPE_OFF_M : SCOPE_ON_M) && (passed || d > SCOPE_ON_M)) {
-      scopeDone = scopeIdx; scopeIdx = null;
-      if (held && passed) pinIdx = null;   // reached and left: back to the route's order
-    }
+    const passed = !chosen && (scopeMin <= SCOPE_PASS_M || d > scopeMin + 5);
+    if (d > (passed ? SCOPE_OFF_M : SCOPE_ON_M)) { scopeDone = scopeIdx; scopeIdx = null; }
   }
   const want = pinIdx !== null ? pinIdx : nextIdx;
-  if (scopeIdx !== null && pinIdx !== null && scopeIdx !== want) scopeIdx = null;   // held on another one
+  if (scopeIdx !== null && pinIdx !== null && scopeIdx !== want) scopeIdx = null;   // another one was chosen
   if (scopeIdx === null && want >= 0 && (want !== scopeDone || want === pinIdx) && dist(want) <= SCOPE_ON_M) {
     scopeIdx = want; scopeMin = dist(want);
   }
@@ -941,6 +993,7 @@ function showNext(u, best, stale) {
       if (best.forward && nextIdx === last && prev === last && dist < 15) nextIdx = -1;
     }
   }
+  goOn(u, onRouteNext && nextIdx !== -1 ? (best.forward ? 1 : -1) : 0);
   if (!onRouteNext || nextIdx === -1) {   // straight line
     const t = nextIdx === -1 ? M.homePt : M.wps[nextIdx];
     dist = map.distance([u.lat, u.lon], [t.lat, t.lon]);
@@ -959,10 +1012,11 @@ function showNext(u, best, stale) {
     si = scopeFor(u);
     const shown = si !== null ? si : pinIdx;
     if (shown !== null && shown !== undefined && W[shown] && (shown !== nextIdx || pinIdx !== null)) {
-      // held, or just passed: the card stays on that waypoint (straight line to where it is now)
+      // chosen, or just passed: the card stays on that waypoint (straight line to where it is now)
       dist = map.distance([u.lat, u.lon], [W[shown].lat, W[shown].lon]);
-      direct = false; note = pinIdx !== null ? 'held' : '';
+      direct = false; note = pinIdx !== null && autoNext ? 'until it is reached' : '';
     }
+    if (!autoNext) note = 'manual';
     name = shown !== null && shown !== undefined && W[shown] ? `WP${wpNumber(shown)}` : nextIdx === -1 ? 'Home' : `WP${wpNumber(nextIdx)}`;
     if (si !== null && W[si]) scopeAt = W[si];
   }
@@ -972,8 +1026,9 @@ function showNext(u, best, stale) {
   const btn = (cls, txt, title) => `<button class="${cls}" title="${title}">${txt}</button>`;
   const tools = target
     ? btn('ntgtuav', '⌖', 'Move the target to where the UAV is now') + btn('ntgtdel', '✕', 'Remove the target: back to the waypoints')
-    : btn('nprev', '◀', 'Hold the card on the waypoint before') + btn('nnext', '▶', 'Hold the card on the waypoint after')
-      + (pinIdx !== null ? btn('nauto', 'A', 'Automatic: follow the route again') : '')
+    : btn('nprev', '◀', 'Waypoint before (manual: the card stays on it)') + btn('nnext', '▶', 'Waypoint after (manual: the card stays on it)')
+      + btn('nauto' + (autoNext ? ' on' : ''), 'A', autoNext ? 'Automatic is on: goes to the next waypoint once this one is reached. Click for manual: stay on this one'
+        : 'Manual: stays on this waypoint. Click for automatic: go to the next one once this one is reached')
       + btn('ntgtuav', '⌖', 'Target here: place a target where the UAV is now (or right-click the map)');
   const html = nextOpen
     ? `<button class="nfold" title="Hide">–</button><div class="row"><span class="wp">→ ${name}</span><span class="dist">${fmtDist(dist)}</span></div>`
@@ -999,9 +1054,12 @@ $('nextwp').onpointerdown = e => {
   e.preventDefault();
   const last = liveWps().length - 1;
   const shown = scopeIdx !== null ? scopeIdx : pinIdx !== null ? pinIdx : nextIdx === -1 ? last + 1 : nextIdx;
-  if (b.classList.contains('nprev')) pinWp(Math.max(0, Math.min(last, shown - 1)));
-  else if (b.classList.contains('nnext')) pinWp(Math.min(last, Math.max(0, shown + 1)));
-  else if (b.classList.contains('nauto')) { pinIdx = null; scopeIdx = null; }
+  if (b.classList.contains('nprev')) { autoNext = false; pinWp(Math.max(0, Math.min(last, shown - 1))); }
+  else if (b.classList.contains('nnext')) { autoNext = false; pinWp(Math.min(last, Math.max(0, shown + 1))); }
+  else if (b.classList.contains('nauto')) {
+    autoNext = !autoNext;
+    if (!autoNext && shown <= last) pinWp(shown);   // manual: on the one shown (Home stays by itself)
+  }
   else if (b.classList.contains('ntgtuav')) { if (uav && !problem(uav)) setTarget({ lat: uav.lat, lon: uav.lon }); }
   else if (b.classList.contains('ntgtdel')) setTarget(null);
   live();
@@ -1110,7 +1168,7 @@ function trackTarget(u) {
   if (!markerCfg.on || !M || !M.wps || !M.wps.length || !u || problem(u)) return null;
   if (markerCfg.mode !== 'strg') {   // normal: next waypoint (showNext() ran just before), WP mode only
     if (!/^WP/.test(String(u.flight_mode || '').trim().toUpperCase())) return null;
-    const i = pinIdx !== null ? pinIdx : nextIdx;   // the waypoint the card shows (held or next)
+    const i = pinIdx !== null ? pinIdx : nextIdx;   // the waypoint the card shows (chosen or next)
     const w = nextMission === M && i >= 0 ? M.wps[i] : null;
     return w && isFinite(w.asl) ? w.asl : null;
   }
@@ -1505,7 +1563,7 @@ async function calcLos() {
 function clearView() {
   EDIT = null;   // (the waypoint popup stays open while an edited route is checked again)
   M = null; LOS = null; sel = null; hover = null; peaks = []; cursor.remove(); $('tip').style.display = 'none'; if (hoverMark) hoverMark.remove();
-  routeLayer.clearLayers(); obLayer.clearLayers(); $('report').textContent = ''; osd(); live();
+  routeLayer.clearLayers(); obLayer.clearLayers(); $('report').textContent = ''; osd(); live(); showLoneHome();
 }
 function reset(text) {
   ticket++;
@@ -1513,7 +1571,7 @@ function reset(text) {
   if (['wait', 'run'].includes(losPill.state)) losPillSet('idle');
   map.closePopup();   // another mission: its popup goes
   obSel = null;       // and its radio obstacle area
-  nextMission = null; pinIdx = null; scopeIdx = null; scopeDone = null;   // and where the UAV was in it
+  nextMission = null; unpin(); scopeIdx = null; scopeDone = null;   // and where the UAV was in it
   clearView();
   say('banner', text);
 }
@@ -1531,6 +1589,7 @@ function beginDocument() {
   homeOverride = mapHome;        // the home you set on the map stays for the next mission
   lastUavHome = pendingHome = null;   // the arm point is compared with the new mission's home again
   $('home').value = '';
+  NEW = null; mapEmpty = false; unsaved = false;
   reset('Loading…');
   $('text').value = '';
   missionName = null;
@@ -1558,6 +1617,7 @@ async function switchSegment(n) {
   const ok = await finishEdits(id, 'choose the mission');
   if (id !== documentId || choice !== selectionId) return;
   if (!ok && n !== missionNo) { $('missionSel').value = missionNo; return; }   // same mission: a new precision
+  if (NEW) { if (!tooShort()) analyze(true, 'edit'); return; }   // it is in no file: never taken off the map
   documentId++;
   clearTimeout(editTimer);
   missionNo = n;
@@ -1576,7 +1636,7 @@ $('file').onchange = async () => {
     missionNo = 1;
     analyze(false);
   } catch (e) {
-    if (id === documentId) say('banner', 'Cannot read mission. ' + e.message, '#b71c1c');
+    if (id === documentId) { mapEmpty = true; say('banner', 'Cannot read mission. ' + e.message, '#b71c1c'); }
   }
 };
 // home: null = mission file (mwp planned home) or WP1; else {lat, lon, src}
@@ -1600,7 +1660,7 @@ async function analyze(keep = false, why = 'home') {
   const ta = performance.now();
   trace('check_start', { why: keep ? why : 'new', chars: text.length });
   if (!keep) reset('Analyzing…');
-  else say('banner', why === 'edit' ? 'EDITED: checking the route…' : 'Updating for the new home…');
+  else say('banner', !M ? 'Checking the route…' : why === 'edit' ? 'EDITED: checking the route…' : 'Updating for the new home…');
   const mine = ++ticket;
   busy = true;
   // route check and line of sight run at the same time (line of sight only when it is on)
@@ -1626,6 +1686,7 @@ async function analyze(keep = false, why = 'home') {
     if (mine !== ticket) return;
     // the same mission checked again (edit, new home): the UAV's place in it is kept
     res._sameWps = !!(keep && M && res.wps && res.wps.length === M.wps.length);
+    res._sameFile = !!(keep && M);
     clearView();
     losMsg = !withLos ? 'Line of sight: off (route check only). Calculate now works it out for this mission.'
       : losErr ? 'Line of sight failed: ' + losErr : newLos ? '' : 'Calculating line of sight…';
@@ -1645,7 +1706,7 @@ async function analyze(keep = false, why = 'home') {
         $('homeinfo').textContent = 'Home: UAV arm point (dashed circle), analysis NOT updated: ' + e.message;
       }
     }
-    else say('banner', e.message, '#b71c1c');
+    else say('banner', (NEW ? 'The route could not be checked: ' : '') + e.message, '#b71c1c');
   } finally { if (mine === ticket) busy = false; }
   if (mine === ticket && shown && losOn && !withLos) calcLos();   // switched on meanwhile
 }
@@ -1718,23 +1779,31 @@ $('sethome').onclick = () => {
   $('map').classList.toggle('picking', picking);
 };
 let pickedAt = 0;
-map.on('click', async e => {
+map.on('click', e => {
   if (!picking) return;
   pickedAt = Date.now();   // this click sets home: no building popup for it
+  setHomeAt(e.latlng);
+});
+async function setHomeAt(ll) {
   picking = false; $('sethome').textContent = 'Set home on map'; $('map').classList.remove('picking');
-  const choice = homeOverride = mapHome = { lat: e.latlng.lat, lon: e.latlng.lng, src: 'set on map', alt: null };
+  const choice = homeOverride = mapHome = { lat: ll.lat, lon: ll.lng, src: 'set on map', alt: null };
+  showLoneHome();
   // ground station on that spot: roof height above sea level if it is a city building
   try {
-    const r = await request(`/api/city_at?lat=${e.latlng.lat}&lon=${e.latlng.lng}`);
+    const r = await request(`/api/city_at?lat=${ll.lat}&lon=${ll.lng}`);
     choice.alt = r.asl ?? r.ground ?? null;
   } catch (err) { /* no city data here: the ground at home is used */ }
   if (choice !== homeOverride) return;
   if (homeOverride.alt != null) { $('home').value = homeOverride.alt.toFixed(1); if (M) render(); }
-  if (M) analyze(true);
-  else if ($('text').value.trim()) analyze(false);   // opened, but it could not be checked without a home
-  else homeInfo();
-});
-$('resethome').onclick = () => { homeOverride = mapHome = null; if (M) analyze(true); else homeInfo(); };
+  newHome();
+}
+function newHome() {
+  if (M) return analyze(true);
+  homeInfo();
+  if (NEW) { drawDraft(); if (EDIT && !tooShort()) analyze(true, 'edit'); }
+  else if (homeOverride && $('text').value.trim()) analyze(false);   // opened, but it could not be checked without a home
+}
+$('resethome').onclick = () => { homeOverride = mapHome = null; newHome(); };
 // INAV sets home where the UAV arms: follow it when the radio feed reports one
 // re-analyze (line of sight from the new home) only when a NEW home arrives,
 // i.e. when the flight controller sets one at arming
@@ -1798,7 +1867,7 @@ $('saved').onchange = async () => {
     if (mapHome && !sameHome(mapHome, M.homePt)) $('homeinfo').textContent += ' · of this saved check, not the one you set on the map';
     losButton(); updateEstimate();
   } catch (e) {
-    if (id === documentId) say('banner', 'Cannot load saved mission. ' + e.message, '#b71c1c');
+    if (id === documentId) { mapEmpty = !$('text').value.trim(); say('banner', 'Cannot load saved mission. ' + e.message, '#b71c1c'); }
   }
 };
 // Cumulative distance is sorted. Keep the first occurrence on ties, including zero-length legs.
@@ -1947,6 +2016,7 @@ async function roofTexts(ll, sources, click) {
   return parts;
 }
 map.on('mousemove', e => {
+  if (!$('mapmenu').hidden) return;   // the middle button's menu is open there
   const ev = e.originalEvent, ll = coordsOn() ? fmtLL(e.latlng) : '';
   const src = roofSources(e.latlng);
   if (!src.city && !src.ob) return mapTip(ll || null, ev);
@@ -2034,7 +2104,7 @@ function updateEstimate() {
   losEstTimer = setTimeout(async () => {
     const text = $('text').value.trim(), mine = ++losEstTicket, box = $('losest');
     const info = presetInfo[$('presetSel').value];
-    if (!text) { box.textContent = info ? info.label : ''; losEst = null; return; }
+    if (!text || tooShort()) { box.textContent = info ? info.label : ''; losEst = null; return; }
     let e;
     try { e = await post('/api/los_estimate', text, $('presetSel').value, homeOverride || M?.homePt, altBody(homeOverride || M?.homePt)); }
     catch (err) { if (mine === losEstTicket) { box.textContent = ''; losEst = { error: err.message }; } return; }
@@ -2864,7 +2934,8 @@ applyTheme();
 
 
 // ---- waypoint editor: drag a waypoint to move it, click it for altitude / delete,
-// double-click the map to add one at the end, Save (bottom of the panel) writes the file.
+// double-click the map to add one at the end (or to start a mission: newMission()), Save (bottom of the
+// panel) writes the file.
 // Every edit is done on the server on the WHOLE mission file (mission_io), the text box
 // gets the new file, and the route is checked again automatically.
 let editChain = Promise.resolve(), editTimer = null;
@@ -2936,11 +3007,11 @@ function drawWps(wps) {
 // moving a waypoint near the UAV in flight: the card and scope hold on it (dropped on the UAV it
 // would otherwise count as passed at once, and the card would jump to the next waypoint)
 function holdIfFlying(i, ll) {
-  if (!M || !uav || problem(uav) || target) return;
+  if (!M || !uav || problem(uav) || target || !autoNext) return;   // manual: the card stays where it is
   const shown = scopeIdx !== null ? scopeIdx : pinIdx !== null ? pinIdx : nextIdx;
   const k = visitOf(i, shown);
   if (k === null) return;
-  if (k === shown || map.distance([uav.lat, uav.lon], [ll.lat, ll.lng]) <= 2 * SCOPE_ON_M) { pinWp(k); live(); }
+  if (k === shown || map.distance([uav.lat, uav.lon], [ll.lat, ll.lng]) <= 2 * SCOPE_ON_M) { pinWp(k, true); live(); }
 }
 // INAV flies fly-by-home waypoints to home: the map shows them there until the new check is in
 function putAtHome(wps) {
@@ -2954,7 +3025,8 @@ function editOp(op, done, refused) {
   const field = ['alt', 'set'].includes(op.op) ? op.op + '/' + op.index : null;
   busy = false;
   clearTimeout(editTimer);
-  if (['insert', 'delete', 'add'].includes(op.op)) { pinIdx = null; scopeIdx = null; scopeDone = null; }   // numbers change
+  const renumber = ['insert', 'delete', 'add'].includes(op.op);
+  if (renumber) { scopeIdx = null; scopeDone = null; }   // numbers change (the chosen one: shiftPin)
   ticket++;   // a route check still running is for the mission before this edit
   TRACE.editsPending++;
   const what = { op: op.op, wp: op.index != null ? op.index + 1 : null, where: op.where, type: op.type };
@@ -2973,11 +3045,18 @@ function editOp(op, done, refused) {
       trace('edit_done', { ...what, took_ms: Math.round(performance.now() - t0), wps: r.wps.length });
       $('text').value = r.mission;
       ticket++;
+      unsaved = true;
+      if (NEW && M && r.wps.length < 2) {   // a new mission back to one waypoint: no route, so no check of it either
+        const home = M.homePt, ground = M.home;
+        clearView();
+        NEW = { key: placeKey(home), ground };
+      }
+      if (renumber) shiftPin(op, r.wps.length);
       EDIT = { wps: putAtHome(r.wps) };
-      if (M) render();
+      render();
+      if (!M) say('banner', r.wps.length < 2 ? 'New mission. Double-click the map to add WP2.' : `New mission, ${r.wps.length} waypoints. The route is checked in a moment…`);
       if (done) done(r);
-      clearTimeout(editTimer);
-      editTimer = setTimeout(() => analyze(true, 'edit'), recheckDelayMs);
+      checkSoon();
     } catch (e) {
       if (id !== documentId) return;
       if (field) editErrors.set(field, String(e.message || 'edit failed').replace(/[.]?$/, '.'));
@@ -2985,13 +3064,15 @@ function editOp(op, done, refused) {
       trace('edit_failed', { ...what, took_ms: Math.round(performance.now() - t0), error: String(e.message).slice(0, 300) });
       say('banner', 'Edit not applied: ' + e.message, '#b71c1c');
       if (M) { const keep = $('banner').textContent; render(); say('banner', keep, '#b71c1c'); }
-      if (EDIT) {   // earlier edits still need their check (this one cancelled the running one)
-        clearTimeout(editTimer);
-        editTimer = setTimeout(() => analyze(true, 'edit'), recheckDelayMs);
-      }
+      if (EDIT) checkSoon();   // earlier edits still need their check (this one cancelled the running one)
     } finally { TRACE.editsPending--; }
   });
   return editChain;
+}
+function tooShort() { return !!NEW && !!EDIT && EDIT.wps.length < 2; }   // one waypoint is no route yet
+function checkSoon() {
+  clearTimeout(editTimer);
+  if (!tooShort()) editTimer = setTimeout(() => analyze(true, 'edit'), recheckDelayMs);
 }
 // building clearance at waypoint i for the popup: the lowest clearance of the route samples within
 // WP_CLR_WINDOW_M of it (GPS / position error), for altitude v m ASL (as typed, maybe not sent
@@ -3024,11 +3105,14 @@ function wpPopup(wps, i, mk, jumped = false) {
   const id = documentId;
   trace('popup', { wp: i + 1 });
   const w = wps[i], g = homeGround();
+  // no ground height known at home (a new mission before its first check, no internet): the altitude
+  // is shown as it is in the file, above home
+  const overHome = !absAlt(w) && g === null;
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; };
   const box = el('div', 'wppop');
   const inp = el('input');
-  inp.type = 'number'; inp.step = '1'; inp.setAttribute('aria-label', 'Altitude, m above sea level');
-  const a0 = aslOf(w);
+  inp.type = 'number'; inp.step = '1'; inp.setAttribute('aria-label', overHome ? 'Altitude, m above home' : 'Altitude, m above sea level');
+  const a0 = overHome ? w.alt : aslOf(w);
   inp.value = a0 === null ? '' : Math.round(a0);
   const ud = el('span', 'ud'), up = el('button', '', '▲'), dn = el('button', '', '▼');
   up.title = 'Up 5 m'; dn.title = 'Down 5 m'; ud.append(up, dn);
@@ -3038,7 +3122,7 @@ function wpPopup(wps, i, mk, jumped = false) {
   more.title = 'Settings (click to close)'; more.setAttribute('aria-expanded', 'true');
   more.classList.add('on');
   del.title = 'Delete this waypoint';
-  box.append(el('b', '', String(i + 1)), inp, ud, el('span', '', 'm ASL'), rel, more, del);
+  box.append(el('b', '', String(i + 1)), inp, ud, el('span', '', overHome ? 'm above home' : 'm ASL'), rel, more, del);
   // second line: leg speed (INAV: multirotors only; empty = flight controller default), type, loiter time
   const d = wpDetails()[i] || { action: 'WAYPOINT', p1: 0, p2: 0 };
   const row2 = el('div', 'wprow2');
@@ -3081,7 +3165,7 @@ function wpPopup(wps, i, mk, jumped = false) {
   wrap.append(box, menu);
   let timer = null, lastRaw = w.alt, dirtyAlt = false;
   const showRel = () => {
-    const v = parseFloat(inp.value), c = isFinite(v) ? wpClearance(wps, i, v) : undefined;
+    const v = parseFloat(inp.value), c = isFinite(v) && !overHome ? wpClearance(wps, i, v) : undefined;
     rel.textContent = c === undefined ? '…' : c === null ? '?' : (c >= 0 ? '+' : '') + Math.round(c);
     rel.style.color = c === undefined || c === null ? '' : clrCol(c);
   };
@@ -3089,13 +3173,13 @@ function wpPopup(wps, i, mk, jumped = false) {
     clearTimeout(timer);
     if (id !== documentId || !dirtyAlt) return;
     const v = parseFloat(inp.value);
-    if (!isFinite(v) || (!absAlt(w) && g === null)) {
+    if (!isFinite(v) || (overHome ? absAlt(w) : !absAlt(w) && g === null)) {
       const error = 'enter a valid altitude and home elevation.';
       editErrors.set('alt/' + i, error);
       say('banner', `WP${i + 1}: ${error}`, '#b71c1c');
       return;
     }
-    const raw = Math.round(rawAlt(w, v)), was = lastRaw;
+    const raw = Math.round(overHome ? v : rawAlt(w, v)), was = lastRaw;
     dirtyAlt = false;
     editErrors.delete('alt/' + i);   // this value is the one that counts now
     if (raw === was) return;
@@ -3141,12 +3225,16 @@ function wpPopup(wps, i, mk, jumped = false) {
   const showHold = () => { hold.hidden = holdU.hidden = typ.value !== 'POSHOLD_TIME'; if (pop) pop.update(); };
   typ.onchange = () => { showHold(); sendSet(); };
   showHold();
-  del.onclick = () => { map.closePopup(); editOp({ op: 'delete', index: i }); };
+  del.onclick = () => {
+    map.closePopup();
+    if (NEW && editorWps().length < 2) { beginDocument(); mapEmpty = true; say('banner', ''); homeInfo(); updateEstimate(); return; }   // its only waypoint
+    editOp({ op: 'delete', index: i, to_one: !!NEW });
+  };
   // the new waypoint goes halfway along the leg (before the first: towards home;
   // after the last: a bit further on), same altitude; its popup opens to adjust it
   const insert = where => {
     const mid = (a, b) => ({ lat: (a.lat + b.lat) / 2, lon: (a.lon + b.lon) / 2 });
-    const prev = i > 0 ? wps[i - 1] : (M && M.homePt), next = wps[i + 1];
+    const prev = i > 0 ? wps[i - 1] : M ? M.homePt : homeOverride, next = wps[i + 1];
     const far = (a, b) => a && map.distance([a.lat, a.lon], [b.lat, b.lon]) > 5;
     let p;
     if (where === 'before') p = far(prev, w) ? mid(prev, w) : null;
@@ -3177,7 +3265,13 @@ function wpPopup(wps, i, mk, jumped = false) {
   addBefore.onclick = () => insert('before');
   addAfter.onclick = () => insert('after');
   showRel();
-  wpPopupRefresh = showRel;   // the route check comes back while the popup is open: new clearance
+  // the route check comes back while the popup is open: new clearance. The ground at home is known
+  // now (or the altitude mode changed): the same popup in the other unit, unless it is being used
+  wpPopupRefresh = () => {
+    if ((!absAlt(w) && homeGround() === null) === overHome || wrap.contains(document.activeElement)) return showRel();
+    map.closePopup();
+    if (wpMarkers[i]) wpPopup(editorWps(), i, wpMarkers[i], true);
+  };
   L.DomEvent.disableClickPropagation(wrap);
   L.DomEvent.disableScrollPropagation(wrap);
   pop = L.popup({ closeButton: false, className: 'wppopup', offset: [0, -6], autoPanPadding: [20, 20], autoPan: !jumped })
@@ -3197,23 +3291,161 @@ function wpPopup(wps, i, mk, jumped = false) {
     flush();
   });   // closing the popup keeps typed values
 }
+// ---- a mission from nothing: WP1 where the empty map is double-clicked (or middle button > New
+// mission here), NEW_ALT_M above the ground there. Its altitude in the file is above home, as usual:
+// home is WP1, unless you set one on the map or the UAV reported where it armed.
+const NEW_ALT_M = 100;
+const placeKey = p => p.lat.toFixed(7) + ',' + p.lon.toFixed(7);
+async function groundAt(p) {   // m ASL or null: city data or a downloaded area at once, else Earth Engine
+  try { return (await request(`/api/ground_at?lat=${p.lat}&lon=${p.lon}`)).ground; } catch (e) { return null; }
+}
+async function newGround(home) {   // the ground at home of a mission not checked yet
+  const mine = NEW, key = placeKey(home);
+  if (mine.key === key) return;
+  mine.key = key; mine.ground = null;
+  const g = await groundAt(home);
+  if (NEW !== mine || mine.key !== key) return;
+  mine.ground = g;
+  if (M) return;
+  $('home').placeholder = g === null ? '?' : Math.round(g);
+  if (wpPopupRefresh) wpPopupRefresh();
+}
+function newMission(ll) {
+  const id = beginDocument(), at = { lat: ll.lat, lon: ll.lng };
+  $('file').value = ''; $('saved').value = '';
+  missionMenu(null);
+  homeOverride = homeOverride || uavHome();
+  say('banner', 'New mission…');
+  updateEstimate();
+  NEW = { key: null, ground: null };
+  const mine = NEW, asl = $('mode').value === 'asl', home = homeOverride, away = home && map.distance([at.lat, at.lon], [home.lat, home.lon]) > 1;
+  return mine.placed = (async () => {
+    const ground = newGround(home || at);
+    let alt = NEW_ALT_M;
+    if (asl || away) {   // the number in the file depends on the ground: wait for it
+      const [g] = await Promise.all([groundAt(at), ground]);
+      if (id !== documentId) return;
+      if (asl && g === null) {
+        NEW = null; mapEmpty = true; homeInfo();
+        return say('banner', 'The ground height here is not known, so WP1 cannot get an altitude above sea level. Choose "Relative to home" in the panel and try again.', '#b71c1c');
+      }
+      if (asl) alt += g;
+      else if (g !== null && mine.ground !== null) alt += g - mine.ground;
+    } else await Promise.race([ground, new Promise(r => setTimeout(r, 300))]);   // known at once where the data is on this computer
+    if (id !== documentId) return;
+    await editOp({ op: 'new', lat: at.lat, lon: at.lon, alt: Math.round(alt), alt_mode: asl ? 'asl' : 'rel' },
+      () => wpPopup(EDIT.wps, 0, wpMarkers[0]), () => { NEW = null; mapEmpty = true; });
+  })();
+}
+// its waypoints and the line between them, until the first route check is in
+function drawDraft() {
+  if (!NEW || !EDIT) return;
+  if (wpDragging) { renderAfterDrag = true; return; }
+  const line = EDIT.wps.map(w => [w.lat, w.lon]), home = homeOverride || EDIT.wps[0];
+  routeLayer.clearLayers();
+  if (line.length > 1) {
+    L.polyline(line, { color: '#000', weight: 4, opacity: .6, interactive: false }).addTo(routeLayer);
+    L.polyline(line, { color: '#fff', weight: 2, dashArray: '6 6', interactive: false }).addTo(routeLayer);
+  }
+  drawWps(EDIT.wps);
+  homeMark(home).addTo(routeLayer);
+  homeInfo();
+  newGround(home);
+  if (wpPopupRefresh) wpPopupRefresh();
+}
+// the next waypoint goes here; on the empty map: the first one of a new mission
+async function addHere(ll) {
+  ll = ll.wrap();
+  if (mapEmpty) return newMission(ll);
+  const id = documentId;
+  if (NEW && !M && !EDIT) await NEW.placed;   // WP1 is still on its way
+  if (id === documentId && (M || EDIT)) return editOp({ op: 'add', lat: ll.lat, lon: ll.lng });
+}
 map.on('dblclick', e => {
   lastMapClick = performance.now();   // the clicks of this double click make no roof popup
-  if (!M || picking) return;
-  editOp({ op: 'add', lat: e.latlng.lat, lon: e.latlng.lng });
+  if (!picking) addHere(e.latlng);
 });
+// ---- middle mouse button on the map: a small menu at that point ----
+// On release, and only where it was pressed: dragging with the middle button still moves the map.
+const MENU_ICON = {
+  wp: '<circle cx="9" cy="14" r="5" fill="currentColor" stroke="none"/><path d="M18 3v8M14 7h8"/>',
+  home: '<path d="M3 12l9-8 9 8M6 10v10h12V10"/>',
+  target: '<circle cx="12" cy="12" r="6"/><path d="M12 2v7M12 15v7M2 12h7M15 12h7"/>',
+};
+function closeMapMenu() { $('mapmenu').hidden = $('mapspot').hidden = true; }
+function openMapMenu(x, y) {   // pixels in the map
+  const ll = map.containerPointToLatLng([x, y]).wrap(), open = !!(M || EDIT || NEW), box = $('mapmenu'), spot = $('mapspot');
+  const fresh = () => {
+    if (flushPopup) flushPopup();   // a value still being typed is a change too
+    if ((unsaved || TRACE.editsPending) && !confirm('Start a new mission here? The open one has changes that are not saved.')) return;
+    newMission(ll);
+  };
+  const rows = [open ? ['wp', `Add waypoint ${editorWps().length + 1} here`, () => addHere(ll)] : ['wp', 'New mission here', fresh],
+    ['home', 'Home here', () => setHomeAt(ll)], ['target', 'Target here', () => setTarget({ lat: ll.lat, lon: ll.lng })]];
+  if (open) rows.push(['wp', 'New mission here', fresh]);
+  box.replaceChildren(...rows.map(([icon, text, act], k) => {
+    const b = document.createElement('button');
+    b.setAttribute('role', 'menuitem');
+    b.className = icon + (k === 3 ? ' apart' : '');
+    b.innerHTML = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${MENU_ICON[icon]}</svg>`;
+    b.append(text);
+    b.onclick = () => { closeMapMenu(); act(); };
+    return b;
+  }));
+  stopMapTip();
+  box.hidden = spot.hidden = false;
+  spot.style.left = x + 'px'; spot.style.top = y + 'px';
+  const size = map.getSize(), w = box.offsetWidth, h = box.offsetHeight;
+  box.style.left = Math.max(4, x + 10 + w > size.x - 4 ? x - 10 - w : x + 10) + 'px';
+  box.style.top = Math.max(4, Math.min(y - 8, size.y - h - 4)) + 'px';
+  box.firstChild.focus({ preventScroll: true });
+}
+$('mapmenu').onkeydown = e => {
+  const all = [...$('mapmenu').children], step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+  if (step) { e.preventDefault(); all[(all.indexOf(document.activeElement) + step + all.length) % all.length].focus(); }
+};
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && !$('mapmenu').hidden) { e.stopPropagation(); closeMapMenu(); }
+}, true);
+document.addEventListener('pointerdown', e => {
+  if ($('mapmenu').hidden || $('mapmenu').contains(e.target)) return;
+  closeMapMenu();
+  pickedAt = Date.now();   // this click only closes the menu: no roof popup
+}, true);
+map.on('movestart zoomstart resize', closeMapMenu);
+window.addEventListener('blur', closeMapMenu);
+let middleAt = null;
+$('map').addEventListener('mousedown', e => {
+  if (e.button !== 1) return;
+  const other = e.target.closest('.leaflet-control, .leaflet-popup');   // zoom bar, links, the waypoint popup
+  middleAt = other || areaDrawing ? null : { x: e.clientX, y: e.clientY };
+  if (!other) e.preventDefault();   // no scrolling with the mouse (Windows)
+}, true);
+$('map').addEventListener('mouseup', e => {
+  if (e.button !== 1) return;
+  const p = middleAt;
+  middleAt = null;
+  if (!p || Math.hypot(e.clientX - p.x, e.clientY - p.y) > 3) return;
+  const r = $('map').getBoundingClientRect();
+  openMapMenu(e.clientX - r.left, e.clientY - r.top);
+}, true);
+$('map').addEventListener('auxclick', e => {   // no paste (Linux)
+  if (e.button === 1 && !e.target.closest('.leaflet-control, .leaflet-popup')) e.preventDefault();
+}, true);
 $('savemission').onclick = async () => {
   const text = $('text').value;
   if (!text.trim()) return say('banner', 'Nothing to save: load a mission first', '#b71c1c');
+  if (tooShort()) return say('banner', 'Not saved: a route needs at least 2 waypoints. Double-click the map to add WP2.', '#b71c1c');
   trace('save_start', { edits_pending: TRACE.editsPending });
   const id = documentId;
   if (!await finishEdits(id, 'press Save')) return;
   const revision = editChain, mode = $('mode').value;
   try {
     const r = await postJson('/api/mission_export', { mission: $('text').value, mission_no: missionNo, alt_mode: mode,
-      home_ground: M ? homeGround() : null, home: M ? M.homePt : null });
+      home_ground: M || NEW ? homeGround() : null, home: M ? M.homePt : NEW ? homeOverride : null });
     if (id !== documentId) return;
     if (revision !== editChain || mode !== $('mode').value) return say('banner', 'Mission changed during export. Save again.', '#b71c1c');
+    unsaved = false;
     let name = (missionName || 'mission.mission').replace(/\.(xml|txt)$/i, '');
     if (!/\.mission$/i.test(name)) name += '.mission';
     const a = document.createElement('a');
@@ -3226,7 +3458,8 @@ $('savemission').onclick = async () => {
     say('banner', `Saved ${name} · altitudes ${how}` + (r.problems.length ? ' · check: ' + r.problems.join('; ') : ''),
       r.problems.length ? '#e65100' : '#1b5e20');
   } catch (e) {
-    if (id === documentId) say('banner', 'Not saved: ' + e.message, '#b71c1c');
+    const how = NEW && !M && homeGround() === null ? '. Type it in "Home m ASL" and save again.' : '';   // not checked yet
+    if (id === documentId) say('banner', 'Not saved: ' + e.message + how, '#b71c1c');
   }
 };
 
