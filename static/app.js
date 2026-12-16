@@ -346,15 +346,16 @@ function signalMarks({ at, weak, st }, len) {
     while (v < at.length - 1 && at[v] < x) v++;
     to[j] = j === n - 1 || at.length < 2 ? end : len[v - 1] + (len[v] - len[v - 1]) * (x - at[v - 1]) / (at[v] - at[v - 1]);
   }
-  for (let j = 0, s = 0; j < n;) {
+  for (let j = 0, s = 0, left = 0; j < n;) {   // left: colour of a piece too short to see (under 3 pixels), part of the next mark
     if (weak[j] === 0) {
       let k = j;
       while (k + 1 < n && weak[k + 1] === 0 && st[k + 1] === st[j]) k++;
+      if (to[k] - s < 3 && k + 1 < n && weak[k + 1] > 0) { left = Math.max(left, st[j]); j = k + 1; continue; }
       if (to[k] > s) out.push({ s0: s, s1: to[k], e: to[k], st: st[j], dot: false });
       s = Math.max(s, to[k]); j = k + 1;
       continue;
     }
-    let k = j, worst = weak[j], colour = st[j], e = s + DOT_EVERY;
+    let k = j, worst = weak[j], colour = Math.max(st[j], left), e = s + DOT_EVERY;
     const take = () => { worst = Math.max(worst, weak[k]); colour = Math.max(colour, st[k]); };
     while (k + 1 < n && to[k] < e) { k++; take(); }
     const dot = worst === LOST;
@@ -367,7 +368,7 @@ function signalMarks({ at, weak, st }, len) {
     }
     e = Math.min(e, end);
     out.push({ s0: s, s1: dot ? e : Math.min(s + DASH, e), e, st: colour, dot });
-    s = e;
+    s = e; left = 0;
     while (j < n && to[j] <= s) j++;
     if (s >= end) break;
   }
