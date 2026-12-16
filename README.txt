@@ -27,6 +27,11 @@ EARTH ENGINE (needed only to analyze NEW missions)
   is still read if config.ini has no project.
   Only the icons again: sh install_launcher.sh
 
+COMPUTER
+  Linux (64-bit) or Windows 10/11, a processor from about 2006 on (SSE3: Intel
+  Core 2, AMD Athlon 64 X2 or newer), 2 GB of memory (4 GB for long line of sight
+  checks). No graphics card needed (docs/GRAPHICS_CARD.md).
+
 BUILDING DATA (optional but much better inside a city)
   In the page, Building data box:
     Import file...          any other city: .zip (shapefile or GeoJSON) or .geojson,
@@ -389,8 +394,13 @@ MAP AND GRAPH
   [adsb] animate_aircraft = no shows only reported positions;
   [map] aircraft_icon_rate = 30 (for example) caps the redraws for a slow
   computer (0 = every screen refresh).
-  Information only: many aircraft and drones send no ADS-B. adsb.fi and
-  airplanes.live data are for personal, non-commercial use. FlightRadar24 shows
+  From zoom 17 a small cyan diamond ahead of a moving aircraft shows where it
+  probably is now: [adsb] aircraft_position_lead_ms ahead (330; 0 hides it).
+  [adsb] diagnostic_logging = on writes the timing of the data to CSV files in
+  logs/adsb.
+  Information only, not for avoiding traffic: many aircraft and drones send no
+  ADS-B. adsb.fi, airplanes.live and OpenSky data are for personal,
+  non-commercial use. FlightRadar24 shows
   more: it has its own receivers and adds estimated positions. Every setting is in config.ini [adsb], with a
   note on each in the README at the end of the file.
   app.py --adsb-live LAT LON: a fixed point instead of the airport. --demo shows
@@ -540,4 +550,11 @@ LIMITS
 
 Credits: Tejido Urbano (c) Gobierno de la Ciudad de Buenos Aires, CC-BY-2.5-AR.
 Google Open Buildings 2.5D, CC-BY 4.0. FABDEM, CC BY-NC-SA 4.0.
+Map (c) OpenStreetMap contributors.
+Aircraft: adsb.fi (https://github.com/adsbfi/opendata#terms), airplanes.live
+(https://airplanes.live/api-guide), The OpenSky Network
+(https://opensky-network.org/about/terms-of-use), adsb.lol (ODbL,
+https://opendatacommons.org/licenses/odbl/).
+airports.csv: OurAirports (https://ourairports.com/data/) and EGM96 geoid heights
+(NGA), both public domain.
 Leaflet is bundled under static/ (see static/LEAFLET_LICENSE).
