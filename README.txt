@@ -418,6 +418,8 @@ MAP AND GRAPH
   step the altitude, before the edit is sent. "…" = the moved route is still being
   checked, "?" = no building / ground data there. Setting: WP_CLR_WINDOW_M in
   static/app.js.
+  ‹ and › in the popup open the waypoint before / after: the popup stays where it
+  is and the map slides, so you can press again; what you typed is kept.
   Graph legend: the column on the left of the graph (plan, building, alert level,
   100% link, 0% link, peak, UAV); its width follows the longest label.
   Graph: red = buildings within 1 m each side of the route line. City

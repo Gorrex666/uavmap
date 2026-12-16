@@ -20,7 +20,7 @@ function page() {
       const e = el(); if (tag === 'input') inputs.push(e); return e;
     } }, inputs, Option: function(){}, Blob, URL: { createObjectURL: () => 'blob:test' },
     L: { DomEvent: { disableClickPropagation: noop, disableScrollPropagation: noop },
-      popup: () => ({ setLatLng(){ return this; }, setContent(){ return this; }, openOn(){ return this; } }) },
+      popup: () => ({ options: {}, setLatLng(){ return this; }, setContent(){ return this; }, openOn(){ return this; } }) },
     map: { distance: () => 110, fitBounds: noop, closePopup(){ this.close?.(); }, once(k, fn) { this.close = fn; } },
     M: null, EDIT: null, LOS: null, homeOverride: null, mapHome: null, lastUavHome: null, pendingHome: null, losMsg: '', busy: false, ticket: 0,
     uav: null, nextIdx: 0, pinIdx: null, scopeIdx: null, scopeDone: null, target: null, SCOPE_ON_M: 50, problem: () => null, live: noop,
@@ -326,4 +326,33 @@ test('line of sight switched on while the route check runs is worked out after i
   reply({wps:[{lat:1,lon:1,alt:5}],home:3,home_pt:{src:'WP1',lat:1,lon:1}});
   await run;
   assert.deepEqual(urls,['/api/analyze','calcLos']);
+});
+
+test('‹ and › open the waypoint before and after, with what was typed, and stop at both ends', async () => {
+  const p=page(), buttons=[], slid=[];
+  const wp=(lat,alt)=>({alt,p3:1,lat,lon:1,asl:alt});
+  p.M={home:40,homePt:{src:'WP1',lat:1,lon:1},wps:[wp(1,60),wp(2,70),wp(3,80)],pts:[]};
+  p.wpMarkers=[0,1,2].map(i=>({getLatLng:()=>[i,i]}));
+  p.map.latLngToContainerPoint=ll=>({x:ll[0]*100,subtract(q){return {x:this.x-q.x,y:0};}});
+  p.map.getSize=()=>({x:800,y:600}); p.map.panBy=(by,o)=>slid.push([by.x,o.animate]);
+  const make=p.document.createElement;
+  p.document.createElement=tag=>{const e=make(tag); if (tag==='button') buttons.push(e); return e;};
+  p.postJson=async (url,b)=>({mission:b.mission+'+',wps:(p.EDIT?p.EDIT.wps:p.M.wps).map((w,i)=>i===b.index?{...w,alt:b.alt}:{...w})});
+  const button=title=>buttons.findLast(b=>b.title===title);
+  const alt=()=>p.inputs.findLast(e=>e.type==='number'&&e.step==='1'&&!e.min);
+  p.wpPopup(p.M.wps,0,p.wpMarkers[0]);
+  assert.equal(button('This is the first waypoint').disabled,true);
+  alt().value='95'; alt().input();
+  await button('Go to waypoint 2').onclick();
+  assert.equal(alt().value,70);
+  assert.equal(p.$('text').value,'A+');             // the typed altitude went in first
+  await button('Go to waypoint 1').onclick();
+  assert.equal(alt().value,95);
+  await button('Go to waypoint 2').onclick(); await button('Go to waypoint 3').onclick();
+  assert.equal(alt().value,80);
+  assert.equal(button('This is the last waypoint').disabled,true);
+  assert.deepEqual(slid,[[100,true],[-100,true],[100,true],[100,true]]);   // the map moves, not the popup
+  // another mission opened meanwhile: nothing pops up over it
+  const before=p.inputs.length, go=button('Go to waypoint 2').onclick(); p.beginDocument(); await go;
+  assert.equal(p.inputs.length,before);
 });

@@ -191,8 +191,10 @@
  .wprow2 .hold + span{margin-right:4px}
  .wpmenu{display:flex;flex-direction:column;gap:6px;margin:6px 0 2px -8px;padding:6px 4px 0 0;border-top:1px solid #333}
  .wpmenu[hidden]{display:none}
- .wpins{display:flex;justify-content:center;gap:10px}
+ .wpins{display:flex;justify-content:space-between;align-items:center;padding:0 2px 0 8px}
  .wpins .ins{width:44px;height:26px;padding:0;border-radius:13px;display:flex;align-items:center;justify-content:center;cursor:pointer}
+ .wpins .go{width:26px;height:26px;padding:0;border-radius:50%;display:flex;align-items:center;justify-content:center}
+ .wpins .go:disabled{opacity:.35;cursor:default;background:none}
  body.light .wpmenu{border-top-color:#ddd} body.light .wprow2 span{color:#616161}
  body.light .wppopup .leaflet-popup-content-wrapper,body.light .wppopup .leaflet-popup-tip{background:#fff;color:#212121;border-color:#bbb}
  body.light .roofpop .leaflet-popup-content-wrapper,body.light .roofpop .leaflet-popup-tip{background:#fff;color:#212121;border-color:#bbb}

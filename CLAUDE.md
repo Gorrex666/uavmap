@@ -138,6 +138,8 @@ User docs: README.md (GitHub), README.txt (full manual), FIELD_INSTALL.txt.
   `stepProf()` (a window on the heights as they came); `worstEdge()` leaves out blocks of steps that cannot matter
   (`prepare()`, `tooLow()`), `linkRay()` works out everything about a ray and reuses what does not depend on the altitude:
   must give the numbers of looking at every step (test/test_page_los.js).
+  Waypoint popup `wpPopup()`: ‹ › (`jump()`) wait for the edits typed in it, then open the next one; the map slides so the
+  popup stays at the same place on the screen.
   Building layers: `masksFor()` cuts Open Buildings out where the city layer is shown; map squares are those of the zoom
   rounded (12.5 -> 13), so the city layer's `minZoom` is 12.5 (`CITY_TILE_ZOOM` - 0.5; test/test_map_layers.js).
   A re-check of the same mission after an edit keeps the progress (`_sameWps`, `syncProgress()`). Waypoint markers
