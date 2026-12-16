@@ -102,6 +102,15 @@ take them again when the screen changes.
   downloaded with. `/api/areas` (estimate, download job, cancel, remove); page: Building data box, switch
   `[map] show_areas` (overlay; labels take the mouse, the boxes do not). test/test_areas.py checks every pixel
   Earth Engine would count is read and nothing farther than one pixel; `python3 areas.py compare MISSION`.
+- `outlines.py` (0.585): building outlines of a downloaded area: Open Buildings v3 polygons (no heights) through
+  `getInfo()` per 1.2 km square (`fetch()`: a full answer of `LIMIT` is cut in four; a building belongs to the square that
+  holds its middle), each with one roof height from the area's 4 m pixels inside it (`roofs()`, `PART`). Kept in
+  `DATA/areas/<id>.outlines.sqlite`, same tables as the city data, so `city.tile_png()` / `building_at()` draw and read it, but
+  heights are above SEA LEVEL and it has no ground grid. Map and mouse label only (`/outlines/z/x/y.png`, `/api/ob_at?outlines=`
+  one map pixel in m, page layer `outlines`: same place in the order as Open Buildings, cuts nothing): never use it to lower or drop
+  an obstacle in a check (missing outlines; measured in docs/BUILDING_DATA.md). `areas.JOB.what` = area, then outlines; an error
+  or Stop there keeps the area. test/test_outlines.py builds the requests with Google's own library, offline;
+  `test/outlines_vs_city.py` compares a real area with the city data.
 - `mission_io.py`: lossless read/write of INAV/mwp `.mission` files; `mission_edit.py`: waypoint edits through it
   (op `new`: a mission of one waypoint; `to_one`: deleting down to one, only for a mission started on the map).
   A file can hold several missions (each ends with flag 165): one is checked and edited at a time

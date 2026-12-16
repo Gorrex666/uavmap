@@ -51,11 +51,12 @@ PLACEHOLDERS = {"your-cloud-project-id", "your_cloud_project", "your-cloud-proje
 # a letter. Very old projects can have a domain prefix (example.com:my-project).
 ID_RE = re.compile(r"^(?:[a-z][a-z0-9.-]*[a-z0-9]:)?[a-z][a-z0-9-]{4,28}[a-z0-9]$")
 
-# Every Earth Engine dataset the app reads (analysis.layers)
+# Every Earth Engine dataset the app reads (analysis.layers, outlines.py; "table" = shapes, not pictures)
 DATASETS = [
     ("Open Buildings 2.5D (building heights)", "GOOGLE/Research/open-buildings-temporal/v1", "always"),
     ("Copernicus DEM GLO-30 (roofs, ground)", "COPERNICUS/DEM/GLO30_2024_1", "always"),
     ("FABDEM (bare ground, default)", "projects/sat-io/open-datasets/FABDEM", "--ground fabdem"),
+    ("Open Buildings v3 (outlines, map only)", "GOOGLE/Research/open-buildings/v3/polygons", "table"),
 ]
 TEST_POINT = (-34.6037, -58.3816)   # Buenos Aires, Obelisco
 
@@ -231,7 +232,8 @@ def check(p, at=TEST_POINT, out=print):
     failed = 0
     for name, asset, when in DATASETS:
         try:
-            n = ee.ImageCollection(asset).limit(1).size().getInfo()
+            kind = ee.FeatureCollection if when == "table" else ee.ImageCollection
+            n = kind(asset).limit(1).size().getInfo()
             out(f"  OK      {name}" + ("" if n else " (empty?)"))
         except Exception as e:
             failed += 1

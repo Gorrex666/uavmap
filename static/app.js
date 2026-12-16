@@ -105,7 +105,7 @@ const map = L.map('map', { zoomControl: false, preferCanvas: true, minZoom: 3, m
 // background: black (default, buildings easiest to read) or OpenStreetMap streets
 // Fixed drawing order of the map images, bottom to top, whatever order they are switched on:
 // streets, Open Buildings roofs, city buildings (city data is more exact, so it stays on top).
-const Z_STREETS = 0, Z_OPEN_BUILDINGS = 1, Z_CITY = 2;
+const Z_STREETS = 0, Z_OPEN_BUILDINGS = 1, Z_OUTLINES = 2, Z_CITY = 3;
 const streets = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',
   { maxZoom: MAP_MAX_ZOOM, maxNativeZoom: 19, zIndex: Z_STREETS, attribution: '&copy; OpenStreetMap contributors' });   // enlarged past 19, always at the bottom
 const black = L.layerGroup();
@@ -1956,9 +1956,9 @@ $('chart').onpointerleave = () => {
 
 // hover over the map: height of the building under the pointer, the one whose colour is there.
 // near: one pixel of the map, so thin structures can be read (they are drawn a pixel wide)
+const pixelM = ll => (156543.034 * Math.cos(ll.lat * Math.PI / 180) / 2 ** map.getZoom()).toFixed(3);
 function cityAt(ll) {
-  const near = 156543.034 * Math.cos(ll.lat * Math.PI / 180) / 2 ** map.getZoom();
-  return request(`/api/city_at?lat=${ll.lat}&lon=${ll.lng}&near=${near.toFixed(3)}`);
+  return request(`/api/city_at?lat=${ll.lat}&lon=${ll.lng}&near=${pixelM(ll)}`);
 }
 // hoverSeq changes when the label goes away (answers on their way are dropped). place: where the
 // pointer is now, {latlng, ev, src}; tipRoof: the height in the label and tipPlace: where it was asked
@@ -1987,24 +1987,28 @@ function inArea(ll) {
 function roofSources(ll) {
   const obWanted = buildingOrder[0] === 'all' || buildingOrder.includes('openbuildings');
   const obLayer = buildingLayers.openbuildings && map.hasLayer(buildingLayers.openbuildings);
-  const ob = map.getZoom() >= 15 && !!(obLayer || (obWanted && !buildingLayers.openbuildings && inArea(ll)));
+  const ob = map.getZoom() >= 15 && !!(obLayer || (inArea(ll) && (outlinesShown() || (obWanted && !buildingLayers.openbuildings))));
   if (!cityHere()) return { city: false, ob };
   const inCity = !cityCells || cityCells.has(Math.floor(ll.lng / cityCell) + ',' + Math.floor(ll.lat / cityCell));
   const both = buildingOrder[0] === 'all';
   const cityFirst = buildingOrder.indexOf('city') <= buildingOrder.indexOf('openbuildings') || buildingOrder.indexOf('openbuildings') < 0;
   return { city: inCity || both, ob: ob && (both || !inCity || !cityFirst) };
 }
-// Open Buildings roof (Earth Engine, kept by the app): asked only once the pointer pauses
+// Open Buildings roof (Earth Engine, kept by the app): asked only once the pointer pauses. Where the map
+// draws building outlines (a downloaded area) it is the roof of the outline under the pointer.
 const obCache = new Map();
 async function obText(ll) {
-  const key = ll.lat.toFixed(5) + ',' + ll.lng.toFixed(5);
-  let r = obCache.get(key);
+  const key = ll.lat.toFixed(5) + ',' + ll.lng.toFixed(5), shapes = inArea(ll) && outlinesShown();
+  let r = shapes ? null : obCache.get(key);
   if (!r) {
-    r = await request(`/api/ob_at?lat=${ll.lat}&lon=${ll.lng}`);
+    r = await request(`/api/ob_at?lat=${ll.lat}&lon=${ll.lng}` + (shapes ? `&outlines=${pixelM(ll)}` : ''));
     if (obCache.size > 2000) obCache.delete(obCache.keys().next().value);
-    obCache.set(key, r);
+    if (!shapes) obCache.set(key, r);
   }
   if (r.src === null) return '';   // made-up heights (testing): nothing to show
+  if (r.roof !== undefined)
+    return `roof ${r.roof.toFixed(1)} m ASL` + (r.ground !== null ? `, ${Math.max(0, r.roof - r.ground).toFixed(0)} m above ground` : '')
+      + ' (Open Buildings)';
   if (r.src === 'area')   // the highest point of each 4 m square: the roof, or the surface where there is no building
     return `top ${r.asl.toFixed(1)} m ASL` + (r.ground !== null ? `, ${Math.max(0, r.asl - r.ground).toFixed(0)} m above ground` : '')
       + ' (Open Buildings, downloaded area)';
@@ -2221,9 +2225,11 @@ const buildingLayers = {};   // name -> map layer, once it exists
 function coverOf(name) {     // where a layer has data: 'all', or a Set of "cx,cy" squares
   return name === 'openbuildings' ? 'all' : name === 'city' ? cityCells : null;
 }
+// 'outlines' (the sharp shapes of downloaded areas) is part of Open Buildings: same place in the order
+const placeInOrder = name => buildingOrder.indexOf(name === 'outlines' ? 'openbuildings' : name);
 function masksFor(name, z) {   // data of the switched-on layers that win over this one, drawn at zoom z
   if (buildingOrder[0] === 'all') return [];
-  const i = buildingOrder.indexOf(name);
+  const i = placeInOrder(name);
   const above = i < 0 ? buildingOrder : buildingOrder.slice(0, i);   // not listed: below all the listed ones
   return above.filter(n => buildingLayers[n] && map.hasLayer(buildingLayers[n])
                            && z >= (buildingLayers[n].options.minZoom || 0))   // city: no squares below CITY_TILE_ZOOM
@@ -2347,6 +2353,7 @@ function showBuildingLayers() {   // switch layers on or off as building_layers 
     on[name] = all || !covered;
     if (!all && coverOf(name) === 'all') covered = true;
   }
+  on.outlines = all || buildingOrder.includes('openbuildings');   // also when Earth Engine is out of reach
   for (const [name, layer] of Object.entries(buildingLayers)) {
     if (on[name] && !map.hasLayer(layer)) layer.addTo(map);
     if (!on[name] && map.hasLayer(layer)) map.removeLayer(layer);
@@ -2379,7 +2386,7 @@ function redrawBuildings(changed) {   // changed: the layer switched on or off; 
 }
 function wouldMask(upper, name) {   // is layer `upper` above layer `name` in building_layers?
   const up = Object.keys(buildingLayers).find(n => buildingLayers[n] === upper);
-  const i = buildingOrder.indexOf(name), j = buildingOrder.indexOf(up);
+  const i = placeInOrder(name), j = buildingOrder.indexOf(up);
   return j >= 0 && (i < 0 || j < i);
 }
 map.on('layeradd layerremove', e => { if (Object.values(buildingLayers).includes(e.layer)) redrawBuildings(e.layer); });
@@ -2389,6 +2396,27 @@ map.on('layeradd layerremove', e => { if (Object.values(buildingLayers).includes
 const CITY_TILE_ZOOM = 13;
 const cityLayer = new BuildingTiles('/city/{z}/{x}/{y}.png', 'city', { minZoom: CITY_TILE_ZOOM - 0.5, maxZoom: MAP_MAX_ZOOM, opacity: .9, keepBuffer: 2,
   zIndex: Z_CITY, attribution: '' });   // attribution: the data's own name (build_city.py --source)
+// ---- building outlines of the downloaded areas (outlines.py), on top of the Open Buildings squares ----
+const OUTLINE_TILE_ZOOM = 15;   // zoomed out they are smaller than a pixel or two: the squares say the same
+const outlineLayer = new BuildingTiles('/outlines/{z}/{x}/{y}.png', 'outlines', { minZoom: OUTLINE_TILE_ZOOM - 0.5, maxZoom: MAP_MAX_ZOOM,
+  opacity: 1, keepBuffer: 2, zIndex: Z_OUTLINES, attribution: 'Open Buildings (Google, CC BY 4.0)' });
+let outlineStamp = null;
+function outlinesShown() { return outlineStamp !== null && map.hasLayer(outlineLayer) && map.getZoom() >= outlineLayer.options.minZoom; }
+function setOutlines(stamp) {   // from /api/areas: changes when outlines were downloaded or removed
+  if (stamp === outlineStamp) return;
+  const had = outlineStamp !== null;
+  outlineStamp = stamp;
+  outlineLayer._url = '/outlines/{z}/{x}/{y}.png?v=' + stamp;
+  if (stamp === null) {
+    if (map.hasLayer(outlineLayer)) map.removeLayer(outlineLayer);
+    layerControl.removeLayer(outlineLayer);
+    delete buildingLayers.outlines;
+  } else if (!had) {
+    buildingLayers.outlines = outlineLayer;
+    layerControl.addOverlay(outlineLayer, 'Building outlines (downloaded areas)');
+    if (buildingOrder[0] === 'all' || buildingOrder.includes('openbuildings')) outlineLayer.addTo(map);
+  } else if (map.hasLayer(outlineLayer)) outlineLayer.redraw();
+}
 function applyCityInfo(i) {   // at start, and after building data is installed or removed
   hasCity = !!i.city; groundGrid = !!i.ground_grid;
   $('preset').textContent = `Ground ${i.ground}` + (i.city ? ' · city data installed' : ' · no city data');
@@ -2597,8 +2625,9 @@ async function areaRefresh() {
   try { s = await request('/api/areas'); } catch (e) { return; }
   const j = s.job, busy = j.state === 'running';
   areaList = s.areas;
+  setOutlines(s.outlines);
   areaDraw(s.ground);
-  const km2 = areaList.reduce((t, a) => t + a.km2, 0), mb = areaList.reduce((t, a) => t + (a.mb || 0), 0);
+  const km2 = areaList.reduce((t, a) => t + a.km2, 0), mb = areaList.reduce((t, a) => t + (a.mb || 0) + (a.outlines_mb || 0), 0);
   $('areasum').textContent = areaList.length
     ? `${areaList.length} area${areaList.length > 1 ? 's' : ''} · ${Math.round(km2).toLocaleString()} km² · `
       + `${mb >= 1 ? Math.round(mb) : mb >= 0.1 ? mb.toFixed(1) : '<0.1'} MB on this computer`
@@ -2611,27 +2640,39 @@ async function areaRefresh() {
     const name = document.createElement('span');
     name.textContent = `${a.name} · ${a.km2} km² · ${a.mb >= 0.1 ? a.mb : "<0.1"} MB` + (a.used ? '' : ` · not used (${a.ground} ground)`);
     name.title = `${a.name}: downloaded ${a.created}, ${a.km2} km², ${a.mb} MB on disk, ground from ${a.ground}`
+      + (a.outlines ? `, ${a.outlines.toLocaleString()} building outlines (${a.outlines_mb} MB)` : a.outlines === 0 ? ', no building outlines there (outside Google\'s data)' : '')
       + (a.used ? '' : `. The app now uses ${s.ground} ground, so this area is not used (start it with --ground ${a.ground}).`);
     row.appendChild(name);
     const btn = (txt, title, fn) => {
       const x = document.createElement('button'); x.textContent = txt; x.title = title; x.onclick = fn; row.appendChild(x);
     };
+    if (a.outlines === undefined) {
+      btn('+ outlines', 'Download the building outlines of this area: sharp shapes on the map (Google, from 50 cm pictures). The checks do not change.', async () => {
+        try { await areaPostJson({ op: 'outlines', id: a.id }); }
+        catch (e) { $('areajob').textContent = e.message; $('areajob').style.color = '#ff8a80'; return; }
+        areaWas = 'running'; areaRefresh();
+      });
+      row.lastChild.disabled = busy || s.fake;
+    }
     btn('⌖', 'Show it on the map', () => map.fitBounds(b, { padding: [20, 20] }));
     btn('✕', 'Remove this area from this computer', async () => {
       if (!confirm(`Remove the downloaded area "${a.name}"? Checks there ask Earth Engine again.`)) return;
-      try { await areaPostJson({ op: 'remove', id: a.id }); } catch (e) { $('areajob').textContent = e.message; }
-      areaRefresh(); updateEstimate();
+      let said = '';
+      try { await areaPostJson({ op: 'remove', id: a.id }); } catch (e) { said = e.message; }
+      await areaRefresh(); updateEstimate();
+      if (said) $('areajob').textContent = said;
     });
     return row;
   }));
   for (const id of ['areamission', 'areadraw', 'areago']) $(id).disabled = busy || s.fake;
   $('areamission').title = s.fake ? 'Not with --fake-obstacles (made-up data)' : "A box around home and the mission's route, 500 m more on every side";
   $('areastop').style.display = busy ? '' : 'none';
-  if (busy) $('areajob').textContent = `Downloading "${j.name}": part ${Math.min(j.done + 1, j.total)} of ${j.total}…`;
+  if (busy) $('areajob').textContent = (j.what === 'outlines' ? `Building outlines of "${j.name}"` : `Downloading "${j.name}"`)
+    + (j.total ? `: part ${Math.min(j.done + 1, j.total)} of ${j.total}…` : '…');
   else if (j.state === 'error' && areaWas === 'running') $('areajob').textContent = 'Not downloaded: ' + j.error;
   else if (j.state === 'idle' && areaWas === 'running') $('areajob').textContent = 'Stopped: nothing was kept.';
   else if (j.state === 'done' && areaWas === 'running') {
-    $('areajob').textContent = `Done: "${j.name}". Checks inside it no longer ask Earth Engine.`;
+    $('areajob').textContent = `Done: "${j.name}".` + (j.new ? ' Checks inside it no longer ask Earth Engine.' : '') + (j.note ? '\n' + j.note : '');
     updateEstimate();
   }
   $('areajob').style.color = j.state === 'error' && !busy ? '#ff8a80' : '#9e9e9e';
@@ -2660,7 +2701,7 @@ async function areaChoose(b, name) {   // show the box and what downloading it m
   catch (err) { $('areajob').textContent = 'This box: ' + err.message; $('areajob').style.color = '#ff8a80'; return; }
   areaPending = e.bbox;
   $('areaest').textContent = `${e.km2} km²: Open Buildings every ${e.step_m} m and ground heights, `
-    + `about ${e.mb} MB before compression, ${e.requests} Earth Engine requests.`;
+    + `about ${e.mb} MB before compression, and the building outlines. ${(e.requests + e.outline_requests).toLocaleString()} Earth Engine requests.`;
   $('areaname').value = name;
   $('areaform').style.display = 'block';
   $('areajob').textContent = 'Check the orange box on the map, then Download.';

@@ -79,7 +79,7 @@ def selftest():
         raise SystemExit("selftest: not in UTF-8 mode (uavmap.spec: X utf8=1)")
     for name in ("ee", "googleapiclient.discovery", "shapely", "shapefile", "PIL.Image", "numpy", "serial",
                  "app", "analysis", "ee_setup", "radio_feed", "mission_io", "mission_edit", "feed", "trace_log",
-                 "rays", "los_settings", "los_profiles", "areas", "fast"):
+                 "rays", "los_settings", "los_profiles", "areas", "outlines", "fast"):
         importlib.import_module(name)
         print("import", name, "OK")
     import shapefile

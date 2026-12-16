@@ -366,10 +366,12 @@ _ob_pool = ThreadPoolExecutor(2, thread_name_prefix="ob_at")
 _ob_ee_pause = [0.0]
 
 
-def ob_at(lon, lat, ee_ok=True):
+def ob_at(lon, lat, ee_ok=True, near=None):
     """Open Buildings at one point for the mouse readout, without internet where it can:
     1. a downloaded area that holds the point (areas.py, on this computer): its obstacle
-       ("top": the roof where there is a building, else the surface) and ground, "src": "area";
+       ("top": the roof where there is a building, else the surface) and ground, "src": "area".
+       near (m, one pixel of the map; None = the map does not show them): also "roof", the roof of
+       the building outline drawn there (outlines.py), where there is one;
     2. else Earth Engine, the same roof image as the map's layer: {"asl": roof m ASL or None
        (no building), "ground": m ASL or None, "src": "earthengine"}. Answers are kept; it waits
        at most OB_EE_TIMEOUT_S, and after no answer it is not asked for OB_EE_PAUSE_S.
@@ -378,8 +380,14 @@ def ob_at(lon, lat, ee_ok=True):
     got = areas.at_point(lon, lat, GROUND)
     if got:
         meta, ob, g = got
-        return {"asl": round(ob, 1), "ground": None if g is None else round(g, 1), "src": "area",
-                "area": meta.get("name") or meta.get("id")}
+        out = {"asl": round(ob, 1), "ground": None if g is None else round(g, 1), "src": "area",
+               "area": meta.get("name") or meta.get("id")}
+        if near is not None:
+            import outlines
+            roof = outlines.roof_at(lon, lat, near)
+            if roof is not None:
+                out["roof"] = round(roof, 1)
+        return out
     key = (round(lon, 5), round(lat, 5))
     with _ob_lock:
         if key in OB_AT:

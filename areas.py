@@ -3,7 +3,8 @@ kept on this computer. Route checks and line-of-sight rays inside an area are th
 here, from the same images Earth Engine would use, instead of asking Earth Engine (much faster
 on long flights, and they work offline).
 
-One area = one file in DATA/areas/: <id>.npz (the grids) and <id>.json (name, box, size).
+One area = files in DATA/areas/: <id>.npz (the grids), <id>.json (name, box, size) and, where Google
+has them, <id>.outlines.sqlite (the buildings' outlines, for the map: outlines.py).
 - ob: the obstacle image of analysis.layers() (Open Buildings 2.5D roof heights on the
   Copernicus surface model, or the surface itself: metres above sea level) on a STEP_M grid,
   stored in decimetres (NODATA where Earth Engine had nothing): int16, or int32 where something
@@ -101,10 +102,12 @@ def tiles(width, height):
 
 def estimate(bbox):
     """What a download of this box would be: for the page, before it is confirmed."""
+    import outlines
     bbox = check_bbox(bbox)
     *_, width, height = ob_grid(bbox)
     return {"bbox": list(bbox), "km2": round(box_km2(bbox), 1), "mb": round(width * height * 2 / 1e6, 1),
-            "requests": len(tiles(width, height)) + 1, "step_m": STEP_M}
+            "requests": len(tiles(width, height)) + 1, "outline_requests": len(outlines.squares(bbox)),
+            "step_m": STEP_M}
 
 
 # ---------------------------------------------------------------- the list on disk
@@ -130,10 +133,30 @@ def usable(ground):
     return [m for m in metas() if m.get("ground") == ground]
 
 
-def remove(area_id):
-    global _metas
+def check_id(area_id):
     if not re.fullmatch(r"[0-9a-f]{12}", str(area_id)):
         raise ValueError("unknown area")
+
+
+def update(area_id, **more):
+    """Add to an area's description (its .json)."""
+    global _metas
+    f = DIR / f"{area_id}.json"
+    tmp = DIR / f"{area_id}.json.tmp"
+    tmp.write_text(json.dumps({**json.loads(f.read_text()), **more}))
+    tmp.replace(f)
+    with _lock:
+        _metas = None
+
+
+def remove(area_id):
+    global _metas
+    import outlines
+    check_id(area_id)
+    with _lock:
+        if JOB["state"] == "running" and JOB["id"] == area_id:
+            raise ValueError("its outlines are being downloaded: press Stop first")
+    outlines.remove(area_id)
     found = False
     for ext in (".npz", ".json"):
         p = DIR / f"{area_id}{ext}"
@@ -379,7 +402,10 @@ def at_point(lon, lat, ground):
 
 
 # ---------------------------------------------------------------- download
-JOB = {"state": "idle", "done": 0, "total": 0, "error": None, "name": None, "id": None, "bbox": None}
+# what: "area" (heights), then "outlines" (the buildings' shapes); new: False = an area that was already
+# here gets its outlines; note: what to say about the outlines
+JOB = {"state": "idle", "what": "area", "new": True, "done": 0, "total": 0, "error": None, "note": None, "name": None,
+       "id": None, "bbox": None}
 _stop = threading.Event()
 
 
@@ -388,42 +414,76 @@ def job():
         return dict(JOB)
 
 
-def start(bbox, name):
-    """Start downloading a box in the background (one at a time). Returns the estimate."""
-    est = estimate(bbox)
-    name = re.sub(r"\s+", " ", str(name or "")).strip()[:60] or "Area"
+def _set(**values):
+    with _lock:
+        JOB.update(values)
+
+
+def _begin(**values):
     with _lock:
         if JOB["state"] == "running":
             raise ValueError("a download is already running")
-        JOB.update(state="running", done=0, total=est["requests"], error=None, name=name, id=None,
-                   bbox=est["bbox"])
+        JOB.update(state="running", done=0, error=None, note=None, **values)
     _stop.clear()
+
+
+def start(bbox, name):
+    """Start downloading a box in the background (one at a time), with its outlines. Returns the estimate."""
+    est = estimate(bbox)
+    name = re.sub(r"\s+", " ", str(name or "")).strip()[:60] or "Area"
+    _begin(what="area", new=True, total=est["requests"], name=name, id=None, bbox=est["bbox"])
     threading.Thread(target=_run, args=(est["bbox"], name), daemon=True).start()
     return est
+
+
+def start_outlines(area_id):
+    """The outlines of an area downloaded before (0.584 and older, or they failed)."""
+    check_id(area_id)
+    m = next((m for m in metas() if m["id"] == area_id), None)
+    if not m:
+        raise ValueError("unknown area")
+    _begin(what="outlines", new=False, total=0, name=m["name"], id=area_id, bbox=m["bbox"])
+    threading.Thread(target=_run, args=(m["bbox"], m["name"], area_id), daemon=True).start()
 
 
 def cancel():
     _stop.set()
 
 
-def _run(bbox, name):
+def _why(e):
+    """An error of Earth Engine, the disk, ... in plain words."""
+    if type(e).__module__.split(".")[0] in ("ee", "google", "googleapiclient"):
+        try:
+            import ee_setup
+            return str(ee_setup.explain(e))[:300]
+        except Exception:
+            pass
+    return str(e)[:300]
+
+
+def _run(bbox, name, area_id=None):
+    import outlines
+
+    def progress(done, total):
+        _set(done=done, total=total)
+    new = area_id is None
     try:
-        area_id = download(bbox, name, progress=lambda d, t: JOB.update(done=d, total=t))
-        with _lock:
-            JOB.update(state="done", id=area_id)
+        if new:
+            area_id = download(bbox, name, progress=progress)
+            _set(what="outlines", done=0, total=0, id=area_id)
+        n = outlines.download(area_id, progress=progress, stopped=_stop.is_set)
+        _set(state="done", note=f"{n:,} building outlines." if n else
+             "Google has no building outlines there: the map shows the heights as before.")
     except Stopped:
-        with _lock:
-            JOB.update(state="idle", error=None)
-    except Exception as e:   # Earth Engine, disk, ...: shown in the page
-        text = str(e)
-        if type(e).__module__.split(".")[0] in ("ee", "google", "googleapiclient"):
-            try:
-                import ee_setup
-                text = ee_setup.explain(e)   # plain words: what to do
-            except Exception:
-                pass
-        with _lock:
-            JOB.update(state="error", error=str(text)[:300])
+        if area_id:   # the heights are in: the area is kept, without outlines
+            _set(state="done", note="Stopped: no outlines.")
+        else:
+            _set(state="idle")
+    except Exception as e:   # shown in the page
+        if area_id:
+            _set(state="done", note="Outlines not downloaded: " + _why(e))
+        else:
+            _set(state="error", error=_why(e))
 
 
 def download(bbox, name, progress=None):

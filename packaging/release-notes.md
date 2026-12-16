@@ -10,7 +10,12 @@ Installing over an existing copy keeps your settings and saved missions. You can
 
 The 32-bit version can use at most 2 GB of memory on 32-bit Windows (4 GB on 64-bit Windows). Use the 64-bit version when the computer can run it.
 
-### Fix in VERSION
+### New in VERSION
+
+- **Building outlines for Open Buildings:** in a downloaded area the map now shows the real shape of each building, on top of the 4 m squares. The shapes are Google's (Open Buildings v3, from 50 cm pictures; Latin America, Africa, South and Southeast Asia). Each one gets a roof height from the squares inside it, and the height at the mouse is the roof of the shape under it. New areas bring them along; for an area you already have, press **+ outlines** in its row (Building data box). From zoom 15, also without internet. The layers button switches them off.
+- **The checks did not change:** route check and line of sight read the squares, as before. Open Buildings is still an estimate: against the Buenos Aires city data most roofs are too high, and some tall ones too low. Use city data where you can.
+
+### Fix in 0.584
 
 - **Roof height at the mouse:** it is now the height of the roof under the mouse, the one whose colour you see. Before, it was the highest roof within 3 m, so the edge of a building could show the height of a higher part next to it. The label also follows the mouse while it moves, and no longer carries an old height along. The same for a click on a building and for Set home on a roof. The route check was not affected.
 

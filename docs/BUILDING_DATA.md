@@ -82,6 +82,46 @@ worked out locally, from the same images, in seconds, and also offline.
 - To check an area against Earth Engine: `python3 areas.py compare MISSION_FILE` (the largest
   differences on some rays); `python3 areas.py list` lists them.
 
+### Building outlines (since 0.585)
+
+The Open Buildings heights are 4 m squares: a roof is a blurred patch that runs over the street.
+Google's other dataset (Open Buildings v3, drawn from 50 cm pictures) has the **outline** of each
+building but no heights. The app puts the two together: each outline in a downloaded area gets one
+roof height, from the squares inside it.
+
+- They come with every new area. For an area you already have, press **+ outlines** in its row.
+- On the map from zoom 15, on top of the squares, also offline. Switch them off with the layers
+  button (*Building outlines*) to compare. Where a building has no outline you still see the squares.
+- The height at the mouse is the roof of the outline under it.
+- **Map only.** The route check and the line of sight read the squares, as before.
+- Coverage: Africa, Latin America, the Caribbean, South and Southeast Asia. Elsewhere the app says
+  that there are none, and the area works as before.
+- One request per 1.2 km square, more where houses are dense. About 170 bytes per building on disk.
+
+**How good is it?** Measured in December 2026 against the Buenos Aires city data (Tejido Urbano),
+120 pieces of 1 km². The outlines here are the city's own shapes, so this is the best case; Google's
+are less exact. Metres above sea level, roofs only:
+
+| | average | off by | more than 5 m too low |
+|---|---|---|---|
+| Squares, all roofs | +8.7 | 9.3 | 2.0 % |
+| Outlines, all roofs | +10.0 | 10.2 | 0.7 % |
+| Squares, roofs of 20 m and more | +10.1 | 13.9 | 12.5 % |
+| Outlines, roofs of 20 m and more | +13.8 | 15.3 | 5.0 % |
+
+- Outlines make the **shapes** right. They do not make the heights better: those are still Google's
+  estimate, most of them too high, some tall buildings too low.
+- One reason they are too high: the app adds the building's height to the Copernicus surface model, and
+  over a dense city that surface already holds part of the buildings. On the bare ground instead, the
+  highest thing within 20 m comes out 5 m too high on average, not 10; but then about 4 % of the
+  places are more than 5 m too low, not 1 %. The app keeps the safer one.
+- Why the checks do not use outlines: they look for the highest thing within 20 m, and there the
+  shapes changed almost nothing (more than 5 m too low: 0.8 % of the places with the squares, 0.6 %
+  with perfect outlines). And where Google misses a building, cutting the squares at the outlines
+  would take a real obstacle away.
+
+Compare your own area with your city data: `python3 test/outlines_vs_city.py`.
+
 ## Where to get building data
 
 | Source | Coverage | Heights | Licence | Get it |
