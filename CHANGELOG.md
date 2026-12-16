@@ -1,0 +1,371 @@
+# uavmap version history
+
+Every version, newest first, and what it changed. Current version: **0.590** (16 Dec 2026).
+
+Made on 16 Dec 2026 from the git tags, commits and release notes of this repository, and the author's development notes. Dates are Buenos Aires time. "PR" is the pull request on GitHub. For a new version: add a line to the table and a section above the last one.
+
+## At a glance
+
+| Version | Date | Main change |
+|---|---|---|
+| **0.590** | 16 Dec | Right click opens the map menu, middle click places the target |
+| 0.589 | 16 Dec | Map menu on the left click (a mistake, corrected in 0.590) |
+| 0.588 | 16 Dec | Radio signal shown on the route line |
+| 0.587 | 16 Dec | More than twice as fast, far less memory, Clear all |
+| 0.586 | 16 Dec | One mark per building, every radio obstacle listed, crash fixed |
+| 0.585 | 16 Dec | Building outlines for Open Buildings |
+| 0.584 | 16 Dec | Roof height at the mouse is the roof under it |
+| 0.583 | 15 Dec | Make a mission on the map |
+| 0.582 | 15 Dec | ‹ › in the waypoint popup (came out with 0.583) |
+| 0.581 | 15 Dec | Black city at zoom 12.5 fixed |
+| 0.580 | 15 Dec | About 10 times faster, same results |
+| 0.579 | 15 Dec | Fixes the wrong home height of 0.578 |
+| 0.578 | 15 Dec | JUMP missions checked, many fixes. **Do not use: radio result can be too good** |
+| 0.577 | 15 Dec | Waypoint editor and mission reading fixes |
+| 0.576 | 15 Dec | Runs on processors from before 2009 |
+| 0.575 | 14 Dec | Windows 32-bit installer, link loss keeps home |
+| 0.574 | 14 Dec | One release for Linux and Windows |
+| 0.573 | 14 Dec | Missing terrain shown, saved missions and telemetry fixes |
+| 0.572 | 9 Dec | Roof height at the mouse works offline |
+| 0.571 | 9 Dec | Re-checks in seconds, target pin, field-test fixes |
+| 0.57 | 8 Dec | Long routes use far less memory |
+| 0.56 | 8 Dec | Downloaded areas, OpenSky, Earth Engine "too busy" fixed |
+| 0.552 | 8 Dec | Not a release of its own: came out with 0.56 |
+| 0.551 | 7 Dec | Quieter start, tracing off |
+| 0.55 | 7 Dec | Automatic precision, several threads, files with several missions |
+| 0.526 | 4 Dec | Aircraft diamond only from zoom 17 |
+| 0.525 | 4 Dec | Diamond for the estimated position of an aircraft |
+| 0.524 | 3 Dec | A ray every 2 m, aircraft icons by size |
+| 0.523 | 3 Dec | airplanes.live as second aircraft source |
+| 0.522 | 3 Dec | Two modes for the waypoint altitude marker |
+| 0.521 | 3 Dec | Aircraft database included on Windows |
+| 0.52 | 3 Dec | Aircraft icons from the ICAO database |
+| 0.51 | 3 Dec | Load demo flight button |
+| 0.5 | 2 Dec | Line of sight at 5 m, worked out on the computer |
+| 0.45 | 2 Dec | config.ini lists every setting, aircraft every second |
+| 0.4 | 2 Dec | Aircraft on the map (ADS-B), config.ini editor |
+| 0.3 | 1 Dec | Map much faster on slow notebooks |
+| 0.2 | 1 Dec | Building data box, one-line install |
+| 0.1 | 1 Dec | First release, Linux and Windows |
+
+---
+
+## December 14 to 16: speed, fixes, mission making
+
+### 0.590 (16 Dec 2026, PR #90)
+
+- Right click on the map opens the small menu: add waypoint, home, target, new mission.
+- Middle click places the target. Until 0.588 these two were the other way round.
+- The left button is again as in 0.588: drag the map, click for the roof height, double click to add a waypoint.
+
+### 0.589 (16 Dec 2026, PR #89)
+
+- A left click opened the small menu and a middle click showed the roof height. This was a misunderstanding, corrected in 0.590.
+- The shadow from a building to the part of the route it blocks is lighter: 65 % see-through.
+
+### 0.588 (16 Dec 2026, PR #88)
+
+- The route line always shows the radio signal. Whole line = full, dashes = weak (wider gaps = weaker), dots = lost. The colours still mean buildings: white OK, orange caution, red unsafe.
+- The radio obstacle list has only buildings that block more than 5 m of the route.
+- The shadow from a building to the blocked part is easier to see.
+- A route not checked yet is a thin white line (it was dashed).
+
+### 0.587 (16 Dec 2026, PR #87)
+
+- Faster, same results. From opening a file to everything on the map: 5 km 1.0 → 0.4 s, 21 km 1.6 → 0.6 s, 48 km 3.1 → 1.2 s, 96 km 6.9 → 3.0 s. Moving a waypoint: about twice as fast.
+- Less memory: 630 → 110 MB after the start, 780 → 230 MB after a 48 km check.
+- City buildings are drawn 2 to 5 times faster the first time.
+- Saved route checks take a quarter of the space. Older ones still open.
+- New **Clear all** button next to Saved missions: removes all saved checks and lines of sight, after asking. Mission files, recordings, city data and downloaded areas stay.
+
+### 0.586 (16 Dec 2026, PR #85 and #86)
+
+New:
+- One mark per building: a tower that the city data holds in many parts is one outline and one triangle.
+- The radio obstacle list is as long as needed (it was always 3), worst first. Each part of the route belongs to one building.
+- The flight line on the graph is orange where the link is weak and red where it is lost.
+- City buildings and Open Buildings outlines show at every zoom.
+
+Fixed:
+- The app could crash when building data was replaced, or an area removed, while the map was drawing.
+- Telemetry froze when the computer's clock was set back.
+- Buildings went black at half zoom steps after changing "Map shows".
+- The Open Buildings picture stopped after some hours.
+- Stopping an outlines download lost all of it. Now it goes on from there.
+- Opening the same file again after changing it did nothing.
+- The switches of the page damaged odd characters in config.ini.
+- Up to 270 MB less memory per check. Short routes about 3 times faster.
+
+### 0.585 (16 Dec 2026, PR #84)
+
+- Downloaded areas show the real shape of each building (Google Open Buildings v3), on top of the 4 m squares. Also offline.
+- The height at the mouse is the roof of the shape under it.
+- **+ outlines** adds the shapes to an area you already have.
+- The route check and line of sight do not use the outlines: they read the squares, as before.
+
+### 0.584 (16 Dec 2026, PR #80 to #83)
+
+- The roof height at the mouse is the roof under it. Before, it was the highest roof within 3 m. The same fix for a click on a building and for Set home on a roof. The route check was not affected.
+- Documents: short GitHub page, new MANUAL.md with pictures, and docs/DETAILS.txt rewritten and checked against the code.
+
+### 0.583 (15 Dec 2026, PR #79)
+
+- Make a mission on the map: with nothing open, double-click for waypoint 1 (100 m above the ground), then once for each next one.
+- Small menu on the middle button: add waypoint, home, target, new mission.
+- Next-waypoint card: the A button is always there. Orange = automatic, normal colour = manual (the card stays on the waypoint you chose).
+
+### 0.582 (15 Dec 2026, PR #78)
+
+No release of its own: it came out with 0.583.
+
+- ‹ and › in the waypoint popup open the waypoint before or after. The popup stays in place and the map slides.
+
+### 0.581 (15 Dec 2026, PR #77)
+
+- Fixed: the city was black at map zoom 12.5.
+
+### 0.580 (15 Dec 2026, PR #75 and #76)
+
+- About 10 times faster, same results. From opening a file to the radio result: 7 km 3.5 → 0.5 s, 16 km 11.7 → 1.2 s, 36 km 39 → 2.8 s.
+- Moving a waypoint: 6 to 16 times faster. Changing the home height or radio: 6 to 19 times faster.
+- Memory of a 36 km check: 1,446 → 265 MB.
+- The heavy work is done by a small library of the app (`native/fast.c`). A graphics card is no longer needed for speed.
+
+### 0.579 (15 Dec 2026, PR #74)
+
+Fixes the bugs of 0.578:
+- **Wrong home height:** with home on WP1, moving or deleting WP1 used the waypoint's altitude as the height of the ground station, so a weak link could show as OK. Checks saved that way are recognised when opened.
+- A home set on the map stays when another file is opened. A saved mission opened after arming follows the arm point again.
+- Save works again after a refused edit.
+- JUMP missions: moving a waypoint in flight no longer puts another one on the card. A loop inside a loop is followed as INAV flies it.
+- Radio redraw about 4 times faster than 0.578 on long routes.
+- Replay keeps the whole flight when the computer's clock was corrected in flight.
+
+Also:
+- Fly-by-home waypoints are checked at home.
+- The page says that the flight home of an RTH is not checked.
+
+### 0.578 (15 Dec 2026, PR #73)
+
+**Do not use this version: its radio result can be too good (see 0.579).**
+
+- The route check follows JUMP legs. It refuses jumps it does not support and routes that cross the date line, instead of showing a partial result as clear.
+- Saving keeps the altitude shown in the editor and waits for values still being typed.
+- Downloaded areas can hold heights above 3,276.7 m. Missing waypoint data shows "?".
+- The radio result counts what lies between the two ends of a flat roof.
+- A saved check opens with its own home. A line of sight from another place is refused.
+- Replay opens the mission number that was recorded and skips damaged messages.
+- Replacing building data recovers from locked or damaged files.
+- A silent uninstall on Windows keeps the Earth Engine sign-in.
+
+### 0.577 (15 Dec 2026, PR #72)
+
+- Fixed: deleting or adding a waypoint could change the wrong one when two waypoints were exactly alike.
+- Fixed: a waypoint inside a comment was checked as part of the route.
+- Files with 'single quotes' or action numbers now open.
+- config.ini is read as UTF-8 everywhere (accents on Windows).
+- The manual and test tools use WiFi port 14550, like the app.
+
+### 0.576 (15 Dec 2026, PR #71)
+
+- Made to run on processors from before 2009 (Core 2, Athlon 64 X2), where 0.575 and earlier stopped at the start. It uses an older NumPy (2.3) there, and in both Windows installers.
+
+### 0.575 (14 Dec 2026, PR #70)
+
+- New Windows 32-bit installer, next to the 64-bit one.
+- Fixed: a radio link lost in flight for 30 s made the app forget home (bug of 0.573).
+- A Windows update removes the libraries of the version before.
+- Saving a large line of sight no longer holds up the progress of other checks.
+
+### 0.574 (14 Dec 2026, PR #69)
+
+- One release with the Linux and Windows files together (before: one for each).
+- The config.ini editor notices that the file was changed elsewhere, also when both changes have the same time.
+
+### 0.573 (14 Dec 2026, PR #68)
+
+- Line of sight shows where terrain height is missing.
+- Saved missions keep the original file and the chosen mission. Checking again after changing the ground data uses the new data.
+- Each browser tab shows the progress of its own check.
+- Telemetry handles a late GPS fix when arming and disarming. Replay uses the home rule saved with the recording.
+- An incomplete aircraft report from one network no longer hides a good one from another.
+- Windows: uninstalling from a folder of your choice keeps other files in it.
+
+---
+
+## December 7 to 9: long routes, downloaded areas, field test
+
+### 0.572 (9 Dec 2026, PR #67)
+
+- The roof height at the mouse reads a downloaded area first: at once, and without internet.
+
+### 0.571 (9 Dec 2026, PR #66)
+
+Changes after the field test of 9 December.
+
+- Route check about 10 times faster (27 km: 6.5 → 0.6 s). After moving a waypoint only the legs next to it are worked out again (line of sight 14 → 2 s).
+- "Re-check N s after a waypoint edit" can be set in the page.
+- WP1 can be dragged when home is on it.
+- A waypoint moved near the UAV is held on the card until it is reached and left. ◀ ▶ and A on the card.
+- New target pin (for example a drop zone): distance, direction and approach scope. Not part of the mission.
+- Roof height at the mouse for Open Buildings too, not only city data.
+- The panel explains INAV's `!ERR`, `WAIT` and `OK`.
+
+### 0.57 (8 Dec 2026, PR #64 and #65)
+
+- Long routes use far less memory: 25 km 4.7 → 0.9 GB. A 50 km route, which closed the app before, takes about 1.3 GB.
+- Fixed: a saved mission opened without its line of sight (since 0.5).
+- Fixed: one short battery message could stop the telemetry until a restart.
+- When the daily limit of Earth Engine is used up, the app says so at once.
+
+### 0.56 (8 Dec 2026, PR #58 to #63)
+
+- **Downloaded areas:** download Open Buildings and ground heights for a box once. Checks inside it are fast and work offline. Up to 1,000 km² each. A switch shows them on the map.
+- Fixed: the Earth Engine error "Too many concurrent aggregations" stopped long checks.
+- Aircraft networks: OpenSky added. adsb.lol is asked only as often as its daily allowance lasts. airplanes.live is no longer asked by default, because it now answers only people who feed it data.
+- Windows: uninstalling removes everything the app made.
+
+### 0.552 (8 Dec 2026)
+
+Not a release of its own. The aircraft network changes were made under this number and came out with 0.56. The tags `v0.552-linux` and `v0.552-windows` exist, but they point to the code of 0.551.
+
+### 0.551 (7 Dec 2026, PR #53 and #55 to #57)
+
+- Quieter start: config.ini is no longer printed, and the address to open comes last, in green.
+- Tracing is off by default. Flight recordings stay on.
+
+### 0.55 (7 Dec 2026, PR #39 to #52)
+
+Checks:
+- **Automatic precision** replaces Low, Mid, High and Extreme: a ray every 2 m on any route length up to 100 km. Custom stays.
+- Line of sight about twice as fast, on several processor threads (16 km: 8.2 → 3.9 s).
+- A new edit stops the older calculation.
+- Files with several missions: one is checked and edited at a time, chosen in a menu.
+
+Page:
+- Long routes are much lighter (22 km: 656 → 175 MB of page memory).
+- Re-checks while editing are drafts: only the newest 20 are kept.
+- Fixed: the app stopped answering after a long session with building data.
+
+Aircraft:
+- adsb.lol added as a third network.
+- Aircraft update about every second again, glide without jumps, and labels move with their icon.
+- Own update rates for the aircraft and drone icons in config.ini.
+
+Development: GitHub runs the tests on every pull request from here on.
+
+---
+
+## December 2 to 4: aircraft on the map, line of sight on the computer
+
+### 0.526 (4 Dec 2026, PR #38)
+
+- The aircraft diamond shows only at zoom 17 and closer.
+
+### 0.525 (4 Dec 2026, PR #36 and #37)
+
+- A small cyan diamond shows the estimated current position of a moving aircraft, 330 ms ahead of its icon. It can be changed or hidden in config.ini.
+
+### 0.524 (3 Dec 2026, PR #35)
+
+- Line of sight: a ray every 2 m (was 5 m) at every precision. About 2.5 times more rays.
+- Aircraft icons grouped by size, like FlightRadar24. New: four-engine propeller, four-engine jet, glider, balloon, drone, ground vehicle. Unknown = an X.
+- Fixed: after Load demo flight the app started on the demo every time.
+- Fixed: helicopter rotor, radar and target icons were almost invisible.
+
+(The old release notes in `packaging/` list these changes under "0.51".)
+
+### 0.523 (3 Dec 2026, PR #34)
+
+- airplanes.live as a second aircraft source, next to adsb.fi. An aircraft seen by both is drawn once.
+- Windows: no more error text in the console when the page is closed.
+
+### 0.522 (3 Dec 2026, PR #30)
+
+- Waypoint altitude marker, two modes in config.ini: **normal** (the next waypoint, only in WP flight mode) and **strg** (always shown, as before).
+
+### 0.521 (3 Dec 2026, PR #33)
+
+- The Windows installer includes the aircraft database that 0.52 needs.
+
+### 0.52 (3 Dec 2026)
+
+- Aircraft icons chosen from the ICAO aircraft database. Before, only six types had an icon.
+
+### 0.51 (3 Dec 2026, PR #29)
+
+- **Load demo flight** button: replays a recorded 5-minute flight over Palermo with its mission. Demo only, do not fly it.
+
+### 0.5 (2 Dec 2026, PR #27 and #28)
+
+- Line of sight at 5 m along the whole route. Low, Mid, High and Extreme differ by the route length they keep at that detail (5, 10, 15, 25 km). New Custom level.
+- Adaptive rays: 2 to 4 times fewer rays on high flights.
+- No Earth Engine needed inside the city data: city missions are faster and work offline.
+- Optional graphics card (OpenCL).
+- Time estimate and countdown. Line of sight can be switched off.
+- Several building datasets, with an order.
+- Line of sight results about 10 times smaller.
+- Fixed: a route just over a level's length got half the rays.
+
+### 0.45 (2 Dec 2026, PR #24 to #26)
+
+- config.ini lists every setting in order, with a note on each. An older file is converted once and keeps its values.
+- Aircraft update every second (was every 5 s).
+
+### 0.4 (2 Dec 2026, PR #26 to #34, then #1 and #3 to #23)
+
+The pull request numbers start again at 1 during this version.
+
+- **Aircraft on the map (ADS-B)** around an airport, from adsb.fi. On/off button, filters by distance, height and ground, bearing from the drone and height above sea level.
+- Magenta marker on the altitude tape for the waypoint ahead.
+- Telemetry panel follows the flight data, 10 to 30 updates a second.
+- Battery colour by charge left, corrected for the load.
+- Choosing a mission file checks it at once. The mission text box and the Analyze, Fit and Clear buttons are gone.
+- config.ini editor in the page.
+- Fixed: on missions that end at home, the next-waypoint card jumped to the wrong waypoint.
+
+---
+
+## December 1: first releases
+
+### 0.3 (1 Dec 2026, PR #23 to #25)
+
+- Map much faster on slow notebooks: drawing the city no longer blocks the rest of the page.
+- Fixed: the USB port box jumped back to the saved port while typing.
+
+### 0.2 (1 Dec 2026, PR #11 to #22)
+
+- **Building data box:** import a building file from the page (.zip, .shp, .geojson), or remove it, without a restart.
+- Line of sight 3 to 4 times faster on slow notebooks.
+- One-line install from GitHub on Linux.
+- Earth Engine: project ID in config.ini, a test at the start, errors in plain words.
+- The route result box is hidden until there is a result.
+- Fixed: importing the same building file again kept the old heights on the map and in saved checks.
+
+### 0.1 (1 Dec 2026, PR #1 to #10)
+
+First version on GitHub and first release, for Linux and Windows.
+
+It already had:
+- Route check against buildings and ground, line of sight and radio link estimate.
+- Live telemetry from the radio over USB or WiFi.
+- Waypoint editor with Save.
+- Flight recording and replay.
+
+Added that day, before the release:
+- Windows version with installer.
+- Real building outlines at every map zoom where the city is drawn, and faster map loading.
+- Only one building source drawn per place, with the order in config.ini.
+- PFD flight display as the default telemetry panel.
+- New app icon.
+- Guide for building data from other sources.
+
+---
+
+## Before GitHub (November 2026)
+
+Delivered as zip files, with their own numbers. The app was at v33 when it moved to GitHub. Only these steps were written down:
+
+- **v24, 28 Nov:** the map worked together with mwp, which passed on the live position.
+- **Standalone v15, 29 Nov:** a separate app without mwp. Telemetry straight from the radio, flight recording and replay.
+- **30 Nov:** waypoint editor, Save mission, config.ini by category, freeze tracing. Fixed: the page froze when a check finished while a waypoint was being dragged.
