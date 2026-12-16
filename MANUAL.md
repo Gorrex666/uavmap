@@ -33,7 +33,16 @@ Press **Choose File** and pick your mission. It is checked by itself.
 | **UNSAFE** | Lower than a building or the ground |
 | **INCOMPLETE** | No data for part of the route: that part was not checked |
 
-The 10 m is the **Margin m** box. On the map the route is white (OK), orange (caution) or red (unsafe).
+The 10 m is the **Margin m** box.
+
+**Your route on the map (3):**
+
+| You see | It is |
+|---|---|
+| White, orange, red | Buildings: OK, caution, unsafe |
+| Whole line | Full radio signal (or no line of sight yet) |
+| Dashes | Weak signal: the wider the gaps, the weaker |
+| Dots | Signal lost |
 
 **The graph (4):**
 

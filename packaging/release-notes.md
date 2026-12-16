@@ -12,9 +12,16 @@ The 32-bit version can use at most 2 GB of memory on 32-bit Windows (4 GB on 64-
 
 ### New in VERSION
 
+- **Radio signal on the map:** the route line shows it now, always. Whole line = full signal. Dashes = weak, and the gaps grow as the signal gets weaker. Dots = lost. The colours still mean buildings: white OK, orange caution, red unsafe.
+- **Radio obstacle list:** only buildings that block more than 5 m of the route.
+- **The shadow** from a building to the part of the route it blocks is easier to see.
+- A route that is not checked yet is a thin white line (it was dashed).
+
+### New in 0.587
+
 - **Much faster, with the same results.** Measured on one computer, from opening the mission file to the complete result on the map, routes inside the city data:
 
-| Route | 0.586 | VERSION |
+| Route | 0.586 | 0.587 |
 |---|---|---|
 | 5 km | 1.0 s | 0.4 s |
 | 21 km | 1.6 s | 0.6 s |

@@ -301,6 +301,119 @@ function routeLine(i, k) {
   if (k < last) out.push(halfway(k));
   return out;
 }
+// ---- the radio link on the route line (0.588, the user's choice of four sketches) ----
+// Whole line = full signal. Weak: dashes, the gaps between them grow from GAP_MIN to GAP_MAX as the signal gets
+// weaker. Lost: dots. The colour stays the one of the buildings (white, orange, red); orange and red go on as a
+// thin line between the dashes, so that warning is never broken. No line of sight yet: whole, as without radio.
+// All lengths in pixels of the screen, at every zoom. One mark covers many samples when zoomed out: it shows the
+// worst of them. Legs flown twice (there and back, a JUMP) are one line, with the worse signal of the two: the
+// dashes of one would fill the gaps of the other.
+const DASH = 9, GAP_MIN = 4, GAP_MAX = 18, DOT_EVERY = 13;
+const UNCHECKED = { color: '#fff', weight: 1, opacity: .9, interactive: false };   // a route not checked yet
+const LOST = 2;
+function weakness(p) {   // 0 full signal ... 1 nearly lost (also: not known, missing terrain), LOST
+  if (!LOS) return 0;
+  return p.lst === 2 ? LOST : p.link === null ? 1 : Math.min(1, Math.max(0, 1 - p.link / WEAK_DB));
+}
+function signalLegs() {   // per leg of the route: its line on the map, how weak and which colour every sample is
+  const legs = [], seen = new Map(), pts = M.pts;
+  for (let i = 0, k; i < pts.length; i = k) {
+    for (k = i + 1; k < pts.length && pts[k].leg === pts[i].leg;) k++;
+    const n = k - i, weak = new Float32Array(n), st = new Uint8Array(n);
+    for (let j = 0; j < n; j++) { weak[j] = weakness(pts[i + j]); st[j] = pts[i + j].st; }
+    const ends = [M.wps[pts[i].leg], M.wps[pts[i].leg + 1]].map(w => `${w.lat},${w.lon}`);
+    const same = seen.get(ends.join()), back = seen.get([...ends].reverse().join()), old = same || back;
+    if (old) {
+      for (let j = 0; j < n; j++) {
+        const at = n < 2 ? 0 : Math.round((same ? j : n - 1 - j) * (old.weak.length - 1) / (n - 1));
+        old.weak[at] = Math.max(old.weak[at], weak[j]); old.st[at] = Math.max(old.st[at], st[j]);
+      }
+      continue;
+    }
+    const from = i ? i - 1 : 0, line = [], at = [];   // from the waypoint (the last sample of the leg before)
+    for (let j = from; j < k; j++) if (j === from || j === k - 1 || (j - from) % ROUTE_EVERY === 0) { line.push([pts[j].lat, pts[j].lon]); at.push(j - i); }
+    const leg = { line, at, weak, st };
+    seen.set(ends.join(), leg); legs.push(leg);
+  }
+  return legs;
+}
+// The marks of one leg. len: where each point of its line is, in pixels along it. -> [{s0, s1: the dash (or the dot
+// in the middle of it), e: up to the next mark, st, dot}]
+function signalMarks({ at, weak, st }, len) {
+  const n = weak.length, end = len[len.length - 1], to = new Float64Array(n), out = [];   // to: where sample j ends
+  for (let j = 0, v = 1; j < n; j++) {   // halfway to the next one
+    const x = Math.min(j + .5, n - 1);
+    while (v < at.length - 1 && at[v] < x) v++;
+    to[j] = j === n - 1 || at.length < 2 ? end : len[v - 1] + (len[v] - len[v - 1]) * (x - at[v - 1]) / (at[v] - at[v - 1]);
+  }
+  for (let j = 0, s = 0; j < n;) {
+    if (weak[j] === 0) {
+      let k = j;
+      while (k + 1 < n && weak[k + 1] === 0 && st[k + 1] === st[j]) k++;
+      if (to[k] > s) out.push({ s0: s, s1: to[k], e: to[k], st: st[j], dot: false });
+      s = Math.max(s, to[k]); j = k + 1;
+      continue;
+    }
+    let k = j, worst = weak[j], colour = st[j], e = s + DOT_EVERY;
+    const take = () => { worst = Math.max(worst, weak[k]); colour = Math.max(colour, st[k]); };
+    while (k + 1 < n && to[k] < e) { k++; take(); }
+    const dot = worst === LOST;
+    if (!dot) {
+      e = s + DASH + GAP_MIN + (GAP_MAX - GAP_MIN) * worst;
+      while (k + 1 < n && to[k] < e) {   // the rest of the gap; a lost part in it starts with its dot
+        if (weak[k + 1] === LOST) { e = to[k]; break; }
+        k++; take();
+      }
+    }
+    e = Math.min(e, end);
+    out.push({ s0: s, s1: dot ? e : Math.min(s + DASH, e), e, st: colour, dot });
+    s = e;
+    while (j < n && to[j] <= s) j++;
+    if (s >= end) break;
+  }
+  return out;
+}
+const SignalLine = L.Polyline.extend({   // drawn by itself on the map's canvas
+  options: { interactive: false, weight: ROUTE_W, opacity: 1 },
+  initialize(legs) { this._legs = legs; L.setOptions(this, {}); this._setLatLngs(legs.map(l => l.line)); },
+  _project() {
+    L.Polyline.prototype._project.call(this);
+    this._drawn = this._rings.map((ring, i) => {
+      const len = [0];
+      for (let k = 1; k < ring.length; k++) len.push(len[k - 1] + ring[k].distanceTo(ring[k - 1]));
+      return { ring, len, marks: signalMarks(this._legs[i], len) };
+    });
+  },
+  _update() { if (this._map) this._updatePath(); },
+  _updatePath() {
+    const R = this._renderer;
+    if (!R._drawing) return;
+    const g = R._ctx, box = R._bounds.pad(0.1);
+    g.save(); g.globalAlpha = this.options.opacity; g.lineJoin = 'round'; g.lineCap = 'butt';
+    for (const st of [0, 1, 2]) {   // warnings last: on top
+      const thick = new Path2D(), thin = new Path2D(), dots = new Path2D();
+      for (const { ring, len, marks } of this._drawn) {
+        let v = 1;
+        const go = s => { while (v < len.length - 1 && len[v] < s) v++; };
+        const at = s => { const a = ring[v - 1], b = ring[v] || a, t = len[v] > len[v - 1] ? (s - len[v - 1]) / (len[v] - len[v - 1]) : 0; return [a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t]; };
+        const line = (path, s0, s1) => { go(s0); const keep = v; path.moveTo(...at(s0)); while (v < len.length - 1 && len[v] < s1) { path.lineTo(ring[v].x, ring[v].y); v++; } path.lineTo(...at(s1)); v = keep; };
+        for (const m of marks) {
+          if (m.st !== st) continue;
+          go(m.s0);
+          if (m.e - m.s0 < 50 && !box.contains(at(m.s0))) continue;
+          if (st) line(thin, m.s0, m.e);
+          if (!m.dot) { line(thick, m.s0, m.s1); continue; }
+          go((m.s0 + m.s1) / 2);
+          const [x, y] = at((m.s0 + m.s1) / 2);
+          dots.moveTo(x + 2, y); dots.arc(x, y, 2, 0, 7);
+        }
+      }
+      g.strokeStyle = g.fillStyle = ROUTE_COL[st];
+      g.lineWidth = 1; g.stroke(thin); g.lineWidth = this.options.weight; g.stroke(thick); g.fill(dots);
+    }
+    g.restore();
+  },
+});
 function wpNumber(i) { return (M.wps[i]?.wp_index ?? i) + 1; }
 function renderNow() {
   losButton();
@@ -326,19 +439,15 @@ function renderNow() {
     if (clr < min) min = clr;
     if (!legs[p.leg] || clr < legs[p.leg].clr) legs[p.leg] = p;
   }
-  // route: dark edge first (all of it), then the line on top: white OK, orange caution, red unsafe.
-  // One line per stretch of the same colour, and only the points it needs (routeLine())
-  const last = M.pts.length - 1, runs = [];
-  for (let i = 0, k; i <= last; i = k + 1) {
-    for (k = i; k < last && M.pts[k + 1].st === M.pts[i].st;) k++;
-    runs.push([i, k]);
-  }
-  L.polyline(routeLine(0, last), { color: '#000', weight: ROUTE_W + 2, interactive: false }).addTo(routeLayer);
-  runs.forEach(([i, k]) => L.polyline(routeLine(i, k), { color: ROUTE_COL[M.pts[i].st], weight: ROUTE_W }).addTo(routeLayer));
+  // route: dark edge first (all of it), then the line on top: white OK, orange caution, red unsafe;
+  // whole where the radio link is good, dashes and dots where it is not
+  radioNow(home);
+  L.polyline(routeLine(0, M.pts.length - 1), { color: '#000', weight: ROUTE_W + 2, interactive: false }).addTo(routeLayer);
+  new SignalLine(signalLegs()).addTo(routeLayer);
   // waypoints: drag to move, click for the altitude popup (editor below)
-  if (EDIT) {   // edited, new check not in yet: old route faded, new one dashed
+  if (EDIT) {   // edited, new check not in yet: old route faded, new one thin
     routeLayer.eachLayer(l => l.setStyle && l.setStyle({ opacity: 0.3 }));
-    L.polyline(EDIT.wps.map(w => [w.lat, w.lon]), { color: '#fff', weight: 2, dashArray: '6 6', interactive: false }).addTo(routeLayer);
+    L.polyline(EDIT.wps.map(w => [w.lat, w.lon]), UNCHECKED).addTo(routeLayer);
   }
   drawWps(EDIT ? EDIT.wps : M.edit_wps || M.wps);
   homeMark(M.homePt).addTo(routeLayer);
@@ -3384,7 +3493,7 @@ function drawWps(wps) {
       wpDragging = true; lastDragEvent = performance.now();
       trace('drag_start', { wp: i + 1 });
       map.closePopup();
-      line = L.polyline([], { color: '#fff', weight: 2, dashArray: '5 5', interactive: false }).addTo(map);
+      line = L.polyline([], UNCHECKED).addTo(map);
     });
     mk.on('drag', e => {
       lastDragEvent = performance.now();
@@ -3748,7 +3857,7 @@ function drawDraft() {
   routeLayer.clearLayers();
   if (line.length > 1) {
     L.polyline(line, { color: '#000', weight: 4, opacity: .6, interactive: false }).addTo(routeLayer);
-    L.polyline(line, { color: '#fff', weight: 2, dashArray: '6 6', interactive: false }).addTo(routeLayer);
+    L.polyline(line, UNCHECKED).addTo(routeLayer);
   }
   drawWps(EDIT.wps);
   homeMark(home).addTo(routeLayer);
