@@ -82,7 +82,9 @@ class OutlineTest(test_areas.AreaTest):   # its setUp(): a data folder of its ow
 
     def put(self, aid, features):
         shapes = [outlines.rings(f["geometry"]) for f in features]
-        return outlines.store(aid, lambda add: add(shapes, outlines.roofs(areas.load(aid), shapes)))
+        with outlines.Store(aid) as new:
+            new.add(shapes, outlines.roofs(areas.load(aid), shapes))
+            return new.finish()
 
     # ------------------------------------------------------------ which buildings
     def test_every_building_once_also_where_many_stand_and_on_the_lines(self):
@@ -194,14 +196,14 @@ class OutlineTest(test_areas.AreaTest):   # its setUp(): a data folder of its ow
         aid = more.pop("aid", None) or self.area([(-58.45, -34.59, 30, 30.0)])
 
         def download(area_id, progress=None, stopped=lambda: False):
-            def fill(add):
+            with outlines.Store(area_id) as new:
                 for k, b in enumerate(outlines.squares(BOX)):
                     if stopped():
                         raise areas.Stopped()
                     shapes = outlines.fetch(server, b)
-                    add(shapes, outlines.roofs(areas.load(area_id), shapes))
+                    new.add(shapes, outlines.roofs(areas.load(area_id), shapes), k)
                     progress(k + 1, 4)
-            return outlines.store(area_id, fill)
+                return new.finish()
         with patch.object(outlines, "download", more.pop("download", download)):
             areas.start_outlines(aid)
             for _ in range(500):
@@ -232,23 +234,20 @@ class OutlineTest(test_areas.AreaTest):   # its setUp(): a data folder of its ow
         self.assertIn("Stopped", j["note"])
         self.assertEqual([m["id"] for m in areas.metas()], [aid])
         self.assertNotIn("outlines", areas.metas()[0])              # the page still offers them
-        self.assertEqual(sorted(p.suffix for p in areas.DIR.iterdir()), [".json", ".npz"])   # no half files
+        self.assertIsNone(outlines.stamp())
 
     def test_an_error_half_way_leaves_the_old_outlines(self):
         aid = self.area([(-58.45, -34.59, 30, 30.0)])
         self.put(aid, [square(-58.45, -34.59, 30)])
-
-        def fill(add):
-            add([outlines.rings(square(-58.44, -34.59, 30)["geometry"])], [50.0])
+        with self.assertRaises(OSError), outlines.Store(aid) as new:
+            new.add([outlines.rings(square(-58.44, -34.59, 30)["geometry"])], [50.0])
             raise OSError("cut off")
-        with self.assertRaises(OSError):
-            outlines.store(aid, fill)
         self.assertEqual(outlines.roof_at(-58.45, -34.59), 30)
         self.assertIsNone(outlines.roof_at(-58.44, -34.59))
 
     def test_outside_googles_coverage(self):
         aid = self.area()
-        self.assertEqual(outlines.store(aid, lambda add: None), 0)
+        self.assertEqual(self.put(aid, []), 0)
         self.assertEqual(areas.metas()[0]["outlines"], 0)
         self.assertFalse(outlines.path(aid).exists())
         self.assertIsNone(outlines.stamp())
@@ -333,6 +332,47 @@ class OutlineTest(test_areas.AreaTest):   # its setUp(): a data folder of its ow
         self.assertEqual(outlines.roof_at(-58.45, -34.59), 30)
         with self.assertRaises(areas.Stopped):
             outlines.download(aid, stopped=lambda: True)
+        # stopped half way (or the app was closed): the next time only the rest is asked for
+        areas.remove(aid)
+        aid, sent[:], steps[:] = self.area([(-58.45, -34.59, 30, 30.0)]), [], []
+        with self.assertRaises(areas.Stopped):
+            outlines.download(aid, stopped=lambda: len(sent) > 5)
+        had = len(sent) - 1
+        self.assertTrue(0 < had < squares)
+        self.assertTrue(outlines.unfinished(aid).is_file())
+        areas.tidy()                                                # the app starts again: it is kept
+        self.assertEqual(outlines.download(aid, progress=lambda *a: steps.append(a)), 2)
+        self.assertLess(len(sent) - 2 - had, squares)               # not all of them again
+        self.assertGreater(steps[1][0], 0)
+        self.assertEqual(steps[-1], (squares, squares))
+        self.assertEqual((outlines.roof_at(-58.45, -34.59), areas.metas()[0]["outlines"]), (30, 2))
+        self.assertFalse(outlines.unfinished(aid).exists())
+
+    def test_an_unfinished_file_that_cannot_be_used_is_made_again(self):
+        aid, tmp = self.area([(-58.45, -34.59, 30, 30.0)]), None
+        tmp = outlines.unfinished(aid)
+        shapes = [outlines.rings(square(-58.45, -34.59, 30)["geometry"])]
+        for spoil in (lambda: tmp.write_bytes(b"not a database"), lambda: tmp.write_bytes(tmp.read_bytes()[:6000]),
+                      lambda: patch.object(outlines.Store, "MADE_BY", "another way").start()):
+            self.addCleanup(patch.stopall)
+            with outlines.Store(aid) as new:
+                new.add(shapes, [30.0], 0)
+            with outlines.Store(aid) as again:
+                self.assertEqual((again.done, again.count), ({0}, 1))
+            spoil()
+            with outlines.Store(aid) as again:
+                self.assertEqual((again.done, again.count), (set(), 0))
+            tmp.unlink()
+
+    def test_cut_off_downloads_are_tidied_up(self):
+        aid = self.area()
+        mine, other, half = outlines.unfinished(aid), areas.DIR / ("f" * 12 + ".outlines.tmp"), areas.DIR / (aid + ".tmp.npz")
+        for f in (mine, other, half):
+            f.write_bytes(b"x")
+        areas.tidy()
+        self.assertEqual([f.exists() for f in (mine, other, half)], [True, False, False])
+        areas.remove(aid)
+        self.assertFalse(mine.exists())
 
 
 if __name__ == "__main__":

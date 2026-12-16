@@ -29,8 +29,8 @@ function traceSend(bye) {
     .catch(() => { /* app stopped */ });
 }
 setInterval(() => {
-  if (typeof wpDragging !== 'undefined' && wpDragging && Date.now() - lastDragEvent > 10000) {
-    trace('drag_stuck', { since_s: Math.round((Date.now() - lastDragEvent) / 1000), from: 'watchdog' });
+  if (typeof wpDragging !== 'undefined' && wpDragging && performance.now() - lastDragEvent > 10000) {
+    trace('drag_stuck', { since_s: Math.round((performance.now() - lastDragEvent) / 1000), from: 'watchdog' });
     dragFinished();
     if (M) render();
   }
@@ -57,7 +57,7 @@ let documentId = 0, selectionId = 0, flushPopup = null;
 const editErrors = new Map();
 let wpPopupRefresh = null;   // the open waypoint popup's clearance update (set by wpPopup)
 let missionName = null;   // file name for Save
-let wpDragging = false, renderAfterDrag = false, lastDragEvent = 0;
+let wpDragging = false, renderAfterDrag = false, lastDragEvent = -1e9;
 let dragWaiters = [];
 function dragEnded() { return wpDragging ? new Promise(r => dragWaiters.push(r)) : Promise.resolve(); }
 function dragFinished() { wpDragging = false; dragWaiters.splice(0).forEach(f => f()); }
@@ -71,7 +71,7 @@ const PEAK_COL = '#ab47bc';   // peaks: one colour (not used by anything else), 
 function peakSvg(n, size = 22) {   // numbered triangle, centred on its point
   return `<svg width="${size}" height="${size}" viewBox="-12 -12 24 24" style="display:block">`
     + `<path d="M0 -11 L10.5 8 L-10.5 8 Z" fill="${PEAK_COL}" stroke="#000" stroke-width="1.8" stroke-linejoin="round"/>`
-    + `<text x="0" y="5.5" text-anchor="middle" fill="#fff" style="font:bold 10px sans-serif">${n}</text></svg>`;
+    + `<text x="0" y="5.5" text-anchor="middle" fill="#fff" style="font:bold ${n > 99 ? 7 : 10}px sans-serif">${n}</text></svg>`;
 }
 // ---- themes: dark (default) and light, switched with the button at the bottom right ----
 let LIGHT = false;
@@ -271,8 +271,8 @@ function exactProfile() {
 }
 
 function render() {
-  if (wpDragging && Date.now() - lastDragEvent > 10000) {   // drag end never arrived
-    trace('drag_stuck', { since_s: Math.round((Date.now() - lastDragEvent) / 1000), from: 'render' });
+  if (wpDragging && performance.now() - lastDragEvent > 10000) {   // drag end never arrived
+    trace('drag_stuck', { since_s: Math.round((performance.now() - lastDragEvent) / 1000), from: 'render' });
     dragFinished();
   }
   const t0 = performance.now();
@@ -347,7 +347,7 @@ function renderNow() {
     const n = [0, 1, 2].map(c => M.pts.filter(p => p.cov === c).length), pct = k => Math.round(100 * n[k] / M.pts.length);
     if (!M.city) line('City data not installed: Open Buildings only');
     else if (src !== 'ob') line(`Buildings: city data ${pct(2)}%, city edge (highest of both) ${pct(1)}%, Open Buildings ${pct(0)}% of route`);
-    const sus = Math.max(0, ...M.pts.filter(p => p.cov && src !== 'ob').map(p => p.suspect || 0), (src !== 'ob' && LOS && LOS.suspect) || 0);
+    const sus = src === 'ob' ? 0 : M.pts.reduce((m, p) => (p.cov && p.suspect > m ? p.suspect : m), (LOS && LOS.suspect) || 0);
     if (sus) line(`Check: city data has a ${Math.round(sus)} m structure near the route (probably a data error, kept to be safe)`);
   }
   if (M.edit_wps) line('JUMP route shown in execution order. Repeated visits use the same waypoint number. Infinite loops show one repeated cycle.');
@@ -558,10 +558,11 @@ function linkMargins(homeEle) {
 
 // ---- radio obstacles (list at the top left, purple triangles on the map and graph) ----
 // For every ray, the main knife edge of the Deygout calculation is the building that costs the
-// link the most there. Edges of neighbouring rays within OBST_MERGE_M are the same building.
-// Each building is credited with the route samples whose link is weak or lost and whose deciding
-// ray has it as main edge; the list shows the OBST_SHOW that ruin the most route (km).
-const OBST_MERGE_M = 30, OBST_SHOW = 3, OBST_STRIP_GAP_M = 40;   // strip: gaps up to this are joined
+// link the most there. Edges on one building (askShapes) are one obstacle; without building data,
+// edges of neighbouring rays within OBST_MERGE_M.
+// Each weak or lost part of the route belongs to one building (blockers()); the list shows every one
+// that has a part of its own, the one that ruins the most route (km) first.
+const OBST_MERGE_M = 30, OBST_STRIP_GAP_M = 40;   // strip: gaps up to this are joined
 function mainEdge(j, homeEle, R) {   // same geometry as linkProf, at the planned altitude
   const P = profOf(j);
   if (P.h && !P.top) prepare(P);
@@ -580,42 +581,155 @@ function mainEdge(j, homeEle, R) {   // same geometry as linkProf, at the planne
   cache.set(j, { plan: tg.plan, e: out });
   return out;
 }
+// Which building a mark stands on (0.586, /api/building_shapes): a tower is many roof parts in the city
+// data, and marks on two of its corners were two obstacles. Answers are kept per mark; a mark without
+// building data around it (outside the city data, or only in Open Buildings) has none.
+const SHAPES = new Map(), SHAPE_MARKS = 2000;   // mark -> {seed: its roof part, shape} or null; marks per question
+let shapesAsked = false, shapesOf;   // shapesOf: the building data they come from
+const markKey = e => `${e.lat.toFixed(6)},${e.lon.toFixed(6)},${Math.round(e.H)}`;
+function askShapes(marks) {
+  if (shapesAsked || !marks.length) return;
+  const part = marks.slice(0, SHAPE_MARKS);
+  if (SHAPES.size > 50000) SHAPES.clear();
+  shapesAsked = true;
+  request('/api/building_shapes', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ points: part.map(e => [+e.lat.toFixed(6), +e.lon.toFixed(6), Math.round(e.H)]) }) })
+    .catch(() => ({ points: [], shapes: [] }))   // the marks stay as they are: joined by distance
+    .then(r => {
+      shapesAsked = false;
+      r.shapes.forEach(x => { x.has = new Set(x.parts); });
+      part.forEach((e, k) => { const a = r.points[k]; SHAPES.set(markKey(e), a ? { seed: a[0], shape: r.shapes[a[1]] } : null); });
+      if (M && LOS && (r.shapes.length || marks.length > part.length)) render();
+    });
+}
+// Every part of the route is blocked by one building of the list (0.586). Two towers behind each other block
+// the same part: only the one that blocks more of the route is listed. For that, what each building does
+// alone: its own knife edge on every ray that passes it (its place from the outline, its height from the
+// ray), against the free-space margin. It accounts for a ray if it makes it as bad as it is (weak, lost)
+// by itself, or if it is the main edge there.
+// Then the building with the most route first, and so on with what is left.
+const BESIDE_M = 15, SLIVER_M = 20;   // buildings this far beside a ray count (los_half_w); less than this next to a blocked part: the same part
+function aloneOn(g, j, q, home, R) {   // the loss (dB) by building g alone on ray j; q: the ray (see blockers)
+  const { ux, uy, len, D, A, B, P } = q;
+  let a0 = Infinity, a1 = -Infinity, c0 = Infinity, c1 = -Infinity;
+  for (const [x, y] of g.xy) {
+    const a = x * ux + y * uy, c = x * uy - y * ux;
+    if (a < a0) a0 = a; if (a > a1) a1 = a; if (c < c0) c0 = c; if (c > c1) c1 = c;
+  }
+  if (c0 > BESIDE_M || c1 < -BESIDE_M || a1 <= 0 || a0 >= len) return 0;
+  a0 = Math.max(0, a0) * D / len; a1 = Math.min(len, a1) * D / len;
+  const slope = (B - A) / D, lam = 299.792458 / R.f;
+  let worst = -99;
+  const see = (x, H) => {
+    if (x <= IGNORE_M || x >= D - IGNORE_M) return;
+    const v = (Math.min(H, g.high) + bulge(x, D) - A - slope * x) * Math.sqrt(2 * D / (lam * x * (D - x)));
+    if (v > worst) worst = v;
+  };
+  if (P.h) {
+    const { h, at, n, step } = P;
+    for (let k = Math.floor(a0 / step); k <= Math.min(n - 1, Math.floor(a1 / step)); k++)
+      if (h[at + k] > GAP) { see(k * step, h[at + k] / 10); see((k + 1) * step, h[at + k] / 10); }
+  } else for (let i = 0; i < P.d.length; i++) if (P.d[i] >= a0 - 5 && P.d[i] <= a1 + 5) see(P.d[i], P.H[i]);
+  return J(worst);
+}
+// -> for every bad ray the building that stands for it: {ray: group}
+function blockers(groups, bad, ofRay, metres, lk, home, R) {
+  const h = M.homePt, ky = 110574, kx = 111320 * Math.cos(h.lat * Math.PI / 180), A = home + HOME_AGL, rays = [];
+  const local = (lat, lon) => [(lon - h.lon) * kx, (lat - h.lat) * ky];
+  bad.forEach((st, j) => {
+    const tg = M.pts[j], [x, y] = local(tg.lat, tg.lon), len = Math.max(Math.hypot(x, y), 1), P = profOf(j);
+    const D = Math.max(rayGeom(h, tg).D, 1), B = tg.plan, D3 = Math.sqrt(D * D + (B - A) * (B - A));
+    const free = R.tx + R.gt + R.gr - R.sens - (D3 < 1 ? 0 : 20 * Math.log10(D3 / 1000) + 20 * Math.log10(R.f) + 32.44);
+    rays.push({ j, ux: x / len, uy: y / len, len, D, A, B, P, enough: free - (st === 2 ? 0 : WEAK_DB), by: null });
+  });
+  groups.forEach(g => {
+    g.xy = g.shape ? g.shape.outline.flat().map(p => local(p[0], p[1])) : g.marks.map(e => local(e.lat, e.lon));
+    const cx = g.xy.reduce((t, p) => t + p[0], 0) / g.xy.length, cy = g.xy.reduce((t, p) => t + p[1], 0) / g.xy.length;
+    const r = Math.max(...g.xy.map(p => Math.hypot(p[0] - cx, p[1] - cy))) + BESIDE_M;
+    g.on = [];   // the rays it accounts for, and its loss there
+    rays.forEach(q => {
+      const main = ofRay[q.j] === g;
+      if (!main && (Math.abs(cx * q.uy - cy * q.ux) > r || cx * q.ux + cy * q.uy < -r)) return;
+      const db = aloneOn(g, q.j, q, home, R);
+      if (main || db > q.enough) g.on.push([q, main ? Math.max(db, g.dbOn[q.j]) : db]);
+    });
+    g.left = g.on.reduce((t, [q]) => t + metres.get(q.j), 0);
+  });
+  const left = groups.filter(g => g.left > 0), picked = [];
+  while (left.length) {   // what a building still adds only gets less: look again at the best one until it stays the best
+    left.sort((a, b) => b.left - a.left || b.db - a.db);
+    const g = left[0], now = g.on.reduce((t, [q]) => t + (q.by ? 0 : metres.get(q.j)), 0);
+    if (now < g.left - 1e-6) { g.left = now; if (!now) left.shift(); continue; }
+    left.shift(); picked.push(g);
+    g.on.forEach(([q]) => { if (!q.by) q.by = g; });
+  }
+  // a building whose parts are all blocked by others taken after it is not needed; the smallest one first
+  const times = new Map();
+  picked.forEach(g => g.on.forEach(([q]) => times.set(q, (times.get(q) || 0) + 1)));
+  const spare = picked.filter(g => g.on.every(([q]) => times.get(q) > 1)).sort((a, b) => a.left - b.left);
+  spare.forEach(g => {
+    if (!g.on.every(([q]) => times.get(q) > 1)) return;
+    g.on.forEach(([q]) => { times.set(q, times.get(q) - 1); if (q.by === g) q.by = null; });
+    g.on = [];
+  });
+  picked.forEach(g => { g.db = 0; g.on.forEach(([q, db]) => { if (!q.by) q.by = g; if (q.by === g && db > g.db) g.db = db; }); });
+  return Object.fromEntries(rays.filter(q => q.by).map(q => [q.j, q.by]));
+}
 function radioObstacles(home, lk) {
+  chosenOb = obSel === null ? null : peaks[obSel] || chosenOb;   // none while the line of sight is worked out again
   peaks = [];
   M.pts.forEach(p => { p.obk = undefined; });
   if (!lk) return;
-  const R = RADIOS[$('radio').selectedIndex], groups = [], ofRay = {};
-  const edges = LOS.rays.map(j => [j, mainEdge(j, home, R)]).filter(x => x[1]).sort((a, b) => b[1].db - a[1].db);
-  // groups by grid square (OBST_MERGE_M across): only the 9 squares around an edge can hold a group
-  // within OBST_MERGE_M of it; of those, the oldest group wins, as when every group was checked
+  const R = RADIOS[$('radio').selectedIndex], groups = [], ofRay = {}, unknown = new Map();
+  // only the rays that decide a weak or lost sample: the others ruin nothing
+  const P = M.pts, n = P.length, bad = new Map(), metres = new Map();   // ray -> state, metres of route it decides
+  const stepAt = j => (P[Math.min(j + 1, n - 1)].d - P[Math.max(j - 1, 0)].d) / 2;
+  lk.forEach((a, j) => { if (a && a.st >= 1) { bad.set(a.ray, a.st); metres.set(a.ray, (metres.get(a.ray) || 0) + stepAt(j)); } });
+  const edges = [...bad.keys()].map(j => [j, mainEdge(j, home, R)]).filter(x => x[1]).sort((a, b) => b[1].db - a[1].db);
+  // Marks of one building are one obstacle. Where the building is not known: groups by grid square
+  // (OBST_MERGE_M across): only the 9 squares around an edge can hold a group within OBST_MERGE_M
+  // of it; of those, the oldest group wins, as when every group was checked.
   const ky = 110574, kx = 111320 * Math.cos(M.homePt.lat * Math.PI / 180), grid = new Map();
   const cell = (a, b) => a * 4194304 + b;
-  edges.forEach(([j, e]) => {   // strongest edge first: it names the building
-    const cx = Math.floor(e.lon * kx / OBST_MERGE_M), cy = Math.floor(e.lat * ky / OBST_MERGE_M);
+  const near = (e, cx, cy, free) => {
     let g = null;
     for (let a = cx - 1; a <= cx + 1; a++) {
       for (let b = cy - 1; b <= cy + 1; b++) {
         for (const o of grid.get(cell(a, b)) || []) {
-          if ((!g || o.n < g.n) && map.distance([o.lat, o.lon], [e.lat, e.lon]) <= OBST_MERGE_M) g = o;
+          if (free && o.shape) continue;
+          if ((!g || o.n < g.n) && map.distance(o.first, [e.lat, e.lon]) <= OBST_MERGE_M) g = o;
         }
       }
     }
+    return g;
+  };
+  edges.forEach(([j, e]) => {   // strongest edge first: it names the building
+    const cx = Math.floor(e.lon * kx / OBST_MERGE_M), cy = Math.floor(e.lat * ky / OBST_MERGE_M), key = markKey(e);
+    const on = SHAPES.get(key);
+    if (on === undefined) unknown.set(key, e);
+    let g = on && groups.find(o => o.shape && (o.shape.top === on.shape.top || o.shape.has.has(on.seed))) || null;
     if (!g) {
-      g = { ...e, n: groups.length, len: 0, lost: 0, fix: -Infinity, worst: null, weakRuns: [], lostRuns: [] };
+      g = near(e, cx, cy, !!on);   // a known building never joins another one
+      if (g && on) { g.shape = on.shape; [g.lat, g.lon] = on.shape.at; }
+    }
+    if (!g) {
+      g = { ...e, first: [e.lat, e.lon], shape: on ? on.shape : null, n: groups.length, marks: [], dbOn: {}, high: -Infinity, len: 0, lost: 0, fix: -Infinity, worst: null, weakRuns: [], lostRuns: [] };
+      if (on) [g.lat, g.lon] = on.shape.at;
       groups.push(g);
       const k = cell(cx, cy);
       if (!grid.has(k)) grid.set(k, []);
       grid.get(k).push(g);
     }
     ofRay[j] = g;
+    g.marks.push(e); g.dbOn[j] = e.db; g.high = Math.max(g.high, e.H);
   });
-  const P = M.pts, n = P.length;
+  const by = blockers(groups, bad, ofRay, metres, lk, home, R);
   P.forEach((p, j) => {
     const a = lk[j];
     if (!a || a.st < 1) return;
-    const g = ofRay[a.ray];
+    const g = by[a.ray];
     if (!g) return;   // weak only from distance, no building in the way
-    const step = ((P[Math.min(j + 1, n - 1)].d) - (P[Math.max(j - 1, 0)].d)) / 2;
+    const step = stepAt(j);
     g.len += step; if (a.st === 2) g.lost += step;
     g.fix = Math.max(g.fix, a.fullFrom === null ? Infinity : a.fullFrom);
     if (!g.worst || a.m < g.worst.link) g.worst = p;
@@ -625,16 +739,29 @@ function radioObstacles(home, lk) {
     };
     add(g.weakRuns); if (a.st === 2) add(g.lostRuns);
   });
-  peaks = groups.filter(g => g.len > 0).sort((a, b) => b.len - a.len || b.db - a.db).slice(0, OBST_SHOW);
-  peaks.forEach((g, k) => P.forEach((p, j) => { if (lk[j] && lk[j].st >= 1 && ofRay[lk[j].ray] === g) p.obk = k; }));
+  peaks = groups.filter(g => g.len > 0).sort((a, b) => b.len - a.len || b.db - a.db);   // all of them (3 at most until 0.585)
+  // a few metres at the edge of a part that a bigger one blocks are the same part, not one more building
+  const beside = (r, o) => o.weakRuns.some(x => r[0] <= x[1] + OBST_STRIP_GAP_M && r[1] >= x[0] - OBST_STRIP_GAP_M);
+  for (let k = peaks.length - 1; k > 0; k--) {
+    const g = peaks[k];
+    if (g.len < SLIVER_M && g.weakRuns.every(r => peaks.some(o => o !== g && beside(r, o)))) peaks.splice(k, 1);
+  }
+  peaks.forEach((g, k) => { g.rank = k; g.on = g.marks = g.dbOn = null; });
+  P.forEach((p, j) => { const a = lk[j], g = a && a.st >= 1 && by[a.ray]; if (g && peaks[g.rank] === g) p.obk = g.rank; });
+  if (chosenOb) {   // the chosen building stays chosen, whatever its number is now
+    const c = chosenOb, same = peaks.findIndex(o => (o.shape && c.shape ? o.shape.top === c.shape.top
+      : map.distance(o.first, c.first) <= OBST_MERGE_M));
+    obSel = same < 0 ? null : same;
+  }
+  askShapes([...unknown.values()]);
 }
 
 // click a radio obstacle (list row or map triangle): draw the area it ruins. For every route
 // stretch it makes weak or lost, a fan from the building to that stretch (the radio shadow it
 // casts), and the stretch itself thick on the route: amber weak, red lost. Click again, ✕ or Esc
-// to remove it. Stays drawn through new route checks (same number = same rank).
+// to remove it. Stays drawn through new route checks.
 const obLayer = L.layerGroup().addTo(map);
-let obSel = null;
+let obSel = null, chosenOb = null;   // the number in the list, and that building
 function obStretches(k) {   // consecutive ruined samples of obstacle k: [[p, p, …], …]
   const out = [];
   let last = null;
@@ -645,6 +772,9 @@ function obStretches(k) {   // consecutive ruined samples of obstacle k: [[p, p,
     last = j;
   });
   return out;
+}
+function shapeOutline(o, weight, fill) {   // the whole building, where the city data has it
+  return L.polygon(o.shape.outline.map(ring => [ring]), { color: TH().peak, weight, fillColor: PEAK_COL, fillOpacity: fill, interactive: false });
 }
 function drawObstacle() {
   obLayer.clearLayers();
@@ -665,13 +795,19 @@ function drawObstacle() {
     run.forEach(p => { if (p.lst === 2) seg.push(ll(p)); else flush(); });
     flush();
   });
-  L.circle(bld, { radius: OBST_MERGE_M / 2, color: PEAK_COL, weight: 2, fillOpacity: 0.15, interactive: false }).addTo(obLayer);
+  if (o.shape) shapeOutline(o, 3, 0.35).addTo(obLayer);
+  else L.circle(bld, { radius: OBST_MERGE_M / 2, color: PEAK_COL, weight: 2, fillOpacity: 0.15, interactive: false }).addTo(obLayer);
   return bounds;
 }
 function pickObstacle(k) {
   obSel = obSel === k ? null : k;
   const b = drawObstacle();
-  if (b && b.isValid()) map.fitBounds(b, { padding: [60, 60], maxZoom: 18 });
+  if (!b || !b.isValid()) return;
+  // beside the list and the telemetry panel, not under them, where the map is wide enough
+  const box = map.getContainer().getBoundingClientRect(), tp = $('tpanel').getBoundingClientRect();
+  const left = $('osd').offsetWidth + 50, atRight = tp.height > 150 && tp.left > (box.left + box.right) / 2;
+  const right = atRight ? box.right - tp.left + 40 : 60, room = box.width - left - right > 250;
+  map.fitBounds(b, { paddingTopLeft: [room ? left : 60, 60], paddingBottomRight: [room ? right : 60, 60], maxZoom: 18 });
 }
 function osdMark() {   // highlight the chosen row
   document.querySelectorAll('#osd .ob').forEach(r => r.classList.toggle('chosen', +r.dataset.k === obSel));
@@ -687,7 +823,8 @@ function extras(home, line) {
     p.lostBelow = lk ? lk[j].lostBelow : undefined; p.fullFrom = lk ? lk[j].fullFrom : undefined;
   });
   radioObstacles(home, lk);
-  peaks.forEach((o, k) => L.marker([o.lat, o.lon], { keyboard: false, zIndexOffset: 500,
+  peaks.forEach(o => { if (o.shape) shapeOutline(o, 2, 0.2).addTo(routeLayer); });
+  peaks.forEach((o, k) => L.marker([o.lat, o.lon], { keyboard: false, zIndexOffset: 500 - Math.min(k, 300),
     icon: L.divIcon({ className: 'peakicon', iconSize: [22, 22], iconAnchor: [11, 13], html: peakSvg(k + 1) }) })
     .bindTooltip(`Radio obstacle ${k + 1}: −${Math.round(o.db)} dB, roof ${Math.round(o.H)} m ASL, ruins ${(o.len / 1000).toFixed(2)} km of route`)
     .on('click', () => pickObstacle(k)).addTo(routeLayer));
@@ -750,11 +887,12 @@ let osdOpen = true;   // the radio obstacle list ("Worst for radio") starts open
 function osd() {
   const box = $('osd');
   if (!M) { box.style.display = 'none'; return; }
-  box.style.display = 'block';
-  box.classList.toggle('folded', !osdOpen);
-  const head = `<div class="ohead">${osdOpen ? '<span class="otitle">Worst for radio</span>' : peaks.map((p, k) => peakSvg(k + 1, 16)).join('')}`
+  box.style.display = 'flex';
+  box.classList.toggle('folded', !osdOpen); box.classList.toggle('many', osdOpen && peaks.length > 2);
+  const head = `<div class="ohead">${osdOpen ? `<span class="otitle">Worst for radio${peaks.length ? ': ' + peaks.length : ''}</span>` : peaks.slice(0, 4).map((p, k) => peakSvg(k + 1, 16)).join('') + (peaks.length > 4 ? `<small>+${peaks.length - 4}</small>` : '')}`
     + `<button class="ofold" title="${osdOpen ? 'Hide the radio obstacle list' : 'Show the radio obstacle list'}">${osdOpen ? '–' : '+'}</button></div>`;
   if (!osdOpen) { box.innerHTML = head; return; }
+  const list = box.querySelector('.olist'), at = list ? list.scrollTop : 0;
   const total = M.pts[M.pts.length - 1].d || 1, t = TH();
   const rows = peaks.map((o, k) => {
     const fix = o.fix === Infinity ? `> ${LINK_FLOOR_MAX} m` : `≥ ${Math.round(o.fix)} m`;
@@ -768,13 +906,15 @@ function osd() {
   });
   if (!rows.length) rows.push(`<div class="pk none"><small>${!LOS ? 'waiting for line of sight'
     : M.pts.some(p => p.link === null) ? 'terrain coverage incomplete' : 'no building ruins the radio link on this route'}</small></div>`);
+  let point = '';   // below the list, always in view
   if (sel) {
     const link = sel.link !== null && sel.link !== undefined ? ` · radio ${linkPct(sel.link)}% ${LINK_TXT[sel.lst]}` : '';
-    rows.push(`<div class="pk sel" data-k="sel"><span class="tri"><svg width="22" height="22" viewBox="-12 -12 24 24"><circle r="8" fill="none" stroke="#fff" stroke-width="2.5"/></svg></span>`
+    point = (`<div class="pk sel" data-k="sel"><span class="tri"><svg width="22" height="22" viewBox="-12 -12 24 24"><circle r="8" fill="none" stroke="#fff" stroke-width="2.5"/></svg></span>`
       + `<span class="mid"><b>${Math.round(sel.plan)} m</b><small>${(sel.d / 1000).toFixed(2)} km · WP${wpNumber(sel.leg)}→${wpNumber(sel.leg + 1)} · obstacle ${sel.obs === null ? '?' : Math.round(sel.obs) + ' m'}${link}</small></span>`
       + `<span class="end"><b style="color:${clrCol(sel.clr)}">${signed(sel.clr)}</b></span></div>`);
   }
-  box.innerHTML = head + rows.join('');
+  box.innerHTML = `${head}<div class="olist">${rows.join('')}</div>${point}`;
+  if (at) box.querySelector('.olist').scrollTop = at;   // as far down as it was
   osdMark();
 }
 function selectPoint(p) {
@@ -816,7 +956,7 @@ function problem(u) {
   const from = SRC_NAME[u.source] || 'radio';
   if (!u.connected) return `No telemetry from the ${from}`;
   if (u.lat === null || u.alt_asl_m === null) return `No position from the ${from} yet`;
-  const age = Date.now() / 1000 - u.pos_time;
+  const age = TelemetryPanel.age(u, 'pos');
   if (age > STALE_S && u.source !== 'replay') return `STALE: no new position for ${Math.round(age)} s`;
   if (u.fix === null || u.fix < 3) return 'No 3D GPS fix';
   return null;
@@ -1083,9 +1223,9 @@ function drawTarget() {
     targetMark = L.marker([target.lat, target.lon], { icon: TARGET_ICON, draggable: true, keyboard: false, zIndexOffset: 950 })
       .bindTooltip('Target: drag to move it, right-click it to remove it (right-click the map moves it there)',
                    { direction: 'top', offset: [0, -14] })
-      .on('dragstart', () => { lastDragEvent = Date.now(); })
-      .on('drag', () => { lastDragEvent = Date.now(); })
-      .on('dragend', () => { lastDragEvent = Date.now(); const ll = targetMark.getLatLng(); setTarget({ lat: ll.lat, lon: ll.lng }); })
+      .on('dragstart', () => { lastDragEvent = performance.now(); })
+      .on('drag', () => { lastDragEvent = performance.now(); })
+      .on('dragend', () => { lastDragEvent = performance.now(); const ll = targetMark.getLatLng(); setTarget({ lat: ll.lat, lon: ll.lng }); })
       .on('click', e => L.DomEvent.stopPropagation(e))
       .on('contextmenu', e => { if (e.originalEvent) e.originalEvent.preventDefault(); setTarget(null); })
       .addTo(map);
@@ -1105,8 +1245,8 @@ function locate() {
   noteCourse(u);   // the route matching uses it: either part may run first
   const r = located = { u, M, bad: problem(u), best: null, onRoute: null, onGraph: null, text: '', color: undefined };
   if (r.bad) { r.text = r.bad; return r; }
-  const age = Math.max(0, Math.round(Date.now() / 1000 - u.pos_time));
-  const lq = u.lq_up !== null && u.lq_up !== undefined && Date.now() / 1000 - u.link_time < 5 ? `Radio LQ ${u.lq_up}%. ` : '';
+  const age = Math.max(0, Math.round(TelemetryPanel.age(u, 'pos')));
+  const lq = u.lq_up !== null && u.lq_up !== undefined && TelemetryPanel.age(u, 'link') < 5 ? `Radio LQ ${u.lq_up}%. ` : '';
   const tag = (u.demo ? 'SIMULATED. ' : '') + `Fix ${age} s old. ` + lq;
   // UAV altitude straight from the GPS: height above sea level (drifts: see the ± error)
   const asl = u.alt_asl_m;
@@ -1242,6 +1382,7 @@ function legendItems(compare) {
   if (LOS) items.push(
     ['100% link', g2 => { g2.strokeStyle = t.floor; g2.lineWidth = 1.2; g2.setLineDash([6, 12]); g2.beginPath(); g2.moveTo(0, 0); g2.lineTo(22, 0); g2.stroke(); g2.setLineDash([]); }],
     ['0% link', g2 => { g2.strokeStyle = t.floor; g2.lineWidth = 1.6; g2.setLineDash([2, 12]); g2.beginPath(); g2.moveTo(2, 0); g2.lineTo(22, 0); g2.stroke(); g2.setLineDash([]); }]);
+  if (LOS && M && M.pts.some(p => p.lst >= 1)) items.push(['weak / lost', g2 => { g2.fillStyle = t.caution; g2.fillRect(0, -2.5, 11, 5); g2.fillStyle = t.bad; g2.fillRect(11, -2.5, 11, 5); }]);
   if (compare) items.push(['Open Bldgs', g2 => { g2.strokeStyle = 'rgba(96,125,139,.9)'; g2.lineWidth = 1; g2.setLineDash([3, 3]); g2.beginPath(); g2.moveTo(0, 0); g2.lineTo(22, 0); g2.stroke(); g2.setLineDash([]); }]);
   if (peaks.length) items.push(['radio obstacle', g2 => { g2.fillStyle = PEAK_COL; g2.strokeStyle = '#000'; g2.lineWidth = 1; g2.beginPath(); g2.moveTo(11, -6); g2.lineTo(17, 5); g2.lineTo(5, 5); g2.closePath(); g2.fill(); g2.stroke(); }]);
   items.push(['UAV', g2 => { [['#000', 4], ['#fff', 2]].forEach(([c, w]) => { g2.strokeStyle = c; g2.lineWidth = w; g2.beginPath(); g2.arc(11, 0, 5, 0, 7); g2.stroke(); }); }]);
@@ -1265,6 +1406,23 @@ function drawLegend(g, H, compare) {
     g.fillStyle = t.legend; g.fillText(label, 36, y);
   });
   g.fillStyle = t.gridText; g.textBaseline = 'alphabetic'; g.fillText('m ASL', GX - 40, H - 6);
+  g.restore();
+}
+function drawWeak(g, X, Y) {   // weak (amber) and lost (red) link, thick on the plan line: any cause, not only buildings
+  const col = [null, TH().caution, TH().bad];
+  g.save(); g.lineWidth = 5; g.lineJoin = 'round';
+  for (let i = 0; i < M.pts.length;) {
+    const st = M.pts[i].lst || 0;
+    let k = i + 1;
+    while (k < M.pts.length && (M.pts[k].lst || 0) === st) k++;
+    if (st) {
+      const end = M.pts[Math.min(k, M.pts.length - 1)];   // up to the next one: no gaps, and one sample is seen
+      g.strokeStyle = col[st]; g.beginPath(); g.moveTo(X(M.pts[i].d), Y(M.pts[i].plan));
+      for (let q = i + 1; q < k; q++) g.lineTo(X(M.pts[q].d), Y(M.pts[q].plan));
+      g.lineTo(Math.max(X(end.d), X(M.pts[i].d) + 1), Y(end.plan)); g.stroke();
+    }
+    i = k;
+  }
   g.restore();
 }
 function drawFixed(g, W, H, X, Y, bottom, top, margin, compare) {
@@ -1361,6 +1519,7 @@ function drawFixed(g, W, H, X, Y, bottom, top, margin, compare) {
   }
   g.strokeStyle = PLAN_COL; g.lineWidth = 1.5; g.beginPath();
   M.pts.forEach((p, i) => g[i ? 'lineTo' : 'moveTo'](X(p.d), Y(p.plan))); g.stroke();
+  drawWeak(g, X, Y);
   g.strokeStyle = TH().tick; g.lineWidth = 1.2;   // waypoint ticks across the line
   M.pts.forEach(p => {
     if (!((p.leg === 0 && p.t === 0) || p.t === 1)) return;
@@ -1376,7 +1535,12 @@ function drawFixed(g, W, H, X, Y, bottom, top, margin, compare) {
     g.strokeText(n, x, y); g.fillText(n, x, y);
   });
   g.restore();
-  peaks.forEach((o, k) => {   // numbered purple triangles on the plan line where that building's loss is worst
+  // numbered purple triangles on the plan line where that building's loss is worst; one that would lie on a
+  // worse one is left out (the list and the map have them all)
+  const taken = [];
+  peaks.forEach((o, k) => {
+    if (taken.some(x => Math.abs(x - X(o.worst.d)) < 14)) return;
+    taken.push(X(o.worst.d));
     const p = o.worst, x = X(p.d), y = Y(p.plan) - 1;   // on the plan line
     g.fillStyle = PEAK_COL; g.strokeStyle = '#000'; g.lineWidth = 1.5; g.lineJoin = 'round';
     g.beginPath(); g.moveTo(x, y - 9); g.lineTo(x + 8.5, y + 6); g.lineTo(x - 8.5, y + 6); g.closePath(); g.fill(); g.stroke();
@@ -1624,6 +1788,15 @@ async function switchSegment(n) {
   analyze(false);
 }
 $('missionSel').onchange = () => switchSegment(+$('missionSel').value);
+// The same file again, changed meanwhile in another program: browsers only report a choice that differs
+// from the last one, so the box is emptied when it opens (and gets its file back on Cancel).
+let fileBefore = null;
+$('file').onclick = () => {
+  fileBefore = new DataTransfer();   // a copy: the box empties its own list
+  for (const f of $('file').files) fileBefore.items.add(f);
+  $('file').value = '';
+};
+$('file').oncancel = () => { if (fileBefore?.files.length) $('file').files = fileBefore.files; };
 $('file').onchange = async () => {
   const file = $('file').files[0];
   if (!file) return;
@@ -1735,7 +1908,7 @@ function losPillSet(state, info = {}) {
   P.bar.classList.toggle('ind', state === 'wait');
   if (state === 'wait') { P.txt.textContent = 'EE…'; P.bar.style.width = ''; }
   if (state === 'run') { const pc = info.total ? Math.floor(100 * info.done / info.total) : 0; P.txt.textContent = pc + '%'; P.bar.style.width = pc + '%'; P.el.title = 'Line of sight: ' + losProgressText(info); return; }
-  if (state === 'done') { P.txt.textContent = `✓ ${Math.round((performance.now() - P.t0) / 1000)} s`; P.bar.style.width = '100%'; P.hideAt = Date.now() + LOS_PILL_DONE_MS; }
+  if (state === 'done') { P.txt.textContent = `✓ ${Math.round((performance.now() - P.t0) / 1000)} s`; P.bar.style.width = '100%'; P.hideAt = performance.now() + LOS_PILL_DONE_MS; }
   if (state === 'fail') { P.txt.textContent = 'failed'; P.bar.style.width = '0'; P.el.title = 'Line of sight failed: ' + (info.msg || ''); }
   else P.el.title = 'Line of sight calculation';
 }
@@ -1755,7 +1928,7 @@ function losProgressText(p) {
 }
 function losPillStart(t) { losPill.t0 = performance.now(); losPill.ticket = t; losPillSet('wait'); }
 function losPillEnd(t, err) { if (t === losPill.ticket) losPillSet(err ? 'fail' : 'done', { msg: err }); }
-setInterval(() => { if (losPill.state === 'done' && Date.now() > losPill.hideAt) losPillSet('idle'); }, 500);
+setInterval(() => { if (losPill.state === 'done' && performance.now() > losPill.hideAt) losPillSet('idle'); }, 500);
 // while the line of sight is calculated on the server, show how far it got
 let pollingLos = false;
 setInterval(async () => {
@@ -1778,10 +1951,10 @@ $('sethome').onclick = () => {
   $('sethome').textContent = picking ? 'Click the map…' : 'Set home on map';
   $('map').classList.toggle('picking', picking);
 };
-let pickedAt = 0;
+let pickedAt = -1e9;
 map.on('click', e => {
   if (!picking) return;
-  pickedAt = Date.now();   // this click sets home: no building popup for it
+  pickedAt = performance.now();   // this click sets home: no building popup for it
   setHomeAt(e.latlng);
 });
 async function setHomeAt(ll) {
@@ -1987,7 +2160,8 @@ function inArea(ll) {
 function roofSources(ll) {
   const obWanted = buildingOrder[0] === 'all' || buildingOrder.includes('openbuildings');
   const obLayer = buildingLayers.openbuildings && map.hasLayer(buildingLayers.openbuildings);
-  const ob = map.getZoom() >= 15 && !!(obLayer || (inArea(ll) && (outlinesShown() || (obWanted && !buildingLayers.openbuildings))));
+  const ob = (inArea(ll) && outlinesShown())
+    || (map.getZoom() >= 15 && !!(obLayer || (inArea(ll) && obWanted && !buildingLayers.openbuildings)));
   if (!cityHere()) return { city: false, ob };
   const inCity = !cityCells || cityCells.has(Math.floor(ll.lng / cityCell) + ',' + Math.floor(ll.lat / cityCell));
   const both = buildingOrder[0] === 'all';
@@ -2079,7 +2253,7 @@ map.on('mousemove', e => {
 // close them with their ✕. A double click (adds a waypoint) makes no popup.
 let lastMapClick = 0;
 map.on('click', async e => {
-  if (picking || Date.now() - pickedAt < 500 || wpDragging || Date.now() - lastDragEvent < 500) return;   // not the end of a waypoint drag
+  if (picking || performance.now() - pickedAt < 500 || wpDragging || performance.now() - lastDragEvent < 500) return;   // not the end of a waypoint drag
   const t0 = lastMapClick = performance.now();
   const src = roofSources(e.latlng);
   if (hasCity && map.hasLayer(cityLayer)) src.city = src.city || map.getZoom() < 15;   // as before: any zoom
@@ -2232,7 +2406,7 @@ function masksFor(name, z) {   // data of the switched-on layers that win over t
   const i = placeInOrder(name);
   const above = i < 0 ? buildingOrder : buildingOrder.slice(0, i);   // not listed: below all the listed ones
   return above.filter(n => buildingLayers[n] && map.hasLayer(buildingLayers[n])
-                           && z >= (buildingLayers[n].options.minZoom || 0))   // city: no squares below CITY_TILE_ZOOM
+                           && z >= (buildingLayers[n].options.minZoom || 0))   // not where that layer has no squares
     .map(coverOf).filter(Boolean);
 }
 function hiddenTile(coords, size, masks) {   // true: every part of the tile is cut out, so don't load it
@@ -2308,6 +2482,20 @@ const BuildingTiles = L.GridLayer.extend({
     this.off('tileunload', this._cancelTile, this);
     for (const t of Object.values(this._tiles || {})) this._cancelTile(t);
     L.GridLayer.prototype.onRemove.call(this, map);
+  },
+  // Leaflet's own redraw() asks for squares of the zoom as it is: 15.5, which do not exist (the map went
+  // black at every half step), and also below minZoom. _setView() rounds it and keeps to minZoom.
+  redraw() {
+    if (!this._map) return this;
+    this._removeAllTiles();
+    this._tileZoom = undefined;
+    this._setView(this._map.getCenter(), this._map.getZoom());
+    return this;
+  },
+  setUrl(url) {
+    if (url === this._url) return;
+    this._url = url;
+    if (this._map) this.redraw();
   },
   _cancelTile(e) {
     const job = (e.tile || e.el || {})._load;
@@ -2390,23 +2578,23 @@ function wouldMask(upper, name) {   // is layer `upper` above layer `name` in bu
   return j >= 0 && (i < 0 || j < i);
 }
 map.on('layeradd layerremove', e => { if (Object.values(buildingLayers).includes(e.layer)) redrawBuildings(e.layer); });
-// City squares are drawn from zoom 13 on (city.py MIN_ZOOM). The map shows them from 12.5 on: it rounds
-// half zooms up to the next square size. With 13 here the layer took its squares away at 12.5, while
-// Open Buildings was still cut out under them (masksFor): the city was black.
-const CITY_TILE_ZOOM = 13;
-const cityLayer = new BuildingTiles('/city/{z}/{x}/{y}.png', 'city', { minZoom: CITY_TILE_ZOOM - 0.5, maxZoom: MAP_MAX_ZOOM, opacity: .9, keepBuffer: 2,
+// Building squares exist at every zoom (0.586): drawn from the buildings from SHAPES_ZOOM on (city.py
+// MIN_ZOOM), further out made from those, smaller. Until 0.585 the city stopped at 12.5 and the outlines
+// at 14.5: the map went black.
+const SHAPES_ZOOM = 13;
+const cityLayer = new BuildingTiles('/city/{z}/{x}/{y}.png', 'city', { maxZoom: MAP_MAX_ZOOM, opacity: .9, keepBuffer: 2,
   zIndex: Z_CITY, attribution: '' });   // attribution: the data's own name (build_city.py --source)
 // ---- building outlines of the downloaded areas (outlines.py), on top of the Open Buildings squares ----
-const OUTLINE_TILE_ZOOM = 15;   // zoomed out they are smaller than a pixel or two: the squares say the same
-const outlineLayer = new BuildingTiles('/outlines/{z}/{x}/{y}.png', 'outlines', { minZoom: OUTLINE_TILE_ZOOM - 0.5, maxZoom: MAP_MAX_ZOOM,
+const outlineLayer = new BuildingTiles('/outlines/{z}/{x}/{y}.png', 'outlines', { maxZoom: MAP_MAX_ZOOM,
   opacity: 1, keepBuffer: 2, zIndex: Z_OUTLINES, attribution: 'Open Buildings (Google, CC BY 4.0)' });
 let outlineStamp = null;
-function outlinesShown() { return outlineStamp !== null && map.hasLayer(outlineLayer) && map.getZoom() >= outlineLayer.options.minZoom; }
+// for the height at the mouse: single buildings can be seen and pointed at
+function outlinesShown() { return outlineStamp !== null && map.hasLayer(outlineLayer) && map.getZoom() >= SHAPES_ZOOM - 0.5; }
 function setOutlines(stamp) {   // from /api/areas: changes when outlines were downloaded or removed
   if (stamp === outlineStamp) return;
   const had = outlineStamp !== null;
   outlineStamp = stamp;
-  outlineLayer._url = '/outlines/{z}/{x}/{y}.png?v=' + stamp;
+  if (stamp !== null) outlineLayer.setUrl('/outlines/{z}/{x}/{y}.png?v=' + stamp);
   if (stamp === null) {
     if (map.hasLayer(outlineLayer)) map.removeLayer(outlineLayer);
     layerControl.removeLayer(outlineLayer);
@@ -2415,7 +2603,7 @@ function setOutlines(stamp) {   // from /api/areas: changes when outlines were d
     buildingLayers.outlines = outlineLayer;
     layerControl.addOverlay(outlineLayer, 'Building outlines (downloaded areas)');
     if (buildingOrder[0] === 'all' || buildingOrder.includes('openbuildings')) outlineLayer.addTo(map);
-  } else if (map.hasLayer(outlineLayer)) outlineLayer.redraw();
+  }
 }
 function applyCityInfo(i) {   // at start, and after building data is installed or removed
   hasCity = !!i.city; groundGrid = !!i.ground_grid;
@@ -2426,6 +2614,7 @@ function applyCityInfo(i) {   // at start, and after building data is installed 
   cityCells = null; cityBox = null;
   if (hasCity) {
     cityLayer.options.attribution = String(i.city).replace(/[<>&]/g, '');
+    if (i.tiles !== shapesOf) { SHAPES.clear(); shapesOf = i.tiles; }
     cityLayer._url = '/city/{z}/{x}/{y}.png?v=' + encodeURIComponent(i.tiles || '');   // new data or drawing: new address
     if (!buildingLayers.city) {
       buildingLayers.city = cityLayer;
@@ -2449,16 +2638,29 @@ function applyCityInfo(i) {   // at start, and after building data is installed 
   }
   setLegend();
 }
-request('/api/info').then(i => {
-  applyCityInfo(i);
-  return request('/api/overlay');
-}).then(o => {
+// The Open Buildings picture comes straight from Google, at an address that is good for a few hours. With
+// the page open for longer its squares stop coming: then a new address is asked for (not within
+// ROOFS_FRESH_MS of the last one: those squares fail for another reason, like no internet).
+const ROOFS_FRESH_MS = 30 * 60000;
+let roofsAskedAt = -1e9;
+async function loadRoofs() {
+  roofsAskedAt = performance.now();
+  const o = await request('/api/overlay');
   if (!o || !o.url) return;
+  const old = buildingLayers.openbuildings;
+  if (old) { old.setUrl(o.url); return; }
   const roofs = new BuildingTiles(o.url, 'openbuildings', { opacity: .85, maxZoom: MAP_MAX_ZOOM, maxNativeZoom: 20, keepBuffer: 2,
     zIndex: Z_OPEN_BUILDINGS, attribution: 'Google Earth Engine' });   // under the city buildings
+  roofs.on('tileerror', () => {
+    if (navigator.onLine !== false && performance.now() - roofsAskedAt > ROOFS_FRESH_MS) loadRoofs().catch(e => console.warn('Roof overlay:', e.message));
+  });
   buildingLayers.openbuildings = roofs;
   layerControl.addOverlay(roofs, 'Open Buildings roof height (m ASL)');
   showBuildingLayers();
+}
+request('/api/info').then(i => {
+  applyCityInfo(i);
+  return loadRoofs();
 }).catch(e => console.warn('Roof overlay:', e.message));
 map.on('zoomend overlayadd overlayremove', setLegend);
 setDark();
@@ -2571,7 +2773,7 @@ const areaLayer = L.layerGroup();      // the downloaded areas: dashed boxes and
 const areaJobLayer = L.layerGroup().addTo(map);   // the box being downloaded
 const AREA_PAD_M = 500;   // "This mission's area": this much more on every side of home and the route
 let areaBox = null, areaPending = null, areaPoll = null, areaWas = null, areaDrawing = false;
-let areasShown = false, areaShownAt = 0, areaList = [], areaRects = {};
+let areasShown = false, areaShownAt = -1e9, areaList = [], areaRects = {};
 const AreaLegend = L.Control.extend({
   options: { position: 'bottomleft' },
   onAdd() {
@@ -2764,20 +2966,20 @@ $('areago').onclick = async () => {
 $('areaback').onclick = () => { areaClearBox(); $('areajob').textContent = ''; };
 $('areastop').onclick = async () => { try { await areaPostJson({ op: 'cancel' }); } catch (e) { /* refreshed below */ } areaRefresh(); };
 $('areashow').onclick = async () => {   // the switch: saved in config.ini [map] show_areas
-  areasShown = !areasShown; areaShownAt = Date.now(); areaVisible();
+  areasShown = !areasShown; areaShownAt = performance.now(); areaVisible();
   try { await request('/api/map_layers', { method: 'POST', headers: { 'Content-Type': 'application/json' },
                                            body: JSON.stringify({ show_areas: areasShown }) }); }
   catch (e) { $('areajob').textContent = 'Not saved: ' + e.message; }
 };
 function areaShowFromConfig(v) {   // config.ini, every 2 s; a click just now wins until it is saved
-  if (typeof v !== 'boolean' || Date.now() - areaShownAt < 4000 || v === areasShown) return;
+  if (typeof v !== 'boolean' || performance.now() - areaShownAt < 4000 || v === areasShown) return;
   areasShown = v; areaVisible();
 }
 areaRefresh();
 function setLegend() {
   const city = hasCity && map.hasLayer(cityLayer);
   $('legend').firstChild.textContent = city
-    ? (map.getZoom() < cityLayer.options.minZoom ? 'city: zoom in' : groundGrid ? 'm ASL' : 'm above ground!') : 'm ASL';
+    ? (groundGrid ? 'm ASL' : 'm above ground!') : 'm ASL';
 }
 window.onresize = draw;
 $('err').oninput = live;
@@ -2829,21 +3031,21 @@ tpanel.update(null);
 // waypoint_max_rate). The last two cost the browser about 6 ms of drawing each on a slow
 // notebook. The telemetry panel updates on every message.
 const liveParts = {
-  uav: { ms: 1000 / 30, timer: null, last: 0, run: liveUav },
-  map: { ms: 1000 / 10, timer: null, last: 0, run: liveMap },
-  next: { ms: 1000 / 30, timer: null, last: 0, run: liveNext },
+  uav: { ms: 1000 / 30, timer: null, last: -1e9, run: liveUav },
+  map: { ms: 1000 / 10, timer: null, last: -1e9, run: liveMap },
+  next: { ms: 1000 / 30, timer: null, last: -1e9, run: liveNext },
 };
 function liveSoon(parts = Object.values(liveParts)) {
   for (const part of parts) {
     if (part.timer) continue;
-    const wait = Math.max(0, part.ms - (Date.now() - part.last));
-    part.timer = setTimeout(() => { part.timer = null; part.last = Date.now(); part.run(); }, wait);
+    const wait = Math.max(0, part.ms - (performance.now() - part.last));   // not Date.now(): that can jump back
+    part.timer = setTimeout(() => { part.timer = null; part.last = performance.now(); part.run(); }, wait);
   }
 }
 const feed = new EventSource('/stream');
 feed.onmessage = e => {
   const was = uav;
-  uav = JSON.parse(e.data);
+  uav = TelemetryPanel.stamp(JSON.parse(e.data));
   tpanel.update(uav);
   // the map only needs a new GPS position (or the link coming and going): not battery or link numbers
   if (!was || uav.pos_time !== was.pos_time || uav.connected !== was.connected || uav.source !== was.source) liveSoon();
@@ -2905,8 +3107,11 @@ async function telLoad() {
 }
 // ---- replay of recorded flights ----
 const fmtT = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
-let replayActive = false, replayFile = null, replayNotice = '', rDragging = false, recList = '';
+let replayActive = false, replayFile = null, replayNotice = '', rDragging = false, recList = '', recAsked = null, recAskedAt = -1e9;
 async function refreshRecordings(selected) {
+  // called on every step of the timeline: the app opens every recording for this list
+  if (selected === recAsked && performance.now() - recAskedAt < 5000) return;
+  recAsked = selected; recAskedAt = performance.now();
   let list = [];
   try { list = await (await fetch('/api/recordings')).json(); } catch (e) { return; }
   const key = JSON.stringify(list) + selected;
@@ -3056,13 +3261,13 @@ function drawWps(wps) {
       .bindTooltip('WP' + (i + 1) + (w.at_home ? ' (flown to home)' : ''), { direction: 'top', offset: [0, -8] }).addTo(routeLayer);
     let line = null;
     mk.on('dragstart', () => {
-      wpDragging = true; lastDragEvent = Date.now();
+      wpDragging = true; lastDragEvent = performance.now();
       trace('drag_start', { wp: i + 1 });
       map.closePopup();
       line = L.polyline([], { color: '#fff', weight: 2, dashArray: '5 5', interactive: false }).addTo(map);
     });
     mk.on('drag', e => {
-      lastDragEvent = Date.now();
+      lastDragEvent = performance.now();
       const p = [];
       if (i > 0) p.push([wps[i - 1].lat, wps[i - 1].lon]);
       p.push(e.latlng);
@@ -3488,7 +3693,7 @@ document.addEventListener('keydown', e => {
 document.addEventListener('pointerdown', e => {
   if ($('mapmenu').hidden || $('mapmenu').contains(e.target)) return;
   closeMapMenu();
-  pickedAt = Date.now();   // this click only closes the menu: no roof popup
+  pickedAt = performance.now();   // this click only closes the menu: no roof popup
 }, true);
 map.on('movestart zoomstart resize', closeMapMenu);
 window.addEventListener('blur', closeMapMenu);

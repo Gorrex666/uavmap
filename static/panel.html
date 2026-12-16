@@ -19,7 +19,7 @@ let u = null;
 const panel = TelemetryPanel.create(document.getElementById('p'), {
   onStatus: msg => { document.title = msg ? `UAV telemetry: ${msg}` : 'UAV telemetry'; } });
 const es = new EventSource('/stream');
-es.onmessage = e => { u = JSON.parse(e.data); panel.update(u); };
+es.onmessage = e => { u = TelemetryPanel.stamp(JSON.parse(e.data)); panel.update(u); };
 es.onerror = () => { u = null; panel.update(u); };
 setInterval(() => panel.update(u), 1000);
 // the panel fits the window: resize the window to make it bigger or smaller

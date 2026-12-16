@@ -439,9 +439,9 @@ def _config_mode():
     import configparser
     cp = configparser.ConfigParser(interpolation=None)
     try:
-        cp.read(DATA / "config.ini")
+        cp.read(DATA / "config.ini", encoding="utf-8")
         mode = cp.get("waypoints", "altitude_mode", fallback="asl").strip().lower()
-    except configparser.Error:
+    except (configparser.Error, UnicodeError):
         mode = "asl"
     return mode if mode in MODES else "asl"
 

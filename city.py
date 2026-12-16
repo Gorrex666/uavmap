@@ -364,7 +364,7 @@ class City:
 # ------------------------------------------------------------- map overlay
 PALETTE = ["000000", "0000FF", "00FFFF", "FFFF00", "FF0000"]   # as the original script
 H_MAX = 150
-MIN_ZOOM = 13
+MIN_ZOOM = 13      # drawn from the buildings from here on; further out from these tiles (low_tile())
 
 
 def colour(h):
@@ -513,6 +513,113 @@ def building_at(city, lon, lat, near=0.0):
             "asl": h + g if g is not None else None}
 
 
+# ------------------------------------------------------- one building out of its parts
+# The data holds roof parts (a tower can be 15 of them), and in a closed block every part touches the
+# next building. One building, for the radio obstacle list: the highest part near a point, and the parts
+# that hang together with it, at least half as high and within SHAPE_M of it.
+TOUCH_M, SHAPE_M = 0.5, 30.0   # parts this close touch; how far a building reaches from its highest part
+MARK_M = 17.0   # a mark is on a ray, its building up to 15 m beside it (los_half_w) and one step (5 m) along it
+
+
+class Shapes:
+    """The building a point stands on: {"top", "parts", "at", "outline"} (see building_shapes())."""
+    KEEP = 5000
+
+    def __init__(self, city):
+        self.city, self.of = city, {}
+
+    def seed(self, lon, lat, asl):
+        """The part a ray's mark at (lon, lat) comes from: within MARK_M, the roof nearest to the
+        mark's height. None: nothing there explains that height (no data, terrain, or
+        a building only Open Buildings knows)."""
+        from shapely.geometry import Point
+        local, here, best = Local(lat, lon), Point(0, 0), None
+        for bid, (poly, h) in self.city.buildings(lon - MARK_M / local.kx, lat - MARK_M / local.ky,
+                                                  lon + MARK_M / local.kx, lat + MARK_M / local.ky, local).items():
+            d = poly.distance(here)
+            if d > MARK_M:
+                continue
+            g = (self.city.ground.at(lon, lat) if self.city.ground else None) or 0.0
+            if h < (asl - g) / 2:
+                continue
+            key = (round(abs(h + g - asl)), d, bid)
+            if best is None or key < best:
+                best = key
+        return best[2] if best else None
+
+    def shape(self, seed):
+        s = self.of.get(seed)
+        if s is None:
+            s = self.find(seed)
+            if len(self.of) >= self.KEEP:
+                self.of.clear()
+            self.of[seed] = s
+        return s
+
+    def find(self, seed):
+        x0, x1, y0, y1 = self.city.conn().execute("SELECT minx, maxx, miny, maxy FROM idx WHERE id = ?", (seed,)).fetchone()
+        local = Local((y0 + y1) / 2, (x0 + x1) / 2)
+        far = 2 * SHAPE_M + 2
+        parts = self.city.buildings(x0 - far / local.kx, y0 - far / local.ky, x1 + far / local.kx, y1 + far / local.ky, local)
+        ids = np.array(sorted(parts))
+        polys = np.array([parts[i][0] for i in ids], object)
+        h = np.array([parts[i][1] for i in ids], float)
+        s = int(np.searchsorted(ids, seed))
+
+        def grow(start, low, below):   # what hangs together with `start`, and is near it
+            free = (h >= low) & (h < below) & (shapely.distance(polys, polys[start]) <= SHAPE_M)
+            free[start] = False
+            found, todo = [start], [start]
+            while todo:
+                left = np.flatnonzero(free)
+                near = left[shapely.distance(polys[left], polys[todo.pop()]) <= TOUCH_M]
+                free[near] = False
+                found += near.tolist()
+                todo += near.tolist()
+            return found
+
+        below = np.inf
+        while True:
+            top = max(grow(s, h[s] / 2, below), key=lambda k: (h[k], -k))
+            if h[s] >= h[top] / 2:
+                break
+            below = h[top] / 2   # a low building (or its base) next to a tower: not the tower
+        found = sorted({s, *grow(top, h[top] / 2, below)})
+        whole = shapely.buffer(shapely.union_all(shapely.buffer(polys[found], TOUCH_M / 2, join_style="mitre")),
+                               -TOUCH_M / 2, join_style="mitre")
+        pieces = [p for p in shapely.get_parts(shapely.simplify(whole, 0.3)) if p.geom_type == "Polygon" and not p.is_empty]
+        if not pieces:
+            pieces = [shapely.convex_hull(whole)]
+        big = max(pieces, key=lambda p: p.area)
+        mid = big.centroid if big.contains(big.centroid) else big.representative_point()
+
+        def ll(x, y):
+            return [round(local.lat0 + y / local.ky, 7), round(local.lon0 + x / local.kx, 7)]
+        return {"top": int(ids[top]), "parts": [int(ids[k]) for k in found], "at": ll(mid.x, mid.y),
+                "outline": [[ll(x, y) for x, y in p.exterior.coords[:-1]] for p in pieces]}
+
+
+def building_shapes(city, points):
+    """The buildings under the marks of the radio obstacle list: points [(lat, lon, height above sea
+    level)] -> {"points": [[part, number in shapes] or None, ...], "shapes": [...]}. Only for showing
+    which marks are one building: no check uses it."""
+    if getattr(city, "_shapes", None) is None:
+        city._shapes = Shapes(city)
+    known, out, shapes, number = city._shapes, [], [], {}
+    for lat, lon, asl in points:
+        seed = known.seed(lon, lat, asl)
+        if seed is None:
+            out.append(None)
+            continue
+        s = known.shape(seed)
+        key = tuple(s["parts"])   # the seed is always one of them
+        if key not in number:
+            number[key] = len(shapes)
+            shapes.append(s)
+        out.append([int(seed), number[key]])
+    return {"points": out, "shapes": shapes}
+
+
 # ------------------------------------------------------- ground (sea level)
 class Ground:
     """Ground height above sea level on a regular grid over the city."""
@@ -583,7 +690,8 @@ def fake_ground(city):
 
 # --------------------------------------------- tile rendering in worker processes
 TILE_VERSION = 2      # bump when the drawing changes, so old saved tiles are not reused
-PRE_ZOOMS = (13, 14, 15, 16)   # drawn ahead of time once the ground heights exist (z16: ~1500 tiles, ~1 min)
+LOW_ZOOMS = (12, 11, 10, 9, 8)     # kept ready too: made from zoom 13, in this order
+PRE_ZOOMS = (13, *LOW_ZOOMS, 14, 15, 16)   # drawn ahead of time once the ground heights exist (z16: ~1500 tiles, ~1 min)
 _worker = {}
 
 
@@ -643,9 +751,36 @@ def render_tile(z, x, y, ground_file, fake, stamp=None):
     return tile_png.__wrapped__(_worker["city"], z, x, y)
 
 
+def smaller(parts):
+    """A tile out of the four of the next zoom: [top left, top right, bottom left, bottom right], PNG
+    bytes or None (nothing there). Below MIN_ZOOM: buildings are smaller than a pixel there, and reading
+    all of them for every tile would take long. Each pixel is the mean of four, so streets still show."""
+    from PIL import Image
+    big = Image.new("RGBA", (512, 512), (0, 0, 0, 0))
+    for k, png in enumerate(parts):
+        if png:
+            big.paste(Image.open(io.BytesIO(png)).convert("RGBA"), (256 * (k % 2), 256 * (k // 2)))
+    # RGBa: colours weighted with how much is there (an empty pixel is black and must not darken the others)
+    out = big.convert("RGBa").resize((256, 256), Image.Resampling.BOX).convert("RGBA")
+    buf = io.BytesIO()
+    out.save(buf, "PNG")
+    return buf.getvalue()
+
+
+def low_tile(box, z, x, y, get):
+    """A tile below MIN_ZOOM from the ones of the next zoom, get(z, x, y) -> PNG bytes; only those that
+    touch the data's box (west, south, east, north) are asked for."""
+    parts = []
+    for k in range(4):
+        xx, yy = 2 * x + k % 2, 2 * y + k // 2
+        w, s, e, n = tile_bounds(z + 1, xx, yy)
+        parts.append(get(z + 1, xx, yy) if w <= box[2] and e >= box[0] and s <= box[3] and n >= box[1] else None)
+    return smaller(parts)
+
+
 def tiles_covering(city, zooms=PRE_ZOOMS):
     """Every tile with city data at the given zooms."""
-    x0, y0, x1, y1 = city.bbox
+    x0, y0, x1, y1 = getattr(city, "bbox", city)
     for z in zooms:
         n = 2 ** z
         def tx(lon):

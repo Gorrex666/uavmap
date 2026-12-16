@@ -119,7 +119,7 @@ def set_option(section, key, val):
     """Write one setting into config.ini, in its section (other lines stay as they are)."""
     import re
     with _lock:
-        text = CONFIG_FILE.read_text(encoding="utf-8", errors="replace") if CONFIG_FILE.exists() \
+        text = CONFIG_FILE.read_text(encoding="utf-8", errors="surrogateescape") if CONFIG_FILE.exists() \
             else config_layout.render()
         lines = text.splitlines()
         sec, start, end = None, None, len(lines)
@@ -143,6 +143,6 @@ def set_option(section, key, val):
             else:
                 lines.insert(start + 1, new)
         tmp = CONFIG_FILE.with_name(CONFIG_FILE.name + ".tmp")
-        tmp.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        tmp.write_text("\n".join(lines) + "\n", encoding="utf-8", errors="surrogateescape")
         tmp.replace(CONFIG_FILE)
         _cache["mtime"] = None

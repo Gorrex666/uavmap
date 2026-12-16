@@ -138,13 +138,37 @@ def check_id(area_id):
         raise ValueError("unknown area")
 
 
+def replace(src, dst):
+    """src becomes dst. Windows refuses while dst is being read: tried again for 2 s."""
+    for attempt in range(20):
+        try:
+            src.replace(dst)
+            return
+        except PermissionError:
+            if attempt == 19:
+                raise
+            time.sleep(0.1)
+
+
+def tidy():
+    """At start: files of downloads that were cut off (the app closed, a power cut). Unfinished outlines
+    of an area that is still here stay: outlines.download() goes on with them."""
+    waiting = {m["id"] for m in metas() if "outlines" not in m}
+    for f in DIR.glob("*.tmp*") if DIR.is_dir() else []:
+        if not (".outlines.tmp" in f.name and f.name.split(".")[0] in waiting):
+            try:
+                f.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+
 def update(area_id, **more):
     """Add to an area's description (its .json)."""
     global _metas
     f = DIR / f"{area_id}.json"
     tmp = DIR / f"{area_id}.json.tmp"
     tmp.write_text(json.dumps({**json.loads(f.read_text()), **more}))
-    tmp.replace(f)
+    replace(tmp, f)
     with _lock:
         _metas = None
 
@@ -472,16 +496,17 @@ def _run(bbox, name, area_id=None):
             area_id = download(bbox, name, progress=progress)
             _set(what="outlines", done=0, total=0, id=area_id)
         n = outlines.download(area_id, progress=progress, stopped=_stop.is_set)
+        threading.Thread(target=outlines.warm, daemon=True).start()
         _set(state="done", note=f"{n:,} building outlines." if n else
              "Google has no building outlines there: the map shows the heights as before.")
     except Stopped:
         if area_id:   # the heights are in: the area is kept, without outlines
-            _set(state="done", note="Stopped: no outlines.")
+            _set(state="done", note="Stopped. + outlines goes on from here.")
         else:
             _set(state="idle")
     except Exception as e:   # shown in the page
         if area_id:
-            _set(state="done", note="Outlines not downloaded: " + _why(e))
+            _set(state="done", note="Outlines not finished: " + _why(e) + " + outlines goes on from here.")
         else:
             _set(state="error", error=_why(e))
 

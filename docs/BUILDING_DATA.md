@@ -90,7 +90,7 @@ building but no heights. The app puts the two together: each outline in a downlo
 roof height, from the squares inside it.
 
 - They come with every new area. For an area you already have, press **+ outlines** in its row.
-- On the map from zoom 15, on top of the squares, also offline. Switch them off with the layers
+- On the map at every zoom, on top of the squares, also offline. Switch them off with the layers
   button (*Building outlines*) to compare. Where a building has no outline you still see the squares.
 - The height at the mouse is the roof of the outline under it.
 - **Map only.** The route check and the line of sight read the squares, as before.
@@ -99,8 +99,8 @@ roof height, from the squares inside it.
 - One request per 1.2 km square, more where houses are dense. About 170 bytes per building on disk.
 
 **How good is it?** Measured in December 2026 against the Buenos Aires city data (Tejido Urbano),
-120 pieces of 1 km². The outlines here are the city's own shapes, so this is the best case; Google's
-are less exact. Metres above sea level, roofs only:
+120 pieces of 1 km². The outlines in this table are the city's own shapes: the best case. Google's real
+ones are below. Metres above sea level, roofs only:
 
 | | average | off by | more than 5 m too low |
 |---|---|---|---|
@@ -109,6 +109,22 @@ are less exact. Metres above sea level, roofs only:
 | Squares, roofs of 20 m and more | +10.1 | 13.9 | 12.5 % |
 | Outlines, roofs of 20 m and more | +13.8 | 15.3 | 5.0 % |
 
+
+Google's real outlines (2.25 million in an area of 959 km², 80 pieces of 1 km² inside the city):
+
+| | average | off by | more than 5 m too low |
+|---|---|---|---|
+| Squares, where there is an outline | +8.8 | 9.1 | 1.2 % |
+| Outlines there | +9.4 | 9.8 | 1.0 % |
+| Squares, 20 m and more, where there is an outline | +11.2 | 14.0 | 9.5 % |
+| Outlines there | +11.0 | 13.9 | 9.3 % |
+
+- **Only 64 %** of the roof area has an outline, and 48 % of the roofs of 20 m and more. 20 % of the
+  outlines' area has no roof of the city data under it.
+- **They lie a few metres off.** Best fit against the city data in 115 squares of 400 m: 2.5 m to the north
+  in most of the city, 1 to 3.5 m to the east in the centre and the east (another satellite picture). The
+  4 m squares are off too: about 4 m to the north and 1.5 m to the west. So one cannot correct the other,
+  and the app draws both where Google put them.
 - Outlines make the **shapes** right. They do not make the heights better: those are still Google's
   estimate, most of them too high, some tall buildings too low.
 - One reason they are too high: the app adds the building's height to the Copernicus surface model, and

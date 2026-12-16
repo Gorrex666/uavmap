@@ -210,7 +210,22 @@ def classify_aircraft(type_code, category=None):
     return classify_icao(code, category)
 
 
+_read = {"key": None, "settings": None}   # config() as it was read last
+
+
 def config():
+    """[adsb] as config.ini has it now. Asked about 8 times a second (page and networks): the file is
+    only read again when it has changed."""
+    try:
+        key = (CONFIG_FILE, config_file.cache_stamp(CONFIG_FILE))
+    except OSError:
+        key = (CONFIG_FILE, None)
+    if _read["key"] != key:
+        _read.update(settings=_read_config(), key=key)
+    return dict(_read["settings"])
+
+
+def _read_config():
     parser = configparser.ConfigParser(
         interpolation=None
     )

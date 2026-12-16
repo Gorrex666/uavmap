@@ -1,4 +1,5 @@
 """CRSF frames from the radio: framing, CRC, and frames too short for their type."""
+import itertools
 import json
 import os
 import struct
@@ -130,7 +131,7 @@ class CrsfTest(unittest.TestCase):
                     file.write_text("\n".join(lines))
                     with patch.object(radio_feed, "REC_DIR", Path(folder)), patch.object(radio_feed, "DEC"), \
                             patch.dict(radio_feed.replay, file=None), patch.object(radio_feed, "gen", 0), \
-                            patch.object(radio_feed.time, "monotonic", side_effect=[0, 1]), \
+                            patch.object(radio_feed.time, "monotonic", side_effect=itertools.chain([0], itertools.repeat(1))), \
                             patch.object(radio_feed.time, "sleep", side_effect=lambda _: setattr(radio_feed, "gen", 1)):
                         radio_feed.run_replay(0)
                     self.assertEqual(feed.state["home_lat"], expected)

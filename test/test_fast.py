@@ -207,7 +207,7 @@ class SameNumbersTest(unittest.TestCase):
         ground = np.zeros(int(steps.sum()))
         e = rays.edges_for(self.city)
         own, h, tallest = fast.rays(fast.lib(), h0, kx, 110574.0, 15.0, 5.0, lon, lat, D, steps, city.SUSPECT_M,
-                                    fast.Frame(e, h0, kx, 110574.0), True, None, (ground, ground), None)
+                                    fast.city_c(e), True, None, (ground, ground), None)
         at = 0
         for i, n in enumerate(steps.tolist()):
             prof, big = self.city.ray_profile(h0, {"lon": lon[i], "lat": lat[i]}, 15.0)
