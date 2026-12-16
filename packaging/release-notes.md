@@ -24,6 +24,7 @@ The 32-bit version can use at most 2 GB of memory on 32-bit Windows (4 GB on 64-
 - The Open Buildings picture stopped after some hours with the page open.
 - Stop, an error or closing the app during an outlines download lost all of it. Now **+ outlines** goes on from there.
 - Opening the same mission file again after changing it elsewhere did nothing.
+- The app could close by itself when building data was replaced, or an area removed, while the map was drawing.
 - Odd characters in config.ini were damaged by the switches of the page.
 - A check needs up to 270 MB less memory, and short routes are done about 3 times faster. The results are the same.
 

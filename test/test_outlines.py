@@ -64,9 +64,9 @@ class OutlineTest(test_areas.AreaTest):   # its setUp(): a data folder of its ow
 
     def setUp(self):
         super().setUp()
-        p = patch.dict(outlines._open, clear=True)
-        p.start()
-        self.addCleanup(p.stop)
+        for p in (patch.dict(outlines._open, clear=True), patch.object(outlines, "warm")):   # warm: a thread of its own
+            p.start()
+            self.addCleanup(p.stop)
         self.addCleanup(lambda: [outlines.forget(a) for a in list(outlines._open)])   # Windows: closed before the folder goes
 
     def area(self, paint=(), base=10.0, bbox=BOX):

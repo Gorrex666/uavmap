@@ -3,6 +3,7 @@ import gc
 import sqlite3
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 
@@ -69,7 +70,40 @@ class ConnectionTest(unittest.TestCase):
             held[0].execute("SELECT 1")
         go.set()
         t.join()
-        self.c.conn().execute("SELECT 1")   # a new one opens after close()
+        with self.assertRaises(sqlite3.ProgrammingError):   # its file is being replaced: never opened again
+            self.c.conn()
+        city.City(self.path).close()   # the app opens a new City on the new file
+
+    def test_closing_while_others_read(self):
+        """New building data installed, or an area removed, while the map is drawing: Python itself
+        crashed (0.585 and before, about 1 s of this was enough)."""
+        db = sqlite3.connect(self.path)
+        db.executemany("INSERT INTO b VALUES (?, 1, ?)", ((i, b"x" * 200) for i in range(1, 4001)))
+        db.commit()
+        db.close()
+        now, end, odd, read = [self.c], time.monotonic() + 2, [], [0]
+
+        def reader():
+            while time.monotonic() < end:
+                try:
+                    rows = list(now[0].conn().execute("SELECT id, h, geom FROM b"))
+                    read[0] += 1
+                    if len(rows) != 4000:
+                        odd.append(len(rows))   # never a part of the answer
+                except sqlite3.ProgrammingError:
+                    pass
+        threads = [threading.Thread(target=reader) for _ in range(6)]
+        for t in threads:
+            t.start()
+        while time.monotonic() < end:
+            old, now[0] = now[0], city.City(self.path)
+            old.close()
+            time.sleep(0.005)
+        for t in threads:
+            t.join()
+        now[0].close()
+        self.assertEqual(odd, [])
+        self.assertGreater(read[0], 0)
 
 
 if __name__ == "__main__":

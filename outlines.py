@@ -19,6 +19,7 @@ import sqlite3
 import threading
 import time
 import zlib
+from contextlib import contextmanager
 
 import numpy as np
 
@@ -41,6 +42,7 @@ _low_lock = threading.Lock()   # the zoomed-out squares, see _area_tile()
 KEPT_ZOOM = 14     # up to here they hold thousands of buildings each: drawn once, then kept
 LOW = f"low{city.TILE_VERSION}"   # their table: another drawing, another table
 _open = {}         # area id -> City on its outlines file
+_shut_now = set()  # area ids whose file is being replaced or removed, see _shut()
 
 
 def path(area_id):
@@ -269,12 +271,11 @@ class Store:
         self.db.execute("DROP TABLE done")
         self.db.close()
         file = path(self.area_id)
-        with _low_lock:
-            forget(self.area_id)   # Windows cannot replace an open file
+        with _shut(self.area_id):
             if self.count:
                 areas.replace(self.tmp, file)
             else:
-                file.unlink(missing_ok=True)
+                areas.unlink(file)
                 self.tmp.unlink(missing_ok=True)
         mb = file.stat().st_size / 1e6 if self.count else 0
         areas.update(self.area_id, outlines=self.count, outlines_mb=round(mb, 1), outlines_t=time.time())
@@ -290,15 +291,31 @@ def forget(area_id):
         c.close()
 
 
-def remove(area_id):
-    with _low_lock:   # not while a square is being written into it
+@contextmanager
+def _shut(area_id):
+    """The area's file is closed, and nobody opens it or writes into it meanwhile (Windows cannot replace
+    or remove an open file). Squares being drawn from it stop with an sqlite3 error."""
+    with _lock:
+        _shut_now.add(area_id)
+    try:
         forget(area_id)
-        path(area_id).unlink(missing_ok=True)
+        with _low_lock:
+            yield
+    finally:
+        with _lock:
+            _shut_now.discard(area_id)
+
+
+def remove(area_id):
+    with _shut(area_id):
+        areas.unlink(path(area_id))
     unfinished(area_id).unlink(missing_ok=True)
 
 
 def _city(area_id):
     with _lock:
+        if area_id in _shut_now:
+            raise sqlite3.OperationalError("these outlines are being replaced or removed")
         if area_id not in _open:
             _open[area_id] = city.City(path(area_id))   # no ground grid: its heights are above sea level
         return _open[area_id]
@@ -332,7 +349,7 @@ def _low(m, c, z, x, y):
         got = c.conn().execute(f"SELECT png FROM {LOW} WHERE z = ? AND x = ? AND y = ?", (z, x, y)).fetchone()
         if got:
             return got[0]
-    except sqlite3.OperationalError:   # none kept yet
+    except sqlite3.OperationalError:   # none kept yet (a closed file: ProgrammingError, it ends here)
         pass
     png = (city.tile_png(c, z, x, y) if z >= city.MIN_ZOOM
            else city.low_tile(m["bbox"], z, x, y, lambda *at: _low(m, c, *at)))
@@ -398,7 +415,10 @@ def _empty():
 def roof_at(lon, lat, near=0.0):
     """The roof (m above sea level) of the outline the map shows at this point, or None."""
     for m in having(lon, lat, lon, lat):
-        h = city.building_at(_city(m["id"]), lon, lat, near)["h"]
+        try:
+            h = city.building_at(_city(m["id"]), lon, lat, near)["h"]
+        except sqlite3.Error:   # being replaced or removed just now
+            continue
         if h is not None:
             return h
     return None

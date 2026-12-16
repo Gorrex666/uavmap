@@ -48,12 +48,56 @@ class _Holder:
     __slots__ = ("db", "__weakref__")
 
 
+class _Rows:
+    """The answer to a query, read under the connection's lock (see _Conn)."""
+    __slots__ = ("cursor", "lock")
+
+    def __init__(self, cursor, lock):
+        self.cursor, self.lock = cursor, lock
+
+    def fetchone(self):
+        with self.lock:
+            return self.cursor.fetchone()
+
+    def fetchall(self):
+        with self.lock:
+            return self.cursor.fetchall()
+
+    def __iter__(self):
+        while True:
+            with self.lock:
+                some = self.cursor.fetchmany(2000)
+            if not some:
+                return
+            yield from some
+
+
+class _Conn:
+    """One thread's connection. close() comes from another thread (new building data, an area removed) and
+    waits until the query that is running is done: closing a file that is being read crashed Python itself
+    (0.586). Later queries get sqlite3.ProgrammingError."""
+    __slots__ = ("db", "lock")
+
+    def __init__(self, path):
+        self.db = sqlite3.connect(f"file:{path}?mode=ro", uri=True, check_same_thread=False)
+        self.lock = threading.Lock()
+
+    def execute(self, sql, args=()):
+        with self.lock:
+            return _Rows(self.db.execute(sql, args), self.lock)
+
+    def close(self):
+        with self.lock:
+            self.db.close()
+
+
 class City:
     def __init__(self, path=PATH):
         self.path = path
         self.local = threading.local()   # one read-only connection per thread: no waiting
         self._conns = {}                 # the open ones, so close() can release the file
         self._conns_lock = threading.Lock()
+        self.closed = False
         meta = dict(self.conn().execute("SELECT k, v FROM meta"))
         self.source = meta["source"]
         # changes when the data is rebuilt: saved tiles and analysed missions are then redone.
@@ -72,12 +116,13 @@ class City:
     def conn(self):
         h = getattr(self.local, "holder", None)
         if h is None:
-            # check_same_thread off only so close() (and the clean-up below) may close it from
-            # another thread
-            c = sqlite3.connect(f"file:{self.path}?mode=ro", uri=True, check_same_thread=False)
+            c = _Conn(self.path)
             h = self.local.holder = _Holder()
             h.db = c
             with self._conns_lock:
+                if self.closed:   # its file is being replaced or removed: do not open it again
+                    c.close()
+                    raise sqlite3.ProgrammingError("this building file was closed")
                 self._conns[id(h)] = c
             weakref.finalize(h, City._release, self._conns, self._conns_lock, id(h), c)
         return h.db
@@ -99,6 +144,7 @@ class City:
     def close(self):
         """Release the file (Windows cannot replace a file that is open)."""
         with self._conns_lock:
+            self.closed = True
             conns = list(self._conns.values())
             self._conns.clear()
         for c in conns:
