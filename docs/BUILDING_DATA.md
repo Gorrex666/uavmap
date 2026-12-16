@@ -39,8 +39,10 @@ It only changes the map: the route check uses **Buildings:** above it.
 
 **Missing heights:** where your data covers the map, Open Buildings is not used for the route
 check, so a building left out for having no height is not checked at all. The app warns when
-more than 1 in 5 buildings had no height. Then choose **Buildings: highest of both**, or use
-another source.
+more than 1 in 5 buildings had no height. Then use another source, or choose **Buildings:
+highest of both** and set `inside_city = earthengine` in `config.ini [earthengine]`. With the
+normal `local`, Open Buildings is not asked inside your data, so *highest of both* alone changes
+nothing there.
 
 ## Several datasets (since 0.5)
 
@@ -57,8 +59,8 @@ the data you have*. The box then lists the datasets, highest first:
   district, a minute or two for a whole city). **Remove** removes them all.
 - The map credits show every dataset in use (*A + B*).
 - Terminal: `build_city.py FILE --add` adds a file below the others, `build_city.py --list` lists them.
-- **Restore** brings back the data you had before the last change; its list comes back too if
-  those datasets are still kept, else it becomes one dataset.
+- The data you had before the last change is kept as `city_buildings.sqlite.bak` (data folder).
+  The page has no button for it: to go back, import your file again.
 
 ## Downloaded areas (since 0.56)
 
