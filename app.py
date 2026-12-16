@@ -215,7 +215,12 @@ class Handler(mwp_feed.Handler):
                     raise ValueError
             except ValueError:
                 return self.send_error(404)
-            body, final = tile(z, x, y, self.connection)
+            try:
+                body, final = tile(z, x, y, self.connection)
+            except Exception as e:   # new building data is being switched to: the page asks again after it
+                if analysis.CITY and TILES:
+                    print(f"City map square {z}/{x}/{y} not drawn: {type(e).__name__}: {e}")
+                return self.send_error(503)
             if body is None:
                 return   # the page cancelled it (the map moved on): not drawn
             self.send_response(200)
@@ -637,6 +642,33 @@ def save_los(los):
         tmp.unlink(missing_ok=True)
 
 
+def tidy_up():
+    """Once at start, in the background: files a closed app left half written, and lines of sight
+    saved before 0.5 as plain text (up to 70 MB each): packed, they take about a tenth."""
+    try:
+        areas.tidy()
+        for f in [*CACHE.glob("*.tmp"), *DRAFTS.glob("*.tmp")]:
+            if time.time() - f.stat().st_mtime > 3600:   # not one being written now
+                f.unlink(missing_ok=True)
+        saved = 0
+        for f in CACHE.glob("*.los.json"):
+            raw = f.read_bytes()
+            if b'"rays"' not in raw:   # the first ones: not used (read_los)
+                continue
+            tmp, stat = f.with_name(f.name + ".gz.tmp"), f.stat()
+            with gzip.open(tmp, "wb", compresslevel=5) as fh:
+                fh.write(raw)
+            os.utime(tmp, (stat.st_atime, stat.st_mtime))
+            with files:
+                tmp.replace(f.with_name(f.name + ".gz"))
+                f.unlink()
+            saved += stat.st_size - f.with_name(f.name + ".gz").stat().st_size
+        if saved:
+            print(f"Old saved lines of sight packed: {saved / 1e6:.0f} MB of disk space free again.")
+    except OSError as e:
+        print("Old files not tidied up:", e)
+
+
 def read_los(stem, promote=False):
     """A saved line of sight, or None. promote: a draft is being used as a mission now: move it
     out of drafts/."""
@@ -651,9 +683,9 @@ def read_los(stem, promote=False):
             if f.is_file():
                 if not f.name.endswith(".gz"):   # before 0.5: small, and older ones have no rays
                     try:
-                        if "rays" not in json.loads(f.read_text(encoding="utf-8")):
+                        if b'"rays"' not in f.read_bytes():
                             return None
-                    except (OSError, ValueError):
+                    except OSError:
                         return None
                 if promote and folder == DRAFTS:
                     _move(f, CACHE / f.name)
@@ -946,7 +978,7 @@ def tile_kind():
 
 
 TILE_SLOTS = None    # tiles being drawn for the page at once: one per worker
-LAST_TILE = [0.0]    # when the page last asked for a tile: pre-drawing waits while the map is used
+LAST_TILE = [float("-inf")]   # time.monotonic() when the page last asked for a tile: pre-drawing waits while the map is used
 
 
 def client_gone(sock):
@@ -963,7 +995,7 @@ def tile(z, x, y, sock=None):
     """PNG for a city tile: saved copy if drawn before, else drawn in a worker.
     (None, False): the page cancelled it while it waited for a worker."""
     import city
-    LAST_TILE[0] = time.time()
+    LAST_TILE[0] = time.monotonic()
     kind = tile_kind()
     key = tile_key()
     f = city.tile_dir(key) / str(z) / str(x) / f"{y}.png" if kind else None
@@ -980,11 +1012,14 @@ def tile(z, x, y, sock=None):
     try:
         if f and f.is_file():   # drawn by pre-drawing meanwhile
             return f.read_bytes(), True
-        body = TILES.submit(city.render_tile, z, x, y, GROUND_FILE, args.fake_obstacles, key).result()
+        pool = TILES
+        if pool is None:
+            raise RuntimeError("no map tile workers right now")
+        body = pool.submit(city.render_tile, z, x, y, GROUND_FILE, args.fake_obstacles, key).result()
     finally:
         if slots:
             slots.release()
-    LAST_TILE[0] = time.time()
+    LAST_TILE[0] = time.monotonic()
     if f:
         save_tile(f, body)
     return body, bool(f)
@@ -1017,7 +1052,7 @@ def predraw():
     for z, x, y in todo:
         if analysis.CITY is not c or tile_key() != key:
             return   # the data changed meanwhile: the new data draws its own
-        while time.time() - LAST_TILE[0] < PREDRAW_PAUSE_S:   # the map is being used: it goes first
+        while time.monotonic() - LAST_TILE[0] < PREDRAW_PAUSE_S:   # the map is being used: it goes first
             time.sleep(0.5)
             if analysis.CITY is not c:
                 return
@@ -1431,6 +1466,8 @@ def areas_post(body):
         areas.remove(body.get("id"))
         return {"ok": True}, 200
     raise ValueError("unknown operation")
+
+
 ee_lock = threading.Lock()
 
 
@@ -1545,6 +1582,7 @@ def main():
             EE["problem"] = str(e)
             print("Earth Engine unavailable, saved missions only:", e)
     start_city()
+    threading.Thread(target=tidy_up, daemon=True).start()
 
     server = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
     adsb_stop = threading.Event()

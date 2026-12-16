@@ -151,27 +151,19 @@ def ptr(a):
     return a.ctypes.data
 
 
-def city_c(e, X, Y, box):
-    """The C view of rays.Edges e, its vertices and boxes in the units of X, Y. Keep them alive."""
+def city_c(e):
+    """The C view of rays.Edges e (its arrays, not a copy: keep e alive)."""
     g = e.tight()
-    c = CityC(ptr(X), ptr(Y), ptr(e.h), ptr(box), ptr(e.nxt), ptr(e.bstart), ptr(g.start), ptr(g.b), e.cx, e.cy,
+    c = CityC(ptr(e.vx), ptr(e.vy), ptr(e.h), ptr(e.box), ptr(e.nxt), ptr(e.bstart), ptr(g.start), ptr(g.b), e.cx, e.cy,
               g.i_min, g.j_min, g.ni, g.nj, e.n, e.max_vertices)
-    c.keep = (e, g, X, Y, box)
+    c.keep = (e, g)
     return c
 
 
-class Frame:
-    """The city's outlines around one home, for the rays from it (metres east and north of it)."""
-    def __init__(self, e, h0, kx, ky):
-        X, Y = (e.vx - h0["lon"]) * kx, (e.vy - h0["lat"]) * ky
-        box = np.ascontiguousarray(np.column_stack(((e.box[:, :2] - h0["lon"]) * kx, (e.box[:, 2:] - h0["lat"]) * ky)))
-        self.c = city_c(e, X, Y, box)
-
-
-def rays(L, h0, kx, ky, half_w, bm, lon, lat, D, steps, suspect, frame=None, all_city=False, ground=None,
+def rays(L, h0, kx, ky, half_w, bm, lon, lat, D, steps, suspect, city=None, all_city=False, ground=None,
          given=None, cover=None):
     """Profiles of a batch of rays from h0 to (lon, lat), D metres away, steps per ray (analysis.bins_of).
-    frame: the buildings (Frame); ground: the city's ground grid (whole rays inside the city), or
+    city: the buildings (city_c()); ground: the city's ground grid (whole rays inside the city), or
     given = (ground, obstacle) per step, all rays in a row; cover: City.cover_grid().
     Returns (own, [city, ob, max], tallest) as los_profiles.Block holds them."""
     n, total = len(D), int(steps.sum())
@@ -195,8 +187,8 @@ def rays(L, h0, kx, ky, half_w, bm, lon, lat, D, steps, suspect, frame=None, all
         cells, x0, y0, size = cover
         q.cov, q.cov_x0, q.cov_y0, q.cov_cell = ptr(cells), int(x0), int(y0), size
         q.cov_rows, q.cov_cols = cells.shape
-    if frame is not None:
-        q.has_city, q.city = 1, frame.c
+    if city is not None:
+        q.has_city, q.city = 1, city
     own, tallest = np.empty(n, np.uint8), np.empty(n)
     q.own, q.tallest = ptr(own), ptr(tallest)
     for kind in (np.int16, np.int32):
@@ -246,7 +238,7 @@ def strips(L, e, pts, first, half_w, ky, suspect):
     n = len(first) - 1
     kx = 111320 * np.cos(np.radians(pts[first[:-1], 1]))
     out = [np.empty(n) for _ in range(4)]
-    c = city_c(e, e.vx, e.vy, e.box)
+    c = city_c(e)
     sure = half_w * math.cos(math.pi / 64) - 0.002   # shapely's circle is a polygon with 64 corners
     if L.uf_strips(n, ptr(pts), ptr(first), ptr(kx), ky, sure, half_w + 0.02, suspect, ctypes.byref(c), *map(ptr, out)):
         raise MemoryError("not enough memory for the route check")
@@ -256,7 +248,7 @@ def strips(L, e, pts, first, half_w, ky, suspect):
 
 def near(L, e, a, b, dist):
     """Database ids of the buildings within dist metres of the straight line from a to b."""
-    c, out = city_c(e, e.vx, e.vy, e.box), np.empty(e.n + 1, np.int32)
+    c, out = city_c(e), np.empty(e.n + 1, np.int32)
     kx = 111320 * math.cos(math.radians(a["lat"]))
     n = L.uf_near(a["lon"], a["lat"], b["lon"], b["lat"], kx, 110574.0, dist, ctypes.byref(c), ptr(out))
     if n < 0:

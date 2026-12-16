@@ -54,9 +54,9 @@ static double dabs(double v) { return v < 0 ? -v : v; }
 
 /* ------------------------------------------------------------------ city outlines */
 typedef struct {
-    const double *X, *Y;           /* vertices: metres from home (uf_rays) or degrees (uf_strips) */
+    const double *X, *Y;           /* vertices, degrees */
     const double *h;               /* height per building */
-    const double *box;             /* per building: x0, x1, y0, y1, in the units of X, Y */
+    const double *box;             /* per building: x0, x1, y0, y1, degrees */
     const int32_t *nxt, *bstart;   /* next vertex of each edge; first vertex of each building */
     const int32_t *cell_start, *cell_b;   /* buildings per grid cell (their box touches the cell) */
     double cx, cy;                 /* cell size, degrees */
@@ -84,16 +84,17 @@ static int row_cells(const double *q, int32_t row, int32_t ni, int32_t *a, int32
 }
 
 /* One building against one ray's strip 0..D x -w..w, as rays._clip_part(): its start and end along
- * the ray. 0 when it does not overlap the strip. u, v: room for its vertices. */
-static int clip(const City *c, int32_t b, double ux, double uy, double D, double w, double *u, double *v,
-                double *lo_out, double *hi_out)
+ * the ray. 0 when it does not overlap the strip. u, v: room for its vertices. lon0, lat0, kx, ky:
+ * home, and metres per degree there. */
+static int clip(const City *c, int32_t b, double lon0, double lat0, double kx, double ky, double ux, double uy,
+                double D, double w, double *u, double *v, double *lo_out, double *hi_out)
 {
     const int32_t s = c->bstart[b], e = c->bstart[b + 1];
     double lo = INF, hi = -INF, vmin = INF, vmax = -INF, umin = INF, umax = -INF;
     int hit = 0, in_near_low = 0, in_near_high = 0, in_far_low = 0, in_far_high = 0;
     int32_t k;
     for (k = s; k < e; k++) {
-        const double pu = c->X[k] * ux + c->Y[k] * uy, pv = c->Y[k] * ux - c->X[k] * uy;
+        const double X = (c->X[k] - lon0) * kx, Y = (c->Y[k] - lat0) * ky, pu = X * ux + Y * uy, pv = Y * ux - X * uy;
         u[k - s] = pu; v[k - s] = pv;
         if (pu < umin) umin = pu;
         if (pu > umax) umax = pu;
@@ -351,12 +352,12 @@ API int uf_rays(Rays *q)
                         int32_t k0, k1;
                         if (seen[bl] == r + 1) continue;
                         seen[bl] = r + 1;
-                        mx = (bx[0] + bx[1]) / 2; hx = (bx[1] - bx[0]) / 2;
-                        my = (bx[2] + bx[3]) / 2; hy = (bx[3] - bx[2]) / 2;
+                        mx = ((bx[0] + bx[1]) / 2 - q->lon0) * q->kx; hx = (bx[1] - bx[0]) / 2 * q->kx;
+                        my = ((bx[2] + bx[3]) / 2 - q->lat0) * q->ky; hy = (bx[3] - bx[2]) / 2 * q->ky;
                         cu = mx * ux + my * uy; eu = hx * dabs(ux) + hy * dabs(uy) + 1e-3;
                         cv = my * ux - mx * uy; ev = hy * dabs(ux) + hx * dabs(uy) + 1e-3;
                         if (cv - ev > w || cv + ev < -w || cu + eu < 0 || cu - eu > D) continue;
-                        if (!clip(c, bl, ux, uy, D, w, u, v, &lo, &hi)) continue;
+                        if (!clip(c, bl, q->lon0, q->lat0, q->kx, q->ky, ux, uy, D, w, u, v, &lo, &hi)) continue;
                         if (c->h[bl] > q->suspect && c->h[bl] > q->tallest[r]) q->tallest[r] = c->h[bl];
                         lo = MAXD(lo, 0.0); hi = MIND(hi, D);
                         k0 = (int32_t)(lo / bm);

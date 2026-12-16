@@ -144,7 +144,8 @@ def fetch(ask, box):
 
 def download(area_id, progress=None, stopped=lambda: False):
     """Fetch the outlines of a downloaded area from Earth Engine, give each its roof height and keep
-    them with the area. Returns how many (0: Google has none there, outside its coverage)."""
+    them with the area. Returns how many (0: Google has none there, outside its coverage). A large
+    area takes many minutes: after Stop, an error or a closed app the next call goes on from there."""
     import ee
     import analysis
     area = areas.load(area_id)
@@ -162,66 +163,118 @@ def download(area_id, progress=None, stopped=lambda: False):
     if progress:
         progress(0, len(jobs))
     if not analysis.ee_call(lambda: within(area.bbox).limit(1).size().getInfo()):
-        return store(area_id, lambda add: None)
+        with Store(area_id) as new:
+            return new.finish()
+    with Store(area_id) as new:
+        todo = [(i, box) for i, box in enumerate(jobs) if i not in new.done]
 
-    def fill(add):
-        def one(box):
-            shapes = fetch(ask, box)
-            add(shapes, roofs(area, shapes))
+        def one(job):
+            shapes = fetch(ask, job[1])
+            new.add(shapes, roofs(area, shapes), job[0])
 
         def tick(n):
             if progress:
-                progress(n, len(jobs))
+                progress(len(jobs) - len(todo) + n, len(jobs))
             if stopped():
                 raise areas.Stopped()
-        analysis.run_parallel(one, jobs, analysis.ee_parallel(), done=tick)
-    return store(area_id, fill)
+        tick(0)
+        analysis.run_parallel(one, todo, analysis.ee_parallel(), done=tick)
+        return new.finish()
 
 
-def store(area_id, fill):
-    """Write the area's outlines file: fill(add) calls add(shapes, roofs m above sea level), from any
-    thread. All or nothing: an error leaves what was there. Returns how many were written."""
-    tmp = areas.DIR / f"{area_id}.outlines.tmp"
-    tmp.unlink(missing_ok=True)
-    db = sqlite3.connect(tmp, check_same_thread=False, isolation_level=None)
-    lock, count = threading.Lock(), [0]
-    try:
+def unfinished(area_id):
+    return areas.DIR / f"{area_id}.outlines.tmp"
+
+
+class Store:
+    """An area's outlines file while it is being made. done: the squares already in it. Closed without
+    finish() it stays as it is, and the next one goes on with it."""
+    # what the squares in an unfinished file depend on: another version of this does not go on with it
+    MADE_BY = f"1 {ASSET} {TILE_M:g} {GRID_M:g} {PART:g}"
+
+    def __init__(self, area_id):
+        self.area_id, self.tmp, self.lock = area_id, unfinished(area_id), threading.Lock()
+        self.db = self._go_on() or self._new()
+        self.count = self.db.execute("SELECT count(*) FROM b").fetchone()[0]
+        self.done = {i for i, in self.db.execute("SELECT i FROM done")}
+
+    def _open(self):
+        return sqlite3.connect(self.tmp, check_same_thread=False, isolation_level=None)
+
+    def _go_on(self):
+        if not self.tmp.is_file():
+            return None
+        db = self._open()
+        try:
+            db.execute("PRAGMA synchronous=OFF")   # the journal stays on: a closed app leaves a whole file
+            made_by = db.execute("SELECT v FROM meta WHERE k = 'made_by'").fetchone()
+            rows = [db.execute(f"SELECT count(*) FROM {t}").fetchone()[0] for t in ("idx", "b")]
+            if made_by == (self.MADE_BY,) and rows[0] == rows[1] and db.execute("PRAGMA quick_check").fetchone() == ("ok",):
+                return db
+        except sqlite3.Error:   # damaged (power cut): from the beginning
+            pass
+        db.close()
+        return None
+
+    def _new(self):
+        for f in (self.tmp, self.tmp.with_name(self.tmp.name + "-journal")):
+            f.unlink(missing_ok=True)
+        db = self._open()
         db.executescript("""
-            PRAGMA journal_mode=OFF; PRAGMA synchronous=OFF;
+            PRAGMA synchronous=OFF;
             CREATE VIRTUAL TABLE idx USING rtree(id, minx, maxx, miny, maxy);
             CREATE TABLE b(id INTEGER PRIMARY KEY, h REAL, geom BLOB);
             CREATE TABLE cover(cx INTEGER, cy INTEGER, PRIMARY KEY(cx, cy)) WITHOUT ROWID;
+            CREATE TABLE done(i INTEGER PRIMARY KEY);
             CREATE TABLE meta(k TEXT PRIMARY KEY, v TEXT);""")
+        db.execute("INSERT INTO meta VALUES('made_by', ?)", (self.MADE_BY,))
+        return db
 
-        def add(shapes, tops):
-            rows = []
-            for shape, top in zip(shapes, tops):
-                if top == top:   # no height there: nothing to show
-                    p = np.concatenate(shape)
-                    rows.append((p[:, 0].min(), p[:, 0].max(), p[:, 1].min(), p[:, 1].max(), round(float(top), 1), pack(shape)))
-            with lock:
-                first = count[0] + 1
-                count[0] += len(rows)
-                db.execute("BEGIN")
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *error):
+        self.db.close()
+
+    def add(self, shapes, tops, square=None):
+        """Outlines with their roofs (m above sea level), from any thread. square: the one they fill."""
+        rows = []
+        for shape, top in zip(shapes, tops):
+            if top == top:   # no height there: nothing to show
+                p = np.concatenate(shape)
+                rows.append((p[:, 0].min(), p[:, 0].max(), p[:, 1].min(), p[:, 1].max(), round(float(top), 1), pack(shape)))
+        with self.lock:
+            first, db = self.count + 1, self.db
+            db.execute("BEGIN")
+            try:
                 db.executemany("INSERT INTO idx VALUES(?,?,?,?,?)", ((first + i, *map(float, r[:4])) for i, r in enumerate(rows)))
                 db.executemany("INSERT INTO b VALUES(?,?,?)", ((first + i, r[4], r[5]) for i, r in enumerate(rows)))
+                if square is not None:
+                    db.execute("INSERT INTO done VALUES(?)", (square,))
                 db.execute("COMMIT")
-        fill(add)
-        db.executemany("INSERT INTO meta VALUES(?,?)", (
-            ("source", CREDIT), ("cell_deg", "0.0025"), ("count", str(count[0])), ("built", time.strftime("%Y-%m-%d %H:%M")),
+            except BaseException:   # disk full: this square is asked for again next time
+                if db.in_transaction:
+                    db.execute("ROLLBACK")
+                raise
+            self.count += len(rows)
+
+    def finish(self):
+        """Put the file in its place. Returns how many outlines it holds."""
+        self.db.executemany("INSERT INTO meta VALUES(?,?)", (
+            ("source", CREDIT), ("cell_deg", "0.0025"), ("count", str(self.count)), ("built", time.strftime("%Y-%m-%d %H:%M")),
             ("heights", "m above sea level"), ("build_id", f"{time.time_ns():x}")))
-        db.close()
-        forget(area_id)   # Windows cannot replace an open file
-        if count[0]:
-            tmp.replace(path(area_id))
+        self.db.execute("DROP TABLE done")
+        self.db.close()
+        forget(self.area_id)   # Windows cannot replace an open file
+        file = path(self.area_id)
+        if self.count:
+            areas.replace(self.tmp, file)
         else:
-            path(area_id).unlink(missing_ok=True)
-    finally:
-        db.close()
-        tmp.unlink(missing_ok=True)
-    mb = path(area_id).stat().st_size / 1e6 if count[0] else 0
-    areas.update(area_id, outlines=count[0], outlines_mb=round(mb, 1), outlines_t=time.time())
-    return count[0]
+            file.unlink(missing_ok=True)
+            self.tmp.unlink(missing_ok=True)
+        mb = file.stat().st_size / 1e6 if self.count else 0
+        areas.update(self.area_id, outlines=self.count, outlines_mb=round(mb, 1), outlines_t=time.time())
+        return self.count
 
 
 # ---------------------------------------------------------------- map and mouse
@@ -236,6 +289,7 @@ def forget(area_id):
 def remove(area_id):
     forget(area_id)
     path(area_id).unlink(missing_ok=True)
+    unfinished(area_id).unlink(missing_ok=True)
 
 
 def _city(area_id):

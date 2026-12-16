@@ -53,3 +53,29 @@ test("building outlines are cut out where the city data is, and never cut the sq
     assert.equal(wouldMask(buildingLayers.outlines, "openbuildings"), false);
     for (const o of [["openbuildings"], ["all"]]) { order(o); assert.deepEqual(masks("outlines"), []); assert.deepEqual(masks("openbuildings"), []); }
 });
+
+test("a layer drawn again asks for squares of whole zoom levels, and for none below its minZoom", () => {
+    const asked = [], L = { Util: { template: u => u } };
+    // Leaflet's GridLayer as far as redraw() goes; its own redraw() does not round (1.9.4)
+    assert.match(file("static/leaflet.js"), /redraw:function\(\)\{[^}]*_clampZoom\(this\._map\.getZoom\(\)\)/);
+    assert.match(file("static/leaflet.js"), /_setView:function\(t,e,i,n\)\{var o=Math\.round\(e\)/);
+    L.GridLayer = function () {};
+    L.GridLayer.prototype = {
+        redraw() { asked.push(this._map.getZoom()); },
+        _removeAllTiles() { asked.length = 0; },
+        _setView(center, zoom) {
+            const z = Math.round(zoom), on = z >= this.options.minZoom && z <= this.options.maxZoom ? z : undefined;
+            if (on !== this._tileZoom) { this._tileZoom = on; if (on !== undefined) asked.push(on); }
+        },
+    };
+    L.GridLayer.extend = own => Object.assign(Object.create(L.GridLayer.prototype), own);
+    const ctx = vm.createContext({ L, map: {} });
+    vm.runInContext(part("const BuildingTiles = ", "let appliedOrder") + "this.layer = BuildingTiles;", ctx);
+    const { layer } = ctx;
+    layer.options = { minZoom: 14.5, maxZoom: 22 };
+    for (const [zoom, want] of [[15.5, [16]], [15.5, [16]], [16, [16]], [14.5, [15]], [14, []], [12.5, []]]) {
+        layer._map = { getZoom: () => zoom, getCenter: () => null };
+        layer.redraw();
+        assert.deepEqual(asked, want, `zoom ${zoom}`);
+    }
+});

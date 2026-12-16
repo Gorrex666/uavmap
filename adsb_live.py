@@ -74,6 +74,21 @@ def payload_time(payload):
     return t / 1000 if t >= 100_000_000_000 else t
 
 
+CLOCK_OK_S = 3   # this computer's clock may be off by this much before it is corrected for
+
+
+def clock_ahead(headers, received):
+    """Seconds this computer's clock is ahead of the network's (negative: behind), from the answer's
+    Date header; 0 when it is about right or not known. A clock 15 s fast made every position look
+    older than expire_after_ms: no aircraft at all."""
+    try:
+        sent = parsedate_to_datetime(headers["Date"]).timestamp() + (first_int(headers.get("Age")) or 0)
+    except (TypeError, ValueError, KeyError, AttributeError, OverflowError, OSError):
+        return 0
+    ahead = received - sent
+    return ahead if abs(ahead) > CLOCK_OK_S else 0
+
+
 def merge(answers, now):
     """One readsb payload from several answers [(payload, received wall time)], at wall time now.
     Each row's seen_pos is made relative to now (its answer's own age added); for an aircraft in
@@ -366,9 +381,13 @@ def fetch_raw(center, settings, provider="adsb.fi"):
     payload = json.loads(body)
     if provider in CONVERT:
         payload = CONVERT[provider](payload)
+    received = time.time()
     if payload_time(payload) is None or not isinstance(payload.get("ac"), list):
         raise ValueError("not an aircraft answer")
-    return payload, time.time()
+    ahead = clock_ahead(_links[provider].headers, received)
+    if ahead:   # the answer's time, by this computer's clock
+        payload = dict(payload, now=payload_time(payload) + ahead)
+    return payload, received
 
 
 def fetch(center, settings, hidden=None, provider="adsb.fi"):

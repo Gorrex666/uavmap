@@ -401,8 +401,14 @@ window.ADSB = (() => {
         const shown = labelled(m.a, p);
         const previous = marker.getLatLng();
         if (previous.lat !== p.lat || previous.lng !== p.lon) marker.setLatLng([p.lat, p.lon]);
-        const appearance = icon(shown, m.settings);
-        if (marker.options.icon.options.html !== appearance.html) marker.setIcon(L.divIcon(appearance));
+        // between two reports only the bearing in the label changes, in whole degrees: every screen
+        // frame comes here, so the label is not put together again for nothing
+        const bearing = shown.bearing === null ? null : Math.round(shown.bearing);
+        if (bearing !== m.bearing) {
+            m.bearing = bearing;
+            const appearance = icon(shown, m.settings);
+            if (marker.options.icon.options.html !== appearance.html) marker.setIcon(L.divIcon(appearance));
+        }
         return p.moving;
     }
 

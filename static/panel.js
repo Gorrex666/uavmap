@@ -49,6 +49,14 @@ window.TelemetryPanel = (() => {
     : Number(v).toLocaleString(undefined, { minimumFractionDigits: d, maximumFractionDigits: d });
   const deg = v => v === null || v === undefined ? '—' : String(Math.round(v) % 360).padStart(3, '0') + '°';
   const has = v => v !== null && v !== undefined;
+  // A message from /stream: the app says how old the position and the link numbers are, and from then on
+  // their age is counted here with a clock that cannot jump (the computer's own may be corrected in flight)
+  function stamp(u) {
+    const now = performance.now() / 1000;
+    for (const k of ['pos', 'link']) u[k + '_at'] = has(u[k + '_age']) ? now - u[k + '_age'] : null;
+    return u;
+  }
+  const age = (u, k) => has(u[k + '_at']) ? performance.now() / 1000 - u[k + '_at'] : Infinity;   // s; Infinity = never came
 
   function distBearing(lat1, lon1, lat2, lon2) {
     const R = 6371000, r = Math.PI / 180;
@@ -240,9 +248,9 @@ window.TelemetryPanel = (() => {
       if (opts.onFold) opts.onFold(f);
     }
 
-    function link(u, up, now) {
+    function link(u, up) {
       const lq = up ? u.lq_up : u.lq_down;
-      const fresh = has(lq) && now - (u.link_time || 0) < 5;
+      const fresh = has(lq) && age(u, 'link') < 5;
       const rssi = up ? u.rssi_up_dbm : u.rssi_down_dbm, snr = up ? u.snr_up : u.snr_down;
       const pfdStyle = style === 'pfd';
       // pfd style: signal (dBm) big, LQ and SNR small; classic: LQ big, RSSI and SNR small
@@ -269,12 +277,11 @@ window.TelemetryPanel = (() => {
       last = u;
       if (u && u.stream_hz) canvas.title = pfdCanvas.title =   // the app updates when flight data arrives
         `Updated ${u.stream_hz} times a second: each time the radio sends attitude/heading or GPS (position, altitude, speed). Limit: config.ini hud_max_rate`;
-      const now = Date.now() / 1000;
       const src = { replay: 'recording', usb: 'radio (USB)', udp: 'radio (WiFi)', demo: 'simulator' }[u && u.source] || 'radio';
       let msg = '';
       if (!u) msg = 'App not reachable';
       else if (!u.connected) msg = `No telemetry from ${src}`;
-      else if (u.pos_time && now - u.pos_time > STALE_S && u.source !== 'replay') msg = `STALE: no new position for ${Math.round(now - u.pos_time)} s`;
+      else if (u.pos_time && age(u, 'pos') > STALE_S && u.source !== 'replay') msg = `STALE: no new position for ${Math.round(age(u, 'pos'))} s`;
       const replaying = !msg && u && u.source === 'replay';
       q('msg').textContent = replaying ? 'REPLAY · not live' : msg;
       q('msg').style.display = msg || replaying ? 'block' : 'none';
@@ -290,7 +297,7 @@ window.TelemetryPanel = (() => {
       q('fm').title = why && !u.armed ? why[1] : '';
       q('st').textContent = has(u.armed) ? (u.armed ? 'ARMED' : 'disarmed') : '';
       q('st').className = 'st ' + (u.armed ? 'armed' : 'disarmed');
-      link(u, true, now); link(u, false, now);
+      link(u, true); link(u, false);
 
       q('hdg').textContent = deg(u.heading_deg);
       if (has(u.home_lat) && has(u.lat)) {
@@ -356,5 +363,5 @@ window.TelemetryPanel = (() => {
     }
     return { update, setFolded, setInvert, setScale, setTarget, head: q('head') };
   }
-  return { create };
+  return { create, stamp, age };
 })();

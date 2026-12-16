@@ -26,6 +26,7 @@ state = {"seq": 0, "time": None, "connected": False, "lat": None, "lon": None,
          "lq_up": None, "lq_down": None, "rssi_up_dbm": None, "snr_up": None,
          "rssi_down_dbm": None, "snr_down": None, "tx_mw": None, "rf_mode": None, "link_time": None}
 DATA = [k for k in state if k not in ("seq", "time", "demo", "source")]
+came = {"pos": None, "link": None}   # time.monotonic() of the last position and link numbers
 
 
 def reset(source):
@@ -35,6 +36,7 @@ def reset(source):
             state[k] = None
         state["connected"] = False
         state["source"] = source
+        came.update(pos=None, link=None)
     publish()
 
 
@@ -55,17 +57,31 @@ def publish(**values):
         if FLIGHT_KEYS & values.keys():
             flight["seq"] += 1
         state.update(values)
+        for k in came:
+            if k + "_time" in values:
+                came[k] = time.monotonic()
         state["seq"] += 1
         state["time"] = time.time()  # when the feed last got an update
         lock.notify_all()
 
 
+def snapshot(**more):
+    """Under the lock: the state for a page, with the age (s) of the position and the link numbers. The
+    page must not work them out from pos_time: after the computer's clock was set back, an old position
+    would not show as old (STALE) until the clock had caught up."""
+    now = time.monotonic()
+    ages = {k + "_age": None if t is None else round(now - t, 2) for k, t in came.items()}
+    return json.dumps({**state, **ages, **more})
+
+
 def stream_wait(seen, seen_flight, sent):
     """Under the lock: wait until the next page update is due (or 5 s for a keepalive).
+    sent: time.monotonic() of the last one. Not time.time(): when the computer's clock was set back
+    (it got internet, in flight too) the page got nothing until it had caught up.
     Returns (changed, seq, flight seq)."""
-    give_up = time.time() + 5
+    give_up = time.monotonic() + 5
     while True:
-        now = time.time()
+        now = time.monotonic()
         fl, ch = flight["seq"] != seen_flight, state["seq"] != seen
         if (fl and now - sent >= 1 / STREAM_MAX_HZ) or (ch and now - sent >= 1 / STREAM_MIN_HZ):
             return True, state["seq"], flight["seq"]
@@ -104,23 +120,23 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == "/latest":
             with lock:
-                body = json.dumps(state)
+                body = snapshot()
             self.start("application/json")
             self.wfile.write(body.encode())
         elif self.path == "/stream":
             self.start("text/event-stream")
             seen = seen_flight = -1
-            sent = 0.0
+            sent = float("-inf")
             times = []   # when the last updates went out: the rate shown on the panel
             try:
                 while True:
                     with lock:
                         changed, seen, seen_flight = stream_wait(seen, seen_flight, sent)
                         if changed:
-                            sent = time.time()
+                            sent = time.monotonic()
                             times = [t for t in times if sent - t < 2] + [sent]
                             hz = round((len(times) - 1) / (times[-1] - times[0])) if len(times) > 2 else None
-                            body = json.dumps({**state, "stream_hz": hz})
+                            body = snapshot(stream_hz=hz)
                     msg = f"data: {body}\n\n" if changed else ": keepalive\n\n"
                     self.wfile.write(msg.encode())
                     self.wfile.flush()

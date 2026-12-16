@@ -29,8 +29,8 @@ function traceSend(bye) {
     .catch(() => { /* app stopped */ });
 }
 setInterval(() => {
-  if (typeof wpDragging !== 'undefined' && wpDragging && Date.now() - lastDragEvent > 10000) {
-    trace('drag_stuck', { since_s: Math.round((Date.now() - lastDragEvent) / 1000), from: 'watchdog' });
+  if (typeof wpDragging !== 'undefined' && wpDragging && performance.now() - lastDragEvent > 10000) {
+    trace('drag_stuck', { since_s: Math.round((performance.now() - lastDragEvent) / 1000), from: 'watchdog' });
     dragFinished();
     if (M) render();
   }
@@ -57,7 +57,7 @@ let documentId = 0, selectionId = 0, flushPopup = null;
 const editErrors = new Map();
 let wpPopupRefresh = null;   // the open waypoint popup's clearance update (set by wpPopup)
 let missionName = null;   // file name for Save
-let wpDragging = false, renderAfterDrag = false, lastDragEvent = 0;
+let wpDragging = false, renderAfterDrag = false, lastDragEvent = -1e9;
 let dragWaiters = [];
 function dragEnded() { return wpDragging ? new Promise(r => dragWaiters.push(r)) : Promise.resolve(); }
 function dragFinished() { wpDragging = false; dragWaiters.splice(0).forEach(f => f()); }
@@ -271,8 +271,8 @@ function exactProfile() {
 }
 
 function render() {
-  if (wpDragging && Date.now() - lastDragEvent > 10000) {   // drag end never arrived
-    trace('drag_stuck', { since_s: Math.round((Date.now() - lastDragEvent) / 1000), from: 'render' });
+  if (wpDragging && performance.now() - lastDragEvent > 10000) {   // drag end never arrived
+    trace('drag_stuck', { since_s: Math.round((performance.now() - lastDragEvent) / 1000), from: 'render' });
     dragFinished();
   }
   const t0 = performance.now();
@@ -347,7 +347,7 @@ function renderNow() {
     const n = [0, 1, 2].map(c => M.pts.filter(p => p.cov === c).length), pct = k => Math.round(100 * n[k] / M.pts.length);
     if (!M.city) line('City data not installed: Open Buildings only');
     else if (src !== 'ob') line(`Buildings: city data ${pct(2)}%, city edge (highest of both) ${pct(1)}%, Open Buildings ${pct(0)}% of route`);
-    const sus = Math.max(0, ...M.pts.filter(p => p.cov && src !== 'ob').map(p => p.suspect || 0), (src !== 'ob' && LOS && LOS.suspect) || 0);
+    const sus = src === 'ob' ? 0 : M.pts.reduce((m, p) => (p.cov && p.suspect > m ? p.suspect : m), (LOS && LOS.suspect) || 0);
     if (sus) line(`Check: city data has a ${Math.round(sus)} m structure near the route (probably a data error, kept to be safe)`);
   }
   if (M.edit_wps) line('JUMP route shown in execution order. Repeated visits use the same waypoint number. Infinite loops show one repeated cycle.');
@@ -816,7 +816,7 @@ function problem(u) {
   const from = SRC_NAME[u.source] || 'radio';
   if (!u.connected) return `No telemetry from the ${from}`;
   if (u.lat === null || u.alt_asl_m === null) return `No position from the ${from} yet`;
-  const age = Date.now() / 1000 - u.pos_time;
+  const age = TelemetryPanel.age(u, 'pos');
   if (age > STALE_S && u.source !== 'replay') return `STALE: no new position for ${Math.round(age)} s`;
   if (u.fix === null || u.fix < 3) return 'No 3D GPS fix';
   return null;
@@ -1083,9 +1083,9 @@ function drawTarget() {
     targetMark = L.marker([target.lat, target.lon], { icon: TARGET_ICON, draggable: true, keyboard: false, zIndexOffset: 950 })
       .bindTooltip('Target: drag to move it, right-click it to remove it (right-click the map moves it there)',
                    { direction: 'top', offset: [0, -14] })
-      .on('dragstart', () => { lastDragEvent = Date.now(); })
-      .on('drag', () => { lastDragEvent = Date.now(); })
-      .on('dragend', () => { lastDragEvent = Date.now(); const ll = targetMark.getLatLng(); setTarget({ lat: ll.lat, lon: ll.lng }); })
+      .on('dragstart', () => { lastDragEvent = performance.now(); })
+      .on('drag', () => { lastDragEvent = performance.now(); })
+      .on('dragend', () => { lastDragEvent = performance.now(); const ll = targetMark.getLatLng(); setTarget({ lat: ll.lat, lon: ll.lng }); })
       .on('click', e => L.DomEvent.stopPropagation(e))
       .on('contextmenu', e => { if (e.originalEvent) e.originalEvent.preventDefault(); setTarget(null); })
       .addTo(map);
@@ -1105,8 +1105,8 @@ function locate() {
   noteCourse(u);   // the route matching uses it: either part may run first
   const r = located = { u, M, bad: problem(u), best: null, onRoute: null, onGraph: null, text: '', color: undefined };
   if (r.bad) { r.text = r.bad; return r; }
-  const age = Math.max(0, Math.round(Date.now() / 1000 - u.pos_time));
-  const lq = u.lq_up !== null && u.lq_up !== undefined && Date.now() / 1000 - u.link_time < 5 ? `Radio LQ ${u.lq_up}%. ` : '';
+  const age = Math.max(0, Math.round(TelemetryPanel.age(u, 'pos')));
+  const lq = u.lq_up !== null && u.lq_up !== undefined && TelemetryPanel.age(u, 'link') < 5 ? `Radio LQ ${u.lq_up}%. ` : '';
   const tag = (u.demo ? 'SIMULATED. ' : '') + `Fix ${age} s old. ` + lq;
   // UAV altitude straight from the GPS: height above sea level (drifts: see the ± error)
   const asl = u.alt_asl_m;
@@ -1624,6 +1624,15 @@ async function switchSegment(n) {
   analyze(false);
 }
 $('missionSel').onchange = () => switchSegment(+$('missionSel').value);
+// The same file again, changed meanwhile in another program: browsers only report a choice that differs
+// from the last one, so the box is emptied when it opens (and gets its file back on Cancel).
+let fileBefore = null;
+$('file').onclick = () => {
+  fileBefore = new DataTransfer();   // a copy: the box empties its own list
+  for (const f of $('file').files) fileBefore.items.add(f);
+  $('file').value = '';
+};
+$('file').oncancel = () => { if (fileBefore?.files.length) $('file').files = fileBefore.files; };
 $('file').onchange = async () => {
   const file = $('file').files[0];
   if (!file) return;
@@ -1735,7 +1744,7 @@ function losPillSet(state, info = {}) {
   P.bar.classList.toggle('ind', state === 'wait');
   if (state === 'wait') { P.txt.textContent = 'EE…'; P.bar.style.width = ''; }
   if (state === 'run') { const pc = info.total ? Math.floor(100 * info.done / info.total) : 0; P.txt.textContent = pc + '%'; P.bar.style.width = pc + '%'; P.el.title = 'Line of sight: ' + losProgressText(info); return; }
-  if (state === 'done') { P.txt.textContent = `✓ ${Math.round((performance.now() - P.t0) / 1000)} s`; P.bar.style.width = '100%'; P.hideAt = Date.now() + LOS_PILL_DONE_MS; }
+  if (state === 'done') { P.txt.textContent = `✓ ${Math.round((performance.now() - P.t0) / 1000)} s`; P.bar.style.width = '100%'; P.hideAt = performance.now() + LOS_PILL_DONE_MS; }
   if (state === 'fail') { P.txt.textContent = 'failed'; P.bar.style.width = '0'; P.el.title = 'Line of sight failed: ' + (info.msg || ''); }
   else P.el.title = 'Line of sight calculation';
 }
@@ -1755,7 +1764,7 @@ function losProgressText(p) {
 }
 function losPillStart(t) { losPill.t0 = performance.now(); losPill.ticket = t; losPillSet('wait'); }
 function losPillEnd(t, err) { if (t === losPill.ticket) losPillSet(err ? 'fail' : 'done', { msg: err }); }
-setInterval(() => { if (losPill.state === 'done' && Date.now() > losPill.hideAt) losPillSet('idle'); }, 500);
+setInterval(() => { if (losPill.state === 'done' && performance.now() > losPill.hideAt) losPillSet('idle'); }, 500);
 // while the line of sight is calculated on the server, show how far it got
 let pollingLos = false;
 setInterval(async () => {
@@ -1778,10 +1787,10 @@ $('sethome').onclick = () => {
   $('sethome').textContent = picking ? 'Click the map…' : 'Set home on map';
   $('map').classList.toggle('picking', picking);
 };
-let pickedAt = 0;
+let pickedAt = -1e9;
 map.on('click', e => {
   if (!picking) return;
-  pickedAt = Date.now();   // this click sets home: no building popup for it
+  pickedAt = performance.now();   // this click sets home: no building popup for it
   setHomeAt(e.latlng);
 });
 async function setHomeAt(ll) {
@@ -2079,7 +2088,7 @@ map.on('mousemove', e => {
 // close them with their ✕. A double click (adds a waypoint) makes no popup.
 let lastMapClick = 0;
 map.on('click', async e => {
-  if (picking || Date.now() - pickedAt < 500 || wpDragging || Date.now() - lastDragEvent < 500) return;   // not the end of a waypoint drag
+  if (picking || performance.now() - pickedAt < 500 || wpDragging || performance.now() - lastDragEvent < 500) return;   // not the end of a waypoint drag
   const t0 = lastMapClick = performance.now();
   const src = roofSources(e.latlng);
   if (hasCity && map.hasLayer(cityLayer)) src.city = src.city || map.getZoom() < 15;   // as before: any zoom
@@ -2309,6 +2318,20 @@ const BuildingTiles = L.GridLayer.extend({
     for (const t of Object.values(this._tiles || {})) this._cancelTile(t);
     L.GridLayer.prototype.onRemove.call(this, map);
   },
+  // Leaflet's own redraw() asks for squares of the zoom as it is: 15.5, which do not exist (the map went
+  // black at every half step), and also below minZoom. _setView() rounds it and keeps to minZoom.
+  redraw() {
+    if (!this._map) return this;
+    this._removeAllTiles();
+    this._tileZoom = undefined;
+    this._setView(this._map.getCenter(), this._map.getZoom());
+    return this;
+  },
+  setUrl(url) {
+    if (url === this._url) return;
+    this._url = url;
+    if (this._map) this.redraw();
+  },
   _cancelTile(e) {
     const job = (e.tile || e.el || {})._load;
     if (!job) return;
@@ -2406,7 +2429,7 @@ function setOutlines(stamp) {   // from /api/areas: changes when outlines were d
   if (stamp === outlineStamp) return;
   const had = outlineStamp !== null;
   outlineStamp = stamp;
-  outlineLayer._url = '/outlines/{z}/{x}/{y}.png?v=' + stamp;
+  if (stamp !== null) outlineLayer.setUrl('/outlines/{z}/{x}/{y}.png?v=' + stamp);
   if (stamp === null) {
     if (map.hasLayer(outlineLayer)) map.removeLayer(outlineLayer);
     layerControl.removeLayer(outlineLayer);
@@ -2415,7 +2438,7 @@ function setOutlines(stamp) {   // from /api/areas: changes when outlines were d
     buildingLayers.outlines = outlineLayer;
     layerControl.addOverlay(outlineLayer, 'Building outlines (downloaded areas)');
     if (buildingOrder[0] === 'all' || buildingOrder.includes('openbuildings')) outlineLayer.addTo(map);
-  } else if (map.hasLayer(outlineLayer)) outlineLayer.redraw();
+  }
 }
 function applyCityInfo(i) {   // at start, and after building data is installed or removed
   hasCity = !!i.city; groundGrid = !!i.ground_grid;
@@ -2449,16 +2472,29 @@ function applyCityInfo(i) {   // at start, and after building data is installed 
   }
   setLegend();
 }
-request('/api/info').then(i => {
-  applyCityInfo(i);
-  return request('/api/overlay');
-}).then(o => {
+// The Open Buildings picture comes straight from Google, at an address that is good for a few hours. With
+// the page open for longer its squares stop coming: then a new address is asked for (not within
+// ROOFS_FRESH_MS of the last one: those squares fail for another reason, like no internet).
+const ROOFS_FRESH_MS = 30 * 60000;
+let roofsAskedAt = -1e9;
+async function loadRoofs() {
+  roofsAskedAt = performance.now();
+  const o = await request('/api/overlay');
   if (!o || !o.url) return;
+  const old = buildingLayers.openbuildings;
+  if (old) { old.setUrl(o.url); return; }
   const roofs = new BuildingTiles(o.url, 'openbuildings', { opacity: .85, maxZoom: MAP_MAX_ZOOM, maxNativeZoom: 20, keepBuffer: 2,
     zIndex: Z_OPEN_BUILDINGS, attribution: 'Google Earth Engine' });   // under the city buildings
+  roofs.on('tileerror', () => {
+    if (navigator.onLine !== false && performance.now() - roofsAskedAt > ROOFS_FRESH_MS) loadRoofs().catch(e => console.warn('Roof overlay:', e.message));
+  });
   buildingLayers.openbuildings = roofs;
   layerControl.addOverlay(roofs, 'Open Buildings roof height (m ASL)');
   showBuildingLayers();
+}
+request('/api/info').then(i => {
+  applyCityInfo(i);
+  return loadRoofs();
 }).catch(e => console.warn('Roof overlay:', e.message));
 map.on('zoomend overlayadd overlayremove', setLegend);
 setDark();
@@ -2571,7 +2607,7 @@ const areaLayer = L.layerGroup();      // the downloaded areas: dashed boxes and
 const areaJobLayer = L.layerGroup().addTo(map);   // the box being downloaded
 const AREA_PAD_M = 500;   // "This mission's area": this much more on every side of home and the route
 let areaBox = null, areaPending = null, areaPoll = null, areaWas = null, areaDrawing = false;
-let areasShown = false, areaShownAt = 0, areaList = [], areaRects = {};
+let areasShown = false, areaShownAt = -1e9, areaList = [], areaRects = {};
 const AreaLegend = L.Control.extend({
   options: { position: 'bottomleft' },
   onAdd() {
@@ -2764,13 +2800,13 @@ $('areago').onclick = async () => {
 $('areaback').onclick = () => { areaClearBox(); $('areajob').textContent = ''; };
 $('areastop').onclick = async () => { try { await areaPostJson({ op: 'cancel' }); } catch (e) { /* refreshed below */ } areaRefresh(); };
 $('areashow').onclick = async () => {   // the switch: saved in config.ini [map] show_areas
-  areasShown = !areasShown; areaShownAt = Date.now(); areaVisible();
+  areasShown = !areasShown; areaShownAt = performance.now(); areaVisible();
   try { await request('/api/map_layers', { method: 'POST', headers: { 'Content-Type': 'application/json' },
                                            body: JSON.stringify({ show_areas: areasShown }) }); }
   catch (e) { $('areajob').textContent = 'Not saved: ' + e.message; }
 };
 function areaShowFromConfig(v) {   // config.ini, every 2 s; a click just now wins until it is saved
-  if (typeof v !== 'boolean' || Date.now() - areaShownAt < 4000 || v === areasShown) return;
+  if (typeof v !== 'boolean' || performance.now() - areaShownAt < 4000 || v === areasShown) return;
   areasShown = v; areaVisible();
 }
 areaRefresh();
@@ -2829,21 +2865,21 @@ tpanel.update(null);
 // waypoint_max_rate). The last two cost the browser about 6 ms of drawing each on a slow
 // notebook. The telemetry panel updates on every message.
 const liveParts = {
-  uav: { ms: 1000 / 30, timer: null, last: 0, run: liveUav },
-  map: { ms: 1000 / 10, timer: null, last: 0, run: liveMap },
-  next: { ms: 1000 / 30, timer: null, last: 0, run: liveNext },
+  uav: { ms: 1000 / 30, timer: null, last: -1e9, run: liveUav },
+  map: { ms: 1000 / 10, timer: null, last: -1e9, run: liveMap },
+  next: { ms: 1000 / 30, timer: null, last: -1e9, run: liveNext },
 };
 function liveSoon(parts = Object.values(liveParts)) {
   for (const part of parts) {
     if (part.timer) continue;
-    const wait = Math.max(0, part.ms - (Date.now() - part.last));
-    part.timer = setTimeout(() => { part.timer = null; part.last = Date.now(); part.run(); }, wait);
+    const wait = Math.max(0, part.ms - (performance.now() - part.last));   // not Date.now(): that can jump back
+    part.timer = setTimeout(() => { part.timer = null; part.last = performance.now(); part.run(); }, wait);
   }
 }
 const feed = new EventSource('/stream');
 feed.onmessage = e => {
   const was = uav;
-  uav = JSON.parse(e.data);
+  uav = TelemetryPanel.stamp(JSON.parse(e.data));
   tpanel.update(uav);
   // the map only needs a new GPS position (or the link coming and going): not battery or link numbers
   if (!was || uav.pos_time !== was.pos_time || uav.connected !== was.connected || uav.source !== was.source) liveSoon();
@@ -2905,8 +2941,11 @@ async function telLoad() {
 }
 // ---- replay of recorded flights ----
 const fmtT = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
-let replayActive = false, replayFile = null, replayNotice = '', rDragging = false, recList = '';
+let replayActive = false, replayFile = null, replayNotice = '', rDragging = false, recList = '', recAsked = null, recAskedAt = -1e9;
 async function refreshRecordings(selected) {
+  // called on every step of the timeline: the app opens every recording for this list
+  if (selected === recAsked && performance.now() - recAskedAt < 5000) return;
+  recAsked = selected; recAskedAt = performance.now();
   let list = [];
   try { list = await (await fetch('/api/recordings')).json(); } catch (e) { return; }
   const key = JSON.stringify(list) + selected;
@@ -3056,13 +3095,13 @@ function drawWps(wps) {
       .bindTooltip('WP' + (i + 1) + (w.at_home ? ' (flown to home)' : ''), { direction: 'top', offset: [0, -8] }).addTo(routeLayer);
     let line = null;
     mk.on('dragstart', () => {
-      wpDragging = true; lastDragEvent = Date.now();
+      wpDragging = true; lastDragEvent = performance.now();
       trace('drag_start', { wp: i + 1 });
       map.closePopup();
       line = L.polyline([], { color: '#fff', weight: 2, dashArray: '5 5', interactive: false }).addTo(map);
     });
     mk.on('drag', e => {
-      lastDragEvent = Date.now();
+      lastDragEvent = performance.now();
       const p = [];
       if (i > 0) p.push([wps[i - 1].lat, wps[i - 1].lon]);
       p.push(e.latlng);
@@ -3488,7 +3527,7 @@ document.addEventListener('keydown', e => {
 document.addEventListener('pointerdown', e => {
   if ($('mapmenu').hidden || $('mapmenu').contains(e.target)) return;
   closeMapMenu();
-  pickedAt = Date.now();   // this click only closes the menu: no roof popup
+  pickedAt = performance.now();   // this click only closes the menu: no roof popup
 }, true);
 map.on('movestart zoomstart resize', closeMapMenu);
 window.addEventListener('blur', closeMapMenu);

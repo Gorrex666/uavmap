@@ -363,7 +363,7 @@ OB_EE_TIMEOUT_S = 8      # a mouse readout waits this long for Earth Engine
 OB_EE_PAUSE_S = 30       # after no answer: don't ask again for this long (offline: no waiting on every move)
 _ob_lock = threading.Lock()
 _ob_pool = ThreadPoolExecutor(2, thread_name_prefix="ob_at")
-_ob_ee_pause = [0.0]
+_ob_ee_pause = [0.0]     # time.monotonic()
 
 
 def ob_at(lon, lat, ee_ok=True, near=None):
@@ -396,7 +396,7 @@ def ob_at(lon, lat, ee_ok=True, near=None):
     outside = "not in a downloaded area"
     if not ee_ok:
         raise ValueError(f"{outside}, and Earth Engine is not available")
-    if time.time() < _ob_ee_pause[0]:
+    if time.monotonic() < _ob_ee_pause[0]:
         raise ValueError(f"{outside}, and Earth Engine did not answer just now (offline?)")
 
     def ask():
@@ -409,7 +409,7 @@ def ob_at(lon, lat, ee_ok=True, near=None):
     try:
         res = _ob_pool.submit(ask).result(timeout=OB_EE_TIMEOUT_S)
     except Exception as e:
-        _ob_ee_pause[0] = time.time() + OB_EE_PAUSE_S
+        _ob_ee_pause[0] = time.monotonic() + OB_EE_PAUSE_S
         why = "no answer" if isinstance(e, (TimeoutError, FutureTimeout)) else type(e).__name__
         raise ValueError(f"{outside}, and Earth Engine did not answer ({why}; offline?)") from e
     r, g = res.get("roof"), res.get("ground")
@@ -1422,13 +1422,13 @@ def line_of_sight(text, fake=False, home=None, progress=None, alt_mode="auto", h
     t_ee = time.time() - t1
     t2 = time.time()
     workers = threads()
-    stats, city_profs, frame = {}, {}, None
+    stats, city_profs, outlines = {}, {}, None
     L = fast.lib() if device in ("auto", "cpu") else None   # gpu, shapely: asked for in config.ini
     kx = 111320 * math.cos(math.radians(h0["lat"]))
     if CITY and len(todo):
         note("rays", 0, len(todo))
         if L:
-            frame = fast.Frame(rays.edges_for(CITY), h0, kx, 110574.0)
+            outlines = fast.city_c(rays.edges_for(CITY))
             stats["device"] = "processor (fast library)"
         elif device == "shapely":
             area = CITY.area(h0, q.lon[todo], q.lat[todo], half_w)
@@ -1458,7 +1458,7 @@ def line_of_sight(text, fake=False, home=None, progress=None, alt_mode="auto", h
                    for i, m in zip(rows.tolist(), steps.tolist())]
             given = [np.concatenate([g[k] for g in got]) for k in (1, 0)]
         if L:
-            own, h, tallest = fast.rays(L, h0, kx, 110574.0, half_w, bm, lon, lat, D, steps, SUSPECT_M, frame,
+            own, h, tallest = fast.rays(L, h0, kx, 110574.0, half_w, bm, lon, lat, D, steps, SUSPECT_M, outlines,
                                         what == LOCAL, CITY.ground if what == LOCAL else None, given,
                                         CITY.cover_grid() if CITY else None)
             return los_profiles.Block(steps.astype(np.int32), los_profiles.ends(D), own, h, tallest, kind[rows])
