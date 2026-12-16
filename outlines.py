@@ -37,6 +37,9 @@ PART = 0.6         # the roof height: this part of the pixels inside the outline
 # in the pixels. 0.6 is as close as the pixels on average and less often too low, joined or not.
 
 _lock = threading.Lock()
+_low_lock = threading.Lock()   # the zoomed-out squares, see _area_tile()
+KEPT_ZOOM = 14     # up to here they hold thousands of buildings each: drawn once, then kept
+LOW = f"low{city.TILE_VERSION}"   # their table: another drawing, another table
 _open = {}         # area id -> City on its outlines file
 
 
@@ -265,13 +268,14 @@ class Store:
             ("heights", "m above sea level"), ("build_id", f"{time.time_ns():x}")))
         self.db.execute("DROP TABLE done")
         self.db.close()
-        forget(self.area_id)   # Windows cannot replace an open file
         file = path(self.area_id)
-        if self.count:
-            areas.replace(self.tmp, file)
-        else:
-            file.unlink(missing_ok=True)
-            self.tmp.unlink(missing_ok=True)
+        with _low_lock:
+            forget(self.area_id)   # Windows cannot replace an open file
+            if self.count:
+                areas.replace(self.tmp, file)
+            else:
+                file.unlink(missing_ok=True)
+                self.tmp.unlink(missing_ok=True)
         mb = file.stat().st_size / 1e6 if self.count else 0
         areas.update(self.area_id, outlines=self.count, outlines_mb=round(mb, 1), outlines_t=time.time())
         return self.count
@@ -287,8 +291,9 @@ def forget(area_id):
 
 
 def remove(area_id):
-    forget(area_id)
-    path(area_id).unlink(missing_ok=True)
+    with _low_lock:   # not while a square is being written into it
+        forget(area_id)
+        path(area_id).unlink(missing_ok=True)
     unfinished(area_id).unlink(missing_ok=True)
 
 
@@ -312,12 +317,66 @@ def stamp():
     return f"{zlib.crc32(' '.join(got).encode()):08x}" if got else None
 
 
+def _area_tile(m, z, x, y):
+    """One area's map square. Below city.MIN_ZOOM: the four of the next zoom made smaller. Up to KEPT_ZOOM
+    they are kept in the area's file (table LOW): the first zoomed-out one takes many of them."""
+    c = _city(m["id"])
+    if z > KEPT_ZOOM:
+        return city.tile_png(c, z, x, y)
+    with _low_lock:   # one at a time: the same squares are wanted by all of them
+        return _low(m, c, z, x, y)
+
+
+def _low(m, c, z, x, y):
+    try:
+        got = c.conn().execute(f"SELECT png FROM {LOW} WHERE z = ? AND x = ? AND y = ?", (z, x, y)).fetchone()
+        if got:
+            return got[0]
+    except sqlite3.OperationalError:   # none kept yet
+        pass
+    png = (city.tile_png(c, z, x, y) if z >= city.MIN_ZOOM
+           else city.low_tile(m["bbox"], z, x, y, lambda *at: _low(m, c, *at)))
+    try:
+        db = sqlite3.connect(f"file:{path(m['id']).as_posix()}?mode=rw", uri=True, timeout=5)   # rw: never a new file
+        try:
+            with db:
+                db.execute(f"CREATE TABLE IF NOT EXISTS {LOW}(z INTEGER, x INTEGER, y INTEGER, png BLOB, PRIMARY KEY(z, x, y)) WITHOUT ROWID")
+                db.execute(f"INSERT OR REPLACE INTO {LOW} VALUES(?,?,?,?)", (z, x, y, png))
+        finally:
+            db.close()
+    except sqlite3.Error:   # read-only or full disk: drawn again next time
+        pass
+    return png
+
+
+def warm():
+    """In the background, at start and after a download: the zoomed-out squares, so that the first look
+    from far away does not wait for them (about a minute for a large area, once)."""
+    for m in areas.metas():
+        if not m.get("outlines"):
+            continue
+        try:
+            todo = list(city.tiles_covering(m["bbox"], (city.MIN_ZOOM, *city.LOW_ZOOMS, KEPT_ZOOM)))
+            have = set()
+            try:
+                have = set(_city(m["id"]).conn().execute(f"SELECT z, x, y FROM {LOW}"))
+            except sqlite3.OperationalError:
+                pass
+            for at in todo:
+                if at not in have:
+                    t0 = time.monotonic()
+                    _area_tile(m, *at)
+                    time.sleep(min(1.0, time.monotonic() - t0))   # half of the time for the rest of the app
+        except (OSError, sqlite3.Error, ValueError):   # the area is being removed or replaced
+            continue
+
+
 def tile(z, x, y):
     """One map square (PNG): the outlines of every area there, the newest area on top."""
     from PIL import Image
     png = None
     for m in reversed(having(*city.tile_bounds(z, x, y))):
-        one = city.tile_png(_city(m["id"]), z, x, y)
+        one = _area_tile(m, z, x, y)
         if png is None:
             png = one
         else:

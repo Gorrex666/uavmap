@@ -496,6 +496,7 @@ def _run(bbox, name, area_id=None):
             area_id = download(bbox, name, progress=progress)
             _set(what="outlines", done=0, total=0, id=area_id)
         n = outlines.download(area_id, progress=progress, stopped=_stop.is_set)
+        threading.Thread(target=outlines.warm, daemon=True).start()
         _set(state="done", note=f"{n:,} building outlines." if n else
              "Google has no building outlines there: the map shows the heights as before.")
     except Stopped:

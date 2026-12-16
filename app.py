@@ -52,6 +52,7 @@ CACHE = DATA / "missions"
 # add a full copy, MBs each, for good). Opening one again as a mission moves it back to missions/.
 DRAFTS = CACHE / "drafts"
 KEEP_DRAFTS = 20
+SHAPE_POINTS = 2000   # marks of the radio obstacle list in one question (the page asks in parts)
 ADSB_FILES = {"/adsb.js": ("adsb.js", "application/javascript"), "/adsb.css": ("adsb.css", "text/css")}
 FILES = {"/": ("index.html", "text/html; charset=utf-8"),
          "/app.js": ("app.js", "text/javascript"),
@@ -351,7 +352,7 @@ class Handler(mwp_feed.Handler):
                               "/api/mission_edit", "/api/mission_export", "/api/trace",
                               "/api/buildings/download", "/api/buildings/remove", "/api/buildings/restore",
                               "/api/buildings/build", "/api/buildings/cancel", "/api/buildings/order", "/api/map_layers", "/api/adsb", "/api/config",
-                              "/api/areas")
+                              "/api/areas", "/api/building_shapes")
                 or self.headers.get("Content-Type") != "application/json"):
             return self.send_error(404)
         if self.path == "/api/buildings/download":
@@ -362,6 +363,23 @@ class Handler(mwp_feed.Handler):
                 return self.reply(*areas_post(json.loads(self.rfile.read(min(size, 10_000)))))
             except (ValueError, TypeError, AttributeError) as e:
                 return self.reply({"error": str(e)[:300]}, 400)
+        if self.path == "/api/building_shapes":   # which marks of the radio obstacle list are one building
+            import city
+            try:
+                size = int(self.headers.get("Content-Length", 0))
+                points = [(float(a), float(b), float(h)) for a, b, h in
+                          json.loads(self.rfile.read(min(size, 500_000)))["points"][:SHAPE_POINTS]]
+                if not all(-90 <= a <= 90 and -180 <= b <= 180 and math.isfinite(h) for a, b, h in points):
+                    raise ValueError("not a place")
+            except (ValueError, TypeError, KeyError) as e:
+                return self.reply({"error": str(e)[:300]}, 400)
+            data = analysis.CITY
+            if data is None:
+                return self.reply({"points": [None] * len(points), "shapes": []})
+            try:
+                return self.reply(city.building_shapes(data, points))
+            except sqlite3.Error as e:   # the data is being replaced
+                return self.reply({"error": str(e)[:200]}, 503)
         if self.path == "/api/buildings/remove":
             return self.reply(*buildings_remove())
         if self.path == "/api/buildings/restore":
@@ -667,6 +685,7 @@ def tidy_up():
             print(f"Old saved lines of sight packed: {saved / 1e6:.0f} MB of disk space free again.")
     except OSError as e:
         print("Old files not tidied up:", e)
+    outlines.warm()
 
 
 def read_los(stem, promote=False):
@@ -1001,6 +1020,22 @@ def tile(z, x, y, sock=None):
     f = city.tile_dir(key) / str(z) / str(x) / f"{y}.png" if kind else None
     if f and f.is_file():
         return f.read_bytes(), True
+    if z < city.MIN_ZOOM:   # zoomed out: the four of the next zoom, made smaller
+        class Gone(Exception):
+            pass
+
+        def part(*at):
+            png, _ = tile(*at, sock)
+            if png is None:
+                raise Gone
+            return png
+        try:
+            body = city.low_tile(analysis.CITY.bbox, z, x, y, part)
+        except Gone:
+            return None, False
+        if f:
+            save_tile(f, body)
+        return body, bool(f)
     slots = TILE_SLOTS
     if slots:
         while not slots.acquire(timeout=0.2):   # wait for a free worker; give up if the page did
@@ -1059,7 +1094,10 @@ def predraw():
         f = city.tile_dir(key) / str(z) / str(x) / f"{y}.png"
         if not f.is_file():   # the page may have asked for it meanwhile
             try:
-                body = PRE.submit(city.render_tile, z, x, y, GROUND_FILE, args.fake_obstacles, key).result()
+                if z < city.MIN_ZOOM:   # from the ones just drawn
+                    body = city.low_tile(c.bbox, z, x, y, lambda *t: f.parents[2].joinpath(str(t[0]), str(t[1]), f"{t[2]}.png").read_bytes())
+                else:
+                    body = PRE.submit(city.render_tile, z, x, y, GROUND_FILE, args.fake_obstacles, key).result()
             except Exception:   # workers stopped for new building data
                 return
             save_tile(f, body)

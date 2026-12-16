@@ -126,13 +126,21 @@ The box "Building data" in the page:
   Building outlines     the sharp shape of each building, from Google, on top of
                         the Open Buildings squares. They come with a new area.
                         For an area you already have: "+ outlines" in its row.
-                        You see them from zoom 15 on, also without internet.
+                        You see them at every zoom, also without internet. The
+                        first time, zoomed out, they take some seconds to appear.
+                        Stop, or closing the app, keeps what is already here:
+                        press "+ outlines" again and it goes on from there.
                         On / off: the layers button, top right of the map
 
 Outlines are for the map and the height at the mouse. The checks do not use
 them: they read the squares, as before. Google has outlines for Latin America,
-Africa and South and Southeast Asia. Some buildings have none: there you still
-see the squares.
+Africa and South and Southeast Asia. Many buildings have none (in Buenos Aires
+only 64 % of the roof area has one): there you still see the squares.
+
+Outlines and city data do not lie exactly on each other. It is not the map:
+Google drew them from satellite pictures, and those are a few metres off. In
+Buenos Aires: 2.5 m to the north in most of the city, 1 to 3.5 m to the east in
+the centre and the east. The squares are about 4 m off (north and west).
 
 Open Buildings is an estimate. Compared with the city data of Buenos Aires its
 roofs are 9 m too high on average. But 1 in 8 of the roof area 20 m or taller is
@@ -211,12 +219,21 @@ It is not the LQ your radio shows. These radios are in the menu:
   5.8G video     200 mW    2 + 3 dBi      -90 dBm
 Other numbers: RADIOS, near the top of static/app.js.
 
-"Worst for radio", top left of the map, lists the 3 buildings that spoil most of
-the route. For example "-32 dB  0.95 km  fly >= 658 m":
+"Worst for radio", top left of the map, lists the buildings that spoil the radio
+link, the worst first: as many as there are. For example
+"-32 dB  0.95 km  fly >= 658 m":
   -32 dB        how much signal that building takes away at its worst
   0.95 km       how much of the route is weak or lost because of it
   fly >= 658 m  the height with full signal everywhere behind it
 Click one to see its shadow on the map. Esc hides it.
+Each part of the route is counted for one building. A building that only blocks
+what others in the list already block is left out, and so is one that adds less
+than 20 m to such a part. In the city data a tower is many parts: the ones that
+touch, at least half as high as its top and within 30 m of it, are one building.
+Outside the city data, marks within 30 m of each other are one building.
+
+On the graph the flight line is orange where the link is weak, red where it is
+lost.
 
 The two grey lines on the graph (link lost, full signal) are exact down to 50 m
 below your planned altitude, and approximate below that

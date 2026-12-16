@@ -12,6 +12,23 @@ The 32-bit version can use at most 2 GB of memory on 32-bit Windows (4 GB on 64-
 
 ### New in VERSION
 
+- **Radio obstacles, one mark per building:** a tower could get two triangles, because the city data holds it in many parts. Now its parts are one building: one outline and one triangle on the map.
+- **The list is as long as needed:** it was always the worst 3. Now every building that blocks a part of the route is in it, the worst first. Each part of the route belongs to one building: one that only blocks what another one already blocks is left out.
+- **Weak and lost radio link on the graph:** orange and red on the green flight line.
+- **City buildings and outlines at every zoom:** zoomed out they went black (outlines below 14.5, city below 12.5). Open Buildings outlines of a downloaded area are there at every zoom too.
+
+### Fixed in VERSION
+
+- **Telemetry froze when the computer's clock was set back** during a flight (time sync), and an old position did not show as old. Also: no aircraft on the map when the clock was 15 s or more ahead.
+- At half zoom steps (14.5, 15.5...) the buildings went black after changing "Map shows".
+- The Open Buildings picture stopped after some hours with the page open.
+- Stop, an error or closing the app during an outlines download lost all of it. Now **+ outlines** goes on from there.
+- Opening the same mission file again after changing it elsewhere did nothing.
+- Odd characters in config.ini were damaged by the switches of the page.
+- A check needs up to 270 MB less memory, and short routes are done about 3 times faster. The results are the same.
+
+### New in 0.585
+
 - **Building outlines for Open Buildings:** in a downloaded area the map now shows the real shape of each building, on top of the 4 m squares. The shapes are Google's (Open Buildings v3, from 50 cm pictures; Latin America, Africa, South and Southeast Asia). Each one gets a roof height from the squares inside it, and the height at the mouse is the roof of the shape under it. New areas bring them along; for an area you already have, press **+ outlines** in its row (Building data box). From zoom 15, also without internet. The layers button switches them off.
 - **The checks did not change:** route check and line of sight read the squares, as before. Open Buildings is still an estimate: against the Buenos Aires city data most roofs are too high, and some tall ones too low. Use city data where you can.
 

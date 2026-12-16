@@ -44,7 +44,8 @@ The 10 m is the **Margin m** box. On the map the route is white (OK), orange (ca
 | Orange | The tallest thing near the route plus the margin: stay above it |
 | Dotted grey | Below it the radio link is lost |
 | Dashed grey | Above it the radio signal is full |
-| Purple triangle | The buildings that block the radio most |
+| Orange or red on the green line | The radio link is weak or lost there |
+| Purple triangle | A building that blocks the radio. The list at the top left has them all, the worst first |
 
 ## Make or change a mission
 

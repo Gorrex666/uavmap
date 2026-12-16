@@ -110,7 +110,9 @@ take them again when the screen changes.
   one map pixel in m, page layer `outlines`: same place in the order as Open Buildings, cuts nothing): never use it to lower or drop
   an obstacle in a check (missing outlines; measured in docs/BUILDING_DATA.md). `areas.JOB.what` = area, then outlines; an error
   or Stop there keeps the area. test/test_outlines.py builds the requests with Google's own library, offline;
-  `test/outlines_vs_city.py` compares a real area with the city data.
+  `test/outlines_vs_city.py` compares a real area with the city data. `Store` (0.586) = the file being made (`<id>.outlines.tmp`,
+  table `done` = squares already in it): a stopped, failed or closed download goes on from there; `areas.tidy()` at start removes the
+  other leftovers. Map squares up to `KEPT_ZOOM` are kept in the file (table `LOW`), `warm()` makes them in the background.
 - `mission_io.py`: lossless read/write of INAV/mwp `.mission` files; `mission_edit.py`: waypoint edits through it
   (op `new`: a mission of one waypoint; `to_one`: deleting down to one, only for a mission started on the map).
   A file can hold several missions (each ends with flag 165): one is checked and edited at a time
@@ -124,7 +126,10 @@ take them again when the screen changes.
   file once). `config_layout.py`: every setting, its default and its note; `render()` is the default config.ini
   (settings first, README at the end; config.ini.example is a copy). A new setting goes there; bump `MARK`
   (layout N) so existing files get it listed once (renamed settings: `RENAMED`, their value carried over).
-- `feed.py`: shared live UAV state, `/latest` and `/stream` (SSE)
+- `feed.py`: shared live UAV state, `/latest` and `/stream` (SSE). `snapshot()` sends ages (`pos_age`, `link_age`), not times: the page
+  turns them into its own clock (`TelemetryPanel.stamp()`, `age()`). Every wait and age uses `time.monotonic()` / `performance.now()`;
+  `time.time()` only for dates: a laptop's clock jumps when it gets time from the internet (0.586, test/test_clock.*).
+  ADS-B ages: `adsb_live.clock_ahead()` takes the network's own clock.
 - `adsb_feed.py` (settings, fictional aircraft for `--adsb-demo`, airport lookup in `airports.csv`),
   `adsb_live.py` (adsb.fi, airplanes.live, adsb.lol and OpenSky polled in parallel, one thread each, `[adsb] sources`;
   raw answers merged by hex, newest `seen_pos` wins, then one `normalize()`; per-network counts in the status box; default sources `adsb.fi, adsb.lol, opensky`: airplanes.live answers feeder IPs only since Aug 2026 (403 = `refused`, retried every 30 min); adsb.lol allows 500 requests a day per IP without a key, so `budget()` paces it from its x-ratelimit headers or `DAILY`, `[adsb] adsblol_api_key` is sent as x-api-key to it only and never to the page; OpenSky (`opensky`, no account) answers a box in its own array format, turned into readsb rows by `from_opensky()` (`CONVERT`), 400 credits a day: paced by `budget()` from X-Rate-Limit-Remaining until 00:00 UTC, never under 10 s (`MIN_INTERVAL`); `source_notes` explain them in the status box), `adsb_diagnostics.py` (optional CSV logs): served at `/api/adsb`; page side
@@ -164,7 +169,15 @@ take them again when the screen changes.
   the building's centre like `tile_png()`, `near` = one map pixel. Never a wider circle, never an older height carried
   along (test/test_roof_label.py compares label and tile pixels; test_roof_label.js moves the mouse).
   Building layers: `masksFor()` cuts Open Buildings out where the city layer is shown; map squares are those of the zoom
-  rounded (12.5 -> 13), so the city layer's `minZoom` is 12.5 (`CITY_TILE_ZOOM` - 0.5; test/test_map_layers.js).
+  rounded (12.5 -> 13), also in `BuildingTiles.redraw()` (Leaflet's own asks for 15.5). City and outlines have squares at every
+  zoom (0.586): drawn from the buildings from `city.MIN_ZOOM` (page: `SHAPES_ZOOM`) on, below it four of the next zoom made smaller
+  (`city.low_tile()`, `smaller()`); no `minZoom` on these layers (test/test_low_zoom.py, test_map_layers.js).
+  `loadRoofs()`: the Earth Engine picture's address is good for a few hours; when its squares fail the page asks for a new one.
+  Radio obstacles (`radioObstacles()`, 0.586): the main edges of the rays that decide a weak or lost sample are the marks; marks on one
+  building are one (`askShapes()` -> `/api/building_shapes`, `city.Shapes`: the highest part, and what touches it, at least half as
+  high, within `SHAPE_M`; without city data: within `OBST_MERGE_M`). `blockers()`: what each building blocks alone, then the one
+  with the most route first and only what is left for the others; spare ones and slivers (`SLIVER_M`) go. All of them are listed, no
+  fixed number (the user's choice). Only for showing. test/test_radio_obstacles.js, test/test_building_shapes.py.
   A re-check of the same mission after an edit keeps the progress (`_sameWps`, `syncProgress()`). Waypoint markers
   sit above the home marker (zIndexOffset 850 > 800). Re-check box = `[waypoints] recheck_delay_s` (`/api/recheck_delay`).
 - `test/`: hand-run tools (fake flight, GPS rate test, radio probe), not unit tests
