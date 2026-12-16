@@ -3,7 +3,8 @@
 Local web app (Python standard-library HTTP server + plain JS/Leaflet page) for INAV
 aircraft: checks a `.mission` route against buildings and ground heights, and shows
 live CRSF telemetry straight from an EdgeTX/ELRS radio. Made for Buenos Aires.
-User docs: README.md (GitHub), README.txt (full manual), FIELD_INSTALL.txt.
+User docs: README.md (GitHub page: short, essentials only, the user's choice; details go in README.txt),
+README.txt (full manual), FIELD_INSTALL.txt.
 
 ## Run and test
 
