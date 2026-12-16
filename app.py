@@ -36,6 +36,7 @@ import fast
 import los_profiles
 import los_settings
 import outlines
+import route_file
 import feed as mwp_feed   # shared live state + /latest and /stream
 import radio_feed
 import adsb_feed
@@ -160,7 +161,9 @@ class Handler(mwp_feed.Handler):
         """No compression: the page is on this computer, packing took longer than sending."""
         if isinstance(obj, (LosFile, NewLos)):
             return self.reply_los(obj)
-        text = obj if isinstance(obj, str) else getattr(obj, "text", None) or json.dumps(obj, separators=(",", ":"))
+        if isinstance(obj, dict) and isinstance(obj.get("pts"), route_file.Points):
+            return self.send(route_file.pack(obj), BINARY, status=status)
+        text = obj if isinstance(obj, str) else json.dumps(obj, separators=(",", ":"))
         self.send([text.encode()], "application/json", status=status)
 
     def send(self, pieces, kind, coding=None, status=200):
@@ -319,7 +322,7 @@ class Handler(mwp_feed.Handler):
             f = saved_file(key, promote=True) if key.isalnum() else None   # opened: not a draft now
             if not f:
                 return self.reply({"error": "Not found"}, 404)
-            loaded = json.loads(f.read_text())
+            loaded = read_check(f)
             finish_selection(selection, loaded)
             # the page then asks for its line of sight: /api/mission_los/<key>
             self.reply({**loaded, "has_los": linked_los(key, promote=True) is not None})
@@ -352,7 +355,7 @@ class Handler(mwp_feed.Handler):
                               "/api/mission_edit", "/api/mission_export", "/api/trace",
                               "/api/buildings/download", "/api/buildings/remove", "/api/buildings/restore",
                               "/api/buildings/build", "/api/buildings/cancel", "/api/buildings/order", "/api/map_layers", "/api/adsb", "/api/config",
-                              "/api/areas", "/api/building_shapes")
+                              "/api/areas", "/api/building_shapes", "/api/missions/clear")
                 or self.headers.get("Content-Type") != "application/json"):
             return self.send_error(404)
         if self.path == "/api/buildings/download":
@@ -380,6 +383,13 @@ class Handler(mwp_feed.Handler):
                 return self.reply(city.building_shapes(data, points))
             except sqlite3.Error as e:   # the data is being replaced
                 return self.reply({"error": str(e)[:200]}, 503)
+        if self.path == "/api/missions/clear":   # ask: only say how much there is
+            try:
+                size = int(self.headers.get("Content-Length", 0))
+                body = json.loads(self.rfile.read(min(size, 1000)))
+                return self.reply(clear_missions(ask=isinstance(body, dict) and body.get("ask") is True))
+            except ValueError as e:
+                return self.reply({"error": str(e)[:200]}, 400)
         if self.path == "/api/buildings/remove":
             return self.reply(*buildings_remove())
         if self.path == "/api/buildings/restore":
@@ -621,14 +631,42 @@ class NewLos:
     meanwhile (save_los); until then it is found here by its stem."""
     def __init__(self, stem, folder, pieces):
         self.stem, self.folder, self.pieces = stem, folder, pieces
+        self.dropped = False   # cleared before its file was written: do not write it any more
 
     def data(self):
         return b"".join(self.pieces)
 
 
-class Check(dict):
-    """A route check just worked out, with its JSON text (written to its file and sent)."""
-    text = None
+CHECK_ENDS = (".check", ".json")   # a saved route check: since 0.587 binary (route_file.py); before: JSON text
+
+
+def read_check(f):
+    """A saved route check."""
+    if f.suffix == ".check":
+        return route_file.unpack(f.read_bytes())
+    check = json.loads(f.read_text())
+    rows = check.get("pts")
+    if rows and all(k in rows[0] for k in route_file.Points.FLOATS):
+        check["pts"] = route_file.Points.of(rows)
+    return check   # the oldest ones have other values per sample: as they are, the page knows them
+
+
+def write_check(check, f):
+    """The check in its file, at once or not at all. f: in missions/ or missions/drafts/."""
+    tmp = f.with_name(f"{f.stem}.{uuid.uuid4().hex[:8]}.tmp")
+    with open(tmp, "wb") as fh:
+        fh.writelines(route_file.pack(check))
+    try:
+        tmp.replace(f)
+    except PermissionError:   # Windows: the same check, saved meanwhile, is being sent
+        tmp.unlink(missing_ok=True)   # same mission and settings: the same result
+        if not f.is_file():
+            raise
+
+
+def check_files(folder):
+    """The saved route checks in a folder."""
+    return [f for end in CHECK_ENDS for f in folder.glob("*" + end) if not f.name.endswith((".los.json", ".meta.json"))]
 
 
 SAVER = ThreadPoolExecutor(1)   # writes the files of new lines of sight, one after the other
@@ -643,6 +681,8 @@ def save_los(los):
             for p in los.pieces:
                 fh.write(p)
         with files:
+            if los.dropped:
+                return
             f = los.folder / (los.stem + LOS_END)   # the folder now: a draft may have been opened meanwhile
             try:
                 tmp.replace(f)
@@ -747,8 +787,8 @@ def linked_los(check_stem, promote=False):
 
 def saved_file(stem, promote=False):
     """A saved route check (missions/ or missions/drafts/), or None."""
-    for folder in (CACHE, DRAFTS):
-        f = folder / f"{stem}.json"
+    for folder, end in ((folder, end) for folder in (CACHE, DRAFTS) for end in CHECK_ENDS):
+        f = folder / (stem + end)
         if f.is_file():
             if promote and folder == DRAFTS:
                 meta = folder / f"{stem}.meta.json"
@@ -771,14 +811,14 @@ def _move(src, dst):
 def _meta(f):
     """The few values the mission list shows, from the small file next to a saved route check
     (written with it; made once for checks saved before)."""
-    side = f.with_name(f.name[:-len(".json")] + ".meta.json")
+    side = f.with_name(f.stem + ".meta.json")
     try:
         return json.loads(side.read_text())
     except (OSError, ValueError):
         pass
     try:
-        m = json.loads(f.read_text())
-    except (OSError, ValueError):
+        m = read_check(f)
+    except (OSError, ValueError, KeyError, TypeError):
         return None
     meta = {"total": m.get("total", 0), "wps": len(m.get("wps", [])), "preset": m.get("preset", "?")}
     try:
@@ -793,9 +833,7 @@ def saved_missions():
     names = {"LITE": "LOW", "BALANCED": "MID", "PRECISE": "HIGH"}
     found = []
     for folder in (CACHE, DRAFTS):
-        for f in folder.glob("*.json") if folder.is_dir() else []:
-            if f.name.endswith((".los.json", ".meta.json")):
-                continue
+        for f in check_files(folder) if folder.is_dir() else []:
             try:
                 found.append((f.stat().st_mtime, f, folder == DRAFTS))
             except OSError:
@@ -813,11 +851,12 @@ def saved_missions():
 
 def prune_drafts(keep=KEEP_DRAFTS):
     """Only the newest `keep` draft route checks and draft lines of sight stay."""
-    for pattern in ("*.json", "*" + LOS_END, "*.los.json.gz"):
+    if not DRAFTS.is_dir():
+        return
+    checks = check_files(DRAFTS)
+    for files_ in (checks, [*DRAFTS.glob("*" + LOS_END), *DRAFTS.glob("*.los.json.gz")]):
         found = []
-        for f in DRAFTS.glob(pattern) if DRAFTS.is_dir() else []:
-            if pattern == "*.json" and f.name.endswith((".los.json", ".meta.json")):
-                continue
+        for f in files_:
             try:
                 found.append((f.stat().st_mtime, f))
             except OSError:
@@ -825,11 +864,41 @@ def prune_drafts(keep=KEEP_DRAFTS):
         for _, f in sorted(found, key=lambda x: -x[0])[keep:]:
             try:
                 f.unlink(missing_ok=True)
-                if pattern == "*.json":
+                if files_ is checks:
                     f.with_name(f.stem + ".meta.json").unlink(missing_ok=True)
                     (CACHE / f"{f.stem}.los-link").unlink(missing_ok=True)
             except OSError:   # Windows: being sent to a page right now; removed next time
                 pass
+
+
+MISSION_FILES = ("*.check", "*.json", "*.los.gz", "*.los.json.gz", "*.los-link")   # *.json: also *.meta.json, *.los.json
+
+
+def clear_missions(ask=False):
+    """Remove every saved route check and line of sight, and what the app remembers of them, so the next
+    check is worked out again. Nothing else is in those folders: recordings, building data, downloaded areas and
+    settings are elsewhere. ask: only count. -> {"missions", "bytes", "kept": files in use (Windows)}"""
+    missions = size = kept = 0
+    with files:
+        if not ask:
+            for los in unsaved.values():
+                los.dropped = True
+            unsaved.clear()
+        for folder in (CACHE, DRAFTS):
+            missions += len(check_files(folder)) if folder.is_dir() else 0
+            for f in {f for kind in MISSION_FILES for f in folder.glob(kind)} if folder.is_dir() else ():
+                try:
+                    n = f.stat().st_size
+                    if not ask:
+                        f.unlink()
+                    size += n
+                except FileNotFoundError:
+                    pass
+                except OSError:   # Windows: being sent to a page right now
+                    kept += 1
+        if not ask:
+            analysis.forget()
+    return {"missions": missions, "bytes": size, "kept": kept}
 
 
 def compute(path, body):
@@ -870,16 +939,16 @@ def compute_result(path, body, progress=None):
         source = saved_file(stem, promote=not draft)
         try:
             if source is not None:
-                result = json.loads(source.read_text())
-        except (OSError, ValueError):
+                result = read_check(source)
+        except (OSError, ValueError, KeyError, TypeError):
             result = None
         if result is not None and any(result.get(k) != v for k, v in shown.items()):
             result.update(shown)
             try:
                 with files:
-                    tmp = source.with_suffix(".tmp")
-                    tmp.write_text(json.dumps(result))
-                    tmp.replace(source)
+                    write_check(result, source.with_suffix(".check"))
+                    if source.suffix != ".check":
+                        source.unlink()
             except OSError:   # disk full, or (Windows) the file is being sent: only these two are not kept
                 pass
     elif save and path == "/api/los":
@@ -910,21 +979,11 @@ def compute_result(path, body, progress=None):
                 raise ValueError("Map data changed during the check. Run it again with the updated data.")
             folder = DRAFTS if draft else CACHE
             if path == "/api/analyze":
-                result = Check(result)
-                result.text = json.dumps(result, separators=(",", ":"))
                 with files:
                     folder.mkdir(parents=True, exist_ok=True)
-                    f = folder / f"{stem}.json"
-                    tmp = f.with_suffix(".tmp")
-                    tmp.write_text(result.text)
                     (folder / f"{stem}.meta.json").write_text(json.dumps(
                         {"total": result["total"], "wps": len(result["wps"]), "preset": result.get("preset", "?")}))
-                    try:
-                        tmp.replace(f)
-                    except PermissionError:   # Windows: the same check, saved meanwhile, is being sent
-                        if not f.is_file():
-                            raise
-                        tmp.unlink(missing_ok=True)   # same mission and settings: the same result
+                    write_check(result, folder / f"{stem}.check")
                 if draft:
                     prune_drafts()
             else:
@@ -954,7 +1013,9 @@ def demo_flight():
             continue
         pts, wps = m["pts"], m["wps"]
         d = (d + 40) % m["total"] if m["total"] else 0
-        i = next((n for n, p in enumerate(pts) if p["d"] >= d), len(pts) - 1)
+        if isinstance(pts, list):   # a check of an old version
+            pts = m["pts"] = route_file.Points.of(pts)
+        i = min(int(pts.d.searchsorted(d)), len(pts) - 1)
         p, q = pts[max(i - 1, 0)], pts[i]
         t = (d - p["d"]) / (q["d"] - p["d"]) if q["d"] > p["d"] else 0
         a, b = wps[q["leg"]], wps[q["leg"] + 1]

@@ -7,7 +7,7 @@ Same answer as City.ray_profile() (shapely), which stays as ray_device = shapely
 How:
   * Every building outline is packed once into flat arrays (vertices in degrees, the next
     vertex of each edge, the first edge of each building, height, bounding box) plus a grid
-    index (buildings per cell). Kept in memory and in DATA/city_edges.npz for the same data.
+    index (buildings per cell). Kept in DATA/city_edges-<data>.bin, opened without reading it (load()).
   * Candidates: points along each ray's strip are looked up in the grid; a building is
     registered in every cell its box (grown by half a cell) touches, so none is missed.
     Then a quick box test in the ray's frame.
@@ -21,134 +21,320 @@ How:
   * With numpy, the candidate search and the clipping run in batches on several threads
     (config.ini [performance] threads): numpy works on big arrays without Python's lock.
 """
+import json
 import math
 import threading
 import time
 import zlib
 from concurrent.futures import ThreadPoolExecutor
+from functools import cached_property
+from itertools import islice
 
 import numpy as np
+import shapely
 
 from paths import DATA
 
 CELL_M = 40.0          # grid cell; buildings are registered with their box grown by CELL_M / 2
 STEP_M = 20.0          # candidate look-up points along the strip (<= CELL_M / 2)
 CHUNK_PAIRS = 400_000  # (ray, building) pairs per batch: keeps memory small
-EDGES_FILE = DATA / "city_edges.npz"
+UNIT = 1e7             # outlines are whole 1e-7 degrees, as in the database: xy / UNIT is its number exactly
+EDGES_DIR = DATA       # city_edges-<data>.bin, see save()
+LAYOUT = 3             # of that file and of the arrays: bump when they change
 _cache = {"stamp": None, "edges": None}
 _lock = threading.Lock()
 
 
 # ------------------------------------------------------------------------- packing
 class Edges:
-    """All building outlines of the city data as flat arrays (degrees); ids: their database ids."""
-    def __init__(self, vx, vy, nxt, bstart, h, box, lat_ref, ids):
-        self.ids = ids
-        self.vx, self.vy, self.nxt, self.bstart, self.h, self.box = vx, vy, nxt, bstart, h, box
+    """All building outlines of the city data as flat arrays. Buildings that are near each other are near
+    each other in memory too (in_order()): a ray passes hundreds of them, and the processor reads memory
+    in order many times faster.
+    xy: (n, 2) int32 vertices, lon, lat in 1e-7 degrees; last: 1 = the last vertex of its ring (the next
+    one is the ring's first); bstart: first vertex of each building; h; box: int32 x0, x1, y0, y1;
+    ids: their database ids; seen: their boxes in its index (float32 degrees, up to 0.5 m larger: what the map
+    squares go by); odd: 1 = several rings, or an outline that crosses itself.
+    rank: order of height, 0 = the tallest; id_sorted, id_at: the ids in order, and whose each is; start, cell_b: the index, the buildings whose box touches each cell."""
+    ARRAYS = ("xy", "last", "bstart", "h", "box", "ids", "seen", "odd", "rank", "id_sorted", "id_at", "start", "cell_b")
+
+    def __init__(self, xy, last, bstart, h, box, ids, seen, odd, lat_ref, rank=None, by_id=None, index=None):
+        self.xy, self.last, self.bstart, self.h, self.box, self.ids = xy, last, bstart, h, box, ids
+        self.seen, self.odd = seen, odd
+        self.rank = np.unique(-h, return_inverse=True)[1].astype(np.int32) if rank is None else rank
+        self.id_at = np.argsort(ids).astype(np.int32) if by_id is None else by_id[1]
+        self.id_sorted = ids[self.id_at] if by_id is None else by_id[0]
         self.n = len(h)
         self.lat_ref = lat_ref
         self.cx = CELL_M / (111320 * math.cos(math.radians(lat_ref)))   # cell size in degrees
         self.cy = CELL_M / 110574
         self.max_vertices = int(np.diff(bstart).max(initial=0))
-        self._grids = {}
+        self._grids = {} if index is None else {0.0: index}
         self._grids_lock = threading.Lock()
+
+    # the same in degrees, for the numpy and OpenCL ways (made when first asked for: 400 MB for a city)
+    @cached_property
+    def vx(self):
+        return self.xy[:, 0] / UNIT
+
+    @cached_property
+    def vy(self):
+        return self.xy[:, 1] / UNIT
+
+    @cached_property
+    def deg(self):
+        return self.box / UNIT
+
+    @cached_property
+    def nxt(self):
+        """The next vertex of each one's ring."""
+        nxt = np.arange(1, len(self.xy) + 1, dtype=np.int32)
+        end = np.flatnonzero(self.last)
+        nxt[end] = np.concatenate(([0], end[:-1] + 1))[:len(end)]
+        return nxt
 
     def grid(self, grow):
         """Buildings per cell: each in every cell its box, grown by `grow` cells, touches."""
         with self._grids_lock:
             if grow not in self._grids:
-                self._grids[grow] = Grid(self, grow)
+                self._grids[grow] = Grid.of(self, grow)
             return self._grids[grow]
 
     def tight(self):
         """The index the C library walks (native/fast.c looks at every cell the strip touches)."""
         return self.grid(0.0)
 
+    def touching(self, x0, x1, y0, y1):
+        """The buildings whose box in the database's index touches this one (degrees)."""
+        g, m = self.tight(), 1e-5   # `seen` is a little larger than the box the cells go by
+        i0, i1 = (min(max(math.floor(v / self.cx) - g.i_min, 0), g.ni - 1) for v in (x0 - m, x1 + m))
+        j0, j1 = (min(max(math.floor(v / self.cy) - g.j_min, 0), g.nj - 1) for v in (y0 - m, y1 + m))
+        rows = [g.b[g.start[j * g.ni + i0]:g.start[j * g.ni + i1 + 1]] for j in range(j0, j1 + 1)]
+        b = np.unique(np.concatenate(rows))
+        s = self.seen[b].astype(float)
+        return b[(s[:, 1] >= x0) & (s[:, 0] <= x1) & (s[:, 3] >= y0) & (s[:, 2] <= y1)]
+
+    def polygons(self, ids, local):
+        """Outlines for shapely: ({database id: (polygon in metres, h)}, the ids that need City.decode():
+        several rings, crossing themselves, or not here)."""
+        ids = np.sort(np.array(ids, np.int64))
+        at = self.id_at[np.minimum(np.searchsorted(self.id_sorted, ids), self.n - 1)] if self.n else np.zeros(0, int)
+        plain = (self.ids[at] == ids) & (self.odd[at] == 0) if self.n else np.zeros(len(ids), bool)
+        b = at[plain]
+        first, n = self.bstart[b].astype(np.intp), (self.bstart[b + 1] - self.bstart[b]).astype(np.intp)
+        v = np.arange(n.sum()) + np.repeat(first - np.cumsum(n) + n, n)
+        xy = self.xy[v] / UNIT
+        xy = np.column_stack(((xy[:, 0] - local.lon0) * local.kx, (xy[:, 1] - local.lat0) * local.ky))
+        polys = shapely.polygons(shapely.linearrings(xy, indices=np.repeat(np.arange(len(b)), n))) if len(b) else []
+        return dict(zip(ids[plain].tolist(), zip(polys, self.h[b].tolist()))), ids[~plain].tolist()
+
+    def in_order(self):
+        """The same buildings along a Z-shaped curve through the cells: neighbours next to each other."""
+        mid = (self.box[:, ::2].astype(np.int64) + self.box[:, 1::2]) / (2 * UNIT)
+        cell = np.floor(mid / (self.cx, self.cy)).astype(np.int64)
+        cell = (cell - cell.min(0, initial=0)).astype(np.uint64)
+        key = np.zeros(self.n, np.uint64)
+        for bit in range(20):
+            for axis in (0, 1):
+                key |= ((cell[:, axis] >> np.uint64(bit)) & np.uint64(1)) << np.uint64(2 * bit + axis)
+        order = np.argsort(key, kind="stable")
+        count = np.diff(self.bstart)[order].astype(np.intp)
+        bstart = np.concatenate(([0], np.cumsum(count)))
+        v = np.arange(bstart[-1]) + np.repeat(self.bstart[order].astype(np.int64) - bstart[:-1], count)
+        return Edges(self.xy[v], self.last[v], bstart.astype(np.int32), self.h[order], self.box[order], self.ids[order],
+                     self.seen[order], self.odd[order], self.lat_ref)
+
 
 class Grid:
-    def __init__(self, e, grow):
-        box, n = e.box, e.n
+    def __init__(self, i_min, j_min, ni, nj, start, b):
+        self.i_min, self.j_min, self.ni, self.nj, self.start, self.b = i_min, j_min, ni, nj, start, b
+
+    @classmethod
+    def of(cls, e, grow):
+        box, n = e.deg, e.n
         gx, gy = e.cx * grow, e.cy * grow
         i0 = np.floor((box[:, 0] - gx) / e.cx).astype(np.int64)
         i1 = np.floor((box[:, 1] + gx) / e.cx).astype(np.int64)
         j0 = np.floor((box[:, 2] - gy) / e.cy).astype(np.int64)
         j1 = np.floor((box[:, 3] + gy) / e.cy).astype(np.int64)
-        self.i_min, self.j_min = (int(i0.min()), int(j0.min())) if n else (0, 0)
-        self.ni = int(i1.max()) - self.i_min + 1 if n else 1
-        self.nj = int(j1.max()) - self.j_min + 1 if n else 1
+        i_min, j_min = (int(i0.min()), int(j0.min())) if n else (0, 0)
+        size = (int(i1.max()) - i_min + 1, int(j1.max()) - j_min + 1) if n else (1, 1)
         ni, nj = i1 - i0 + 1, j1 - j0 + 1
         cnt = (ni * nj).astype(np.intp)   # repeat counts: the platform's index type (32-bit Windows)
-        b = np.repeat(np.arange(n), cnt)
+        b = np.repeat(np.arange(n, dtype=np.int32), cnt)
         k = np.arange(cnt.sum()) - np.repeat(np.cumsum(cnt) - cnt, cnt)
-        ci = np.repeat(i0, cnt) + k % np.repeat(ni, cnt) - self.i_min
-        cj = np.repeat(j0, cnt) + k // np.repeat(ni, cnt) - self.j_min
-        cell = cj * self.ni + ci
+        ci = np.repeat(i0, cnt) + k % np.repeat(ni, cnt) - i_min
+        cj = np.repeat(j0, cnt) + k // np.repeat(ni, cnt) - j_min
+        cell = cj * size[0] + ci
         order = np.argsort(cell, kind="stable")
-        self.b = b[order].astype(np.int32)
-        self.start = np.searchsorted(cell[order], np.arange(self.ni * self.nj + 1)).astype(np.int32)
+        return cls(i_min, j_min, *size, np.searchsorted(cell[order], np.arange(size[0] * size[1] + 1)).astype(np.int32), b[order])
 
 
 def pack(city):
-    """Edges for a City, from its database (about 1-2 s for 300,000 buildings)."""
-    vx, vy, nxt, bstart, hs, boxes, ids = [], [], [], [0], [], [], []
-    n = 0
-    for bid, h, blob in city.conn().execute("SELECT id, h, geom FROM b ORDER BY id"):
-        a = np.frombuffer(zlib.decompress(blob), dtype=np.int32)
-        nparts = int(a[0])
-        xy = a[1 + nparts:].reshape(-1, 2) / 1e7
-        starts = list(a[1:1 + nparts]) + [len(xy)]
-        rings = [xy[s0:e0] for s0, e0 in zip(starts, starts[1:]) if e0 - s0 >= 3]
-        if not rings:
-            continue
-        m0 = n
-        for r in rings:
-            if len(r) > 3 and r[0][0] == r[-1][0] and r[0][1] == r[-1][1]:
-                r = r[:-1]   # closed ring: drop the repeated first point
-            m = len(r)
-            vx.append(r[:, 0]); vy.append(r[:, 1])
-            nxt.append(n + (np.arange(m) + 1) % m)
-            n += m
-        allxy = np.concatenate(rings)
-        boxes.append((allxy[:, 0].min(), allxy[:, 0].max(), allxy[:, 1].min(), allxy[:, 1].max()))
-        hs.append(h)
-        ids.append(bid)
-        bstart.append(n)
-        assert n > m0
-    if not hs:
-        z = np.zeros(0)
-        return Edges(z, z, np.zeros(0, np.int32), np.zeros(1, np.int32), z, np.zeros((0, 4)), -34.6, np.zeros(0, np.int64))
-    box = np.asarray(boxes, float)
-    return Edges(np.concatenate(vx), np.concatenate(vy), np.concatenate(nxt).astype(np.int32),
-                 np.asarray(bstart, np.int32), np.asarray(hs, float), box,
-                 float((box[:, 2].min() + box[:, 3].max()) / 2), np.asarray(ids, np.int64))
+    """Edges for a City, from its database (some seconds for a million buildings)."""
+    xy, last, count, hs, ids, many = [], [], [], [], [], []
+    rows = iter(city.conn().execute("SELECT id, h, geom FROM b ORDER BY id"))
+    while chunk := list(islice(rows, 50_000)):
+        raw = [zlib.decompress(r[2]) for r in chunk]
+        a = np.frombuffer(b"".join(raw), np.int32)
+        size = np.array([len(r) // 4 for r in raw])
+        first = np.cumsum(size) - size
+        parts = a[first]
+        keep = np.ones(len(a), bool)
+        keep[first] = False
+        end = np.zeros(len(a), bool)
+        one = (parts == 1) & (size >= 2 + 2 * 3)   # [1, 0, x, y, x, y, ...]: nearly all of them
+        use = one.copy()
+        keep[(first + 1)[parts >= 1]] = False
+        lone = np.flatnonzero(one)
+        f, n = first[lone] + 2, (size[lone] - 2) // 2
+        closed = (n > 3) & (a[f] == a[f + 2 * n - 2]) & (a[f + 1] == a[f + 2 * n - 1])
+        at = (f + 2 * n - 2)[closed]   # a closed ring: without its repeated first point
+        keep[at] = keep[at + 1] = False
+        n = n - closed
+        end[f + 2 * n - 2] = True
+        vertices = np.zeros(len(chunk), np.int64)
+        vertices[lone] = n
+        several = []
+        for i in np.flatnonzero(~one).tolist():   # several rings, or none of use
+            p = a[first[i]:first[i] + size[i]]
+            xs, starts = p[1 + parts[i]:].reshape(-1, 2), [*p[1:1 + parts[i]].tolist(), (size[i] - 1 - parts[i]) // 2]
+            keep[first[i]:first[i] + size[i]] = False
+            rings = [xs[s:t] for s, t in zip(starts, starts[1:]) if t - s >= 3]
+            rings = [r[:-1] if len(r) > 3 and (r[0] == r[-1]).all() else r for r in rings]
+            if rings:
+                use[i] = True
+                vertices[i] = sum(map(len, rings))
+                several.append((i, rings))
+        good = np.flatnonzero(use)
+        if several:   # put together in order
+            pos, pieces, ends = 0, [], []
+            base = a[keep].reshape(-1, 2)
+            base_end = end[keep][::2]
+            before = np.cumsum(np.where(one, vertices, 0))
+            for i, rings in several:
+                upto = int(before[i])
+                pieces += [base[pos:upto], *rings]
+                ends += [base_end[pos:upto], *(np.arange(len(r)) == len(r) - 1 for r in rings)]
+                pos = upto
+            xy.append(np.concatenate([*pieces, base[pos:]]))
+            last.append(np.concatenate([*ends, base_end[pos:]]))
+        else:
+            xy.append(a[keep].reshape(-1, 2))
+            last.append(end[keep][::2])
+        count.append(vertices[good])
+        ids.append(np.array([r[0] for r in chunk], np.int64)[good])
+        hs.append(np.array([r[1] for r in chunk], float)[good])
+        rings_of = np.zeros(len(chunk), np.int64)
+        rings_of[lone] = 1
+        for i, rings in several:
+            rings_of[i] = len(rings)
+        many.append(rings_of[good] > 1)
+    if not hs or not sum(map(len, hs)):
+        z = np.zeros(0, np.int32)
+        return Edges(z.reshape(0, 2), z.astype(np.uint8), np.zeros(1, np.int32), np.zeros(0), z.reshape(0, 4),
+                     z.astype(np.int64), np.zeros((0, 4), np.float32), z.astype(np.uint8), -34.6)
+    xy, last, ids = np.concatenate(xy), np.concatenate(last), np.concatenate(ids)
+    index = np.array(city.conn().execute("SELECT id, minx, maxx, miny, maxy FROM idx ORDER BY id").fetchall(), float)
+    seen = index[np.searchsorted(index[:, 0], ids), 1:].astype(np.float32)
+    bstart = np.concatenate(([0], np.cumsum(np.concatenate(count))))
+    lo, hi = np.minimum.reduceat(xy, bstart[:-1]), np.maximum.reduceat(xy, bstart[:-1])
+    box = np.column_stack((lo[:, 0], hi[:, 0], lo[:, 1], hi[:, 1]))
+    odd = np.concatenate(many)
+    for s in range(0, len(odd), 200_000):   # outlines that cross themselves: shapely repairs those (city.decode)
+        t = min(s + 200_000, len(odd))
+        v = slice(bstart[s], bstart[t])
+        ring = np.cumsum(last[v]) - last[v]
+        here = np.flatnonzero(last[v])
+        owner = np.searchsorted(bstart[s:t + 1] - bstart[s], here, "right") - 1
+        n = np.diff(np.concatenate(([-1], here)))
+        ok = n >= 3
+        pts = xy[v][ok[ring]] / UNIT
+        bad = ~shapely.is_valid(shapely.polygons(shapely.linearrings(pts, indices=np.repeat(np.arange(ok.sum()), n[ok]))))
+        odd[s:t][owner[ok][bad]] = True
+    return Edges(xy.astype(np.int32), last.astype(np.uint8), bstart.astype(np.int32), np.concatenate(hs), box.astype(np.int32),
+                 ids, seen, odd.astype(np.uint8), float((lo[:, 1].min() + hi[:, 1].max()) / 2 / UNIT)).in_order()
+
+
+def edges_file(stamp):
+    """Named after the data: the one in use stays open (Windows cannot replace it), new data gets another."""
+    return EDGES_DIR / f"city_edges-{zlib.crc32(f'{LAYOUT} {stamp}'.encode()):08x}.bin"
+
+
+def save(e, stamp):
+    """The arrays one after the other behind a line of JSON, so load() needs no copy of them."""
+    g = e.tight()
+    arrays = {k: np.ascontiguousarray({"start": g.start, "cell_b": g.b}.get(k, getattr(e, k, None))) for k in Edges.ARRAYS}
+    at, where = 4096, {}
+    for k, a in arrays.items():
+        where[k] = [a.dtype.str, list(a.shape), at]
+        at += -(-a.nbytes // 64) * 64
+    head = json.dumps({"stamp": stamp, "layout": LAYOUT, "lat_ref": e.lat_ref, "grid": [g.i_min, g.j_min, g.ni, g.nj],
+                       "size": at, "arrays": where}).encode() + b"\n"
+    tmp = edges_file(stamp).with_suffix(".tmp")
+    with open(tmp, "wb") as f:
+        f.write(head)
+        for k, a in arrays.items():
+            f.seek(where[k][2])
+            f.write(memoryview(a).cast("B") if a.size else b"")
+        f.truncate(at)
+    tmp.replace(edges_file(stamp))
+
+
+def load(stamp, mapped=False):
+    """Edges from their file, or None. The file is mapped, not read: only what the checks touch takes
+    memory, and the system gives it back when it needs it. mapped: None if it would have to be read."""
+    file = edges_file(stamp)
+    if not file.is_file():
+        return None
+    with open(file, "rb") as f:
+        head = json.loads(f.readline(4096))
+        if head["stamp"] != stamp or head["layout"] != LAYOUT or head["size"] != file.stat().st_size:
+            return None
+        try:
+            whole = np.memmap(f, np.uint8, "r")
+        except (OSError, ValueError, MemoryError):   # no room for 200 MB in a row (32-bit Windows): read it
+            if mapped:
+                return None
+            whole = None
+
+        def take(k):
+            kind, shape, at = head["arrays"][k]
+            n = math.prod(shape)
+            if whole is not None:
+                return np.asarray(whole[at:at + n * np.dtype(kind).itemsize]).view(kind).reshape(shape)
+            f.seek(at)
+            return np.fromfile(f, kind, n).reshape(shape)
+        a = {k: take(k) for k in Edges.ARRAYS}
+    return Edges(*(a[k] for k in ("xy", "last", "bstart", "h", "box", "ids", "seen", "odd")), head["lat_ref"], a["rank"],
+                 (a["id_sorted"], a["id_at"]), Grid(*head["grid"], a["start"], a["cell_b"]))
 
 
 def edges_for(city):
-    """Edges of the city data in use: from memory, from DATA/city_edges.npz, or packed now."""
+    """Edges of the city data in use: from memory, from their file, or packed now."""
     with _lock:
         if _cache["stamp"] == city.stamp:
             return _cache["edges"]
         e = None
         try:
-            if EDGES_FILE.exists():
-                with np.load(EDGES_FILE) as d:   # closed at once: Windows cannot replace an open file
-                    if str(d["stamp"]) == city.stamp:
-                        e = Edges(d["vx"], d["vy"], d["nxt"], d["bstart"], d["h"], d["box"], float(d["lat_ref"]),
-                                  d["ids"])
-        except Exception as ex:   # a damaged or old file: pack again
-            print("city_edges.npz not used:", ex)
+            e = load(city.stamp)
+        except Exception as ex:   # a damaged file: pack again
+            print("The packed building outlines are not used:", ex)
         if e is None:
             t0 = time.time()
             e = pack(city)
             try:
-                tmp = EDGES_FILE.with_name("city_edges.tmp.npz")
-                np.savez(tmp, stamp=np.array(city.stamp), vx=e.vx, vy=e.vy, nxt=e.nxt, bstart=e.bstart,
-                         h=e.h, box=e.box, lat_ref=np.array(e.lat_ref), ids=e.ids)
-                tmp.replace(EDGES_FILE)
+                save(e, city.stamp)
+                e = load(city.stamp) or e
             except OSError as ex:
-                print("city_edges.npz not saved:", ex)
+                print("The packed building outlines are not saved:", ex)
             print(f"Building outlines packed for the line of sight: {e.n:,} buildings in {time.time() - t0:.1f} s")
         _cache.update(stamp=city.stamp, edges=e)
+        for old in [*EDGES_DIR.glob("city_edges*.npz"), *EDGES_DIR.glob("city_edges-*.bin")]:   # of other data or before 0.587
+            if old != edges_file(city.stamp):
+                try:
+                    old.unlink()
+                except OSError:   # still open here: at the next start
+                    pass
         return e
 
 
@@ -214,8 +400,8 @@ def pairs(e, home, targets, w, threads=1, tick=None):
         pk = np.unique(np.repeat(ray_c, cnt) * e.n + g.b[idx])
         pr, pb = (pk // e.n).astype(np.int32), (pk % e.n).astype(np.int32)
         # quick test: the building's box, turned into the ray's frame, must overlap the strip
-        bx = (e.box[pb][:, :2] - lon0) * kx
-        by = (e.box[pb][:, 2:] - lat0) * ky
+        bx = (e.deg[pb][:, :2] - lon0) * kx
+        by = (e.deg[pb][:, 2:] - lat0) * ky
         ux = targets[pr, 0] / np.maximum(D[pr], 1e-9)
         uy = targets[pr, 1] / np.maximum(D[pr], 1e-9)
         us = [bx[:, i] * ux + by[:, j] * uy for i in (0, 1) for j in (0, 1)]

@@ -97,7 +97,7 @@ class City:
         self.local = threading.local()   # one read-only connection per thread: no waiting
         self._conns = {}                 # the open ones, so close() can release the file
         self._conns_lock = threading.Lock()
-        self.closed = False
+        self.closed, self._packed = False, None   # see packed()
         meta = dict(self.conn().execute("SELECT k, v FROM meta"))
         self.source = meta["source"]
         # changes when the data is rebuilt: saved tiles and analysed missions are then redone.
@@ -153,6 +153,7 @@ class City:
             except sqlite3.Error:
                 pass
         self.local = threading.local()
+        self._packed = None   # and the packed outlines' file
 
     def rows(self, lon0, lat0, lon1, lat1):
         return self.conn().execute(
@@ -226,6 +227,12 @@ class City:
                 out[bid] = cache[bid]
             else:
                 todo.append(bid)
+        edges = packed(self) if todo else None
+        if edges:   # nearly all of them: plain outlines, ready in memory
+            made, todo = edges.polygons(todo, local)
+            out.update(made)
+            if cache is not None:
+                cache.update(made)
         for k in range(0, len(todo), 2000):   # decode only what is new, in batches
             ids = todo[k:k + 2000]
             q = "SELECT id, h, geom FROM b WHERE id IN (%s)" % ",".join("?" * len(ids))
@@ -328,11 +335,13 @@ class City:
         if length < 0.01:
             return []
         ux, uy = bx / length, by / length
-        strip = LineString([(0, 0), (bx, by)]).buffer(half_w)   # round ends: no gap at turns
         L = fast.lib()
-        if L:   # only the buildings on the line
+        out = []
+        if L:   # the plain cases, nearly all, in C; the others below
             import rays
-            found = self.decode(fast.near(L, rays.edges_for(self), a, b, half_w + 0.02), local)
+            rows, ask = fast.line_cuts(L, rays.edges_for(self), a, b, half_w)
+            out = list(map(tuple, rows.tolist()))
+            found = self.decode(ask, local)
         else:
             n = max(1, math.ceil(length / chunk_m))
             pad_lon, pad_lat = (half_w + 1) / local.kx, (half_w + 1) / local.ky
@@ -343,7 +352,7 @@ class City:
                 la = [a["lat"] + (b["lat"] - a["lat"]) * f for f in (f0, f1)]
                 found.update(self.buildings(min(lo) - pad_lon, min(la) - pad_lat,
                                             max(lo) + pad_lon, max(la) + pad_lat, local))
-        out = []
+        strip = LineString([(0, 0), (bx, by)]).buffer(half_w) if found else None   # round ends: no gap at turns
         for poly, h in found.values():
             part = poly.intersection(strip)
             for g in getattr(part, "geoms", [part]):
@@ -439,6 +448,92 @@ def tile_bounds(z, x, y):
     return x / n * 360 - 180, lat(y + 1), (x + 1) / n * 360 - 180, lat(y)
 
 
+class Rows:
+    """The buildings whose index box touches a map square, out of the database: h, ids, box (their boxes in the
+    index) and geom (the outline of the ones `big` says, the others are not read)."""
+    def __init__(self, city, bounds, all_big, dx, dy):
+        lon0, lat0, lon1, lat1 = bounds
+        rows = city.conn().execute(
+            "SELECT b.h, b.id, idx.minx, idx.maxx, idx.miny, idx.maxy, "
+            "CASE WHEN ? OR idx.maxx - idx.minx >= ? OR idx.maxy - idx.miny >= ? THEN b.geom END "
+            "FROM idx JOIN b USING(id) "
+            "WHERE idx.maxx >= ? AND idx.minx <= ? AND idx.maxy >= ? AND idx.miny <= ?",
+            (all_big, dx, dy, lon0, lon1, lat0, lat1)).fetchall()
+        h, ids, x0, x1, y0, y1, self.geom = zip(*rows) if rows else [()] * 7
+        self.h, self.ids, self.box = np.array(h, float), np.array(ids, np.int64), np.array((x0, x1, y0, y1), float)
+        self.big = np.fromiter((g is not None for g in self.geom), bool, len(rows))
+
+    def outlines(self, which):
+        """(points in 1e-7 degrees, where each ring starts, and ends, whose it is: place in `which`)"""
+        raw = [zlib.decompress(self.geom[i]) for i in which.tolist()]
+        a = np.frombuffer(b"".join(raw), np.int32)
+        size = np.fromiter(map(len, raw), np.intp, len(raw)) // 4
+        first = np.cumsum(size) - size
+        rings = a[first]
+        one = np.flatnonzero(rings == 1)
+        start, end, owner = [first[one] + 2], [(first + size)[one]], [one]
+        for i in np.flatnonzero(rings > 1).tolist():
+            at = first[i] + 1 + rings[i]
+            s = at + 2 * a[first[i] + 1:at]
+            start.append(s); end.append(np.append(s[1:], first[i] + size[i])); owner.append(np.full(len(s), i))
+        start, end, owner = map(np.concatenate, (start, end, owner))
+        order = np.lexsort((start, owner))
+        # the points are pairs, but a building's header can be odd: every ring is moved to an even place
+        start, n = start[order], (end - start)[order]
+        to = np.cumsum(n) - n
+        return a[np.arange(n.sum()) + np.repeat(start - to, n)].reshape(-1, 2), to // 2, (to + n) // 2, owner[order]
+
+
+class Packed(Rows):
+    """The same from the packed outlines (rays.Edges): nothing to unpack."""
+    def __init__(self, edges, bounds, all_big, dx, dy):
+        lon0, lat0, lon1, lat1 = bounds
+        self.edges, self.at = edges, edges.touching(lon0, lon1, lat0, lat1)
+        self.h, self.ids, self.box = edges.h[self.at], edges.ids[self.at], edges.seen[self.at].T.astype(float)
+        x0, x1, y0, y1 = self.box
+        self.big = np.full(len(self.h), True) if all_big else (x1 - x0 >= dx) | (y1 - y0 >= dy)
+
+    def outlines(self, which):
+        e, b = self.edges, self.at[which]
+        first, n = e.bstart[b].astype(np.intp), (e.bstart[b + 1] - e.bstart[b]).astype(np.intp)
+        to = np.cumsum(n)
+        v = np.arange(n.sum()) + np.repeat(first - to + n, n)
+        end = np.flatnonzero(e.last[v]) + 1
+        start = np.concatenate(([0], end[:-1]))[:len(end)]
+        owner = np.searchsorted(to, start, "right")
+        # each ring with its first point again at the end, as the database has them (Pillow draws it a little
+        # differently without)
+        v = np.insert(v, end, v[start])
+        k = np.arange(len(end))
+        return e.xy[v], start + k, end + k + 1, owner
+
+
+def packed(city):
+    """The packed outlines of this data, once the line of sight has made them (rays.edges_for()); or None."""
+    e = city._packed
+    if e is None and not city.closed:
+        try:
+            import rays
+            e = rays._cache["edges"] if rays._cache["stamp"] == city.stamp else rays.load(city.stamp, mapped=True)
+        except Exception:   # being written, damaged: the database has it all
+            e = None
+        if not city.closed:
+            city._packed = e
+    return e
+
+
+@lru_cache(maxsize=1)
+def flat_ok():
+    """Does this Pillow take a polygon as an array of float32 (much faster than a list)?"""
+    from PIL import Image, ImageDraw
+    img = Image.new("RGBA", (8, 8))
+    try:
+        ImageDraw.Draw(img).polygon(np.array([1, 1, 5, 1, 5, 5, 1, 5], np.float32), fill=255)
+    except Exception:
+        return False
+    return np.asarray(img)[..., 0].sum() == 25 * 255
+
+
 @lru_cache(maxsize=1024)
 def tile_png(city, z, x, y):
     """256 px transparent PNG with city buildings coloured by roof height, drawn with their
@@ -450,55 +545,40 @@ def tile_png(city, z, x, y):
         n = 2 ** z * 256
         ox, oy = x * 256, y * 256
         outline = (0, 0, 0, 90) if z >= 17 else None
-        lon0, lat0, lon1, lat1 = tile_bounds(z, x, y)
+        bounds = tile_bounds(z, x, y)
         # buildings smaller than a pixel (zoomed out: most of them) are one pixel each, placed
-        # from the index box: their outline is not read or unpacked (most of the time at z13-15)
+        # from the index box: their outline is not read or unpacked
         kx = n / 360
-        ky = kx / math.cos(math.radians((lat0 + lat1) / 2))   # Mercator pixels per degree of latitude
-        rows = city.conn().execute(
-            "SELECT b.h, idx.minx, idx.maxx, idx.miny, idx.maxy, "
-            "CASE WHEN ? OR idx.maxx - idx.minx >= ? OR idx.maxy - idx.miny >= ? THEN b.geom END "
-            "FROM idx JOIN b USING(id) "
-            "WHERE idx.maxx >= ? AND idx.minx <= ? AND idx.maxy >= ? AND idx.miny <= ?",
-            (z >= 16, 1 / kx, 1 / ky, lon0, lon1, lat0, lat1)).fetchall()
-        if rows:
-            cols = list(zip(*rows))
-            hs = np.array(cols[0], dtype=float)
-            box = np.array(cols[1:5], dtype=float).T
-            geoms = cols[5]
-            big = np.fromiter((g is not None for g in geoms), bool, len(geoms))
-            clon, clat = (box[:, 0] + box[:, 1]) / 2, (box[:, 2] + box[:, 3]) / 2
-            tops = hs + ground_many(city, clon, clat)
+        ky = kx / math.cos(math.radians((bounds[1] + bounds[3]) / 2))   # Mercator pixels per degree of latitude
+        edges = packed(city)
+        here = Packed(edges, bounds, z >= 16, 1 / kx, 1 / ky) if edges else Rows(city, bounds, z >= 16, 1 / kx, 1 / ky)
+        if len(here.h):
+            def pixels(lon, lat):
+                sn = np.sin(np.radians(lat))
+                return ((lon + 180) / 360 * n - ox).astype(int), ((0.5 - np.log((1 + sn) / (1 - sn)) / (4 * math.pi)) * n - oy).astype(int)
+            x0, x1, y0, y1 = here.box
+            clon, clat = (x0 + x1) / 2, (y0 + y1) / 2
+            tops = here.h + ground_many(city, clon, clat)
             rgba = colour_lut()[np.clip((tops / H_MAX * (LUT_N - 1)).round().astype(int), 0, LUT_N - 1)]
-            order = np.argsort(tops, kind="stable")                      # low roofs first, high on top
+            order = np.lexsort((here.ids, tops))                         # low roofs first, high on top
             canvas = np.zeros((256, 256, 4), np.uint8)
-            t = order[~big[order]]
-            sn = np.sin(np.radians(clat[t]))
-            cx = ((clon[t] + 180) / 360 * n - ox).astype(int)
-            cy = ((0.5 - np.log((1 + sn) / (1 - sn)) / (4 * math.pi)) * n - oy).astype(int)
+            t = order[~here.big[order]]
+            cx, cy = pixels(clon[t], clat[t])
             inside = (cx >= 0) & (cx < 256) & (cy >= 0) & (cy < 256)
             canvas[cy[inside], cx[inside]] = rgba[t[inside]]
             img = Image.fromarray(canvas, "RGBA")
-            b_idx = order[big[order]]                                    # the rest: real outlines
-            if len(b_idx):
-                arrs = [np.frombuffer(zlib.decompress(geoms[i]), dtype=np.int32) for i in b_idx]
-                heads = np.array([int(v[0]) for v in arrs])              # parts per building
-                npts = np.array([(len(v) - 1 - k) // 2 for v, k in zip(arrs, heads)])
-                ll = np.concatenate([v[1 + k:] for v, k in zip(arrs, heads)]).reshape(-1, 2) / 1e7
-                sn = np.sin(np.radians(ll[:, 1]))
-                xy = np.column_stack(((ll[:, 0] + 180) / 360 * n - ox,
-                                      (0.5 - np.log((1 + sn) / (1 - sn)) / (4 * math.pi)) * n - oy))
-                first = np.concatenate(([0], np.cumsum(npts)[:-1]))
-                draw = ImageDraw.Draw(img)
-                fills = [tuple(v) for v in rgba[b_idx].tolist()]
-                for j, c in enumerate(fills):
-                    base, k = int(first[j]), int(heads[j])
-                    starts = [int(v) for v in arrs[j][1:1 + k]] + [int(npts[j])]
-                    for s0, s1 in zip(starts, starts[1:]):
-                        if s1 - s0 >= 3:
-                            draw.polygon(xy[base + s0:base + s1].ravel().tolist(), fill=c, outline=outline)
+            t = order[here.big[order]]                                   # the rest: real outlines
+            if len(t):
+                ll, start, end, owner = here.outlines(t)
+                # whole pixels, as Pillow takes them
+                xy = np.column_stack(pixels(ll[:, 0] / 1e7, ll[:, 1] / 1e7)).astype(np.float32).ravel()
+                fills = np.ascontiguousarray(rgba[t]).view("<u4")[:, 0][owner].tolist()
+                polygon, flat = ImageDraw.Draw(img).polygon, flat_ok()
+                for s, e, c in zip((2 * start).tolist(), (2 * end).tolist(), fills):
+                    if e - s >= 6:
+                        polygon(xy[s:e] if flat else xy[s:e].tolist(), fill=c, outline=outline)
     buf = io.BytesIO()
-    img.save(buf, "PNG", optimize=False)
+    img.save(buf, "PNG", compress_level=3)   # 10 % larger than the usual 6, in half the time
     return buf.getvalue()
 
 
@@ -569,29 +649,40 @@ MARK_M = 17.0   # a mark is on a ray, its building up to 15 m beside it (los_hal
 
 class Shapes:
     """The building a point stands on: {"top", "parts", "at", "outline"} (see building_shapes())."""
-    KEEP = 5000
+    KEEP, AREA_DEG = 5000, 0.002   # shapes kept; square of seeds(), about 200 m
 
     def __init__(self, city):
         self.city, self.of = city, {}
 
-    def seed(self, lon, lat, asl):
-        """The part a ray's mark at (lon, lat) comes from: within MARK_M, the roof nearest to the
-        mark's height. None: nothing there explains that height (no data, terrain, or
-        a building only Open Buildings knows)."""
-        from shapely.geometry import Point
-        local, here, best = Local(lat, lon), Point(0, 0), None
-        for bid, (poly, h) in self.city.buildings(lon - MARK_M / local.kx, lat - MARK_M / local.ky,
-                                                  lon + MARK_M / local.kx, lat + MARK_M / local.ky, local).items():
-            d = poly.distance(here)
-            if d > MARK_M:
+    def seeds(self, points):
+        """Per mark of a ray (lat, lon, height above sea level) the part it comes from: within MARK_M, the roof
+        nearest to the mark's height. None: nothing there explains that height (no data, terrain, or
+        a building only Open Buildings knows). The marks of one square (AREA_DEG) are looked up together."""
+        out, squares = [None] * len(points), {}
+        for k, (lat, lon, _) in enumerate(points):
+            squares.setdefault((math.floor(lat / self.AREA_DEG), math.floor(lon / self.AREA_DEG)), []).append(k)
+        for marks in squares.values():
+            lat, lon, asl = np.array([points[k] for k in marks], float).T
+            local = Local((lat.min() + lat.max()) / 2, (lon.min() + lon.max()) / 2)
+            dx, dy = MARK_M / local.kx, MARK_M / local.ky
+            near = self.city.buildings(lon.min() - dx, lat.min() - dy, lon.max() + dx, lat.max() + dy, local)
+            if not near:
                 continue
-            g = (self.city.ground.at(lon, lat) if self.city.ground else None) or 0.0
-            if h < (asl - g) / 2:
-                continue
-            key = (round(abs(h + g - asl)), d, bid)
-            if best is None or key < best:
-                best = key
-        return best[2] if best else None
+            ids, polys = list(near), np.array([p for p, _ in near.values()], object)
+            here = shapely.points((lon - local.lon0) * local.kx, (lat - local.lat0) * local.ky)
+            m, b = shapely.STRtree(polys).query(here, predicate="dwithin", distance=MARK_M)
+            best = {}
+            ground = [(self.city.ground.at(x, y) if self.city.ground else None) or 0.0 for x, y in zip(lon.tolist(), lat.tolist())]
+            for i, j, d in zip(m.tolist(), b.tolist(), shapely.distance(here[m], polys[b]).tolist()):
+                h, g = near[ids[j]][1], ground[i]
+                if h < (asl[i] - g) / 2:
+                    continue
+                key = (round(abs(h + g - asl[i])), d, ids[j])
+                if i not in best or key < best[i]:
+                    best[i] = key
+            for i, key in best.items():
+                out[marks[i]] = key[2]
+        return out
 
     def shape(self, seed):
         s = self.of.get(seed)
@@ -652,8 +743,7 @@ def building_shapes(city, points):
     if getattr(city, "_shapes", None) is None:
         city._shapes = Shapes(city)
     known, out, shapes, number = city._shapes, [], [], {}
-    for lat, lon, asl in points:
-        seed = known.seed(lon, lat, asl)
+    for seed in known.seeds(points):
         if seed is None:
             out.append(None)
             continue
@@ -809,7 +899,7 @@ def smaller(parts):
     # RGBa: colours weighted with how much is there (an empty pixel is black and must not darken the others)
     out = big.convert("RGBa").resize((256, 256), Image.Resampling.BOX).convert("RGBA")
     buf = io.BytesIO()
-    out.save(buf, "PNG")
+    out.save(buf, "PNG", compress_level=3)
     return buf.getvalue()
 
 

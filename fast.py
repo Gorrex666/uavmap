@@ -44,7 +44,7 @@ def library():
 
 
 class CityC(Structure):
-    _fields_ = [(k, c_void_p) for k in ("X", "Y", "h", "box", "nxt", "bstart", "cell_start", "cell_b")] \
+    _fields_ = [(k, c_void_p) for k in ("xy", "last", "h", "box", "bstart", "rank", "odd", "cell_start", "cell_b")] \
         + [("cx", c_double), ("cy", c_double)] \
         + [(k, c_int32) for k in ("i_min", "j_min", "ni", "nj", "n", "max_vertices")]
 
@@ -80,6 +80,9 @@ def _open(path):
             ("uf_select", [I, P, P, P, P, P, P, D, D, D, D, P], I),
             ("uf_strips", [I, P, P, P, D, D, D, D, POINTER(CityC), P, P, P, P], c_int),
             ("uf_near", [D, D, D, D, D, D, D, POINTER(CityC), P], I),
+            ("uf_roof_grid", [POINTER(CityC), D, D, D, D, D, D, D, D, D, D, I, I, P, P], None),
+            ("uf_line_cuts", [D, D, D, D, D, D, D, POINTER(CityC), P, P, P], I),
+            ("uf_area_route", [POINTER(AreaC), I, P, P, D, D, D, I, P, P, I, P, P, P, P, P], c_int),
             ("uf_area_rays", [POINTER(AreaC), I, P, P, P, P, D, D, D, D, D, P, I, D, P, P], c_int)):
         f = getattr(lib, name)
         f.argtypes, f.restype = args, res
@@ -154,7 +157,7 @@ def ptr(a):
 def city_c(e):
     """The C view of rays.Edges e (its arrays, not a copy: keep e alive)."""
     g = e.tight()
-    c = CityC(ptr(e.vx), ptr(e.vy), ptr(e.h), ptr(e.box), ptr(e.nxt), ptr(e.bstart), ptr(g.start), ptr(g.b), e.cx, e.cy,
+    c = CityC(ptr(e.xy), ptr(e.last), ptr(e.h), ptr(e.box), ptr(e.bstart), ptr(e.rank), ptr(e.odd), ptr(g.start), ptr(g.b), e.cx, e.cy,
               g.i_min, g.j_min, g.ni, g.nj, e.n, e.max_vertices)
     c.keep = (e, g)
     return c
@@ -256,13 +259,54 @@ def near(L, e, a, b, dist):
     return e.ids[out[:n]].tolist()
 
 
-def area_rays(L, area, h0, kx, ky, lon, lat, D, steps, bm, offs, sample, nodata):
-    """areas.los_bins(): (obstacle, ground) per step, nan where nothing was read."""
+def roof_grid(L, e, loc, w, x0, y0, x1, y1, cell, ground, top):
+    """The buildings' part of analysis.roof_grid(): top (at first the ground) becomes the tallest roof per cell."""
+    ground, top = np.ascontiguousarray(ground, float), np.ascontiguousarray(top, float)
+    L.uf_roof_grid(ctypes.byref(city_c(e)), loc.lon0, loc.lat0, loc.kx, loc.ky, w, x0, y0, x1, y1, cell, *top.shape,
+                   ptr(ground), ptr(top))
+    return top
+
+
+def line_cuts(L, e, a, b, half_w):
+    """City.line_profile() for the plain cases: [(from, to, height)] rows, and the database ids of the
+    buildings left for shapely (the line crosses them in several pieces, or ends there)."""
+    out, ask, asked = np.empty((e.n + 1, 3)), np.empty(e.n + 1, np.int32), c_int32()
+    c = city_c(e)
+    n = L.uf_line_cuts(a["lon"], a["lat"], b["lon"], b["lat"], 111320 * math.cos(math.radians(a["lat"])), 110574.0, half_w,
+                       ctypes.byref(c), ptr(out), ptr(ask), ctypes.addressof(asked))
+    if n < 0:
+        raise MemoryError("not enough memory for the route check")
+    return out[:n].copy(), e.ids[ask[:asked.value]].tolist()
+
+
+def area_c(area, nodata):
+    """The C view of an areas.Area (keep it alive)."""
     ob, g = np.ascontiguousarray(area.ob), np.ascontiguousarray(area.g, np.float32)
     if ob.dtype not in (np.int16, np.int32):
         ob = ob.astype(np.int32)
     a = AreaC(ptr(ob), ptr(g), area.lon0, area.lat1, area.dlon, area.dlat, area.glon0, area.glat1, area.gstep,
               *ob.shape, *g.shape, ob.itemsize == 4, nodata)
+    a.keep = (ob, g)
+    return a
+
+
+def area_route(L, area, strip, first, kx, ky, sample, wide, line, nodata):
+    """areas.route() for samples in one area, strip (lon, lat) points in a row, sample i from first[i] to
+    first[i + 1]; wide, line: the circles, (2, n) offsets in degrees. ((obstacle, ground, line), clipped);
+    -1e300 where nothing was read."""
+    n = len(first) - 1
+    strip, wide, line = (np.ascontiguousarray(v, float) for v in (strip, wide, line))
+    first = np.ascontiguousarray(first, np.int32)
+    out = [np.empty(n) for _ in range(3)]
+    a = area_c(area, nodata)
+    clipped = L.uf_area_route(ctypes.byref(a), n, ptr(strip), ptr(first), kx, ky, sample, wide.shape[1], ptr(wide[0]), ptr(wide[1]),
+                              line.shape[1], ptr(line[0]), ptr(line[1]), *map(ptr, out))
+    return out, bool(clipped)
+
+
+def area_rays(L, area, h0, kx, ky, lon, lat, D, steps, bm, offs, sample, nodata):
+    """areas.los_bins(): (obstacle, ground) per step, nan where nothing was read."""
+    a = area_c(area, nodata)
     Dm = np.maximum(D, 1e-9)
     ux, uy, D, offs = (np.ascontiguousarray(v, float) for v in (
         (lon - h0["lon"]) * kx / Dm, (lat - h0["lat"]) * ky / Dm, D, offs))

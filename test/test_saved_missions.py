@@ -21,6 +21,7 @@ import app
 import areas
 import city
 import los_settings
+import route_file
 
 MISSION = Path(__file__).resolve().parent.parent / "demo" / "demo_flight.mission"
 
@@ -54,8 +55,7 @@ class SavedChecksTest(unittest.TestCase):
         return app.compute("/api/analyze", {"mission": text, "preset": "AUTO", "draft": draft})
 
     def files(self, folder):
-        return sorted(f.name for f in folder.glob("*.json") if not f.name.endswith(".meta.json")) \
-            if folder.is_dir() else []
+        return sorted(f.name for f in app.check_files(folder)) if folder.is_dir() else []
 
     def test_edit_rechecks_are_drafts_and_only_the_newest_stay(self):
         self.check(self.text)                                  # the mission as opened
@@ -75,12 +75,12 @@ class SavedChecksTest(unittest.TestCase):
         self.check(moved(self.text, 1))                         # the same mission, opened: reused
         self.assertEqual(len(self.files(self.cache)), 1)
         self.assertEqual(self.files(self.cache / "drafts"), [])
-        stem = self.files(self.cache)[0][:-5]
+        stem = Path(self.files(self.cache)[0]).stem
         self.assertIsNotNone(app.saved_file(stem))
 
     def test_the_list_reads_the_small_file_not_the_check(self):
         self.check(self.text)
-        (f,) = [f for f in self.cache.glob("*.json") if not f.name.endswith(".meta.json")]
+        (f,) = app.check_files(self.cache)
         f.write_text("not read for the list")                   # only the small .meta.json is
         (m,) = app.saved_missions()
         self.assertRegex(m["label"], r"\d\.\d\d km  5 WPs  AUTO$")
@@ -101,8 +101,67 @@ class SavedChecksTest(unittest.TestCase):
         self.assertEqual(self.check(edited)["text"], edited)
         second = app.compute("/api/analyze", {"mission": both, "mission_no": 2})
         self.assertEqual(second["mission"], 2)
-        saved = [json.loads((self.cache / name).read_text()) for name in self.files(self.cache)]
+        saved = [app.read_check(self.cache / name) for name in self.files(self.cache)]
         self.assertEqual({(m["text"], m["mission"]) for m in saved}, {(both, 1), (edited, 1), (both, 2)})
+
+    def test_checks_saved_as_text_still_open(self):
+        new = self.check(self.text)
+        (f,) = app.check_files(self.cache)
+        text = json.dumps(route_file.plain(app.read_check(f)))          # as 0.586 wrote it
+        f.unlink()
+        old = f.with_suffix(".json")
+        old.write_text(text)
+        self.assertEqual(app.saved_file(f.stem), old)
+        self.assertEqual(app.read_check(old), new)
+        with patch.object(analysis, "analyze", side_effect=AssertionError("checked again")):
+            self.assertEqual(self.check(self.text), new)
+        self.assertEqual(len(app.saved_missions()), 1)
+        # the oldest ones had one height per sample, without saying from where: the page reads them as they are
+        m = json.loads(text)
+        m["pts"] = [{k: p[k] for k in ("leg", "t", "d", "lat", "lon", "strip")} | {"obs": 12.5} for p in m["pts"]]
+        old.write_text(json.dumps(m))
+        self.assertEqual(app.read_check(old), m)
+
+    def test_clear_all(self):
+        self.assertEqual(app.clear_missions(), {"missions": 0, "bytes": 0, "kept": 0})   # no folder yet
+        self.check(self.text)
+        self.check(moved(self.text, 1), draft=True)
+        real = analysis.line_of_sight
+        with patch.object(app, "save_los", lambda los: None), \
+                patch.object(analysis, "line_of_sight", lambda text, **k: real(text, **{**k, "fake": True})):   # its file is still being written
+            app.compute("/api/los", {"mission": self.text, "preset": "AUTO", "page": "p"})
+        for name in ("a.los.gz", "b.los.json.gz", "c.los-link", "drafts/d.los.gz"):
+            (self.cache / name).write_bytes(b"12345")
+        other = self.cache / "notes.txt"                                # not the app's: it stays
+        other.write_text("mine")
+        there = sorted(self.cache.rglob("*"))
+        say = app.clear_missions(ask=True)
+        self.assertEqual((say["missions"], say["kept"]), (2, 0))
+        self.assertGreater(say["bytes"], 10_000)
+        self.assertEqual(sorted(self.cache.rglob("*")), there)           # only asked
+        (los,) = app.unsaved.values()
+        self.assertEqual(app.clear_missions(), say)
+        app.save_los(los)                                               # the writer comes to it later: not written
+        self.assertEqual([f for f in self.cache.rglob("*") if f.is_file()], [other])
+        self.assertEqual(app.saved_missions(), [])
+        self.assertEqual((app.unsaved, len(analysis.LOS_MEMO.d), len(analysis.ROUTE_MEMO.d), len(analysis.PLANS)), ({}, 0, 0, 0))
+        self.check(self.text)                                           # and it goes on as usual
+        self.assertEqual(len(app.saved_missions()), 1)
+
+    def test_clear_all_keeps_a_file_in_use(self):
+        self.check(self.text)
+        (f,) = app.check_files(self.cache)
+        unlink = Path.unlink
+
+        def busy(path, *a, **k):
+            if path == f:
+                raise PermissionError("in use")   # Windows
+            unlink(path, *a, **k)
+        with patch.object(Path, "unlink", busy):
+            self.assertEqual(app.clear_missions()["kept"], 1)
+        self.assertEqual(len(app.saved_missions()), 1)
+        self.assertEqual(app.clear_missions()["kept"], 0)
+        self.assertEqual(app.saved_missions(), [])
 
     def test_cache_tracks_downloaded_areas_and_city_ground(self):
         # The two ground grids have the same shape and sum, but heights at these points differ.
@@ -110,7 +169,8 @@ class SavedChecksTest(unittest.TestCase):
             return city.Ground(np.array([values], dtype=np.float32), -58.5, -34.5, 0.00025)
 
         buildings = Namespace(source="test", stamp="same buildings", bbox=(1, 2, 3, 4), ground=ground([1, 2]))
-        result = {"home_pt": {"src": "test"}, "wps": [], "total": 0}
+        none = np.zeros(0)
+        result = {"home_pt": {"src": "test"}, "wps": [], "total": 0, "pts": route_file.Points(none, none, none, none, none)}
         with patch.object(analysis, "CITY", buildings), patch.object(analysis, "analyze", return_value=result) as run, \
                 patch.object(areas, "usable", return_value=[]) as areas_list:
             self.check(self.text)

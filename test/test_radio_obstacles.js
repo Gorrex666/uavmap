@@ -33,8 +33,8 @@ function page(marks, answer) {
         } });
     vm.runInContext("const HOME_AGL = 2, IGNORE_M = 10, WEAK_DB = 10; const RADIOS = [{}], source = () => 'city'; let peaks = [], M, LOS = { prof: {}, rays: [] }, marks, drawn = 0;\n"
         + part("function rayGeom(", "// click a radio obstacle") + part("let obSel = null, chosenOb", "function obStretches(")
-        + `\nmainEdge = function (j) { return marks[j]; };
-        const lk = () => marks.map((m, j) => ({ ray: j, st: m ? m.st ?? 2 : 0, m: m ? -m.db : 20, fullFrom: 120 }));
+        + `\nmainEdge = function (a) { return marks[a.ray]; };
+        const lk = () => marks.map((m, j) => ({ ray: j, st: m ? m.st ?? 2 : 0, m: m ? -m.db : 20, floor: () => 120 }));
         function render() { drawn++; radioObstacles(0, lk()); }
         this.out = { set(m) { marks = m; M = { homePt: { lat: ${LAT}, lon: ${LON} }, pts: m.map((_, j) => ({ d: 2 * j, link: 0, plan: 60, lat: ${LAT} + (2000 + j) / ${KY}, lon: ${LON} })) }; render(); },
                      get peaks() { return peaks; }, get M() { return M; }, get drawn() { return drawn; }, get obSel() { return obSel; }, choose(k) { obSel = k; } };`, ctx);
@@ -48,7 +48,7 @@ const tower = (x, y) => Math.hypot(x, y) < 30 ? { top: 7, seed: x < 0 ? 8 : 9, p
 test("two marks on one tower, 45 m apart, are one obstacle", async () => {
     const marks = [...run(15, { x: -22, y: 0, H: 80, db: 24 }), ...run(25, { x: 23, y: 0, H: 70, db: 22 }), null];
     const { p, settle, asked } = page(marks, tower);
-    assert.equal(p.peaks.length, 2);   // by distance alone, until the answer is here
+    assert.equal(p.peaks.length, 0);   // not before the answer is here: two marks over 30 m apart
     await settle();
     assert.equal(p.peaks.length, 1);
     const [o] = p.peaks;
@@ -73,7 +73,7 @@ test("the list is as long as it has to be", async () => {
 test("without building data: marks within 30 m are one obstacle, as before", async () => {
     const { p, settle, asked } = page([...run(20, { x: 0, y: 0, H: 50, db: 20 }), ...run(20, { x: 25, y: 0, H: 50, db: 15 }), ...run(20, { x: 60, y: 0, H: 50, db: 12 })], null);
     await settle();
-    assert.equal(p.peaks.length, 2); assert.equal(p.drawn, 1); assert.deepEqual(asked, [3]);   // nothing new: not drawn again
+    assert.equal(p.peaks.length, 2); assert.equal(p.drawn, 2); assert.deepEqual(asked, [3]);   // asked once
 });
 
 test("a building that only weakens the good part of the route is not in the list", async () => {

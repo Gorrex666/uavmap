@@ -15,7 +15,7 @@ const ctx = vm.createContext({ ArrayBuffer, DataView, TextDecoder, Float64Array,
 vm.runInContext("const HOME_AGL = 2, IGNORE_M = 10, WEAK_DB = 10; let M, LOS; const source = () => 'city';\n"
     + part("function rayGeom(", "// The radio numbers of one ray only change")
     + part("const SOURCES = [", "// the line of sight for the loaded mission, now")
-    + "\nthis.out = { linkProf, linkRay, unpackLos, EMPTY_PROF, GAP, set(m, l) { M = m; LOS = l; } };", ctx);
+    + "\nconst linkRay = (j, home, R) => new Link(j, home + HOME_AGL, R);\nthis.out = { linkProf, linkRay, unpackLos, EMPTY_PROF, GAP, set(m, l) { M = m; LOS = l; } };", ctx);
 const { linkProf, linkRay, unpackLos, EMPTY_PROF, GAP } = ctx.out;
 const R = { f: 2440, tx: 20, gt: 2, gr: 2, sens: -108 };
 const v3 = (b, h, bin_m = 5) => unpackLos({ v: 3, prof: { city: { 0: [b, h] } }, info: { bin_m } }).prof.city[0];

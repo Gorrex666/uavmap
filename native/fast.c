@@ -16,6 +16,7 @@
 #include <string.h>
 #if defined(__SSE2__) || defined(_M_X64) || defined(_M_IX86)
 #include <emmintrin.h>
+#define UF_SSE2
 static double root(double v) { __m128d a = _mm_set_sd(v); return _mm_cvtsd_f64(_mm_sqrt_sd(a, a)); }
 static int32_t near_int(double v) { return _mm_cvtsd_si32(_mm_set_sd(v)); }   /* half to even, as np.rint */
 #else
@@ -54,15 +55,64 @@ static double dabs(double v) { return v < 0 ? -v : v; }
 
 /* ------------------------------------------------------------------ city outlines */
 typedef struct {
-    const double *X, *Y;           /* vertices, degrees */
+    const int32_t *xy;             /* vertices: lon, lat in 1e-7 degrees (rays.Edges) */
+    const uint8_t *last;           /* 1 = the last vertex of its ring: the next one is the ring's first */
     const double *h;               /* height per building */
-    const double *box;             /* per building: x0, x1, y0, y1, degrees */
-    const int32_t *nxt, *bstart;   /* next vertex of each edge; first vertex of each building */
+    const int32_t *box;            /* per building: x0, x1, y0, y1, 1e-7 degrees */
+    const int32_t *bstart;         /* first vertex of each building */
+    const int32_t *rank;           /* order of height: 0 = the tallest; equal heights, equal rank */
+    const uint8_t *odd;            /* 1 = several rings, or an outline that crosses itself */
     const int32_t *cell_start, *cell_b;   /* buildings per grid cell (their box touches the cell) */
     double cx, cy;                 /* cell size, degrees */
     int32_t i_min, j_min, ni, nj;
     int32_t n, max_vertices;
 } City;
+
+#define DEG(v) ((double)(v) / 1e7)   /* exactly the database's number */
+
+/* A building's vertices in metres from home (x east, y north). */
+static void metres(const City *c, int32_t s, int32_t n, double lon0, double lat0, double kx, double ky, double *x, double *y)
+{
+    const int32_t *xy = c->xy + 2 * (int64_t)s;
+    int32_t k = 0;
+#ifdef UF_SSE2
+    const __m128d unit = _mm_set1_pd(1e7), a0 = _mm_set1_pd(lon0), b0 = _mm_set1_pd(lat0), mx = _mm_set1_pd(kx), my = _mm_set1_pd(ky);
+    for (; k + 1 < n; k += 2) {   /* two at a time, the same operations as below */
+        const __m128i q = _mm_shuffle_epi32(_mm_loadu_si128((const __m128i *)(xy + 2 * k)), _MM_SHUFFLE(3, 1, 2, 0));
+        _mm_storeu_pd(x + k, _mm_mul_pd(_mm_sub_pd(_mm_div_pd(_mm_cvtepi32_pd(q), unit), a0), mx));
+        _mm_storeu_pd(y + k, _mm_mul_pd(_mm_sub_pd(_mm_div_pd(_mm_cvtepi32_pd(_mm_srli_si128(q, 8)), unit), b0), my));
+    }
+#endif
+    for (; k < n; k++) { x[k] = (DEG(xy[2 * k]) - lon0) * kx; y[k] = (DEG(xy[2 * k + 1]) - lat0) * ky; }
+}
+
+/* Turned into a ray's frame: u along the ray, v to its side; lim: the limits of both. */
+static void turn(const double *x, const double *y, int32_t n, double ux, double uy, double *u, double *v, double *lim)
+{
+    double umin = INF, umax = -INF, vmin = INF, vmax = -INF;
+    int32_t k = 0;
+#ifdef UF_SSE2
+    const __m128d cx = _mm_set1_pd(ux), cy = _mm_set1_pd(uy);
+    __m128d u0 = _mm_set1_pd(INF), u1 = _mm_set1_pd(-INF), v0 = u0, v1 = u1;
+    double t[2];
+    for (; k + 1 < n; k += 2) {
+        const __m128d X = _mm_loadu_pd(x + k), Y = _mm_loadu_pd(y + k);
+        const __m128d pu = _mm_add_pd(_mm_mul_pd(X, cx), _mm_mul_pd(Y, cy)), pv = _mm_sub_pd(_mm_mul_pd(Y, cx), _mm_mul_pd(X, cy));
+        _mm_storeu_pd(u + k, pu); _mm_storeu_pd(v + k, pv);
+        u0 = _mm_min_pd(u0, pu); u1 = _mm_max_pd(u1, pu); v0 = _mm_min_pd(v0, pv); v1 = _mm_max_pd(v1, pv);
+    }
+    _mm_storeu_pd(t, u0); umin = MIND(t[0], t[1]);
+    _mm_storeu_pd(t, u1); umax = MAXD(t[0], t[1]);
+    _mm_storeu_pd(t, v0); vmin = MIND(t[0], t[1]);
+    _mm_storeu_pd(t, v1); vmax = MAXD(t[0], t[1]);
+#endif
+    for (; k < n; k++) {
+        const double pu = x[k] * ux + y[k] * uy, pv = y[k] * ux - x[k] * uy;
+        u[k] = pu; v[k] = pv;
+        umin = MIND(umin, pu); umax = MAXD(umax, pu); vmin = MIND(vmin, pv); vmax = MAXD(vmax, pv);
+    }
+    lim[0] = umin; lim[1] = umax; lim[2] = vmin; lim[3] = vmax;
+}
 
 /* Cells of one row that the turned rectangle (q: 4 corners in cell units) can touch: [*a, *b]. */
 static int row_cells(const double *q, int32_t row, int32_t ni, int32_t *a, int32_t *b)
@@ -84,27 +134,22 @@ static int row_cells(const double *q, int32_t row, int32_t ni, int32_t *a, int32
 }
 
 /* One building against one ray's strip 0..D x -w..w, as rays._clip_part(): its start and end along
- * the ray. 0 when it does not overlap the strip. u, v: room for its vertices. lon0, lat0, kx, ky:
- * home, and metres per degree there. */
-static int clip(const City *c, int32_t b, double lon0, double lat0, double kx, double ky, double ux, double uy,
-                double D, double w, double *u, double *v, double *lo_out, double *hi_out)
+ * the ray. 0 when it does not overlap the strip. u, v: its vertices from turn(), lim: their limits. */
+static int clip(const City *c, int32_t b, double D, double w, const double *u, const double *v, const double *lim,
+                double *lo_out, double *hi_out)
 {
-    const int32_t s = c->bstart[b], e = c->bstart[b + 1];
-    double lo = INF, hi = -INF, vmin = INF, vmax = -INF, umin = INF, umax = -INF;
+    const int32_t n = c->bstart[b + 1] - c->bstart[b];
+    const uint8_t *last = c->last + c->bstart[b];
+    const double umin = lim[0], umax = lim[1], vmin = lim[2], vmax = lim[3];
+    double lo = INF, hi = -INF;
     int hit = 0, in_near_low = 0, in_near_high = 0, in_far_low = 0, in_far_high = 0;
-    int32_t k;
-    for (k = s; k < e; k++) {
-        const double X = (c->X[k] - lon0) * kx, Y = (c->Y[k] - lat0) * ky, pu = X * ux + Y * uy, pv = Y * ux - X * uy;
-        u[k - s] = pu; v[k - s] = pv;
-        if (pu < umin) umin = pu;
-        if (pu > umax) umax = pu;
-        if (pv < vmin) vmin = pv;
-        if (pv > vmax) vmax = pv;
-    }
+    int32_t k, ring = 0;           /* ring: the first vertex of the ring k is in */
+#define NEXT(k2) const int32_t k2 = last[k] ? ring : k + 1; if (last[k]) ring = k + 1
     if (umax < -1e-6 || umin > D + 1e-6 || vmax < -w - 1e-6 || vmin > w + 1e-6) return 0;
     if (umin > 1e-6 && umax < D - 1e-6 && vmin > -w + 1e-6 && vmax < w - 1e-6) {   /* all of it inside */
-        for (k = s; k < e; k++) {
-            const double a = u[k - s], q = a + (u[c->nxt[k] - s] - a);   /* as ax + 1 * dx below */
+        for (k = 0; k < n; k++) {
+            NEXT(k2);
+            const double a = u[k], q = a + (u[k2] - a);   /* as ax + 1 * dx below */
             if (a < lo) lo = a;
             if (q < lo) lo = q;
             if (a > hi) hi = a;
@@ -114,9 +159,9 @@ static int clip(const City *c, int32_t b, double lon0, double lat0, double kx, d
         return hi > lo;
     }
     if (umin > 1e-6 && umax < D - 1e-6) {   /* clear of both ends: only the strip's two sides can cut it */
-        for (k = s; k < e; k++) {
-            const int32_t k2 = c->nxt[k];
-            const double ax = u[k - s], ay = v[k - s], dx = u[k2 - s] - ax, by = v[k2 - s], dy = by - ay;
+        for (k = 0; k < n; k++) {
+            NEXT(k2);
+            const double ax = u[k], ay = v[k], dx = u[k2] - ax, by = v[k2], dy = by - ay;
             double t0 = 0, t1 = 1, ua, ub;
             if ((ay > w && by > w) || (ay < -w && by < -w)) continue;
             if (dy > 0) {
@@ -137,9 +182,9 @@ static int clip(const City *c, int32_t b, double lon0, double lat0, double kx, d
         *lo_out = lo; *hi_out = hi;
         return hit && hi > lo;
     }
-    for (k = s; k < e; k++) {
-        const int32_t k2 = c->nxt[k];
-        const double ax = u[k - s], ay = v[k - s], bx = u[k2 - s], by = v[k2 - s];
+    for (k = 0; k < n; k++) {
+        NEXT(k2);
+        const double ax = u[k], ay = v[k], bx = u[k2], by = v[k2];
         const double dx = bx - ax, dy = by - ay;
         double t0 = 0, t1 = 1, ua, ub, mv, mu;
         if ((ay > w + 1e-9 && by > w + 1e-9) || (ay < -w - 1e-9 && by < -w - 1e-9)) continue;
@@ -224,40 +269,82 @@ static double ground_exact(const Rays *q, double r, double s, double gx, double 
     return v == v ? (double)v : -INF;
 }
 
-/* Ground per step, as analysis.local_ground_bins_many(): the highest of 5 points across the strip. */
-static void ground_steps(const Rays *q, int32_t r, int32_t nb, double *g)
+/* Grid cells (column, row) of four points at once: first + 0..3 steps of (dc, dr) from (c0, r0), in short numbers.
+ * Bit k of the answer: point k is inside the grid and not near the edge of its cell, where rounding
+ * could tell (edge); the others are for the exact way. */
+#ifdef UF_SSE2
+static int four_cells(float c0, float r0, float dc, float dr, int32_t first, float cols, float rows, float edge, int32_t *col, int32_t *row)
+{
+    const __m128 n = _mm_cvtepi32_ps(_mm_set_epi32(first + 3, first + 2, first + 1, first));
+    const __m128 cf = _mm_add_ps(_mm_set1_ps(c0), _mm_mul_ps(n, _mm_set1_ps(dc))), rf = _mm_add_ps(_mm_set1_ps(r0), _mm_mul_ps(n, _mm_set1_ps(dr)));
+    const __m128i j = _mm_cvttps_epi32(cf), i = _mm_cvttps_epi32(rf);
+    const __m128 fc = _mm_sub_ps(cf, _mm_cvtepi32_ps(j)), fr = _mm_sub_ps(rf, _mm_cvtepi32_ps(i));
+    const __m128 e0 = _mm_set1_ps(edge), e1 = _mm_set1_ps(1 - edge), one = _mm_set1_ps(1);
+    const __m128 in = _mm_and_ps(_mm_and_ps(_mm_cmpgt_ps(cf, one), _mm_cmplt_ps(cf, _mm_set1_ps(cols - 1))),
+                                 _mm_and_ps(_mm_cmpgt_ps(rf, one), _mm_cmplt_ps(rf, _mm_set1_ps(rows - 1))));
+    const __m128 ok = _mm_and_ps(_mm_and_ps(_mm_cmpgt_ps(fc, e0), _mm_cmplt_ps(fc, e1)), _mm_and_ps(_mm_cmpgt_ps(fr, e0), _mm_cmplt_ps(fr, e1)));
+    _mm_storeu_si128((__m128i *)col, j); _mm_storeu_si128((__m128i *)row, i);
+    return _mm_movemask_ps(_mm_and_ps(in, ok));
+}
+#endif
+static float cell_edge(int32_t cols, int32_t rows) { return (float)(1e-3 + 7e-7 * ((double)cols + rows)); }
+
+/* Ground at one point of a ray's strip, rr metres along it; cf, rf: its column and row in the grid. */
+static float ground_point(const Rays *q, double rr, double off, double gx, double gy, double cf, double rf)
+{
+    if (cf > 0 && rf > 0 && cf < q->cols && rf < q->rows) {
+        const int32_t j = (int32_t)cf, i = (int32_t)rf;
+        const double fc = cf - j, fr = rf - i;
+        if (fc > NEAR_EDGE && fc < 1 - NEAR_EDGE && fr > NEAR_EDGE && fr < 1 - NEAR_EDGE) {
+            const float t = q->grid[(int64_t)i * q->cols + j];
+            return t == t ? t : -1e30f;
+        }
+    }
+    { const double t = ground_exact(q, rr, off, gx, gy); return t > -1e299 ? (float)t : -1e30f; }
+}
+
+/* Ground per step, as analysis.local_ground_bins_many(): the highest of 5 points across the strip.
+ * best: room for nb + 2 points. */
+static void ground_steps(const Rays *q, int32_t r, int32_t nb, double *g, float *best)
 {
     const double D = q->D[r], gx = q->ux[r], gy = q->uy[r], bm = q->bm, step = MIND(bm, 10.0);
     const double want = (D + step) / step;
     const int whole = bm == (double)(int32_t)bm && bm <= 10.0;
-    int32_t nr = floor_int(want), p, k;
-    double c0[5], r0[5], off[5];
     const double dc = gx / q->kx / q->gstep, dr = -gy / q->ky / q->gstep;
+    const float edge = cell_edge(q->cols, q->rows);
+    int32_t nr = floor_int(want), p, k;
     int o;
+    (void)edge;
     if ((double)nr < want) nr++;
     for (k = 0; k < nb; k++) g[k] = -INF;
+    for (p = 0; p < nr; p++) best[p] = -1e30f;
     for (o = 0; o < 5; o++) {
-        off[o] = o == 4 ? q->w : -q->w + o * (2 * q->w / 4);
-        c0[o] = ((q->lon0 - off[o] * gy / q->kx) - q->glon0) / q->gstep;
-        r0[o] = (q->glat1 - (q->lat0 + off[o] * gx / q->ky)) / q->gstep;
+        const double off = o == 4 ? q->w : -q->w + o * (2 * q->w / 4);
+        const double c0 = ((q->lon0 - off * gy / q->kx) - q->glon0) / q->gstep;
+        const double r0 = (q->glat1 - (q->lat0 + off * gx / q->ky)) / q->gstep;
+        p = 0;
+#ifdef UF_SSE2
+        for (; p + 4 < nr; p += 4) {   /* four points at a time; the last one is at the ray's end: below */
+            int32_t col[4], row[4], m;
+            const int sure = four_cells((float)c0, (float)r0, (float)(dc * step), (float)(dr * step), p, (float)q->cols, (float)q->rows, edge, col, row);
+            for (m = 0; m < 4; m++) {
+                const int32_t k2 = p + m;
+                const float t = sure >> m & 1 ? q->grid[(int64_t)row[m] * q->cols + col[m]]
+                                              : ground_point(q, k2 * step, off, gx, gy, c0 + k2 * step * dc, r0 + k2 * step * dr);
+                if (t > best[k2]) best[k2] = t;   /* not for NaN: no terrain data */
+            }
+        }
+#endif
+        for (; p < nr; p++) {
+            const double rr = p == nr - 1 && D < p * step ? D : p * step;
+            const float t = ground_point(q, rr, off, gx, gy, c0 + rr * dc, r0 + rr * dr);
+            if (t > best[p]) best[p] = t;
+        }
     }
     for (p = 0; p < nr; p++) {
-        double rr = p * step, best = -INF;
+        const double rr = p == nr - 1 && D < p * step ? D : p * step, t = best[p];
         int32_t a, b;
-        if (p == nr - 1 && D < rr) rr = D;
-        for (o = 0; o < 5; o++) {
-            const double cf = c0[o] + rr * dc, rf = r0[o] + rr * dr;
-            double v;
-            if (cf > 0 && rf > 0 && cf < q->cols && rf < q->rows) {
-                const int32_t j = (int32_t)cf, i = (int32_t)rf;
-                const double fc = cf - j, fr = rf - i;
-                if (fc > NEAR_EDGE && fc < 1 - NEAR_EDGE && fr > NEAR_EDGE && fr < 1 - NEAR_EDGE) {
-                    const float t = q->grid[(int64_t)i * q->cols + j];
-                    v = t == t ? (double)t : -INF;
-                } else v = ground_exact(q, rr, off[o], gx, gy);
-            } else v = ground_exact(q, rr, off[o], gx, gy);
-            if (v > best) best = v;
-        }
+        if (best[p] == -1e30f) continue;
         /* a point on the line between two steps counts for both */
         if (whole && p < nr - 1) { a = p; b = p - 1; }
         else {
@@ -270,8 +357,8 @@ static void ground_steps(const Rays *q, int32_t r, int32_t nb, double *g)
         if (a > nb - 1) a = nb - 1;
         if (b < 0) b = 0;
         if (b > nb - 1) b = nb - 1;
-        if (best > g[a]) g[a] = best;
-        if (best > g[b]) g[b] = best;
+        if (t > g[a]) g[a] = t;
+        if (t > g[b]) g[b] = t;
     }
 }
 
@@ -281,6 +368,196 @@ static int32_t cover_exact(const Rays *q, double lon, double lat)
     const int64_t cy = (int64_t)floor_int(lat / q->cov_cell) - q->cov_y0;
     if (cx < 0 || cy < 0 || cx >= q->cov_cols || cy >= q->cov_rows) return 0;
     return q->cov[cy * q->cov_cols + cx];
+}
+
+/* Neighbouring rays, their buildings found together: those near any of them, the tallest first. A building
+ * then changes nothing where the steps it covers already have one (taller, as it came before): one look
+ * at a row of bits. Most buildings a ray passes end there, uncut. */
+typedef struct {
+    int32_t n, room, giants;       /* giants: the first ones, over the suspect height */
+    int32_t *b, *order, *at;       /* building; scratch; its vertices in x, y (-1: not worked out yet) */
+    float *cx, *cy, *hx, *hy;      /* middle and half size of its box, metres from home */
+    double *x, *y;                 /* vertices, metres from home */
+    int64_t used, vroom;
+} Bundle;
+
+static int bundle_room(Bundle *g, int32_t n)
+{
+    const int32_t room = n + n / 2 + 1024;
+    void *p;
+    if (n <= g->room) return 1;
+#define GROW(f, type) if (!(p = realloc(g->f, (size_t)room * sizeof(type)))) return 0; g->f = (type *)p
+    GROW(b, int32_t); GROW(order, int32_t); GROW(at, int32_t);
+    GROW(cx, float); GROW(cy, float); GROW(hx, float); GROW(hy, float);
+#undef GROW
+    g->room = room;
+    return 1;
+}
+static void bundle_free(Bundle *g)
+{
+    free(g->b); free(g->order); free(g->at); free(g->cx); free(g->cy); free(g->hx); free(g->hy); free(g->x); free(g->y);
+}
+
+/* The buildings that can be within w metres of any ray up to far metres long whose direction differs
+ * from (ux, uy) by at most turn radians (0.2 or less). 0 = out of memory. */
+static int bundle_fill(Bundle *g, const Rays *q, double ux, double uy, double far_m, double w, double angle, int32_t *seen, int32_t mark)
+{
+    const City *c = &q->city;
+    /* a point u along, v beside such a ray is at most angle * (1.03 u + 1.3 w) further to the side of this one */
+    const double back = w * angle + 0.1, side0 = w + angle * 1.3 * w + 0.1, slope = 1.03 * angle;
+    const double ends[2] = { -back, far_m + back };
+    double corner[8], ymin = INF, ymax = -INF;
+    int32_t row, row1, i, n = 0, shift, top = 0;
+    for (i = 0; i < 4; i++) {
+        const double a = ends[i == 1 || i == 2], s = (i < 2 ? -1 : 1) * (side0 + slope * MAXD(a, 0));
+        corner[2 * i] = (q->lon0 + (a * ux - s * uy) / q->kx) / c->cx - c->i_min;
+        corner[2 * i + 1] = (q->lat0 + (a * uy + s * ux) / q->ky) / c->cy - c->j_min;
+        ymin = MIND(ymin, corner[2 * i + 1]); ymax = MAXD(ymax, corner[2 * i + 1]);
+    }
+    row = floor_int(ymin - 1e-6); row1 = floor_int(ymax + 1e-6);
+    if (row < 0) row = 0;
+    if (row1 > c->nj - 1) row1 = c->nj - 1;
+    for (; row <= row1; row++) {
+        const int32_t *p, *end;
+        int32_t a, b;
+        if (!row_cells(corner, row, c->ni, &a, &b)) continue;
+        p = c->cell_b + c->cell_start[(int64_t)row * c->ni + a]; end = c->cell_b + c->cell_start[(int64_t)row * c->ni + b + 1];
+        if (!bundle_room(g, n + (int32_t)(end - p))) return 0;
+        for (; p < end; p++) {
+            const int32_t bl = *p, *bx = c->box + 4 * (int64_t)bl;
+            double mx, my, hx, hy, cu, cv, eu, ev;
+            if (seen[bl] == mark) continue;
+            seen[bl] = mark;
+            mx = (((double)bx[0] + bx[1]) * 0.5e-7 - q->lon0) * q->kx; hx = ((double)bx[1] - bx[0]) * 0.5e-7 * q->kx;
+            my = (((double)bx[2] + bx[3]) * 0.5e-7 - q->lat0) * q->ky; hy = ((double)bx[3] - bx[2]) * 0.5e-7 * q->ky;
+            cu = mx * ux + my * uy; eu = hx * dabs(ux) + hy * dabs(uy);
+            cv = dabs(my * ux - mx * uy); ev = hy * dabs(ux) + hx * dabs(uy);
+            if (cu + eu < -back || cu - eu > far_m + back || cv - ev > side0 + slope * MAXD(cu + eu, 0)) continue;
+            g->b[n] = bl; top |= c->rank[bl];
+            n++;
+        }
+    }
+    for (shift = 0; shift == 0 || top >> shift; shift += 8) {   /* sorted by rank, 8 bits at a time */
+        int32_t count[257] = { 0 }, *t;
+        if (shift >= 32) break;
+        for (i = 0; i < n; i++) count[((c->rank[g->b[i]] >> shift) & 255) + 1]++;
+        for (i = 0; i < 256; i++) count[i + 1] += count[i];
+        for (i = 0; i < n; i++) g->order[count[(c->rank[g->b[i]] >> shift) & 255]++] = g->b[i];
+        t = g->b; g->b = g->order; g->order = t;
+    }
+    for (i = 0; i < n; i++) {
+        const int32_t *bx = c->box + 4 * (int64_t)g->b[i];
+        g->cx[i] = (float)((((double)bx[0] + bx[1]) * 0.5e-7 - q->lon0) * q->kx); g->hx[i] = (float)(((double)bx[1] - bx[0]) * 0.5e-7 * q->kx);
+        g->cy[i] = (float)((((double)bx[2] + bx[3]) * 0.5e-7 - q->lat0) * q->ky); g->hy[i] = (float)(((double)bx[3] - bx[2]) * 0.5e-7 * q->ky);
+        g->at[i] = -1;
+    }
+    for (g->giants = 0; g->giants < n && c->h[g->b[g->giants]] > q->suspect; ) g->giants++;
+    g->n = n; g->used = 0;
+    return 1;
+}
+
+/* Steps k0..k1 of the bits: are all of them set? (8 more bytes than the steps need may be read.) */
+static int all_set(const uint8_t *bits, int32_t k0, int32_t k1)
+{
+    for (;;) {
+        const int32_t n = k1 - k0 + 1;
+        uint64_t v;
+        memcpy(&v, bits + (k0 >> 3), 8);
+        v = ~(v >> (k0 & 7));
+        if (n <= 56) return (v & (((uint64_t)1 << n) - 1)) == 0;
+        if (v & (((uint64_t)1 << 56) - 1)) return 0;
+        k0 += 56;
+    }
+}
+
+/* One ray of the bundle: the tallest building per step in cm (-INF: none). u, v: room for a building's
+ * vertices; bits: for the steps. 0 = out of memory. */
+static int bundle_ray(Bundle *g, const Rays *q, int32_t r, int32_t nb, double *cm, uint8_t *bits, double *u, double *v)
+{
+    const City *c = &q->city;
+    const double ux = q->ux[r], uy = q->uy[r], D = q->D[r], w = q->w, bm = q->bm;
+    const float fx = (float)ux, fy = (float)uy, ax = fx < 0 ? -fx : fx, ay = fy < 0 ? -fy : fy, fD = (float)D + 0.1f;
+    const float fw = (float)w + 0.1f;       /* 10 cm more: these are rounded, up to 4 mm in 50 km */
+    const double per = 1 / bm;
+    const float fper = (float)per, flast = (float)(nb - 1);
+    const int32_t last = nb - 1;
+    int32_t i, j, k;
+    memset(bits, 0, (size_t)(last >> 3) + 9);
+    for (i = 0; i < g->n; i += 4) {
+        int32_t from[4], to[4];        /* the steps each can cover, 10 cm more on both sides */
+        int pass = 0;
+#ifdef UF_SSE2
+        if (i + 4 <= g->n) {
+            const __m128 X = _mm_loadu_ps(g->cx + i), Y = _mm_loadu_ps(g->cy + i), HX = _mm_loadu_ps(g->hx + i), HY = _mm_loadu_ps(g->hy + i);
+            const __m128 ux4 = _mm_set1_ps(fx), uy4 = _mm_set1_ps(fy), ax4 = _mm_set1_ps(ax), ay4 = _mm_set1_ps(ay);
+            const __m128 U = _mm_add_ps(_mm_mul_ps(X, ux4), _mm_mul_ps(Y, uy4));
+            const __m128 V = _mm_sub_ps(_mm_mul_ps(Y, ux4), _mm_mul_ps(X, uy4));
+            const __m128 EV = _mm_add_ps(_mm_add_ps(_mm_mul_ps(HY, ax4), _mm_mul_ps(HX, ay4)), _mm_set1_ps(fw));
+            __m128 EU = _mm_add_ps(_mm_mul_ps(HX, ax4), _mm_mul_ps(HY, ay4)), ok = _mm_and_ps(_mm_cmple_ps(V, EV), _mm_cmpge_ps(_mm_add_ps(V, EV), _mm_setzero_ps()));
+            ok = _mm_and_ps(ok, _mm_and_ps(_mm_cmpge_ps(_mm_add_ps(U, EU), _mm_set1_ps(-0.1f)), _mm_cmple_ps(_mm_sub_ps(U, EU), _mm_set1_ps(fD))));
+            pass = _mm_movemask_ps(ok);
+            if (!pass) continue;
+            EU = _mm_add_ps(EU, _mm_set1_ps(0.1f));
+            _mm_storeu_si128((__m128i *)from, _mm_cvttps_epi32(_mm_min_ps(_mm_mul_ps(_mm_max_ps(_mm_sub_ps(U, EU), _mm_setzero_ps()), _mm_set1_ps(fper)), _mm_set1_ps(flast))));
+            _mm_storeu_si128((__m128i *)to, _mm_cvttps_epi32(_mm_min_ps(_mm_mul_ps(_mm_max_ps(_mm_add_ps(U, EU), _mm_setzero_ps()), _mm_set1_ps(fper)), _mm_set1_ps(flast))));
+        } else
+#endif
+        for (j = 0; j < 4 && i + j < g->n; j++) {
+            const float X = g->cx[i + j], Y = g->cy[i + j], HX = g->hx[i + j], HY = g->hy[i + j];
+            const float V = Y * fx - X * fy, EV = HY * ax + HX * ay + fw, U = X * fx + Y * fy, EU = HX * ax + HY * ay + 0.1f;
+            const float a = MAXD(U - EU, 0) * fper, b = MAXD(U + EU, 0) * fper;
+            from[j] = (int32_t)MIND(a, flast); to[j] = (int32_t)MIND(b, flast);
+            if (V <= EV && V >= -EV && U + EU >= 0 && U - EU <= fD) pass |= 1 << j;
+        }
+        for (j = 0; pass; j++, pass >>= 1) {
+            const int32_t e = i + j;
+            double lo, hi, lim[4], h;
+            int32_t k0, k1, bl, s, m;
+            int tall;
+            if (!(pass & 1) || (e >= g->giants && all_set(bits, from[j], to[j]))) continue;
+            bl = g->b[e]; s = c->bstart[bl]; m = c->bstart[bl + 1] - s; h = c->h[bl];
+            tall = e < g->giants && h > q->tallest[r];
+            if (e < g->giants && !tall && all_set(bits, from[j], to[j])) continue;
+            if (g->at[e] < 0) {
+                if (g->used + m > g->vroom) {
+                    const int64_t room = (g->used + m) * 2 + 4096;
+                    void *p;
+                    if (!(p = realloc(g->x, (size_t)room * sizeof(double)))) return 0;
+                    g->x = (double *)p;
+                    if (!(p = realloc(g->y, (size_t)room * sizeof(double)))) return 0;
+                    g->y = (double *)p;
+                    g->vroom = room;
+                }
+                metres(c, s, m, q->lon0, q->lat0, q->kx, q->ky, g->x + g->used, g->y + g->used);
+                g->at[e] = (int32_t)g->used;
+                g->used += m;
+            }
+            turn(g->x + g->at[e], g->y + g->at[e], m, ux, uy, u, v, lim);
+            if (!tall) {   /* the same with its real limits (1 mm more) */
+                k0 = lim[0] > 2e-3 ? (int32_t)((lim[0] - 1e-3) * per) : 0; k1 = lim[1] > 0 ? (int32_t)((lim[1] + 1e-3) * per) : 0;
+                if (k0 > last) k0 = last;
+                if (k1 > last) k1 = last;
+                if (all_set(bits, k0, k1)) continue;
+            }
+            lo = lim[0] / bm; hi = lim[1] / bm;
+            if (!c->odd[bl] && lim[2] > -w + 1e-6 && lim[3] < w - 1e-6 && lim[0] > 1e-6 && lim[1] < D - 1e-6
+                && lo - (k0 = (int32_t)lo) > 1e-6 && lo - k0 < 1 - 1e-6 && hi - (k1 = (int32_t)hi) > 1e-6 && hi - k1 < 1 - 1e-6) {
+                /* all of it inside the strip, its ends not on the line between two steps: nothing to cut */
+            } else {
+                if (!clip(c, bl, D, w, u, v, lim, &lo, &hi)) continue;
+                lo = MAXD(lo, 0.0); hi = MIND(hi, D);
+                k0 = (int32_t)(lo / bm);
+                { const double f = hi / bm - 1e-9; k1 = floor_int(f); if ((double)k1 < f) k1++; k1--; }
+            }
+            if (tall) q->tallest[r] = h;
+            if (k0 > last) k0 = last;
+            if (k1 < k0) k1 = k0;
+            if (k1 > last) k1 = last;
+            for (k = k0; k <= k1; k++)
+                if (!(bits[k >> 3] >> (k & 7) & 1)) { cm[k] = h; bits[k >> 3] |= (uint8_t)(1 << (k & 7)); }
+        }
+    }
+    return 1;
 }
 
 /* One ray's heights into a table: 0 when one does not fit in int16. */
@@ -307,71 +584,48 @@ API int uf_rays(Rays *q)
     const City *c = &q->city;
     const double bm = q->bm, w = q->w;
     int32_t longest = 1, r, k, t, fits = 1;
-    int32_t *seen = NULL, *dm = NULL;
+    int32_t *seen = NULL, *dm = NULL, next = 0;
+    int answer = 0;
     double *u = NULL, *cm = NULL, *gbuf = NULL;
+    float *points = NULL;
+    uint8_t *bits = NULL;
+    Bundle near_rays;
+    memset(&near_rays, 0, sizeof near_rays);
     for (r = 0; r < q->n; r++) { const int32_t nb = (int32_t)(q->first[r + 1] - q->first[r]); if (nb > longest) longest = nb; }
     for (t = 0; t < 3; t++) q->total[t] = 0;
     dm = (int32_t *)malloc((size_t)longest * 3 * sizeof(int32_t));
     cm = (double *)malloc((size_t)longest * sizeof(double));
     gbuf = (double *)malloc((size_t)longest * sizeof(double));
+    for (r = 0, t = 0; r < q->n; r++) t = MAXD(t, (int32_t)(q->D[r] / MIND(q->bm, 10.0)));
+    points = (float *)malloc(((size_t)t + 4) * sizeof(float));
     if (q->has_city) {
         seen = (int32_t *)calloc((size_t)c->n + 1, sizeof(int32_t));
         u = (double *)malloc((size_t)(c->max_vertices + 1) * 2 * sizeof(double));
+        bits = (uint8_t *)malloc((size_t)(longest >> 3) + 24);
     }
-    if (!dm || !cm || !gbuf || (q->has_city && (!seen || !u))) { free(dm); free(cm); free(gbuf); free(seen); free(u); return 1; }
+    if (!dm || !cm || !gbuf || !points || (q->has_city && (!seen || !u || !bits))) { free(points); free(dm); free(cm); free(gbuf); free(seen); free(u); free(bits); return 1; }
     for (r = 0; r < q->n; r++) {
-        const int32_t nb = (int32_t)(q->first[r + 1] - q->first[r]), last = nb - 1;
+        const int32_t nb = (int32_t)(q->first[r + 1] - q->first[r]);
         const double *g = gbuf, *ob = NULL;
         int32_t *city_dm = dm, *ob_dm = dm + longest, *max_dm = dm + 2 * (size_t)longest;
         int same_ob = 1, same_max = 1;
         for (k = 0; k < nb; k++) cm[k] = -INF;
         q->tallest[r] = 0;
         if (q->has_city) {
-            const double ux = q->ux[r], uy = q->uy[r], D = q->D[r];
-            double corner[8], *v = u + c->max_vertices + 1, ymin = INF, ymax = -INF;
-            int32_t row, row1, i;
-            for (i = 0; i < 4; i++) {   /* the strip's corners in grid cells */
-                const double a = (i == 1 || i == 2) ? D : 0.0, s = i < 2 ? -w : w;
-                corner[2 * i] = (q->lon0 + (a * ux - s * uy) / q->kx) / c->cx - c->i_min;
-                corner[2 * i + 1] = (q->lat0 + (a * uy + s * ux) / q->ky) / c->cy - c->j_min;
-                ymin = MIND(ymin, corner[2 * i + 1]); ymax = MAXD(ymax, corner[2 * i + 1]);
-            }
-            row = floor_int(ymin - 1e-6); row1 = floor_int(ymax + 1e-6);
-            if (row < 0) row = 0;
-            if (row1 > c->nj - 1) row1 = c->nj - 1;
-            for (; row <= row1; row++) {
-                int32_t a, b;
-                if (!row_cells(corner, row, c->ni, &a, &b)) continue;
-                {
-                    const int32_t *p = c->cell_b + c->cell_start[(int64_t)row * c->ni + a];
-                    const int32_t *end = c->cell_b + c->cell_start[(int64_t)row * c->ni + b + 1];
-                    for (; p < end; p++) {
-                        const int32_t bl = *p;
-                        const double *bx = c->box + 4 * (int64_t)bl;
-                        double mx, my, hx, hy, cu, cv, eu, ev, lo, hi;
-                        int32_t k0, k1;
-                        if (seen[bl] == r + 1) continue;
-                        seen[bl] = r + 1;
-                        mx = ((bx[0] + bx[1]) / 2 - q->lon0) * q->kx; hx = (bx[1] - bx[0]) / 2 * q->kx;
-                        my = ((bx[2] + bx[3]) / 2 - q->lat0) * q->ky; hy = (bx[3] - bx[2]) / 2 * q->ky;
-                        cu = mx * ux + my * uy; eu = hx * dabs(ux) + hy * dabs(uy) + 1e-3;
-                        cv = my * ux - mx * uy; ev = hy * dabs(ux) + hx * dabs(uy) + 1e-3;
-                        if (cv - ev > w || cv + ev < -w || cu + eu < 0 || cu - eu > D) continue;
-                        if (!clip(c, bl, q->lon0, q->lat0, q->kx, q->ky, ux, uy, D, w, u, v, &lo, &hi)) continue;
-                        if (c->h[bl] > q->suspect && c->h[bl] > q->tallest[r]) q->tallest[r] = c->h[bl];
-                        lo = MAXD(lo, 0.0); hi = MIND(hi, D);
-                        k0 = (int32_t)(lo / bm);
-                        if (k0 > last) k0 = last;
-                        { const double e = hi / bm - 1e-9; k1 = floor_int(e); if ((double)k1 < e) k1++; k1--; }
-                        if (k1 < k0) k1 = k0;
-                        if (k1 > last) k1 = last;
-                        for (k = k0; k <= k1; k++) if (c->h[bl] > cm[k]) cm[k] = c->h[bl];
-                    }
+            if (r == next) {       /* the next bundle: rays in nearly the same direction (20 m apart at the end, at most) */
+                double ux = q->ux[r], uy = q->uy[r], far_m = q->D[r], angle = 0;
+                for (next = r + 1; next < q->n && next - r < 64; next++) {
+                    const double dx = q->ux[next] - ux, dy = q->uy[next] - uy, a = root(dx * dx + dy * dy) * 1.01;
+                    const double f = MAXD(far_m, q->D[next]), widest = MAXD(angle, a);
+                    if (widest > 0.15 || widest * f > 20) break;
+                    angle = widest; far_m = f;
                 }
+                if (!bundle_fill(&near_rays, q, ux, uy, far_m, w, angle + 1e-6, seen, r + 1)) { answer = 1; break; }
             }
+            if (!bundle_ray(&near_rays, q, r, nb, cm, bits, u, u + c->max_vertices + 1)) { answer = 1; break; }
         }
         if (q->gin) { g = q->gin + q->first[r]; ob = q->obin + q->first[r]; }
-        else ground_steps(q, r, nb, gbuf);
+        else ground_steps(q, r, nb, gbuf, points);
         if (!ob) {                 /* the city's own ground: no Open Buildings, whole ray in the city */
             for (k = 0; k < nb; k++) {
                 const double gk = g[k];
@@ -424,8 +678,9 @@ API int uf_rays(Rays *q)
             q->total[t] += nb;
         }
     }
-    free(dm); free(cm); free(gbuf); free(seen); free(u);
-    return fits ? 0 : 2;
+    free(points); free(dm); free(cm); free(gbuf); free(seen); free(u); free(bits);
+    bundle_free(&near_rays);
+    return answer ? answer : fits ? 0 : 2;
 }
 
 /* ------------------------------------------------------------------ choosing rays */
@@ -529,17 +784,18 @@ static double seg_seg2(double ax, double ay, double bx, double by, double cx, do
 static double building_dist2(const City *c, int32_t bl, const double *lx, const double *ly, int32_t m,
                              double lon0, double lat0, double kx, double ky, double enough)
 {
+    const int32_t *xy = c->xy;
     double d2 = INF;
     int ring = 0;
-    int32_t e, k;
+    int32_t e, k, first = c->bstart[bl];
     for (e = c->bstart[bl]; e < c->bstart[bl + 1] && d2 > enough; e++) {
-        const int32_t e2 = c->nxt[e];
-        const double ax = (c->X[e] - lon0) * kx, ay = (c->Y[e] - lat0) * ky;
-        const double ex = (c->X[e2] - lon0) * kx, ey = (c->Y[e2] - lat0) * ky;
+        const int32_t e2 = c->last[e] ? first : e + 1;
+        const double ax = (DEG(xy[2 * (int64_t)e]) - lon0) * kx, ay = (DEG(xy[2 * (int64_t)e + 1]) - lat0) * ky;
+        const double ex = (DEG(xy[2 * (int64_t)e2]) - lon0) * kx, ey = (DEG(xy[2 * (int64_t)e2 + 1]) - lat0) * ky;
         if (m == 1) d2 = MIND(d2, seg_point2(lx[0], ly[0], ax, ay, ex, ey));
         for (k = 0; k + 1 < m; k++) { const double t = seg_seg2(ax, ay, ex, ey, lx[k], ly[k], lx[k + 1], ly[k + 1]); if (t < d2) d2 = t; }
         if ((ay > ly[0]) != (ey > ly[0]) && ax + (ly[0] - ay) * (ex - ax) / (ey - ay) > lx[0]) ring ^= 1;
-        if (e2 <= e) { if (ring) return 0; ring = 0; }   /* this ring is complete */
+        if (c->last[e]) { if (ring) return 0; ring = 0; first = e + 1; }   /* this ring is complete */
     }
     return d2;
 }
@@ -612,12 +868,13 @@ API int uf_strips(int32_t n, const double *strip, const int32_t *first, const do
             const int32_t *end = c->cell_b + c->cell_start[(int64_t)row * c->ni + b + 1];
             for (; q < end; q++) {
                 const int32_t bl = *q;
-                const double *bx = c->box + 4 * (int64_t)bl, h = c->h[bl], sure2 = sure_w * sure_w, far2 = far_w * far_w;
+                const int32_t *bx = c->box + 4 * (int64_t)bl;
+                const double h = c->h[bl], sure2 = sure_w * sure_w, far2 = far_w * far_w;
                 double d2;
                 if (seen[bl] == i + 1) continue;
                 seen[bl] = i + 1;
                 if (h <= best[i] && !(h > suspect && h > big[i])) continue;
-                if (bx[0] > x1 || bx[1] < x0 || bx[2] > y1 || bx[3] < y0) continue;
+                if (DEG(bx[0]) > x1 || DEG(bx[1]) < x0 || DEG(bx[2]) > y1 || DEG(bx[3]) < y0) continue;
                 d2 = building_dist2(c, bl, lx, ly, m, lon0, lat0, kx, ky, sure2);
                 if (d2 <= sure2) {
                     if (h > best[i]) best[i] = h;
@@ -680,36 +937,52 @@ API int uf_area_rays(const Area *a, int32_t n, const double *ux, const double *u
             const double s = off[o], lo = lon0 - s * uy[r] / kx, la = lat0 + s * ux[r] / ky;
             const double c0 = (lo - a->lon0) / a->dlon, r0 = (a->lat1 - la) / a->dlat;
             const double gc0 = (lo - a->glon0) / a->gstep, gr0 = (a->glat1 - la) / a->gstep;
-            for (p = 0; p < nr; p++) {   /* obstacles */
-                const double rr = along[p], cf = c0 + rr * dc, rf = r0 + rr * dr;
-                int32_t i, j, v;
-                if (cf > 0 && rf > 0 && cf < a->cols && rf < a->rows) {
-                    i = (int32_t)rf; j = (int32_t)cf;
-                    if (cf - j > NEAR_EDGE && cf - j < 1 - NEAR_EDGE && rf - i > NEAR_EDGE && rf - i < 1 - NEAR_EDGE) goto inside;
+            const float edge = cell_edge(a->cols, a->rows), gedge = cell_edge(a->gcols, a->grows);
+            for (p = 0; p < nr; ) {   /* obstacles */
+                int32_t col[4], row[4], m = 1, sure = 0, q;
+#ifdef UF_SSE2
+                if (p + 4 < nr) {     /* the last sample is at the ray's end */
+                    sure = four_cells((float)c0, (float)r0, (float)(dc * sample), (float)(dr * sample), p, (float)a->cols, (float)a->rows, edge, col, row);
+                    m = 4;
                 }
-                i = floor_int((a->lat1 - (lat0 + (rr * uy[r] + s * ux[r]) / ky)) / a->dlat);
-                j = floor_int(((lon0 + (rr * ux[r] - s * uy[r]) / kx) - a->lon0) / a->dlon);
-                if (i < 0 || j < 0 || i >= a->rows || j >= a->cols) continue;
-            inside:
-                v = ob_value(a, (int64_t)i * a->cols + j);
-                if (v == a->nodata) continue;
-                if (!a->wide && v == 32767) clipped = 1;
-                if (v > ob[step[p]]) ob[step[p]] = v;
+#endif
+                for (q = 0; q < m; q++) {
+                    const int32_t at = step[p + q];
+                    int32_t v;
+                    if (!(sure >> q & 1)) {
+                        const double rr = along[p + q];
+                        row[q] = floor_int((a->lat1 - (lat0 + (rr * uy[r] + s * ux[r]) / ky)) / a->dlat);
+                        col[q] = floor_int(((lon0 + (rr * ux[r] - s * uy[r]) / kx) - a->lon0) / a->dlon);
+                        if (row[q] < 0 || col[q] < 0 || row[q] >= a->rows || col[q] >= a->cols) continue;
+                    }
+                    v = ob_value(a, (int64_t)row[q] * a->cols + col[q]);
+                    if (v <= ob[at] || v == a->nodata) continue;
+                    if (!a->wide && v == 32767) clipped = 1;
+                    ob[at] = v;
+                }
+                p += m;
             }
-            for (p = 0; p < nr; p++) {   /* ground */
-                const double rr = along[p], cf = gc0 + rr * gc, rf = gr0 + rr * gr;
-                int32_t i, j;
-                float t;
-                if (cf > 0 && rf > 0 && cf < a->gcols && rf < a->grows) {
-                    i = (int32_t)rf; j = (int32_t)cf;
-                    if (cf - j > NEAR_EDGE && cf - j < 1 - NEAR_EDGE && rf - i > NEAR_EDGE && rf - i < 1 - NEAR_EDGE) goto inside_g;
+            for (p = 0; p < nr; ) {   /* ground */
+                int32_t col[4], row[4], m = 1, sure = 0, q;
+#ifdef UF_SSE2
+                if (p + 4 < nr) {
+                    sure = four_cells((float)gc0, (float)gr0, (float)(gc * sample), (float)(gr * sample), p, (float)a->gcols, (float)a->grows, gedge, col, row);
+                    m = 4;
                 }
-                i = floor_int((a->glat1 - (lat0 + (rr * uy[r] + s * ux[r]) / ky)) / a->gstep);
-                j = floor_int(((lon0 + (rr * ux[r] - s * uy[r]) / kx) - a->glon0) / a->gstep);
-                if (i < 0 || j < 0 || i >= a->grows || j >= a->gcols) continue;
-            inside_g:
-                t = a->g[(int64_t)i * a->gcols + j];
-                if (t > g[step[p]]) g[step[p]] = t;   /* not for NaN */
+#endif
+                for (q = 0; q < m; q++) {
+                    const int32_t at = step[p + q];
+                    float t;
+                    if (!(sure >> q & 1)) {
+                        const double rr = along[p + q];
+                        row[q] = floor_int((a->glat1 - (lat0 + (rr * uy[r] + s * ux[r]) / ky)) / a->gstep);
+                        col[q] = floor_int(((lon0 + (rr * ux[r] - s * uy[r]) / kx) - a->glon0) / a->gstep);
+                        if (row[q] < 0 || col[q] < 0 || row[q] >= a->grows || col[q] >= a->gcols) continue;
+                    }
+                    t = a->g[(int64_t)row[q] * a->gcols + col[q]];
+                    if (t > g[at]) g[at] = t;   /* not for NaN */
+                }
+                p += m;
             }
         }
         for (k = 0; k < nb; k++) {   /* nothing read: not a number, as numpy */
@@ -720,6 +993,151 @@ API int uf_area_rays(const Area *a, int32_t n, const double *ux, const double *u
     }
     free(along); free(step); free(ob); free(g);
     return clipped;
+}
+
+/* areas.route() for the route samples in one area: the highest obstacle and ground within a circle moved
+ * along each sample's strip (n_wide offsets, degrees), and the highest obstacle in a small one (n_line).
+ * strip, first: as uf_strips(). Out: -1e300 where nothing was read. 1 = a clipped height of an old area. */
+API int uf_area_route(const Area *a, int32_t n, const double *strip, const int32_t *first, double kx, double ky, double sample,
+                      int32_t n_wide, const double *wide_x, const double *wide_y, int32_t n_line, const double *line_x, const double *line_y,
+                      double *ob_out, double *g_out, double *line_out)
+{
+    int32_t i, s, k, o;
+    int clipped = 0;
+    for (i = 0; i < n; i++) {
+        const double *p = strip + 2 * (int64_t)first[i];
+        const int32_t m = first[i + 1] - first[i];
+        int32_t ob = INT32_MIN, line = INT32_MIN;
+        float g = -1e30f;
+        for (s = 0; s < (m > 1 ? m - 1 : 1); s++) {   /* pieces of the strip, points along each every sample metres or less */
+            const double ax = p[2 * s], ay = p[2 * s + 1], dx = m > 1 ? p[2 * s + 2] - ax : 0, dy = m > 1 ? p[2 * s + 3] - ay : 0;
+            const double want = root((dx * kx) * (dx * kx) + (dy * ky) * (dy * ky)) / sample;
+            int32_t count = m > 1 ? floor_int(want) : 0;
+            if (m > 1) { if ((double)count < want) count++; count++; if (count < 2) count = 2; } else count = 1;
+            for (k = 0; k < count; k++) {
+                const double t = k && k == count - 1 ? 1.0 : k * (count > 1 ? 1.0 / (count - 1) : 0), x = ax + dx * t, y = ay + dy * t;
+                for (o = 0; o < n_wide; o++) {
+                    const double lon = x + wide_x[o], lat = y + wide_y[o];
+                    const int32_t i1 = floor_int((a->lat1 - lat) / a->dlat), j1 = floor_int((lon - a->lon0) / a->dlon);
+                    const int32_t i2 = floor_int((a->glat1 - lat) / a->gstep), j2 = floor_int((lon - a->glon0) / a->gstep);
+                    if (i1 >= 0 && j1 >= 0 && i1 < a->rows && j1 < a->cols) {
+                        const int32_t v = ob_value(a, (int64_t)i1 * a->cols + j1);
+                        if (!a->wide && v == 32767) clipped = 1;
+                        if (v > ob && v != a->nodata) ob = v;
+                    }
+                    if (i2 >= 0 && j2 >= 0 && i2 < a->grows && j2 < a->gcols) {
+                        const float v = a->g[(int64_t)i2 * a->gcols + j2];
+                        if (v > g) g = v;
+                    }
+                }
+                for (o = 0; o < n_line; o++) {
+                    const int32_t i1 = floor_int((a->lat1 - (y + line_y[o])) / a->dlat), j1 = floor_int(((x + line_x[o]) - a->lon0) / a->dlon);
+                    if (i1 >= 0 && j1 >= 0 && i1 < a->rows && j1 < a->cols) {
+                        const int32_t v = ob_value(a, (int64_t)i1 * a->cols + j1);
+                        if (v > line && v != a->nodata) line = v;
+                    }
+                }
+            }
+        }
+        ob_out[i] = ob == INT32_MIN ? -INF : ob / 10.0; line_out[i] = line == INT32_MIN ? -INF : line / 10.0;
+        g_out[i] = g == -1e30f ? -INF : (double)g;
+    }
+    return clipped;
+}
+
+/* analysis.roof_grid(): the tallest roof per cell of a map around the flight (rows x cols cells of `cell`
+ * metres from x0, y0, metres from home), each building also w metres around its box. ground: per cell;
+ * top: at first the ground. */
+API void uf_roof_grid(const City *c, double lon0, double lat0, double kx, double ky, double w, double x0, double y0,
+                      double x1, double y1, double cell, int32_t rows, int32_t cols, const double *ground, double *top)
+{
+    int32_t a = floor_int((lon0 + x0 / kx) / c->cx - 1e-6) - c->i_min, b = floor_int((lon0 + x1 / kx) / c->cx + 1e-6) - c->i_min;
+    int32_t row = floor_int((lat0 + y0 / ky) / c->cy - 1e-6) - c->j_min, row1 = floor_int((lat0 + y1 / ky) / c->cy + 1e-6) - c->j_min, p;
+    if (a < 0) a = 0;
+    if (b > c->ni - 1) b = c->ni - 1;
+    if (row < 0) row = 0;
+    if (row1 > c->nj - 1) row1 = c->nj - 1;
+    if (a > b) return;
+    for (; row <= row1; row++) {
+        const int32_t end = c->cell_start[(int64_t)row * c->ni + b + 1];
+        for (p = c->cell_start[(int64_t)row * c->ni + a]; p < end; p++) {   /* a building in two cells comes twice: no harm */
+            const int32_t *bx = c->box + 4 * (int64_t)c->cell_b[p];
+            const double h = c->h[c->cell_b[p]];
+            const double bx0 = (DEG(bx[0]) - lon0) * kx, bx1 = (DEG(bx[1]) - lon0) * kx;
+            const double by0 = (DEG(bx[2]) - lat0) * ky, by1 = (DEG(bx[3]) - lat0) * ky;
+            int32_t i0, i1, j0, j1, i, j;
+            if (!(bx1 >= x0 && bx0 <= x1 && by1 >= y0 && by0 <= y1)) continue;
+            j0 = floor_int((bx0 - w - x0) / cell); j1 = floor_int((bx1 + w - x0) / cell);
+            i0 = floor_int((by0 - w - y0) / cell); i1 = floor_int((by1 + w - y0) / cell);
+            if (j0 < 0) j0 = 0;
+            if (i0 < 0) i0 = 0;
+            if (j0 > cols - 1) j0 = cols - 1;
+            if (i0 > rows - 1) i0 = rows - 1;
+            if (j1 < 0) j1 = 0;
+            if (i1 < 0) i1 = 0;
+            if (j1 > cols - 1) j1 = cols - 1;
+            if (i1 > rows - 1) i1 = rows - 1;
+            for (i = i0; i <= i1; i++)
+                for (j = j0; j <= j1; j++) {
+                    const int64_t k = (int64_t)i * cols + j;
+                    const double z = ground[k] + h;
+                    if (z > top[k]) top[k] = z;
+                }
+        }
+    }
+}
+
+/* City.line_profile(): where the straight line from a to b (half_w metres to each side, round ends)
+ * runs over buildings: start, end (metres from a) and height of each in out (room for 3 numbers per
+ * building), how many: the answer (-1 = out of memory). Only the plain cases, a building the line
+ * crosses in one piece and not at its ends; the others are for shapely: their numbers in ask. */
+API int32_t uf_line_cuts(double alon, double alat, double blon, double blat, double kx, double ky, double w,
+                         const City *c, double *out, int32_t *ask, int32_t *asked)
+{
+    const double bx = (blon - alon) * kx, by = (blat - alat) * ky, D = root(bx * bx + by * by), ux = bx / D, uy = by / D;
+    const double wide = w + 0.5;
+    uint8_t *seen = (uint8_t *)calloc((size_t)c->n + 1, 1);
+    double *u = (double *)malloc((size_t)(c->max_vertices + 1) * 4 * sizeof(double)), *v = u + c->max_vertices + 1;
+    double *x = v + c->max_vertices + 1, *y = x + c->max_vertices + 1;
+    double corner[8], ymin = INF, ymax = -INF;
+    int32_t row, row1, i, n = 0;
+    *asked = 0;
+    if (!seen || !u) { free(seen); free(u); return -1; }
+    for (i = 0; i < 4; i++) {
+        const double e = (i == 1 || i == 2) ? D + wide : -wide, s = i < 2 ? -wide : wide;
+        corner[2 * i] = (alon + (e * ux - s * uy) / kx) / c->cx - c->i_min;
+        corner[2 * i + 1] = (alat + (e * uy + s * ux) / ky) / c->cy - c->j_min;
+        ymin = MIND(ymin, corner[2 * i + 1]); ymax = MAXD(ymax, corner[2 * i + 1]);
+    }
+    row = floor_int(ymin - 1e-6); row1 = floor_int(ymax + 1e-6);
+    if (row < 0) row = 0;
+    if (row1 > c->nj - 1) row1 = c->nj - 1;
+    for (; row <= row1; row++) {
+        int32_t a, b, p;
+        if (!row_cells(corner, row, c->ni, &a, &b)) continue;
+        for (p = c->cell_start[(int64_t)row * c->ni + a]; p < c->cell_start[(int64_t)row * c->ni + b + 1]; p++) {
+            const int32_t bl = c->cell_b[p], s = c->bstart[bl], m = c->bstart[bl + 1] - s;
+            double lim[4], lo, hi;
+            int32_t k, up = 0, down = 0, sure;
+            if (seen[bl]) continue;
+            seen[bl] = 1;
+            metres(c, s, m, alon, alat, kx, ky, x, y);
+            turn(x, y, m, ux, uy, u, v, lim);
+            if (lim[1] < -w || lim[0] > D + w || lim[2] > w || lim[3] < -w) continue;
+            sure = !c->odd[bl] && lim[0] > 1e-3 && lim[1] < D - 1e-3;   /* away from the round ends */
+            for (k = 0; k < m && sure; k++) {
+                const double y0 = v[k], y1 = v[k + 1 < m ? k + 1 : 0];
+                up += (y0 > w) != (y1 > w); down += (y0 > -w) != (y1 > -w);
+                if (dabs(dabs(y0) - w) < 1e-7) sure = 0;                /* a corner on the edge of the line */
+            }
+            if (!sure || up > 2 || down > 2) { ask[(*asked)++] = bl; continue; }
+            if (!clip(c, bl, D, w, u, v, lim, &lo, &hi)) continue;
+            out[3 * (int64_t)n] = MAXD(lo, 0.0); out[3 * (int64_t)n + 1] = MIND(hi, D); out[3 * (int64_t)n + 2] = c->h[bl];
+            n++;
+        }
+    }
+    free(seen); free(u);
+    return n;
 }
 
 /* Sizes of City, Rays and Area: fast.py checks them against its own before the first call. */
