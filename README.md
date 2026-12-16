@@ -25,8 +25,8 @@ wget -qO- https://raw.githubusercontent.com/Gorrex666/uavmap/main/1install.sh | 
 ```
 
 **Windows 10 / 11:** download the setup file from
-[Releases](https://github.com/Gorrex666/uavmap/releases/latest) and run it. It is not signed:
-click *More info*, then *Run anyway*.
+[Releases](https://github.com/Gorrex666/uavmap/releases/latest) (64-bit for most computers) and
+run it. It is not signed: click *More info*, then *Run anyway*.
 
 ## Earth Engine ID
 
