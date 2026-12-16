@@ -60,7 +60,7 @@ Each dataset keeps its own licence:
 | Data | Licence |
 |---|---|
 | FABDEM ground heights | CC BY-NC-SA 4.0, **non-commercial only**. Commercial work: start with `--ground copernicus` |
-| Google Open Buildings 2.5D | CC BY 4.0 |
+| Google Open Buildings (heights and outlines) | CC BY 4.0 |
 | Tejido Urbano © Gobierno de la Ciudad de Buenos Aires | CC BY 2.5 AR |
 | Map | © OpenStreetMap contributors |
 | Aircraft (ADS-B) | [adsb.fi](https://github.com/adsbfi/opendata#terms) and [OpenSky Network](https://opensky-network.org/about/terms-of-use), non-commercial; [adsb.lol](https://adsb.lol/), ODbL |

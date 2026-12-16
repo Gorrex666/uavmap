@@ -1,0 +1,339 @@
+"""Building outlines of downloaded areas (outlines.py): each building once, its height from the pixels
+inside it, the same roof on the map and at the mouse, and nothing changed in the checks."""
+import io
+import json
+import math
+import sys
+import threading
+import time
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+try:
+    import numpy as np
+    from PIL import Image
+    import shapely  # noqa: F401
+except ImportError:   # the app's own libraries (the .venv): skip without them
+    raise unittest.SkipTest("numpy, pillow and shapely needed")
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import test_areas  # noqa: E402
+
+import analysis  # noqa: E402
+import areas  # noqa: E402
+import city  # noqa: E402
+import outlines  # noqa: E402
+
+BOX = (-58.46, -34.60, -58.43, -34.58)   # 2.7 x 2.2 km
+KX = areas.KX * math.cos(math.radians(-34.59))
+
+
+def square(lon, lat, side_m, kind="Polygon"):
+    """A GeoJSON feature: a square with its middle at lon, lat."""
+    x, y = side_m / 2 / KX, side_m / 2 / areas.KY
+    ring = [[lon - x, lat - y], [lon + x, lat - y], [lon + x, lat + y], [lon - x, lat + y], [lon - x, lat - y]]
+    return {"type": "Feature", "properties": {"confidence": 0.9},
+            "geometry": {"type": kind, "coordinates": [ring] if kind == "Polygon" else [[ring]]}}
+
+
+def middle(f):
+    c = f["geometry"]["coordinates"]
+    while isinstance(c[0][0], list):
+        c = c[0]
+    return (min(p[0] for p in c) + max(p[0] for p in c)) / 2, (min(p[1] for p in c) + max(p[1] for p in c)) / 2
+
+
+class Server:
+    """Google's outlines: the features touching a box, at most LIMIT, in the order it has them."""
+    def __init__(self, features):
+        self.f, self.asked = features, []
+        self.box = [(min(p[0] for p in r), min(p[1] for p in r), max(p[0] for p in r), max(p[1] for p in r))
+                    for r in (outlines.rings(f["geometry"])[0].tolist() for f in features)]
+
+    def __call__(self, box):
+        self.asked.append(box)
+        w, s, e, n = box
+        return [f for f, b in zip(self.f, self.box) if b[0] <= e and b[2] >= w and b[1] <= n and b[3] >= s][:outlines.LIMIT]
+
+
+class OutlineTest(test_areas.AreaTest):   # its setUp(): a data folder of its own
+    for _name in [n for n in dir(test_areas.AreaTest) if n.startswith("test_")]:
+        locals()[_name] = None   # its tests run in their own file
+    del _name
+
+    def setUp(self):
+        super().setUp()
+        p = patch.dict(outlines._open, clear=True)
+        p.start()
+        self.addCleanup(p.stop)
+        self.addCleanup(lambda: [outlines.forget(a) for a in list(outlines._open)])   # Windows: closed before the folder goes
+
+    def area(self, paint=(), base=10.0, bbox=BOX):
+        """A saved area, `base` m everywhere, with paint = [(lon, lat, side m, height m)] on it."""
+        lon0, lat1, dlon, dlat, w, h = areas.ob_grid(bbox)
+        ob = np.full((h, w), round(base * 10), np.int16)
+        lon, lat = lon0 + (np.arange(w) + .5) * dlon, lat1 - (np.arange(h) + .5) * dlat
+        for x, y, side, top in paint:
+            ob[np.ix_(np.abs(lat - y) * areas.KY <= side / 2, np.abs(lon - x) * KX <= side / 2)] = round(top * 10)
+        glon0, glat1, gstep, gw, gh = areas.g_grid(bbox)
+        return areas.save(bbox, "test", ob, np.full((gh, gw), 4.0, np.float32), (lon0, lat1, dlon, dlat),
+                          (glon0, glat1, gstep), "fabdem")
+
+    def put(self, aid, features):
+        shapes = [outlines.rings(f["geometry"]) for f in features]
+        return outlines.store(aid, lambda add: add(shapes, outlines.roofs(areas.load(aid), shapes)))
+
+    # ------------------------------------------------------------ which buildings
+    def test_every_building_once_also_where_many_stand_and_on_the_lines(self):
+        rnd = np.random.default_rng(4)
+        w, s, e, n = BOX
+        far = np.column_stack((rnd.uniform(w, e, 3000), rnd.uniform(s, n, 3000)))
+        near = np.column_stack((rnd.uniform(w, w + .004, 4000), rnd.uniform(s, s + .004, 4000)))   # a crowded corner
+        boxes = outlines.squares(BOX)
+        lines = np.array([(b[2], (b[1] + b[3]) / 2) for b in boxes] + [((b[0] + b[2]) / 2, b[3]) for b in boxes])
+        server = Server([square(x, y, 8) for x, y in np.concatenate((far, near, lines))])
+        with patch.object(outlines, "LIMIT", 500):
+            got = [r for b in boxes for r in outlines.fetch(server, b)]
+        mids = [(round((r[0][:, 0].min() + r[0][:, 0].max()) / 2, 7), round((r[0][:, 1].min() + r[0][:, 1].max()) / 2, 7)) for r in got]
+        all_ = [middle(f) for f in server.f]
+        want = {(round(x, 7), round(y, 7)) for x, y in all_ if w <= x < e - 1e-9 and s <= y < n - 1e-9}
+        self.assertEqual(len(mids), len(set(mids)))                 # none twice
+        self.assertEqual(want - set(mids), set())                   # none missing
+        self.assertTrue(all(abs(x - e) < 1e-6 or abs(y - n) < 1e-6 for x, y in set(mids) - want))   # else only the box's own edge
+        self.assertGreater(len(server.asked), len(boxes))           # the crowded squares were cut
+
+    def test_squares_cover_the_box_without_gaps(self):
+        b = outlines.squares(BOX)
+        self.assertEqual((min(x[0] for x in b), min(x[1] for x in b), max(x[2] for x in b), max(x[3] for x in b)), BOX)
+        self.assertEqual(len(b), len({x[0] for x in b}) * len({x[1] for x in b}))
+        self.assertEqual({x[0] for x in b} - {x[2] for x in b}, {BOX[0]})   # each square starts where another ends
+        self.assertEqual(areas.estimate(BOX)["outline_requests"], len(b))
+
+    def test_shapes_of_every_kind(self):
+        ring = [[0, 0], [1, 0], [1, 1], [0, 0]]
+        hole = [[.4, .4], [.6, .4], [.6, .6], [.4, .4]]
+        self.assertEqual(len(outlines.rings({"type": "Polygon", "coordinates": [ring, hole]})), 1)   # no holes
+        self.assertEqual(len(outlines.rings({"type": "MultiPolygon", "coordinates": [[ring], [ring]]})), 2)
+        self.assertEqual(len(outlines.rings({"type": "GeometryCollection", "geometries": [
+            {"type": "Point", "coordinates": [0, 0]}, {"type": "Polygon", "coordinates": [ring]}]})), 1)
+        for nothing in (None, {}, {"type": "Point", "coordinates": [0, 0]}, {"type": "Polygon", "coordinates": []},
+                        {"type": "Polygon", "coordinates": [[[0, 0], [1, 1]]]}):
+            self.assertEqual(outlines.rings(nothing), [])
+
+    # ------------------------------------------------------------ heights
+    def test_height_comes_from_inside_the_outline(self):
+        a, b, c = (-58.450, -34.590), (-58.4495, -34.590), (-58.44, -34.585)
+        aid = self.area([(*a, 40, 30.0), (*b, 40, 60.0), (*c, 60, 45.0)])
+        small = square(*c, 2.5)                                     # smaller than a pixel, inside a big one
+        shapes = [outlines.rings(f["geometry"]) for f in (square(*a, 40), square(*b, 40), square(*c, 60, "MultiPolygon"), small,
+                                                          square(-58.455, -34.595, 20), square(-58.30, -34.59, 20))]
+        got = outlines.roofs(areas.load(aid), shapes)
+        np.testing.assert_allclose(got[:5], [30, 60, 45, 45, 10])   # the 60 m tower next door does not count in a
+        self.assertTrue(np.isnan(got[5]))                           # outside the area: no height, not 0
+
+    def test_one_high_pixel_is_not_the_roof(self):
+        at = (-58.45, -34.59)
+        aid = self.area([(*at, 40, 20.0), (-58.45 + 16 / KX, -34.59, 4, 90.0)])
+        self.assertEqual(outlines.roofs(areas.load(aid), [outlines.rings(square(*at, 40)["geometry"])])[0], 20)
+
+    # ------------------------------------------------------------ map and mouse
+    def test_map_colour_and_label_are_the_same_roof(self):
+        a, b = (-58.450, -34.590), (-58.4494, -34.590)
+        aid = self.area([(*a, 30, 30.0), (*b, 30, 75.0)])
+        self.assertIsNone(outlines.stamp())
+        self.assertEqual(self.put(aid, [square(*a, 30), square(*b, 30)]), 2)
+        self.assertEqual(areas.metas()[0]["outlines"], 2)
+        self.assertIsNotNone(outlines.stamp())
+        z, n = 18, 2 ** 18
+        for (lon, lat), top in ((a, 30), (b, 75)):
+            s = math.sin(math.radians(lat))
+            px, py = (lon + 180) / 360 * n * 256, (0.5 - math.log((1 + s) / (1 - s)) / (4 * math.pi)) * n * 256
+            img = Image.open(io.BytesIO(outlines.tile(z, int(px // 256), int(py // 256)))).convert("RGBA")
+            seen = img.getpixel((int(px % 256), int(py % 256)))
+            self.assertTrue(all(abs(x - y) <= 1 for x, y in zip(seen[:3], city.colour(top))), (seen, city.colour(top)))
+            got = analysis.ob_at(lon, lat, ee_ok=False, near=0.5)
+            self.assertEqual((got["roof"], got["ground"]), (top, 4.0))
+            self.assertNotIn("roof", analysis.ob_at(lon, lat, ee_ok=False))   # the map does not show outlines
+        self.assertNotIn("roof", analysis.ob_at(-58.455, -34.595, ee_ok=False, near=0.5))   # no outline: the pixels, as before
+        empty = Image.open(io.BytesIO(outlines.tile(18, 0, 0)))
+        self.assertEqual(empty.getextrema()[3], (0, 0))
+
+    def test_two_areas_the_newest_on_top(self):
+        at = (-58.45, -34.59)
+        old = self.area([(*at, 30, 30.0)])
+        time.sleep(0.01)
+        new = self.area([(*at, 30, 80.0)])
+        for aid in (old, new):
+            self.put(aid, [square(*at, 30)])
+        self.assertEqual(outlines.roof_at(*at), 80)
+        before = outlines.stamp()
+        areas.remove(new)
+        self.assertFalse(outlines.path(new).exists())
+        self.assertEqual(outlines.roof_at(*at), 30)
+        self.assertNotEqual(outlines.stamp(), before)
+
+    # ------------------------------------------------------------ the checks stay as they are
+    def test_route_and_rays_do_not_change(self):
+        at = (-58.45, -34.59)
+        aid = self.area([(*at, 30, 30.0), (-58.4497, -34.59, 4, 90.0)])
+        pts = [{"lon": at[0], "lat": at[1], "strip": [list(at)]}]
+        h0 = {"lat": -34.585, "lon": -58.445}
+
+        def check():
+            return (areas.route(pts, [0], 20, 1, "fabdem"),
+                    [v.tolist() for v in areas.los_bins(areas.load(aid), h0, np.array([at[0]]), np.array([at[1]]), np.array([700.0]), 5, 15)])
+        before = json.dumps(check())
+        self.put(aid, [square(*at, 30)])
+        self.assertEqual(json.dumps(check()), before)
+        self.assertEqual(analysis.ob_at(*at, ee_ok=False, near=.5)["asl"], 30)
+
+    # ------------------------------------------------------------ download
+    def run_job(self, server, **more):
+        """areas._run() for an area that is already here, with a made-up Earth Engine."""
+        aid = more.pop("aid", None) or self.area([(-58.45, -34.59, 30, 30.0)])
+
+        def download(area_id, progress=None, stopped=lambda: False):
+            def fill(add):
+                for k, b in enumerate(outlines.squares(BOX)):
+                    if stopped():
+                        raise areas.Stopped()
+                    shapes = outlines.fetch(server, b)
+                    add(shapes, outlines.roofs(areas.load(area_id), shapes))
+                    progress(k + 1, 4)
+            return outlines.store(area_id, fill)
+        with patch.object(outlines, "download", more.pop("download", download)):
+            areas.start_outlines(aid)
+            for _ in range(500):
+                if areas.job()["state"] != "running":
+                    break
+                time.sleep(0.01)
+        return aid, areas.job()
+
+    def test_outlines_for_an_area_you_already_have(self):
+        aid, j = self.run_job(Server([square(-58.45, -34.59, 30)]))
+        self.assertEqual((j["state"], j["note"], j["what"]), ("done", "1 building outlines.", "outlines"))
+        self.assertEqual(outlines.roof_at(-58.45, -34.59), 30)
+        with self.assertRaisesRegex(ValueError, "unknown area"):
+            areas.start_outlines("../../x")
+        with self.assertRaisesRegex(ValueError, "unknown area"):
+            areas.start_outlines("0" * 12)
+
+    def test_a_failed_or_stopped_download_keeps_the_area(self):
+        def broken(*a, **k):
+            raise OSError("no internet")
+        aid, j = self.run_job(None, download=broken)
+        self.assertEqual((j["state"], j["error"]), ("done", None))
+        self.assertIn("no internet", j["note"])
+
+        def stop(*a, **k):
+            raise areas.Stopped()
+        aid, j = self.run_job(None, download=stop, aid=aid)
+        self.assertIn("Stopped", j["note"])
+        self.assertEqual([m["id"] for m in areas.metas()], [aid])
+        self.assertNotIn("outlines", areas.metas()[0])              # the page still offers them
+        self.assertEqual(sorted(p.suffix for p in areas.DIR.iterdir()), [".json", ".npz"])   # no half files
+
+    def test_an_error_half_way_leaves_the_old_outlines(self):
+        aid = self.area([(-58.45, -34.59, 30, 30.0)])
+        self.put(aid, [square(-58.45, -34.59, 30)])
+
+        def fill(add):
+            add([outlines.rings(square(-58.44, -34.59, 30)["geometry"])], [50.0])
+            raise OSError("cut off")
+        with self.assertRaises(OSError):
+            outlines.store(aid, fill)
+        self.assertEqual(outlines.roof_at(-58.45, -34.59), 30)
+        self.assertIsNone(outlines.roof_at(-58.44, -34.59))
+
+    def test_outside_googles_coverage(self):
+        aid = self.area()
+        self.assertEqual(outlines.store(aid, lambda add: None), 0)
+        self.assertEqual(areas.metas()[0]["outlines"], 0)
+        self.assertFalse(outlines.path(aid).exists())
+        self.assertIsNone(outlines.stamp())
+        self.assertIsNone(outlines.roof_at(-58.45, -34.59))
+
+    def test_an_area_is_not_removed_while_its_outlines_come_in(self):
+        aid = self.area()
+        go, seen = threading.Event(), []
+
+        def slow(*a, **k):
+            go.wait(5)
+            return 0
+        with patch.object(outlines, "download", slow):
+            areas.start_outlines(aid)
+            for f, arg in ((areas.remove, aid), (areas.start_outlines, aid)):
+                try:
+                    f(arg)
+                except ValueError as e:
+                    seen.append(str(e))
+            go.set()
+            for _ in range(500):
+                if areas.job()["state"] != "running":
+                    break
+                time.sleep(0.01)
+        self.assertEqual(len(seen), 2)
+        areas.remove(aid)
+
+    # ------------------------------------------------------------ the real Earth Engine library, no internet
+    def test_what_is_sent_to_earth_engine(self):
+        """The requests as Google's own library builds them (it comes with the list of functions its
+        server knows): right table, box and limit; the answers as GeoJSON."""
+        try:
+            import ee
+            from ee import apitestcase
+            apitestcase.GetAlgorithms()
+        except (ImportError, OSError):
+            self.skipTest("the Earth Engine library without its test files")
+        api = apitestcase.ApiTestCase()
+        api.setUp()
+        self.addCleanup(api.tearDown)
+        server = Server([square(-58.45, -34.59, 30), square(-58.44, -34.585, 30)])
+        sent = []
+
+        def compute(obj):
+            graph = json.loads(ee.serializer.toJSON(obj, for_cloud_api=True))
+            values = graph["values"]
+
+            def value(v):
+                if isinstance(v, dict):
+                    if "valueReference" in v:
+                        return value(values[v["valueReference"]])
+                    if "constantValue" in v:
+                        return v["constantValue"]
+                    if "arrayValue" in v:
+                        return [value(x) for x in v["arrayValue"]["values"]]
+                    if "functionInvocationValue" in v:
+                        f = v["functionInvocationValue"]
+                        return (f["functionName"], {k: value(x) for k, x in f["arguments"].items()})
+                    if "functionDefinitionValue" in v:
+                        return ("function", {})
+                return v
+            top = value(values[graph["result"]])
+            count = top[0] == "Collection.size"
+            name, limit = top[1]["collection"] if count else top
+            self.assertEqual(name, "Collection.limit")
+            text = json.dumps(limit)
+            self.assertIn(outlines.ASSET, text)
+            self.assertIn("Filter.intersects", text)
+            box = limit["collection"][1]["filter"][1]["rightValue"]
+            while not (isinstance(box, list) and len(box) == 4 or isinstance(box, tuple) and "coordinates" in box[1]):
+                box = box[1].get("geometry") or box[1].get("object") or next(iter(box[1].values()))
+            xy = np.array(box if isinstance(box, list) else box[1]["coordinates"]).reshape(-1, 2)
+            got = server((*xy.min(0), *xy.max(0)))[:limit["limit"]]
+            sent.append((count, limit["limit"]))
+            return len(got) if count else {"type": "FeatureCollection", "features": got}
+        ee.data.computeValue = compute
+        aid, steps = self.area([(-58.45, -34.59, 30, 30.0)]), []
+        self.assertEqual(outlines.download(aid, progress=lambda *a: steps.append(a)), 2)
+        squares = len(outlines.squares(BOX))
+        self.assertEqual(sorted(sent), [(False, outlines.LIMIT)] * squares + [(True, 1)])
+        self.assertEqual((steps[0], steps[-1]), ((0, squares), (squares, squares)))
+        self.assertEqual(outlines.roof_at(-58.45, -34.59), 30)
+        with self.assertRaises(areas.Stopped):
+            outlines.download(aid, stopped=lambda: True)
+
+
+if __name__ == "__main__":
+    unittest.main()

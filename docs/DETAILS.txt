@@ -65,7 +65,7 @@ Linux: the app folder (~/uavmap). Windows: Start menu > uavmap data folder.
   missions/                 checked missions, they open without internet
   missions/drafts/          checks made while you edit: the newest 20 are kept
   recordings/               your flights
-  areas/                    downloaded areas
+  areas/                    downloaded areas and their building outlines
   city_buildings.sqlite     the city data in use (.bak = the one before)
   city_sources/             each dataset you imported
   city_ground_fabdem.npz    ground heights of the city
@@ -123,6 +123,20 @@ The box "Building data" in the page:
                         this computer: checks there need no Earth Engine, and
                         work offline. "This mission's area" is home and route
                         plus 500 m. Up to 1,000 km2 each
+  Building outlines     the sharp shape of each building, from Google, on top of
+                        the Open Buildings squares. They come with a new area.
+                        For an area you already have: "+ outlines" in its row.
+                        You see them from zoom 15 on, also without internet.
+                        On / off: the layers button, top right of the map
+
+Outlines are for the map and the height at the mouse. The checks do not use
+them: they read the squares, as before. Google has outlines for Latin America,
+Africa and South and Southeast Asia. Some buildings have none: there you still
+see the squares.
+
+Open Buildings is an estimate. Compared with the city data of Buenos Aires its
+roofs are 9 m too high on average. But 1 in 8 of the roof area 20 m or taller is
+more than 5 m too LOW. Use city data where you can get it.
 
 A building without a height in your file is left out: it is not checked.
 Where to get data, and the same from a terminal: docs/BUILDING_DATA.md

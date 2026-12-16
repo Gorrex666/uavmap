@@ -18,6 +18,7 @@ import threading
 import select
 import shutil
 import socket
+import sqlite3
 import sys
 import time
 import traceback
@@ -34,6 +35,7 @@ import ee_setup
 import fast
 import los_profiles
 import los_settings
+import outlines
 import feed as mwp_feed   # shared live state + /latest and /stream
 import radio_feed
 import adsb_feed
@@ -224,6 +226,19 @@ class Handler(mwp_feed.Handler):
             self.send_header("Cache-Control", "max-age=31536000, immutable" if final else "no-store")
             self.end_headers()
             self.wfile.write(body)
+        elif self.path.startswith("/outlines/") and self.path.split("?")[0].endswith(".png"):
+            try:   # building outlines of the downloaded areas (outlines.py)
+                z, x, y = (int(v) for v in self.path.split("?")[0][10:-4].split("/"))
+                if not 0 <= z <= 22:
+                    raise ValueError
+                body = outlines.tile(z, x, y)
+            except (ValueError, OSError, sqlite3.Error):   # or the area was removed just now
+                return self.send_error(404)
+            self.send_response(200)
+            self.send_header("Content-Type", "image/png")
+            self.send_header("Cache-Control", "max-age=31536000, immutable")   # ?v=<outlines.stamp()>
+            self.end_headers()
+            self.wfile.write(body)
         elif self.path == "/api/buildings":
             self.reply(buildings_status())
         elif self.path == "/api/areas":
@@ -246,14 +261,15 @@ class Handler(mwp_feed.Handler):
             q = parse_qs(self.path.split("?", 1)[1])
             try:
                 lat, lon = float(q["lat"][0]), float(q["lon"][0])
-                if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+                near = float(q["outlines"][0]) if "outlines" in q else None   # m: the map shows the outlines
+                if not (-90 <= lat <= 90 and -180 <= lon <= 180 and (near is None or near >= 0)):
                     raise ValueError
             except (KeyError, ValueError):
                 return self.reply({"error": "lat and lon needed"}, 400)
             if args.fake_obstacles:
                 return self.reply({"asl": None, "ground": None, "src": None})
             try:
-                self.reply(analysis.ob_at(lon, lat, ee_ok=not EE["problem"]))
+                self.reply(analysis.ob_at(lon, lat, ee_ok=not EE["problem"], near=near))
             except Exception as e:
                 self.reply({"error": str(e)[:200]}, 400)
         elif self.path.startswith("/api/ground_at?"):   # a mission started on the map: ground under WP1 / home
@@ -1154,7 +1170,6 @@ def buildings_status():
     backup = None
     if bak.exists():
         try:
-            import sqlite3
             db = sqlite3.connect(f"file:{bak}?mode=ro", uri=True)
             m = dict(db.execute("SELECT k, v FROM meta"))
             db.close()
@@ -1385,24 +1400,29 @@ def areas_status():
     """Downloaded areas (areas.py) for the Building data box."""
     return {"areas": [dict(m, used=m.get("ground") == analysis.GROUND) for m in areas.metas()],
             "job": areas.job(), "ground": analysis.GROUND, "max_km2": areas.MAX_KM2,
+            "outlines": outlines.stamp(),
             "fake": bool(args.fake_obstacles)}
 
 
 def areas_post(body):
-    """{op: estimate | download | cancel | remove, bbox: [w, s, e, n], name, id}."""
+    """{op: estimate | download | outlines | cancel | remove, bbox: [w, s, e, n], name, id}."""
     op = body.get("op")
     if op == "estimate":
         return areas.estimate(body.get("bbox")), 200
-    if op == "download":
+    if op in ("download", "outlines"):
         if args.fake_obstacles:
             raise ValueError("not with --fake-obstacles (made-up data: nothing to download)")
         if EE["problem"] or ee_changed():
             ee_test()
         if EE["problem"]:
             raise ValueError("Earth Engine is not working: " + EE["problem"])
+        if op == "outlines":
+            areas.start_outlines(body.get("id"))
+            print(f"Downloading the building outlines of area \"{areas.job()['name']}\"")
+            return {"ok": True}, 200
         est = areas.start(body.get("bbox"), body.get("name"))
         print(f"Downloading area \"{areas.job()['name']}\": {est['km2']} km², about {est['mb']} MB, "
-              f"{est['requests']} Earth Engine requests")
+              f"{est['requests'] + est['outline_requests']} Earth Engine requests")
         return est, 200
     if op == "cancel":
         areas.cancel()
