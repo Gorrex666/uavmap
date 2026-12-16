@@ -47,7 +47,7 @@ const HOME_SVG = `<svg width="28" height="28" viewBox="-14 -14 28 28" style="dis
 const STALE_S = 10;
 let M = null, uav = null, onRoute = null;
 let EDIT = null;          // waypoint editor: {wps} while the edited route is checked again
-// NEW = the open mission was started on the map (double-click, or the menu of a click). Until its
+// NEW = the open mission was started on the map (double-click, or the right-click menu). Until its
 // first route check, which needs two waypoints, M is null and EDIT.wps is drawn by drawDraft().
 // key, ground: the ground height at its home (the check's own takes over: M.home); placed: WP1 is on its way
 let NEW = null;
@@ -1141,7 +1141,7 @@ let nextOpen = true;   // – folds the card to a small tab, + opens it
 // pinNew: its number in the edited file after waypoints were added or deleted, until the check of that
 // file is in.
 let autoNext = true, pinIdx = null, pinMoved = false, pinNear = null, pinNew = null;
-// target: a point placed by hand (right-click on the map, or ⌖ on the card = where the UAV is now),
+// target: a point placed by hand (middle click on the map, or ⌖ on the card = where the UAV is now),
 // e.g. a drop zone. While it exists the card and the approach scope show it instead of the
 // waypoints; ✕ on the card (or right-click on it) removes it and the waypoints come back.
 // Not part of the mission: no re-check, not saved in the .mission file.
@@ -1328,7 +1328,7 @@ function showNext(u, best, stale) {
     : btn('nprev', '◀', 'Waypoint before (manual: the card stays on it)') + btn('nnext', '▶', 'Waypoint after (manual: the card stays on it)')
       + btn('nauto' + (autoNext ? ' on' : ''), 'A', autoNext ? 'Automatic is on: goes to the next waypoint once this one is reached. Click for manual: stay on this one'
         : 'Manual: stays on this waypoint. Click for automatic: go to the next one once this one is reached')
-      + btn('ntgtuav', '⌖', 'Target here: place a target where the UAV is now (or right-click the map)');
+      + btn('ntgtuav', '⌖', 'Target here: place a target where the UAV is now (or middle-click the map)');
   const html = nextOpen
     ? `<button class="nfold" title="Hide">–</button><div class="row"><span class="wp">→ ${name}</span><span class="dist">${fmtDist(dist)}</span></div>`
       + `<div class="nbar"><small>${note}</small><span class="ntools">${tools}</span></div>`
@@ -1380,7 +1380,7 @@ function drawTarget() {
   if (!target) { if (targetMark) { targetMark.remove(); targetMark = null; } return; }
   if (!targetMark) {
     targetMark = L.marker([target.lat, target.lon], { icon: TARGET_ICON, draggable: true, keyboard: false, zIndexOffset: 950 })
-      .bindTooltip('Target: drag to move it, right-click it to remove it (right-click the map moves it there)',
+      .bindTooltip('Target: drag to move it, right-click it to remove it (middle-click the map moves it there)',
                    { direction: 'top', offset: [0, -14] })
       .on('dragstart', () => { lastDragEvent = performance.now(); })
       .on('drag', () => { lastDragEvent = performance.now(); })
@@ -1390,10 +1390,6 @@ function drawTarget() {
       .addTo(map);
   } else targetMark.setLatLng([target.lat, target.lon]);
 }
-map.on('contextmenu', e => {   // right-click: the target goes here
-  if (e.originalEvent) e.originalEvent.preventDefault();
-  setTarget({ lat: e.latlng.lat, lon: e.latlng.lng });
-});
 drawTarget();
 // Where the UAV is on the route, and the clearance there: worked out once per telemetry
 // sample, shared by the map part and the next-waypoint part below.
@@ -2184,7 +2180,7 @@ $('sethome').onclick = () => {
 let pickedAt = -1e9;
 map.on('click', e => {
   if (!picking) return;
-  pickedAt = performance.now();   // this click sets home: no menu for it
+  pickedAt = performance.now();   // this click sets home: no building popup for it
   setHomeAt(e.latlng);
 });
 async function setHomeAt(ll) {
@@ -2478,22 +2474,27 @@ map.on('mousemove', e => {
   showTip(src.city ? '…' : 'Open Buildings: …');
   hoverTimer = setTimeout(askRoof, 300);
 });
-// Middle click: roof height (city data) and, with the option on, the coordinates (copied).
+// click: roof height (city data) and, with the option on, the coordinates (copied).
 // The popups stay open (several at once, also while waypoints are moved or edited) until you
-// close them with their ✕.
-async function roofLabel(ll) {
-  const src = roofSources(ll);
+// close them with their ✕. A double click (adds a waypoint) makes no popup.
+let lastMapClick = 0;
+map.on('click', async e => {
+  if (picking || performance.now() - pickedAt < 500 || wpDragging || performance.now() - lastDragEvent < 500) return;   // not the end of a waypoint drag
+  const t0 = lastMapClick = performance.now();
+  const src = roofSources(e.latlng);
   if (hasCity && map.hasLayer(cityLayer)) src.city = src.city || map.getZoom() < 15;   // as before: any zoom
-  const parts = await roofTexts(ll, src, true);
+  const parts = await roofTexts(e.latlng, src, true);
   if (coordsOn()) {
-    const text = fmtLL(ll);
+    const ll = fmtLL(e.latlng);
     let copied = false;
-    try { await navigator.clipboard.writeText(text); copied = true; } catch (err) { /* clipboard not allowed */ }
-    parts.push(text + (copied ? ' (copied)' : ''));
+    try { await navigator.clipboard.writeText(ll); copied = true; } catch (err) { /* clipboard not allowed */ }
+    parts.push(ll + (copied ? ' (copied)' : ''));
   }
+  await new Promise(r => setTimeout(r, Math.max(0, 300 - (performance.now() - t0))));
+  if (lastMapClick !== t0) return;   // a second click came: double click, not a roof measurement
   if (parts.length) L.popup({ className: 'roofpop', autoClose: false, closeOnClick: false, closeOnEscapeKey: false, autoPan: false })
-    .setLatLng(ll).setContent(parts.map(t => t.replace(/&/g, '&amp;').replace(/</g, '&lt;')).join('<br>')).addTo(map);
-}
+    .setLatLng(e.latlng).setContent(parts.map(t => t.replace(/&/g, '&amp;').replace(/</g, '&lt;')).join('<br>')).addTo(map);
+});
 function stopMapTip() { clearTimeout(hoverTimer); hoverSeq++; place = tipPlace = null; tipRoof = ''; mapTip(null); }
 map.on('zoomstart movestart', stopMapTip);
 $('map').addEventListener('mouseleave', stopMapTip);   // not Leaflet's mouseout: that fires between tiles
@@ -3172,7 +3173,7 @@ $('areadraw').onclick = () => {   // drag a box on the map; the map does not pan
     if (!start) return;
     ev.stopPropagation();
     const b = L.latLngBounds(start, at(ev));
-    pickedAt = performance.now();   // the click at its end: no menu
+    pickedAt = performance.now();   // the click at its end: no roof popup
     done();
     areaChoose(b, 'Area ' + new Date().toISOString().slice(0, 10));
   };
@@ -3800,7 +3801,7 @@ function wpPopup(wps, i, mk, jumped = false) {
     flush();
   });   // closing the popup keeps typed values
 }
-// ---- a mission from nothing: WP1 where the empty map is double-clicked (or click > New
+// ---- a mission from nothing: WP1 where the empty map is double-clicked (or right click > New
 // mission here), NEW_ALT_M above the ground there. Its altitude in the file is above home, as usual:
 // home is WP1, unless you set one on the map or the UAV reported where it armed.
 const NEW_ALT_M = 100;
@@ -3871,32 +3872,25 @@ async function addHere(ll) {
   if (id === documentId && (M || EDIT)) return editOp({ op: 'add', lat: ll.lat, lon: ll.lng });
 }
 map.on('dblclick', e => {
-  closeMapMenu();
+  lastMapClick = performance.now();   // the clicks of this double click make no roof popup
   if (!picking && !chosen) addHere(e.latlng);
   chosen = false;
 });
-// ---- click on the map: a small menu at that point; middle click: the roof height there ----
-// (the other way round until 0.588; swapped on the user's wish)
+// the second click of a double click on a line of the menu lands on the map: it must not add one more waypoint
+let chosen = false;
+map.on('click', e => { if (e.originalEvent.detail < 2) chosen = false; });
+// ---- right click on the map: a small menu at that point; middle click: the target goes there ----
+// (the other way round until 0.588; the left button only drags, shows the roof height and adds by double click)
+map.on('contextmenu', e => {
+  if (e.originalEvent) e.originalEvent.preventDefault();   // not the browser's own menu
+  if (!areaDrawing) openMapMenu(e.containerPoint.x, e.containerPoint.y);
+});
 const MENU_ICON = {
   wp: '<circle cx="9" cy="14" r="5" fill="currentColor" stroke="none"/><path d="M18 3v8M14 7h8"/>',
   home: '<path d="M3 12l9-8 9 8M6 10v10h12V10"/>',
   target: '<circle cx="12" cy="12" r="6"/><path d="M12 2v7M12 15v7M2 12h7M15 12h7"/>',
 };
-const MENU_WAIT_MS = 200;   // so a double click (adds a waypoint) does not show the menu first
-// boxClosed: this press closed a waypoint's box; pressed: where it was;
-// chosen: the last click was on a line of the menu (the second one of a double click there lands on the map)
-let menuTimer = 0, boxClosed = false, pressed = { x: 0, y: 0 }, chosen = false;
-map.on('popupclose', e => { if (e.popup.options.className === 'wppopup') boxClosed = true; });
-map.on('click', e => {
-  if (e.originalEvent.detail < 2) chosen = false;
-  const now = performance.now();   // not the end of a waypoint drag, not a click that closed a box or the menu
-  if (picking || boxClosed || now - pickedAt < 500 || wpDragging || now - lastDragEvent < 500 || e.originalEvent.detail > 1) return;
-  if (Math.hypot(e.originalEvent.clientX - pressed.x, e.originalEvent.clientY - pressed.y) > 5) return;   // pressed on a label, released here
-  const at = e.containerPoint;
-  clearTimeout(menuTimer);
-  menuTimer = setTimeout(() => openMapMenu(at.x, at.y), MENU_WAIT_MS);
-});
-function closeMapMenu() { clearTimeout(menuTimer); $('mapmenu').hidden = $('mapspot').hidden = true; }
+function closeMapMenu() { $('mapmenu').hidden = $('mapspot').hidden = true; }
 function openMapMenu(x, y) {   // pixels in the map
   const ll = map.containerPointToLatLng([x, y]).wrap(), open = !!(M || EDIT || NEW), box = $('mapmenu'), spot = $('mapspot');
   const fresh = () => {
@@ -3929,15 +3923,12 @@ $('mapmenu').onkeydown = e => {
   if (step) { e.preventDefault(); all[(all.indexOf(document.activeElement) + step + all.length) % all.length].focus(); }
 };
 document.addEventListener('keydown', e => {
-  if (e.key === 'Escape') clearTimeout(menuTimer);
   if (e.key === 'Escape' && !$('mapmenu').hidden) { e.stopPropagation(); closeMapMenu(); }
 }, true);
 document.addEventListener('pointerdown', e => {
-  boxClosed = false; pressed = { x: e.clientX, y: e.clientY };
-  clearTimeout(menuTimer);
   if ($('mapmenu').hidden || $('mapmenu').contains(e.target)) return;
   closeMapMenu();
-  pickedAt = performance.now();   // this click only closes the menu
+  pickedAt = performance.now();   // this click only closes the menu: no roof popup
 }, true);
 map.on('movestart zoomstart resize', closeMapMenu);
 window.addEventListener('blur', closeMapMenu);
@@ -3955,7 +3946,8 @@ $('map').addEventListener('mouseup', e => {
   middleAt = null;
   if (!p || Math.hypot(e.clientX - p.x, e.clientY - p.y) > 3) return;
   const r = $('map').getBoundingClientRect();
-  if (!picking) roofLabel(map.containerPointToLatLng([e.clientX - r.left, e.clientY - r.top]));
+  const ll = map.containerPointToLatLng([e.clientX - r.left, e.clientY - r.top]);
+  setTarget({ lat: ll.lat, lon: ll.lng });
 }, true);
 $('map').addEventListener('auxclick', e => {   // no paste (Linux)
   if (e.button === 1 && !e.target.closest('.leaflet-control, .leaflet-popup')) e.preventDefault();

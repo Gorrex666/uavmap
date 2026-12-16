@@ -60,14 +60,13 @@ The 10 m is the **Margin m** box.
 
 | Do this on the map | What happens |
 |---|---|
-| **Click** | Opens a small menu (below) |
+| **Right-click** | Opens a small menu (below) |
 | **Double-click** | Adds a waypoint. With nothing open, it starts a new mission, 100 m above the ground |
 | **Drag** a waypoint | Moves it |
 | **Click** a waypoint | Opens its box (below) |
-| **Middle click** | Shows the height of the roof there. It stays until you press its ✕ |
-| **Right-click** | Places a target, for example a drop zone. Right-click the target to remove it |
+| **Middle click** | Places a target, for example a drop zone. Right-click the target to remove it |
 
-<img src="docs/img/waypoint.png" width="305" alt="Waypoint box"> <img src="docs/img/menu.png" width="245" alt="Menu of a click on the map">
+<img src="docs/img/waypoint.png" width="305" alt="Waypoint box"> <img src="docs/img/menu.png" width="245" alt="Right-click menu">
 
 In the waypoint box: the height, then how many metres it is above the buildings (+67). Below, the
 speed and the type. **+** adds a waypoint before or after. **‹ ›** go to the next box. **✕** deletes.
@@ -114,7 +113,7 @@ Another computer for the field: [FIELD_INSTALL.txt](FIELD_INSTALL.txt).
 
 The first one there is:
 
-1. The one you set: click the map > **Home here**, or **Set home on map** (**Reset** removes it)
+1. The one you set: right-click the map > **Home here**, or **Set home on map** (**Reset** removes it)
 2. Where the drone armed
 3. The one in the mission file
 4. Waypoint 1
