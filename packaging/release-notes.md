@@ -12,8 +12,9 @@ The 32-bit version can use at most 2 GB of memory on 32-bit Windows (4 GB on 64-
 
 ### New in VERSION
 
-- **Click and middle click on the map are swapped.** A click opens the small menu (add waypoint, home, target, new mission). A middle click shows the height of the roof there, and copies the GPS position if that option is on. Double click, right click and dragging are as before.
-- **The shadow** from a building to the part of the route it blocks is lighter again: 65 % see-through.
+- **Right click on the map opens the small menu** (add waypoint, home, target, new mission). **Middle click places the target.** Until 0.588 these two were the other way round.
+- The left button is as it was: drag the map, click for the roof height, double-click to add a waypoint. In 0.589 a left click opened the menu: that was a mistake.
+- **The shadow** from a building to the part of the route it blocks is lighter than in 0.588: 65 % see-through.
 
 ### New in 0.588
 
