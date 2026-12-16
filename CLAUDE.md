@@ -165,9 +165,10 @@ take them again when the screen changes.
   on the chosen one (`pinIdx`) whatever the UAV does, until A (the user's choice: no other release). ◀ ▶ choose and switch
   to manual; `shiftPin()` keeps it when waypoints are added or deleted; a waypoint moved near the UAV in flight is held until
   reached, in automatic only (`holdIfFlying()`, `pinMoved`). test/test_next_card.js flies a route. `target` = a point placed by
-  hand (right-click the map, middle button menu, ⌖), shown instead of the waypoints, kept in localStorage, never sent to the server.
-  Mission started on the map (`newMission()`): double click on the empty map (`mapEmpty`) or the middle button's menu
-  (`openMapMenu()`, on release, not after a drag). `NEW` is set until another document is opened; until the first check `M` is
+  hand (right-click the map, the menu, ⌖), shown instead of the waypoints, kept in localStorage, never sent to the server.
+  Mission started on the map (`newMission()`): double click on the empty map (`mapEmpty`) or the menu of a click
+  (`openMapMenu()`, after `MENU_WAIT_MS`, so a double click does not show it; middle click = `roofLabel()`; swapped in 0.589 on the
+  user's wish; test/test_map_clicks.js). `NEW` is set until another document is opened; until the first check `M` is
   null and `drawDraft()` draws `EDIT.wps`; no check, estimate or Save with one waypoint (`tooShort()`). WP1 = `NEW_ALT_M` above the
   ground (`/api/ground_at`, `analysis.ground_here()`: the order of a check's home ground). No hint text on the map (the user's choice).
   Home: `homeOverride` is what a check uses; `mapHome` is the one set on the map (kept for the next files, wins over the arm
