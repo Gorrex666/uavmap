@@ -1,7 +1,11 @@
-uavmap v33
+uavmap: ALL THE DETAILS
+
+You do not need to read this to use the app: the manual is MANUAL.md (short, with
+pictures). Look here when you want to know exactly how something works.
 
 Mission check and map for INAV missions, plus live telemetry straight from the
 radio over USB or WiFi: mwp is not needed. Runs on http://127.0.0.1:8766.
+File names below are from the app folder (~/uavmap).
 
 FIELD NOTEBOOK: see FIELD_INSTALL.txt
 
@@ -345,8 +349,7 @@ MAP AND GRAPH
   Map route: thin white line with a dark edge, orange / red where the clearance is
   short (ROUTE_W, ROUTE_COL in static/app.js). Home: helipad icon (dark disc, white
   ring, H); a dashed white ring marks a new arm point while it is re-analyzed.
-  Graph: the plan is a thin white line (dark in the light theme) with grey ticks at
-  the waypoints.
+  Graph: the plan is a thin green line with grey ticks at the waypoints.
   Themes: dark (default) or light, switched with the round button at the bottom
   right of the window (☀ / ☾); remembered, and the instrument window follows it.
   The map background is chosen separately (layers button: black or streets).

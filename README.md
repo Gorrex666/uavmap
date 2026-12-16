@@ -48,7 +48,8 @@ No radio? Press **Load demo flight**, at the bottom of the left panel.
 
 ## More
 
-- [Full manual](README.txt)
+- [Manual](MANUAL.md): short, with pictures
+- [All the details](docs/DETAILS.txt)
 - [Building data for other cities](docs/BUILDING_DATA.md)
 - [Field notebook](FIELD_INSTALL.txt)
 

@@ -1,0 +1,146 @@
+# uavmap manual
+
+Short, with pictures. Every detail is in [docs/DETAILS.txt](docs/DETAILS.txt).
+
+> **Planning aid only, not collision avoidance.** Wires, masts, antennas, cranes, trees and new
+> buildings can be missing. Always check the route yourself.
+
+## The screen
+
+![The app with a mission open and a drone in flight](docs/img/screen.png)
+
+*Example with made-up buildings.*
+
+| Number | What it is |
+|---|---|
+| **1** | Open a `.mission` file, or a saved one |
+| **2** | The result of the check |
+| **3** | Your route on the map |
+| **4** | Your route from the side |
+| **5** | Next waypoint and distance |
+| **6** | Flight panel: drag it by its top, resize it at its corner |
+| **7** | Choose your radio |
+| **8** | Save the mission |
+
+## Check a mission
+
+Press **Choose File** and pick your mission. It is checked by itself.
+
+| Result | Meaning |
+|---|---|
+| **CLEAR** | At least 10 m above everything in the data, up to 20 m to each side |
+| **CAUTION** | Less than 10 m above a building or the ground |
+| **UNSAFE** | Lower than a building or the ground |
+| **INCOMPLETE** | No data for part of the route: that part was not checked |
+
+The 10 m is the **Margin m** box. On the map the route is white (OK), orange (caution) or red (unsafe).
+
+**The graph (4):**
+
+| You see | It is |
+|---|---|
+| Green line | Your flight |
+| Red | Buildings under the route |
+| Orange | The tallest thing near the route plus the margin: stay above it |
+| Dotted grey | Below it the radio link is lost |
+| Dashed grey | Above it the radio signal is full |
+| Purple triangle | The buildings that block the radio most |
+
+## Make or change a mission
+
+| Do this on the map | What happens |
+|---|---|
+| **Double-click** | Adds a waypoint. With nothing open, it starts a new mission, 100 m above the ground |
+| **Drag** a waypoint | Moves it |
+| **Click** a waypoint | Opens its box (below) |
+| **Middle button** | Opens a small menu (below) |
+| **Right-click** | Places a target, for example a drop zone. Right-click the target to remove it |
+
+<img src="docs/img/waypoint.png" width="305" alt="Waypoint box"> <img src="docs/img/menu.png" width="245" alt="Middle button menu">
+
+In the waypoint box: the height, then how many metres it is above the buildings (+67). Below, the
+speed and the type. **+** adds a waypoint before or after. **‹ ›** go to the next box. **✕** deletes.
+
+Then press **Save mission**. The app never sends anything to the drone: load the saved file
+in INAV yourself.
+
+## Fly with live telemetry
+
+1. Choose your radio in **Telemetry from the radio**:
+   - **USB:** on the radio, USB mode *Serial (VCP)*, and in EdgeTX *System > Hardware > USB-VCP =
+     Telemetry Mirror*. On Windows, type its port, like `COM3`.
+   - **WiFi:** ELRS backpack telemetry, port 14550. Close mwp first.
+2. Open your mission.
+3. Arm. Home moves to where the drone armed.
+
+**The next waypoint card (5):**
+
+| A is orange: automatic | A is grey: manual | Within 50 m |
+|---|---|---|
+| <img src="docs/img/card-auto.png" width="266" alt="Card in automatic"> | <img src="docs/img/card-manual.png" width="266" alt="Card in manual"> | <img src="docs/img/card-near.png" width="266" alt="Zoomed view near the waypoint"> |
+| Goes to the next waypoint by itself | Stays on the waypoint you chose with ◀ ▶ | Shows the drone over the waypoint, zoomed |
+
+## Replay a flight
+
+Every flight is recorded by itself. To see one: **Telemetry from the radio > Replay a recording**.
+
+No radio? Press **Load demo flight**, at the bottom of the left panel. Do not fly that mission: it is
+in controlled airspace.
+
+## Fly without internet
+
+Before you go, with internet:
+
+1. Open each mission you will fly. It is then in **Saved missions** and opens without internet.
+   (Made it on the map? Save it first, then open the file.)
+2. Outside the city building data: **Building data > This mission's area > Download**. New
+   missions there then work without internet too.
+
+Another computer for the field: [FIELD_INSTALL.txt](FIELD_INSTALL.txt).
+
+## Which home is used
+
+The first one there is:
+
+1. The one you set: middle button > **Home here**, or **Set home on map** (**Reset** removes it)
+2. Where the drone armed
+3. The one in the mission file
+4. Waypoint 1
+
+A saved mission opens with the home it was checked with.
+
+## Settings
+
+Most are in the **config.ini** box, at the bottom of the left panel. Change the text, press **Save**.
+
+| I want | Do this |
+|---|---|
+| A faster check, without radio | Untick **Line of sight** |
+| Less waiting after I move a waypoint | **Re-check**: 0 |
+| Streets on the map | Layers button, top right |
+| A light screen | ☀ button, bottom right |
+| No aircraft | ✈ button, bottom right |
+| Aircraft at another airport | `[adsb]` `airport = SAEZ` |
+| My battery | `[battery]` `cells_series`, `cells_parallel` |
+| Save heights above home, not above the sea | `[waypoints]` `altitude_mode = relative` |
+| No recordings | `[recording]` `record_flights = no` |
+
+## If something is wrong
+
+| You see | Do this |
+|---|---|
+| Not signed in to Earth Engine | Linux: `cd ~/uavmap && .venv/bin/earthengine authenticate`. Windows: Start menu > *uavmap - Earth Engine sign-in* |
+| No telemetry | Close mwp. Check the USB or WiFi settings above |
+| USB radio does not open (Linux) | After installing, log out and in once |
+| No home altitude | Type it in **Home m ASL** |
+| STALE | No new position for 10 seconds: do not trust the map |
+| !ERR | INAV refuses to arm: look at the OSD |
+
+More: [docs/EARTH_ENGINE.md](docs/EARTH_ENGINE.md)
+
+## What is not checked
+
+- Wires, masts, antennas, cranes and trees. Buildings newer than 2021 in Buenos Aires.
+- The flight from home to waypoint 1, from the last waypoint to home, and RTH.
+- The radio link is an estimate.
+- The drone's GPS height can be 15 m wrong.
