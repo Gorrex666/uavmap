@@ -150,6 +150,18 @@ def replace(src, dst):
             time.sleep(0.1)
 
 
+def unlink(file):
+    """Remove a file that may not be there. Windows refuses while it is being read: tried again for 2 s."""
+    for attempt in range(20):
+        try:
+            file.unlink(missing_ok=True)
+            return
+        except PermissionError:
+            if attempt == 19:
+                raise
+            time.sleep(0.1)
+
+
 def tidy():
     """At start: files of downloads that were cut off (the app closed, a power cut). Unfinished outlines
     of an area that is still here stay: outlines.download() goes on with them."""

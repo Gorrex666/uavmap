@@ -92,7 +92,8 @@ take them again when the screen changes.
   `city_buildings.sqlite` by `merge()` (per coverage square the highest wins; at its edge lower ones fill gaps
   without overlapping). `build(mode="add")`, `rebuild(order)`, `adopt_current()` (pre-0.5 data becomes dataset 1).
   `city.py`: queries on it and map tiles (one read-only connection per thread, closed by `weakref.finalize` when
-  the thread ends: each web request is a thread). `app.py` `swap_city()` installs new data while running
+  the thread ends: each web request is a thread). Queries go through `_Conn` / `_Rows`: `City.close()` waits for the one that runs
+  (closing a file that is being read crashes Python) and a closed City never opens its file again; `outlines._shut()` for areas. `app.py` `swap_city()` installs new data while running
   (closes the old file first: Windows cannot replace an open file). Page: Building data box.
 - `areas.py`: downloaded areas: Earth Engine's obstacle (Open Buildings on the surface model, read at `FINE_M` 2 m,
   highest of each `STEP_M` 4 m pixel kept: never lower than Earth Engine) and ground for a box, `computePixels` tiles
