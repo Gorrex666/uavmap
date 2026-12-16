@@ -85,7 +85,9 @@ class Outlines(unittest.TestCase):
     def test_kept_and_the_same_again(self):
         tile = at(11)
         first = outlines.tile(*tile)
-        kept = sqlite3.connect(outlines.path("a1")).execute(f"SELECT DISTINCT z FROM {outlines.LOW} ORDER BY z").fetchall()
+        db = sqlite3.connect(outlines.path("a1"))
+        kept = db.execute(f"SELECT DISTINCT z FROM {outlines.LOW} ORDER BY z").fetchall()
+        db.close()   # Windows cannot remove an open file
         self.assertEqual(kept, [(11,), (12,), (13,)])
         with mock.patch.object(city, "tile_png", side_effect=AssertionError("drawn again")):
             self.assertEqual(outlines.tile(*tile), first)
