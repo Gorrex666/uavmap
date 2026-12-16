@@ -6,7 +6,7 @@ const path = require('node:path');
 const test = require('node:test');
 const vm = require('node:vm');
 const src = fs.readFileSync(path.join(__dirname, '..', 'static', 'app.js'), 'utf8');
-const a = src.indexOf('// hover over the map: height of the building'), b = src.indexOf('// click: roof height (city data) and');
+const a = src.indexOf('// hover over the map: height of the building'), b = src.indexOf('// Middle click: roof height (city data) and');
 assert.ok(a > 0 && b > a);
 
 // x < 100: city data, height = x; 100-200: Open Buildings from Earth Engine; over 200: nothing

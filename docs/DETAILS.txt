@@ -272,8 +272,10 @@ New mission: with nothing open, double-click the map. Waypoint 1 goes there,
 100 m above the ground. Each double click adds the next one. It is checked from
 two waypoints on. It exists only in the page until you save it.
 
-Middle button: a small menu at that point: add waypoint, home, target, new
-mission. Dragging with the middle button moves the map.
+Click on the map: a small menu at that point: add waypoint, home, target, new
+mission. A click beside it, or Esc, closes it. A click that closes a waypoint box
+does only that. Middle click: the height of the roof (see 10). Until 0.588 these
+two were the other way round. Dragging with either button moves the map.
 
 Waypoint box (click a waypoint)
   - The coloured number is the lowest clearance within 25 m of the waypoint. It
@@ -338,8 +340,9 @@ Map
   - Colours = height of the roof above sea level. The legend is at the right.
   - Move the mouse over a building to see the height of the roof under it, from
     zoom 15: the same height as its colour. For Open Buildings from the internet,
-    hold the mouse still. Click to keep the label; close it with its cross.
-  - "Show GPS coordinates" adds the position. A click copies it.
+    hold the mouse still. Middle click to keep the label, at any zoom; close it
+    with its cross.
+  - "Show GPS coordinates" adds the position. A middle click copies it.
   - Your drone: white ring, the red dot is the exact position. The line points
     where it flies; longer = faster. Grey = old data.
   - The box "Clearance 32 m +- 15" in the panel is the live height above the
@@ -380,7 +383,7 @@ flying fast. Turn it off with "Approach scope near waypoints".
 Moving a waypoint in flight changes only the app. The drone keeps flying the
 mission it has.
 
-Target, for example a drop zone: right-click the map, or the middle button menu,
+Target, for example a drop zone: right-click the map, or click > Target here,
 or the round button on the card (where the drone is now). Drag it to move it,
 right-click it to remove it. While there is a target, the card and the zoomed view
 show it instead of the waypoints. It is not part of the mission and is not saved
