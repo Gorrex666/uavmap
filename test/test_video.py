@@ -15,6 +15,7 @@ import los_settings   # noqa: E402
 import video_feed   # noqa: E402
 
 FAKE = Path(__file__).resolve().parent / "fake_video.py"
+KP = str(Path("/k") / "build/desktop/kp_live")   # \\k\\build\\... on Windows
 
 
 def values(**more):
@@ -27,7 +28,7 @@ def values(**more):
 class VideoSettingsTest(unittest.TestCase):
     def test_defaults_give_the_command_that_worked_by_hand(self):
         argv, env, folder = video_feed.command(values(kepyur_folder="/k"))
-        self.assertEqual(argv, ["/k/build/desktop/kp_live", "--watch", "5865", "--kind", "analog", "--frames"])
+        self.assertEqual(argv, [KP, "--watch", "5865", "--kind", "analog", "--frames"])
         self.assertEqual(folder, Path("/k"))
         self.assertEqual(env["KP_FRAME_H"], "576")
         self.assertEqual((env["KP_EVERY"], env["KP_GREY"], env["KP_RATE"]), ("2", "1", "3"))
@@ -41,7 +42,7 @@ class VideoSettingsTest(unittest.TestCase):
             kepyur_folder="/k", colour=False, quality="low", comb_filter=True, light_decoder=True,
             dc_repair=False, antennas=2.0, picture_every=1.0, picture_size="720x484", channel_mhz=5740.0,
             extra_options="--gain 15"))
-        self.assertEqual(argv, ["/k/build/desktop/kp_live", "--watch", "5740", "--kind", "analog",
+        self.assertEqual(argv, [KP, "--watch", "5740", "--kind", "analog",
                                 "--antennas", "2", "--no-undc", "--gain", "15", "--frames"])
         self.assertEqual((env["KP_GREY"], env["KP_RATE"], env["KP_LITE"], env["KP_COMB"], env["KP_FRAME_H"]),
                          ("1", "3", "1", "1", "484"))
