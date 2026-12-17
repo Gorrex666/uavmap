@@ -75,8 +75,9 @@ class VideoStreamTest(unittest.TestCase):
     def run_fake(self, **more):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        s = values(program=str(FAKE), kepyur_folder=tmp.name, picture_size="64x48", switch_usb3=False,
-                   **more)
+        s = values(program=str(FAKE), kepyur_folder=tmp.name, picture_size="64x48", switch_usb3=False)
+        s.update(page_size="full")
+        s.update(more)
         for p in (patch.object(video_feed, "settings", lambda: s),
                   patch.object(video_feed, "LOG", Path(tmp.name) / "kp_live.log")):
             p.start()
@@ -84,6 +85,7 @@ class VideoStreamTest(unittest.TestCase):
         v = video_feed.Video()
         self.addCleanup(v.stop)
         v.start()
+        v.watch()   # a page reads the pictures
         self.assertIsNone(v.error)
         return v
 
@@ -119,8 +121,7 @@ class VideoStreamTest(unittest.TestCase):
         v = self.run_fake(colour=True)
         self.frames(v, 1)
         proc = v.proc
-        v.watch()
-        v.unwatch()   # no page reading: it goes on
+        v.unwatch()   # no page reading: it goes on, pictures are only taken off the pipe
         time.sleep(0.5)
         self.assertIs(v.proc, proc)
         v.start()   # a second start does nothing
@@ -132,6 +133,21 @@ class VideoStreamTest(unittest.TestCase):
         self.assertFalse(status["running"])
         self.assertIsNone(status["error"])   # stopped by hand: not an error
         self.assertIsNone(v.next_frame(0, timeout=0.2))
+
+    def test_half_size(self):
+        v = self.run_fake(colour=False, page_size="half")
+        _, head, pixels = self.frames(v, 1)[0]
+        self.assertEqual(video_feed.HEADER.unpack(head)[1:4], (32, 24, 1))
+        self.assertEqual(len(pixels), 32 * 24)
+
+    def test_shrink(self):
+        import numpy as np
+        a = np.random.default_rng(1).integers(0, 255, (7, 5, 4), np.uint8)   # odd sizes too
+        buf = bytearray(a.tobytes())
+        self.assertEqual(video_feed.shrink(buf, 5, 7, True, False), a[:, :, 0].tobytes())
+        self.assertEqual(video_feed.shrink(buf, 5, 7, False, False), a.tobytes())
+        self.assertEqual(video_feed.shrink(buf, 5, 7, True, True), a[::2, ::2, 0].tobytes())
+        self.assertEqual(video_feed.shrink(buf, 5, 7, False, True), a[::2, ::2].tobytes())
 
     def test_missing_program_says_so(self):
         s = values(kepyur_folder="/nowhere", enabled="yes")

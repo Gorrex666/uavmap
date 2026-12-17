@@ -474,7 +474,9 @@ FPV video (Linux, with Kepyur's kp_live and its Wi-Fi card as a receiver):
   - Channel, quality (full, low, lowest = 20, 10, 5 million samples a second),
     colour or black and white, comb filter, light decoder, every Nth picture and
     the most pictures a second for the page: [video] in config.ini, used at the
-    next start. Black and white sends a quarter of the data to the page.
+    next start. Black and white sends a quarter of the data to the page, and
+    page_size = half (the default) another quarter. A hidden page or a folded
+    panel gets no pictures.
   - No card: [video] program = the full path of test/fake_video.py shows a moving
     made-up picture.
 

@@ -399,17 +399,19 @@ window.TelemetryPanel = (() => {
   // While it runs, every panel shows the video under its flight display; a folded panel shows none.
   function Video(root, q, redraw) {
     const btn = q('vid'), cv = q('vidc'), msg = q('vmsg');
-    let avail = false, running = false, error = null, ctrl = null, retry = null, img = null, ready = null, drawn = true;
-    const showing = () => avail && running && !root.classList.contains('collapsed');
-    function say(t) { msg.textContent = t || ''; msg.style.display = t ? 'block' : 'none'; }
+    let avail = false, running = false, error = null, ctrl = null, retry = null, img = null, d32 = null, ready = null, drawn = true;
+    // nothing is fetched or drawn while the page is hidden (another tab, minimised) or the panel folded
+    const showing = () => avail && running && !document.hidden && !root.classList.contains('collapsed');
+    let said = null;
+    function say(t) { t = t || ''; if (t === said) return; said = t; msg.textContent = t; msg.style.display = t ? 'block' : 'none'; }
     function draw() {
       drawn = true;
       const f = ready;
       if (!f || !ctrl) return;
       if (cv.width !== f.w || cv.height !== f.h) { cv.width = f.w; cv.height = f.h; img = null; }
       const g = cv.getContext('2d');
-      if (!img) img = g.createImageData(f.w, f.h);
-      const d = new Uint32Array(img.data.buffer), n = f.w * f.h, p = f.pix;
+      if (!img) { img = g.createImageData(f.w, f.h); d32 = new Uint32Array(img.data.buffer); }
+      const d = d32, n = f.w * f.h, p = f.pix;
       if (f.bpp === 1) for (let i = 0; i < n; i++) d[i] = 0xFF000000 | (p[i] * 0x010101);   // grey
       else { const p4 = new Uint32Array(p.buffer, p.byteOffset, n); for (let i = 0; i < n; i++) d[i] = p4[i] | 0xFF000000; }
       g.putImageData(img, 0, 0);
@@ -481,6 +483,7 @@ window.TelemetryPanel = (() => {
       fetch('/api/video', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ on: !running }) })
         .then(r => r.json()).then(got).catch(() => {}).finally(() => { btn.disabled = false; });
     };
+    document.addEventListener('visibilitychange', () => sync());
     // every 2 s: another panel (or the map page) may have started or stopped it
     const check = () => fetch('/api/video').then(r => r.json()).then(got).catch(() => {});
     check(); setInterval(check, 2000);

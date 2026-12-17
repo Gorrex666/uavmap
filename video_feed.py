@@ -26,6 +26,8 @@ from pathlib import Path
 import los_settings
 from paths import DATA
 
+import numpy as np
+
 HEADER = struct.Struct("<4sHHBBHI")   # 16 bytes: b"UMV1", width, height, bytes a pixel, 0, 0, picture number
 MAGIC = b"UMV1"
 RATES = {"full": None, "low": "3", "lowest": "4"}   # quality -> KP_RATE (2 = 20 MS/s, 3 = 10, 4 = 5)
@@ -156,19 +158,26 @@ class Video:
             self.error = f"kp_live did not start: {e}"
             return
         log.close()
+        try:   # Linux: a 1 MB pipe, so kp_live waits less for this side to take its picture
+            import fcntl
+            fcntl.fcntl(self.proc.stdout.fileno(), 1031, 1 << 20)   # F_SETPIPE_SZ
+        except (ImportError, OSError):
+            pass
         self.error = None
         self.started = time.monotonic()
         self.number = 0
         self.frame = None
         self._times = []
         print("video: kp_live started:", shlex.join(argv))
-        threading.Thread(target=self._read, args=(self.proc, size, not s["colour"]), daemon=True).start()
+        threading.Thread(target=self._read, args=(self.proc, size, not s["colour"], s["page_size"] == "half"),
+                         daemon=True).start()
 
-    def _read(self, proc, size, grey):
+    def _read(self, proc, size, grey, half):
         w, h = size
         n = w * h * 4
         buf = bytearray(n)
         view = memoryview(buf)
+        pw, ph = ((w + 1) // 2, (h + 1) // 2) if half else (w, h)
         while True:
             got = 0
             while got < n:
@@ -178,18 +187,21 @@ class Video:
                 got += k
             if got < n:
                 break
-            pixels = bytes(buf[0::4]) if grey else bytes(buf)   # black and white: r = g = b, one byte is enough
             now = time.monotonic()
+            # no page reading: kp_live's picture is only taken off the pipe (it waits while the pipe is full)
+            pixels = shrink(buf, w, h, grey, half) if self.watchers else None
             with self.lock:
                 if self.proc is not proc:
                     break
                 self.number += 1
-                self.frame = (HEADER.pack(MAGIC, w, h, 1 if grey else 4, 0, 0, self.number), pixels)
+                self.frame = (HEADER.pack(MAGIC, pw, ph, 1 if grey else 4, 0, 0, self.number), pixels) \
+                    if pixels is not None else None
                 self._times = [t for t in self._times if now - t < 2] + [now]
                 self.fps = round((len(self._times) - 1) / (self._times[-1] - self._times[0]), 1) \
                     if len(self._times) > 2 else None
                 self.lock.notify_all()
         code = proc.wait()
+        proc.stdout.close()
         with self.lock:
             if self.proc is proc:
                 self.proc = None
@@ -252,6 +264,16 @@ class Video:
                     "program": str(program(s))}
 
 
+def shrink(buf, w, h, grey, half):
+    """The pixels the page gets from one rgb0 picture: black and white = one byte a pixel (r = g = b);
+    half = every other pixel of every other line (a quarter of the data: the panel is about 300 px wide)."""
+    if not half:
+        return bytes(buf[0::4]) if grey else bytes(buf)
+    if grey:
+        return np.frombuffer(buf, np.uint8).reshape(h, w, 4)[::2, ::2, 0].tobytes()
+    return np.frombuffer(buf, np.uint32).reshape(h, w)[::2, ::2].tobytes()   # a pixel = 4 bytes, moved whole
+
+
 def _reap(proc):
     try:
         proc.wait(3)
@@ -283,9 +305,10 @@ def serve(handler):
     handler.end_headers()
     VIDEO.watch()
     seen, sent = 0, 0.0
+    gap = 1 / max(1, settings()["max_fps"])
     try:
         while True:
-            wait = sent + 1 / max(1, settings()["max_fps"]) - time.monotonic()
+            wait = sent + gap - time.monotonic()
             if wait > 0:
                 time.sleep(wait)   # then the newest picture: older ones are skipped
             f = VIDEO.next_frame(seen)

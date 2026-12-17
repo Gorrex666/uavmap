@@ -278,6 +278,8 @@ SECTIONS = [
         ("picture_every", "2", "kp_live sends only every Nth picture (2 = 25 a second for PAL). 1-10."),
         ("max_fps", "25", "Most pictures a second sent to the page (newer ones replace older ones; lower = less "
          "work for the browser). 1-60."),
+        ("page_size", "half", "half = the page gets every other pixel of every other line: a quarter of the data "
+         "and of the browser's work, enough for the panel (about 300 px wide). full = sharper in a large panel."),
         ("extra_options", "", "More kp_live options, as typed in a terminal (like --gain 15)."),
     ], [
         ("switch_usb3", "yes", "yes = before starting kp_live, switch the card to USB 3 if it came up as USB 2 "

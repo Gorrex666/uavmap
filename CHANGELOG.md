@@ -60,7 +60,8 @@ Made on 16 Dec 2026 from the git tags, commits and release notes of this reposit
 - **FPV video in the flight panel** (Linux, with Kepyur's kp_live and its Wi-Fi card as the receiver). The camera button next to ↗ at the top of the panel starts the receiver; press it again to stop. Closing the app stops it too.
 - While it runs, the picture fills the flight display, in the map's panel and in the pop-out window. Over it: only the speed and altitude boxes and the vertical speed.
 - The button shows when kp_live is found in ~/kepyur. The app switches the card to USB 3 first if needed.
-- New `[video]` section in config.ini: channel, quality (full, low, lowest), colour or black and white, comb filter, light decoder, every Nth picture, most pictures a second. Used at the next start.
+- New `[video]` section in config.ini: channel, quality (full, low, lowest), colour or black and white, comb filter, light decoder, every Nth picture, most pictures a second, picture size sent to the page. Used at the next start.
+- Light on the processor: the page gets a quarter-size picture (enough for the panel; `page_size = full` for a sharper one), one byte a pixel in black and white, nothing while the page is hidden or the panel folded.
 
 ### 0.592 (17 Dec 2026, PR #95)
 

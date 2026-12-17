@@ -54,6 +54,7 @@ RANGES = {
     ("video", "antennas"): ("num", 1, 2),
     ("video", "picture_every"): ("num", 1, 10),
     ("video", "max_fps"): ("num", 1, 60),
+    ("video", "page_size"): ("choice:half|full", None, None),
     ("video", "extra_options"): ("text", None, None),
     ("video", "switch_usb3"): ("yesno", None, None),
 }
