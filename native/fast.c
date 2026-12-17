@@ -1045,6 +1045,288 @@ API int uf_area_route(const Area *a, int32_t n, const double *strip, const int32
     return clipped;
 }
 
+/* ------------------------------------------------------------------ building outlines (outlines.py) */
+/* A decimal number at *at, as Python's float() reads it (or one unit in its last place beside). 0: none there. */
+static int number(const char **at, const char *end, double *out)
+{
+    static const double ten[] = {1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15, 1e16,
+                                 1e17, 1e18, 1e19, 1e20, 1e21, 1e22};
+    const char *p = *at;
+    int64_t m = 0;
+    int32_t digits = 0, scale = 0, any = 0, neg = 0;
+    double v;
+    if (p < end && (*p == '-' || *p == '+')) neg = *p++ == '-';
+    for (; p < end && *p >= '0' && *p <= '9'; p++) {
+        any = 1;
+        if (digits < 18) { m = m * 10 + (*p - '0'); digits += m > 0; } else scale--;
+    }
+    if (p < end && *p == '.')
+        for (p++; p < end && *p >= '0' && *p <= '9'; p++) {
+            any = 1;
+            if (digits < 18) { m = m * 10 + (*p - '0'); digits += m > 0; scale++; }
+        }
+    if (!any) return 0;
+    if (p < end && (*p == 'e' || *p == 'E')) {   /* 5.1e-05: places next to the equator or Greenwich */
+        const char *q = p + 1;
+        int32_t x = 0, down = 0;
+        if (q < end && (*q == '-' || *q == '+')) down = *q++ == '-';
+        if (q < end && *q >= '0' && *q <= '9') {
+            for (; q < end && *q >= '0' && *q <= '9'; q++) if (x < 1000) x = x * 10 + (*q - '0');
+            scale += down ? x : -x;
+            p = q;
+        }
+    }
+    v = (double)m;
+    for (; scale > 22 && v > 0; scale -= 22) v /= 1e22;
+    if (scale > 0 && scale <= 22) v /= ten[scale];
+    else if (scale < 0) v *= scale >= -22 ? ten[-scale] : INF;
+    *out = neg ? -v : v;
+    *at = p;
+    return 1;
+}
+
+/* The rings of "POLYGON((x y, x y, ...), (hole))" or "MULTIPOLYGON(((...)), ((...)))" between p and end: the
+ * outer ones, at least 3 points each. How many (0: none, or not readable); *points grows. */
+static int32_t wkt(const char *p, const char *end, int32_t *xy, int64_t *points, int32_t *ring)
+{
+    int32_t base = 0, depth = 0, nth = 0, found = 0;
+    const char *q;
+    p = (const char *)memchr(p, '(', (size_t)(end - p));
+    if (!p) return 0;
+    for (q = p; q < end && (*q == '(' || *q == ' '); q++) base += *q == '(';   /* 2, or 3 with several parts */
+    if (base < 2 || base > 3) return 0;
+    while (p < end) {
+        if (*p == ')') { p++; if (--depth <= 0) return found; continue; }
+        if (*p != '(') { p++; continue; }
+        p++;
+        if (++depth == base - 1) nth = 0;        /* a part: its first ring is the outline, the others are holes */
+        if (depth == base) {
+            const int64_t first = *points;
+            for (;;) {
+                double x, y, z;
+                while (p < end && *p == ' ') p++;
+                if (!number(&p, end, &x)) return 0;
+                while (p < end && *p == ' ') p++;
+                if (!number(&p, end, &y)) return 0;
+                while (p < end && *p == ' ') p++;
+                while (number(&p, end, &z)) while (p < end && *p == ' ') p++;
+                if (!(x >= -180 && x <= 180 && y >= -90 && y <= 90)) return 0;
+                xy[2 * *points] = near_int(x * 1e7); xy[2 * *points + 1] = near_int(y * 1e7);
+                ++*points;
+                if (p < end && *p == ',') { p++; continue; }
+                if (p < end && *p == ')') break;
+                return 0;
+            }
+            if (nth++ == 0 && *points - first >= 3) ring[found++] = (int32_t)(*points - first);
+            else *points = first;
+        } else if (depth > base) return 0;
+    }
+    return 0;
+}
+
+/* Whole lines of Google's Open Buildings files (latitude,longitude,area,confidence,"POLYGON((...))",code): the
+ * outlines whose centre is in the box w..e, s..n. xy: their points, 1e-7 degrees (room: a pair per 4 bytes of
+ * text), ring: points per ring, rings: rings per outline (room for both: one per 8 bytes).
+ * count: lines, outlines, rings, points, lines that could not be read. */
+API void uf_outline_rows(const char *text, int64_t len, double w, double s, double e, double n,
+                         int32_t *xy, int32_t *ring, int32_t *rings, int64_t *count)
+{
+    const char *p = text, *const stop = text + len;
+    int64_t lines = 0, found = 0, nr = 0, points = 0, bad = 0;
+    while (p < stop) {
+        const char *q = p, *end = (const char *)memchr(p, '\n', (size_t)(stop - p));
+        double lat, lon;
+        if (!end) end = stop;
+        p = end + 1;
+        if (q == end || *q == '\r') continue;   /* an empty line */
+        lines++;
+        if (!number(&q, end, &lat) || q == end || *q++ != ',' || !number(&q, end, &lon)) { bad++; continue; }
+        if (lon >= w && lon <= e && lat >= s && lat <= n) {
+            const int64_t before = points;
+            const int32_t got = wkt(q, end, xy, &points, ring + nr);
+            if (got) { rings[found++] = got; nr += got; } else { points = before; bad++; }
+        }
+    }
+    count[0] = lines; count[1] = found; count[2] = nr; count[3] = points; count[4] = bad;
+}
+
+static int by_value(const void *a, const void *b)
+{
+    const double x = *(const double *)a, y = *(const double *)b;
+    return (x > y) - (x < y);
+}
+
+/* The points of the half-size grid that one ring covers, its edge too, marked in mask (cols wide, its first
+ * point at c0, r0). v: the ring's corners (column, row); xs: room for 2 numbers per corner. The rule of Pillow's
+ * polygon(), as outlines.covered(): along each row from crossing to crossing, rounded inwards. */
+static void mark(const int32_t *v, int32_t n, uint8_t *mask, int32_t cols, int32_t c0, int32_t r0, double *xs)
+{
+    int32_t i, top = v[1], low = v[1], y;
+    for (i = 1; i < n; i++) { if (v[2 * i + 1] < top) top = v[2 * i + 1]; if (v[2 * i + 1] > low) low = v[2 * i + 1]; }
+    for (y = top; y <= low; y++) {
+        uint8_t *row = mask + (int64_t)(y - r0) * cols;   /* its first point is column c0 */
+        int32_t m = 0, k;
+        for (i = 0; i < n; i++) {
+            const int32_t *a = v + 2 * i, *b = i + 1 < n ? a + 2 : v;
+            const int32_t y0 = MIND(a[1], b[1]), y1 = MAXD(a[1], b[1]);
+            if (y < y0 || y > y1) continue;
+            if (y0 == y1) {
+                const int32_t x0 = MIND(a[0], b[0]), x1 = MAXD(a[0], b[0]);
+                memset(row + (x0 - c0), 1, (size_t)(x1 - x0) + 1);
+                continue;
+            }
+            xs[m++] = a[0] + (y - a[1]) * ((double)(b[0] - a[0]) / (b[1] - a[1]));
+            if (y == y1 && y < low) { xs[m] = xs[m - 1]; m++; }
+        }
+        if (m == 2) { if (xs[0] > xs[1]) { const double t = xs[0]; xs[0] = xs[1]; xs[1] = t; } }
+        else if (m > 2) qsort(xs, (size_t)m, sizeof(double), by_value);
+        for (k = 0; k + 1 < m; k += 2) {
+            const int32_t x0 = floor_int(xs[k] + 0.5), x1 = -floor_int(0.5 - xs[k + 1]);
+            if (x1 >= x0) memset(row + (x0 - c0), 1, (size_t)(x1 - x0) + 1);
+        }
+    }
+}
+
+static int by_int(const void *a, const void *b)
+{
+    const int32_t x = *(const int32_t *)a, y = *(const int32_t *)b;
+    return (x > y) - (x < y);
+}
+
+/* The 4 bytes at the end of a zlib stream (RFC 1950). */
+static uint32_t adler(const uint8_t *p, int64_t n)
+{
+    uint32_t a = 1, b = 0;
+    while (n > 0) {
+        int64_t k = n < 5552 ? n : 5552;
+        n -= k;
+        while (k--) { a += *p++; b += a; }
+        a %= 65521; b %= 65521;
+    }
+    return b << 16 | a;
+}
+
+/* Outlines as uf_outline_rows() gives them, made ready for the area's file (outlines.make()): height: the roof of
+ * each in decimetres above sea level, the value that `part` of the area's pixels inside it do not exceed; box:
+ * min and max lon, min and max lat; size, out: what table b keeps (a zlib stream, not compressed). Size 0 = left
+ * out: its middle is not in w..e, s..n (east and north not included), or the area has no height there.
+ * Returns the bytes in out (room: 32 per outline, 4 per ring, 9 per point), -1 = out of memory, -2 = a clipped height
+ * of an old area. */
+API int64_t uf_outline_make(const Area *a, double w, double s, double e, double n, double part, int32_t count,
+                            const int32_t *rings, const int32_t *ring, const int32_t *xy,
+                            int32_t *height, int32_t *box, int32_t *size, uint8_t *out)
+{
+    const double d2 = a->dlon / 2, e2 = a->dlat / 2;
+    int64_t used = 0, mask_room = 4096, v_room = 256, body_room = 4096, answer = -1;
+    uint8_t *mask = (uint8_t *)malloc((size_t)mask_room);
+    int32_t *values = (int32_t *)malloc((size_t)mask_room * sizeof(int32_t)), *v = (int32_t *)malloc((size_t)v_room * 2 * sizeof(int32_t));
+    double *xs = (double *)malloc((size_t)v_room * 2 * sizeof(double));
+    uint8_t *data = (uint8_t *)malloc((size_t)body_room);
+    int32_t i, r, k, row, col;
+    if (!mask || !values || !v || !xs || !data) goto end;
+    for (i = 0; i < count; i++) {
+        const int32_t nr = rings[i], *mine = xy, *sizes = ring;   /* this outline's points, and points per ring */
+        int32_t *bx = box + 4 * (int64_t)i, c0, c1, r0, r1, m = 0;
+        int64_t points = 0, at, cells;
+        double lon, lat;
+        size[i] = 0;
+        height[i] = 0;
+        for (r = 0; r < nr; r++) points += ring[r];
+        bx[0] = bx[2] = INT32_MAX; bx[1] = bx[3] = INT32_MIN;
+        for (at = 0; at < points; at++) {
+            const int32_t x = xy[2 * at], y = xy[2 * at + 1];
+            if (x < bx[0]) bx[0] = x;
+            if (x > bx[1]) bx[1] = x;
+            if (y < bx[2]) bx[2] = y;
+            if (y > bx[3]) bx[3] = y;
+        }
+        xy += 2 * points; ring += nr;
+        lon = ((double)bx[0] + bx[1]) / 2e7; lat = ((double)bx[2] + bx[3]) / 2e7;
+        if (!points || !(lon >= w && lon < e && lat >= s && lat < n)) continue;
+        if (points > v_room) {
+            free(v); free(xs);
+            v_room = 2 * points;
+            v = (int32_t *)malloc((size_t)v_room * 2 * sizeof(int32_t)); xs = (double *)malloc((size_t)v_room * 2 * sizeof(double));
+            if (!v || !xs) goto end;
+        }
+        for (at = 0; at < points; at++) {        /* corners on the half-size grid */
+            v[2 * at] = floor_int((mine[2 * at] / 1e7 - a->lon0) / d2 - 0.5);
+            v[2 * at + 1] = floor_int((a->lat1 - mine[2 * at + 1] / 1e7) / e2 - 0.5);
+        }
+        c0 = c1 = v[0]; r0 = r1 = v[1];
+        for (at = 1; at < points; at++) {
+            if (v[2 * at] < c0) c0 = v[2 * at];
+            if (v[2 * at] > c1) c1 = v[2 * at];
+            if (v[2 * at + 1] < r0) r0 = v[2 * at + 1];
+            if (v[2 * at + 1] > r1) r1 = v[2 * at + 1];
+        }
+        cells = ((int64_t)c1 - c0 + 1) * ((int64_t)r1 - r0 + 1);
+        if (cells > mask_room) {
+            free(mask); free(values);
+            mask_room = 2 * cells;
+            mask = (uint8_t *)malloc((size_t)mask_room); values = (int32_t *)malloc((size_t)mask_room * sizeof(int32_t));
+            if (!mask || !values) goto end;
+        }
+        memset(mask, 0, (size_t)cells);
+        for (r = 0, at = 0; r < nr; at += sizes[r++]) mark(v + 2 * at, sizes[r], mask, c1 - c0 + 1, c0, r0, xs);
+        for (row = r0; row <= r1; row++) {
+            const uint8_t *line = mask + (int64_t)(row - r0) * (c1 - c0 + 1);
+            const int32_t big = floor_int(row / 2.0);
+            if (big < 0 || big >= a->rows) continue;
+            for (col = c0 < 0 ? 0 : c0; col <= c1 && col < 2 * a->cols; col++)
+                if (line[col - c0]) {
+                    const int32_t h = ob_value(a, (int64_t)big * a->cols + col / 2);
+                    if (h == a->nodata) continue;
+                    if (!a->wide && h == 32767) { answer = -2; goto end; }
+                    values[m++] = h;
+                }
+        }
+        if (!m) continue;
+        if (m < 64)                              /* most houses: sorted in place */
+            for (k = 1; k < m; k++) {
+                const int32_t h = values[k];
+                int32_t j = k;
+                for (; j > 0 && values[j - 1] > h; j--) values[j] = values[j - 1];
+                values[j] = h;
+            }
+        else qsort(values, (size_t)m, sizeof(int32_t), by_int);
+        height[i] = values[near_int(part * (m - 1))];
+        {   /* [rings, where each starts, points]: a zlib stream of blocks that are not compressed */
+            const int64_t body = 4 * (1 + (int64_t)nr) + 8 * points;
+            uint8_t *o = out + used;
+            int32_t start = 0;
+            int64_t left = body, done = 0;
+            uint32_t sum;
+            if (body > body_room) {
+                free(data);
+                body_room = 2 * body;
+                data = (uint8_t *)malloc((size_t)body_room);
+                if (!data) goto end;
+            }
+            memcpy(data, &nr, 4);
+            for (r = 0; r < nr; start += sizes[r++]) memcpy(data + 4 + 4 * r, &start, 4);
+            memcpy(data + 4 + 4 * nr, mine, (size_t)(8 * points));
+            sum = adler(data, body);
+            *o++ = 0x78; *o++ = 0x01;
+            do {
+                const uint32_t some = left > 65535 ? 65535 : (uint32_t)left;
+                left -= some;
+                *o++ = left == 0;
+                *o++ = (uint8_t)some; *o++ = (uint8_t)(some >> 8); *o++ = (uint8_t)~some; *o++ = (uint8_t)(~some >> 8);
+                memcpy(o, data + done, some);
+                o += some; done += some;
+            } while (left);
+            *o++ = (uint8_t)(sum >> 24); *o++ = (uint8_t)(sum >> 16); *o++ = (uint8_t)(sum >> 8); *o++ = (uint8_t)sum;
+            size[i] = (int32_t)(o - (out + used));
+            used += size[i];
+        }
+    }
+    answer = used;
+end:
+    free(mask); free(values); free(v); free(xs); free(data);
+    return answer;
+}
+
 /* analysis.roof_grid(): the tallest roof per cell of a map around the flight (rows x cols cells of `cell`
  * metres from x0, y0, metres from home), each building also w metres around its box. ground: per cell;
  * top: at first the ground. */

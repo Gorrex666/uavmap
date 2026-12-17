@@ -3048,6 +3048,13 @@ function areaDraw(ground) {
 }
 const areaPostJson = body => request('/api/areas', { method: 'POST', headers: { 'Content-Type': 'application/json' },
                                                      body: JSON.stringify(body) });
+function areaJobText(j) {   // the download on its way (areas.JOB)
+  const name = j.what === 'outlines' ? `Building outlines of "${j.name}"` : `Downloading "${j.name}"`;
+  if (j.unit === 'save') return name + ': saving…';
+  if (!j.total) return name + '…';
+  const left = j.left == null || j.left < 2 ? '' : j.left < 90 ? `, about ${j.left} s left` : `, about ${Math.round(j.left / 60)} min left`;
+  return name + (j.unit === 'MB' ? `: ${j.done.toLocaleString()} of ${j.total.toLocaleString()} MB` : `: part ${Math.min(j.done + 1, j.total)} of ${j.total}`) + left + '…';
+}
 async function areaRefresh() {
   let s;
   try { s = await request('/api/areas'); } catch (e) { return; }
@@ -3095,8 +3102,7 @@ async function areaRefresh() {
   for (const id of ['areamission', 'areadraw', 'areago']) $(id).disabled = busy || s.fake;
   $('areamission').title = s.fake ? 'Not with --fake-obstacles (made-up data)' : "A box around home and the mission's route, 500 m more on every side";
   $('areastop').style.display = busy ? '' : 'none';
-  if (busy) $('areajob').textContent = (j.what === 'outlines' ? `Building outlines of "${j.name}"` : `Downloading "${j.name}"`)
-    + (j.total ? `: part ${Math.min(j.done + 1, j.total)} of ${j.total}…` : '…');
+  if (busy) $('areajob').textContent = areaJobText(j);
   else if (j.state === 'error' && areaWas === 'running') $('areajob').textContent = 'Not downloaded: ' + j.error;
   else if (j.state === 'idle' && areaWas === 'running') $('areajob').textContent = 'Stopped: nothing was kept.';
   else if (j.state === 'done' && areaWas === 'running') {
@@ -3129,7 +3135,7 @@ async function areaChoose(b, name) {   // show the box and what downloading it m
   catch (err) { $('areajob').textContent = 'This box: ' + err.message; $('areajob').style.color = '#ff8a80'; return; }
   areaPending = e.bbox;
   $('areaest').textContent = `${e.km2} km²: Open Buildings every ${e.step_m} m and ground heights, `
-    + `about ${e.mb} MB before compression, and the building outlines. ${(e.requests + e.outline_requests).toLocaleString()} Earth Engine requests.`;
+    + `about ${e.mb} MB before compression, ${e.requests.toLocaleString()} Earth Engine requests. Then the building outlines, from Google's files or Earth Engine, whichever is faster.`;
   $('areaname').value = name;
   $('areaform').style.display = 'block';
   $('areajob').textContent = 'Check the orange box on the map, then Download.';

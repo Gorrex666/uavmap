@@ -49,6 +49,7 @@ CLIPPED = "This older offline area may have clipped heights. Download it again t
 _lock = threading.Lock()
 _cache = {}        # id -> Area (loaded grids), the last few used
 _metas = None      # [meta], newest first; None = read the folder again
+_seen = None       # when the folder last changed, as _metas was read
 
 
 class Stopped(Exception):
@@ -112,11 +113,16 @@ def estimate(bbox):
 
 # ---------------------------------------------------------------- the list on disk
 def metas():
-    """Every downloaded area's description, newest first."""
-    global _metas
+    """Every downloaded area's description, newest first. Read again when a file came or went in the folder:
+    share_areas.py adds areas while the app runs."""
+    global _metas, _seen
+    try:
+        changed = DIR.stat().st_mtime_ns
+    except OSError:
+        changed = None
     with _lock:
-        if _metas is None:
-            out = []
+        if _metas is None or changed != _seen:
+            _seen, out = changed, []
             for f in DIR.glob("*.json") if DIR.is_dir() else []:
                 try:
                     m = json.loads(f.read_text())
@@ -165,6 +171,8 @@ def unlink(file):
 def tidy():
     """At start: files of downloads that were cut off (the app closed, a power cut). Unfinished outlines
     of an area that is still here stay: outlines.download() goes on with them."""
+    import ob_files
+    ob_files.tidy()
     waiting = {m["id"] for m in metas() if "outlines" not in m}
     for f in DIR.glob("*.tmp*") if DIR.is_dir() else []:
         if not (".outlines.tmp" in f.name and f.name.split(".")[0] in waiting):
@@ -450,8 +458,10 @@ def at_point(lon, lat, ground):
 # ---------------------------------------------------------------- download
 # what: "area" (heights), then "outlines" (the buildings' shapes); new: False = an area that was already
 # here gets its outlines; note: what to say about the outlines
-JOB = {"state": "idle", "what": "area", "new": True, "done": 0, "total": 0, "error": None, "note": None, "name": None,
-       "id": None, "bbox": None}
+# unit: what done and total count: "part" (requests), "MB" (Google's files); "save" = the outlines' file is being made
+# left: seconds still to go, None = not known yet
+JOB = {"state": "idle", "what": "area", "new": True, "done": 0, "total": 0, "unit": "part", "left": None, "error": None,
+       "note": None, "name": None, "id": None, "bbox": None}
 _stop = threading.Event()
 
 
@@ -469,7 +479,7 @@ def _begin(**values):
     with _lock:
         if JOB["state"] == "running":
             raise ValueError("a download is already running")
-        JOB.update(state="running", done=0, error=None, note=None, **values)
+        JOB.update(state="running", done=0, unit="part", left=None, error=None, note=None, **values)
     _stop.clear()
 
 
@@ -482,14 +492,14 @@ def start(bbox, name):
     return est
 
 
-def start_outlines(area_id):
-    """The outlines of an area downloaded before (0.584 and older, or they failed)."""
+def start_outlines(area_id, ee_ok=True):
+    """The outlines of an area downloaded before (0.584 and older, or they failed). ee_ok: Earth Engine works."""
     check_id(area_id)
     m = next((m for m in metas() if m["id"] == area_id), None)
     if not m:
         raise ValueError("unknown area")
     _begin(what="outlines", new=False, total=0, name=m["name"], id=area_id, bbox=m["bbox"])
-    threading.Thread(target=_run, args=(m["bbox"], m["name"], area_id), daemon=True).start()
+    threading.Thread(target=_run, args=(m["bbox"], m["name"], area_id, ee_ok), daemon=True).start()
 
 
 def cancel():
@@ -507,17 +517,34 @@ def _why(e):
     return str(e)[:300]
 
 
-def _run(bbox, name, area_id=None):
-    import outlines
+class Pace:
+    """Seconds still to go, from what was done in the last half minute."""
 
-    def progress(done, total):
-        _set(done=done, total=total)
+    def __init__(self):
+        self.seen = []
+
+    def left(self, done, total, unit, now=None):
+        now = time.monotonic() if now is None else now
+        if self.seen and (unit, total) != self.seen[-1][2:]:
+            self.seen = []
+        self.seen = [s for s in self.seen if now - s[0] <= 30] + [(now, done, unit, total)]
+        t, n = now - self.seen[0][0], done - self.seen[0][1]
+        return round((total - done) * t / n) if t >= 3 and n > 0 else None
+
+
+def _run(bbox, name, area_id=None, ee_ok=True):
+    import outlines
+    pace = Pace()
+
+    def progress(done, total, unit="part"):
+        _set(done=done, total=total, unit=unit, left=pace.left(done, total, unit))
     new = area_id is None
     try:
         if new:
-            area_id = download(bbox, name, progress=progress)
-            _set(what="outlines", done=0, total=0, id=area_id)
-        n = outlines.download(area_id, progress=progress, stopped=_stop.is_set)
+            with outlines.ahead(bbox):
+                area_id = download(bbox, name, progress=progress)
+            _set(what="outlines", done=0, total=0, left=None, id=area_id)
+        n = outlines.download(area_id, progress=progress, stopped=_stop.is_set, ee_ok=ee_ok)
         threading.Thread(target=outlines.warm, daemon=True).start()
         _set(state="done", note=f"{n:,} building outlines." if n else
              "Google has no building outlines there: the map shows the heights as before.")

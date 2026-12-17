@@ -1,6 +1,6 @@
 # uavmap version history
 
-Every version, newest first, and what it changed. Current version: **0.590** (16 Dec 2026).
+Every version, newest first, and what it changed. Current version: **0.591** (16 Dec 2026).
 
 Made on 16 Dec 2026 from the git tags, commits and release notes of this repository, and the author's development notes. Dates are Buenos Aires time. "PR" is the pull request on GitHub. For a new version: add a line to the table and a section above the last one.
 
@@ -8,7 +8,8 @@ Made on 16 Dec 2026 from the git tags, commits and release notes of this reposit
 
 | Version | Date | Main change |
 |---|---|---|
-| **0.590** | 16 Dec | Right click opens the map menu, middle click places the target |
+| **0.591** | 16 Dec | Building outlines many times faster, areas can be copied to another computer |
+| 0.590 | 16 Dec | Right click opens the map menu, middle click places the target |
 | 0.589 | 16 Dec | Map menu on the left click (a mistake, corrected in 0.590) |
 | 0.588 | 16 Dec | Radio signal shown on the route line |
 | 0.587 | 16 Dec | More than twice as fast, far less memory, Clear all |
@@ -51,6 +52,16 @@ Made on 16 Dec 2026 from the git tags, commits and release notes of this reposit
 ---
 
 ## December 14 to 16: speed, fixes, mission making
+
+### 0.591 (16 Dec 2026, PR #93)
+
+- **Building outlines come many times faster.** For large areas they now come from Google's own files, not from hundreds of Earth Engine requests. 957 km² with 1.4 million outlines, measured with a made-up file of that size: 12 s of work for the computer, 53 s in all at 100 Mbit/s.
+- Small areas still come from Earth Engine, with 16 requests at a time (it was 4). The app takes the way that will be done first.
+- A new area gets Google's file while its heights are still coming in. The file is kept 7 days: the next area nearby needs no download.
+- The page shows how many MB are done and how long it still takes.
+- Outlines also come when Earth Engine does not work.
+- New **share_areas.py**: copies downloaded areas with their outlines to another computer, Linux or Windows. On Windows: Start menu > uavmap - Share areas.
+- Roof heights of the outlines: each outline now looks only at its own pixels, so some change a little (86 % by less than 0.5 m, 1 in 100 by more than 4 m). The checks do not use them.
 
 ### 0.590 (16 Dec 2026, PR #90)
 

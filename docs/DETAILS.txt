@@ -66,6 +66,8 @@ Linux: the app folder (~/uavmap). Windows: Start menu > uavmap data folder.
   missions/drafts/          checks made while you edit: the newest 20 are kept
   recordings/               your flights
   areas/                    downloaded areas and their building outlines
+  areas/google/             Google's outline files, kept 7 days (650 MB for greater
+                            Buenos Aires). You can delete them
   city_buildings.sqlite     the city data in use (.bak = the one before)
   city_sources/             each dataset you imported
   city_ground_fabdem.npz    ground heights of the city
@@ -135,7 +137,25 @@ The box "Building data" in the page:
                         first time, zoomed out, they take some seconds to appear.
                         Stop, or closing the app, keeps what is already here:
                         press "+ outlines" again and it goes on from there.
+                        A large area: from Google's files, also without Earth
+                        Engine. A small one: from Earth Engine
                         On / off: the layers button, top right of the map
+
+Copy downloaded areas to another computer, with their outlines (Linux, Windows,
+any direction):
+
+  Linux, in the app folder:
+    python3 share_areas.py export                 all areas, one file in Downloads
+    python3 share_areas.py export FILE --area "Buenos Aires"       only this one
+    python3 share_areas.py import FILE            add them here
+    python3 share_areas.py list FILE              what is in the file
+  Windows: Start menu > uavmap - Share areas, or drop the file on the uavmap
+    icon. In a terminal: uavmap.exe --share-areas export
+
+The app can stay open. Reload the page after an import. Nothing is replaced: an
+area that is already there stays as it is, and only gets its outlines if it had
+none. The other uavmap must use the same ground heights (FABDEM is normal),
+or it shows the area but does not check with it.
 
 Outlines are for the map and the height at the mouse. The checks do not use
 them: they read the squares, as before. Google has outlines for Latin America,
