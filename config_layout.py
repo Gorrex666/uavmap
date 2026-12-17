@@ -259,7 +259,8 @@ SECTIONS = [
          "the app). Changes here are used at the next start."),
         ("kepyur_folder", "~/kepyur", "The Kepyur folder (kp_live runs there)."),
         ("program", "build/desktop/kp_live", "kp_live, inside kepyur_folder (or a full path). Its messages go to "
-         "logs/kp_live.log in the app's data folder."),
+         "logs/kp_live.log in the app's data folder. Windows: kp_live-avx2.exe (faster) is used when it is there, "
+         "else kp_live.exe; without AVX2 in the processor it changes to kp_live.exe by itself."),
         ("channel_mhz", "5865", "Channel of the video transmitter in MHz (5865 = band A channel 1)."),
         ("kind", "analog", "Video system, as kp_live --kind takes it (analog)."),
         ("picture_size", "720x576", "Size of the pictures, width x height: 720x576 for PAL, 720x484 for NTSC (look "
@@ -283,7 +284,9 @@ SECTIONS = [
         ("extra_options", "", "More kp_live options, as typed in a terminal (like --gain 15)."),
     ], [
         ("switch_usb3", "yes", "yes = before starting kp_live, switch the card to USB 3 if it came up as USB 2 "
-         "(with wsdr_usbmode from kepyur_folder; Linux)."),
+         "(with wsdr_usbmode from kepyur_folder; Linux. On Windows kp_live.exe does it itself)."),
+        ("raw_io", "no", "Windows: yes = kp_live.exe reads the card with WinUSB RAW_IO (KP_RAW_IO; may take "
+         "less processor time, not yet tried with the card)."),
     ]]),
     ("debug", "tracing problems", [[
         ("trace", "no", "yes = record what the page and the app do (edits, route checks, slow steps, errors) "

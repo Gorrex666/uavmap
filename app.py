@@ -70,6 +70,7 @@ FILES = {"/": ("index.html", "text/html; charset=utf-8"),
          "/images/layers-2x.png": ("images/layers-2x.png", "image/png")}
 FILES.update(ADSB_FILES)
 FILES["/adsb_icons.js"] = ("adsb_icons.js", "text/javascript")
+FILES["/video_settings.js"] = ("video_settings.js", "text/javascript")
 args = None
 live_adsb = None
 TILES = None      # process pool drawing map tiles (keeps the server responsive)
@@ -307,7 +308,7 @@ class Handler(mwp_feed.Handler):
                         "fake": args.fake_obstacles, "ee_problem": EE["problem"]})
         elif self.path == "/api/telemetry":
             self.reply(radio_feed.info())
-        elif self.path == "/api/video":   # FPV video in the telemetry panel (video_feed.py)
+        elif self.path == "/api/video":   # FPV video in the telemetry panel (video_feed.py), with its settings
             self.reply(video_feed.VIDEO.status())
         elif self.path == "/video/stream":
             video_feed.serve(self)
@@ -366,14 +367,19 @@ class Handler(mwp_feed.Handler):
         if self.path == "/api/buildings/download":
             return self.reply(*buildings_start("download", None))
         if self.path == "/api/video":   # the panel's video button: {"on": true} starts the receiver, false stops it
+            # {"settings": {...}} saves them in config.ini [video] (the settings popup), then "on" if sent
             try:
                 size = int(self.headers.get("Content-Length", 0))
-                on = json.loads(self.rfile.read(min(size, 1000))).get("on")
-                if not isinstance(on, bool):
+                body = json.loads(self.rfile.read(min(size, 10_000)))
+                on = body.get("on")
+                if on is not None and not isinstance(on, bool):
                     raise ValueError("send on: true or false")
-            except (ValueError, TypeError, AttributeError) as e:
-                return self.reply({"error": str(e)[:300]}, 400)
-            (video_feed.VIDEO.start if on else video_feed.VIDEO.stop)()
+                if "settings" in body:
+                    video_feed.save_settings(body["settings"])
+            except (ValueError, TypeError, AttributeError, OSError) as e:
+                return self.reply({**video_feed.VIDEO.status(), "error": str(e)[:300]}, 400)
+            if on is not None:
+                (video_feed.VIDEO.start if on else video_feed.VIDEO.stop)()
             return self.reply(video_feed.VIDEO.status())
         if self.path == "/api/areas":
             try:

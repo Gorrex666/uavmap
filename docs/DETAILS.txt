@@ -463,7 +463,8 @@ opens it in its own window, for a second screen.
 Pitch is turned round ([horizon] invert_pitch = yes) because INAV sends it that
 way. That is right. panel_style = classic gives a round horizon.
 
-FPV video (Linux, with Kepyur's kp_live and its Wi-Fi card as a receiver):
+FPV video (Kepyur's kp_live and its Wi-Fi card as a receiver; Linux, and Windows
+with kp_live.exe):
   - The camera button next to the arrow at the top of the panel starts the receiver;
     pressed again, it stops it. Closing the app stops it too. While it runs, the
     picture fills the flight display of every panel (the map's and the pop-out
@@ -477,6 +478,13 @@ FPV video (Linux, with Kepyur's kp_live and its Wi-Fi card as a receiver):
     next start. Black and white sends a quarter of the data to the page, and
     page_size = half (the default) another quarter. A hidden page or a folded
     panel gets no pictures.
+  - Telemetry box > "Video receiver…" opens these settings beside the left panel:
+    Save writes them to config.ini, "Save and restart" uses them at once, Start /
+    Stop works like the camera button. A wrong value is refused, nothing is saved.
+  - Windows: program = build/desktop/kp_live also finds kp_live-avx2.exe (faster,
+    used when it is there) or kp_live.exe (any 64-bit PC). Without AVX2 in the
+    processor the app changes to kp_live.exe by itself. kp_live.exe switches the
+    card to USB 3 itself. raw_io = yes tries WinUSB RAW_IO (not yet tried).
   - No card: [video] program = the full path of test/fake_video.py shows a moving
     made-up picture.
 

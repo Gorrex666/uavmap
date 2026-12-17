@@ -72,6 +72,53 @@ class VideoSettingsTest(unittest.TestCase):
         self.assertFalse(video_feed.available(values(enabled="no", program=str(FAKE))))
 
 
+class VideoSettingsSaveTest(unittest.TestCase):
+    """The settings popup: values checked, then written into config.ini [video]."""
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.file = Path(tmp.name) / "config.ini"
+        self.file.write_text(config_layout.render(), encoding="utf-8")
+        for p in (patch.object(los_settings, "CONFIG_FILE", self.file),
+                  patch.dict(los_settings._cache, {"mtime": None})):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_saves_each_kind(self):
+        video_feed.save_settings({"channel_mhz": 5740, "colour": True, "quality": "full", "antennas": 2,
+                                  "picture_size": "720x484", "extra_options": "--gain 15"})
+        text = self.file.read_text(encoding="utf-8")
+        for line in ("channel_mhz = 5740", "colour = yes", "quality = full", "antennas = 2",
+                     "picture_size = 720x484", "extra_options = --gain 15"):
+            self.assertIn("\n" + line + "\n", text)
+        s = video_feed.settings()
+        self.assertEqual((s["channel_mhz"], s["colour"], s["quality"]), (5740, True, "full"))
+        self.assertEqual(los_settings.get()[1], [])
+
+    def test_a_wrong_value_writes_nothing(self):
+        before = self.file.read_text(encoding="utf-8")
+        for bad in ({"channel_mhz": 99999}, {"colour": "yes"}, {"quality": "best"}, {"picture_size": "720"},
+                    {"program": "a\nb"}, {"kind": "x # y"}, {"extra_options": "'"}, {"nope": 1},
+                    {"channel_mhz": 5740, "max_fps": 0}):
+            with self.assertRaises(ValueError, msg=bad):
+                video_feed.save_settings(bad)
+        self.assertEqual(self.file.read_text(encoding="utf-8"), before)
+
+    def test_windows_finds_the_exe(self):
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "kp_live.exe").write_bytes(b"")
+            with patch.object(video_feed, "WINDOWS", True):
+                self.assertEqual(video_feed.program(values(kepyur_folder=d, program="kp_live")).name, "kp_live.exe")
+                (Path(d) / "kp_live-avx2.exe").write_bytes(b"")
+                self.assertEqual(video_feed.program(values(kepyur_folder=d, program="kp_live")).name, "kp_live-avx2.exe")
+                with patch.object(video_feed, "NO_AVX2", True):   # it exited with code 3 once
+                    self.assertEqual(video_feed.program(values(kepyur_folder=d, program="kp_live")).name, "kp_live.exe")
+                self.assertEqual(video_feed.command(values(raw_io=True))[1].get("KP_RAW_IO"), "1")
+            self.assertNotIn("KP_RAW_IO", video_feed.command(values(raw_io=True))[1])   # Windows only
+            with patch.object(video_feed, "WINDOWS", False):
+                self.assertEqual(video_feed.program(values(kepyur_folder=d, program="kp_live")).name, "kp_live")
+
+
 class VideoStreamTest(unittest.TestCase):
     def run_fake(self, **more):
         tmp = tempfile.TemporaryDirectory()
