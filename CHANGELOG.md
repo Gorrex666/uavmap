@@ -1,6 +1,6 @@
 # uavmap version history
 
-Every version, newest first, and what it changed. Current version: **0.592** (17 Dec 2026).
+Every version, newest first, and what it changed. Current version: **0.593** (17 Dec 2026).
 
 Made on 16 Dec 2026 from the git tags, commits and release notes of this repository, and the author's development notes. Dates are Buenos Aires time. "PR" is the pull request on GitHub. For a new version: add a line to the table and a section above the last one.
 
@@ -8,7 +8,8 @@ Made on 16 Dec 2026 from the git tags, commits and release notes of this reposit
 
 | Version | Date | Main change |
 |---|---|---|
-| **0.592** | 17 Dec | Downloaded areas up to 5,000 km², a stopped download goes on |
+| **0.593** | 17 Dec | FPV video in the flight panel |
+| 0.592 | 17 Dec | Downloaded areas up to 5,000 km², a stopped download goes on |
 | 0.591 | 16 Dec | Building outlines many times faster, areas can be copied to another computer |
 | 0.590 | 16 Dec | Right click opens the map menu, middle click places the target |
 | 0.589 | 16 Dec | Map menu on the left click (a mistake, corrected in 0.590) |
@@ -53,6 +54,13 @@ Made on 16 Dec 2026 from the git tags, commits and release notes of this reposit
 ---
 
 ## December 14 to 17: speed, fixes, mission making
+
+### 0.593 (17 Dec 2026, PR #96)
+
+- **FPV video in the flight panel** (Linux, with Kepyur's kp_live and its Wi-Fi card as the receiver). The camera button next to ↗ at the top of the panel starts the receiver; press it again to stop. Closing the app stops it too.
+- While it runs, the picture fills the flight display, in the map's panel and in the pop-out window. Over it: only the speed and altitude boxes and the vertical speed.
+- The button shows when kp_live is found in ~/kepyur. The app switches the card to USB 3 first if needed.
+- New `[video]` section in config.ini: channel, quality (full, low, lowest), colour or black and white, comb filter, light decoder, every Nth picture, most pictures a second. Used at the next start.
 
 ### 0.592 (17 Dec 2026, PR #95)
 
