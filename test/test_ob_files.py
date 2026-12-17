@@ -373,11 +373,12 @@ class Files(test_outlines.OutlineTest):
         self.fill(f)
         self.google.slow_s = 0.2
         whole = len(self.google.files["95bd"])
-        stop = threading.Event()
-        threading.Timer(0.3, stop.set).start()
+
+        def stop():                                                 # the 4th piece is asked for: two or more are here
+            return len([a for a in self.google.asked if a[2] > 0]) > 3
         with self.no_earth_engine(), patch.object(outlines, "SQUARE_S", 100):
             with self.assertRaises(areas.Stopped):
-                self.download(aid, stopped=stop.is_set)
+                self.download(aid, stopped=stop)
             self.assertNotIn("outlines", areas.metas()[0])
             had = len(ob_files.File("95bd").done)
             self.assertTrue(0 < had < math.ceil(whole / 20_000), had)

@@ -158,6 +158,23 @@ class OutlineTest(test_areas.AreaTest):   # its setUp(): a data folder of its ow
             fetched(ask, areas.load(self.area()), outlines.squares((-58.5, -34.7, -58.3, -34.5)), workers=4)
         self.assertLess(len(calls), 12)
 
+    def test_what_is_on_its_way_at_a_stop_is_kept(self):
+        """The others' answers come after the one that failed: they are not asked for again."""
+        boxes, said = outlines.squares((-58.5, -34.7, -58.3, -34.5)), []
+
+        def ask(box):
+            if box == boxes[1]:
+                raise areas.Stopped()
+            time.sleep(0.1)
+            said.append(box)
+            return []
+        got, area = [], areas.load(self.area())
+        with self.assertRaises(areas.Stopped):
+            for i, _ in outlines.fetch_all(ask, list(enumerate(boxes)), 16, lambda box, shapes: outlines.make(area, shapes, box), 5):
+                got.append(boxes[i])
+        self.assertEqual(len(got), 4)
+        self.assertEqual(sorted(got), sorted(said))
+
     def test_squares_cover_the_box_without_gaps(self):
         b = outlines.squares(BOX)
         self.assertEqual((min(x[0] for x in b), min(x[1] for x in b), max(x[2] for x in b), max(x[3] for x in b)), BOX)
@@ -387,14 +404,14 @@ class OutlineTest(test_areas.AreaTest):   # its setUp(): a data folder of its ow
         # stopped half way (or the app was closed): the next time only the rest is asked for
         areas.remove(aid)
         aid, sent[:], steps[:] = self.area([(-58.45, -34.59, 30, 30.0)]), [], []
-        with self.assertRaises(areas.Stopped):
-            outlines.download(aid, stopped=lambda: len(sent) > 5)
+        with self.assertRaises(areas.Stopped), patch.object(analysis.EE_TABLE_LIMIT, "top", lambda: 2):   # two at a time
+            outlines.download(aid, stopped=lambda: len(sent) > 3)
         had = len(sent) - 1
-        self.assertTrue(0 < had < squares)
+        self.assertTrue(0 < had < squares, had)
         self.assertTrue(outlines.unfinished(aid).is_file())
         areas.tidy()                                                # the app starts again: it is kept
         self.assertEqual(outlines.download(aid, progress=lambda *a: steps.append(a)), 2)
-        self.assertLess(len(sent) - 2 - had, squares)               # not all of them again
+        self.assertEqual(len(sent), squares + 2)                    # no square a second time (2: are there any at all?)
         self.assertGreater(steps[1][0], 0)
         self.assertEqual(steps[-2], (squares, squares))
         self.assertEqual((outlines.roof_at(-58.45, -34.59), areas.metas()[0]["outlines"]), (30, 2))

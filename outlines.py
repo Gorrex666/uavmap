@@ -261,8 +261,9 @@ def fetch(ask, box):
 def fetch_all(ask, todo, across, use, workers):
     """Every square of todo [(number, box)], several at a time; use(box, Shapes) -> Made, in the thread that fetched
     it. Yields (number, Made) as squares are complete. A full square is cut in four, and those are asked for at
-    once; one whose neighbours (two or more known) were all full is cut before asking. across: squares per row."""
-    seen, full, parts, left = set(), set(), {i: [] for i, _ in todo}, {}
+    once; one whose neighbours (two or more known) were all full is cut before asking. across: squares per row.
+    After an error or Stop nothing more is asked for, but what is on its way still comes; then it is raised."""
+    wrong, seen, full, parts, left = None, set(), set(), {i: [] for i, _ in todo}, {}
     waiting, coming = deque(todo), {}
 
     def one(box):
@@ -271,8 +272,8 @@ def fetch_all(ask, todo, across, use, workers):
     with ThreadPoolExecutor(workers) as ex:
         try:
             cut = deque()                   # pieces of full squares go first: a square is then complete soon
-            while waiting or cut or coming:
-                while len(coming) < workers and (cut or waiting):
+            while coming or not wrong and (waiting or cut):
+                while not wrong and len(coming) < workers and (cut or waiting):
                     if cut:
                         i, box = cut.popleft()
                     else:
@@ -286,17 +287,24 @@ def fetch_all(ask, todo, across, use, workers):
                     coming[ex.submit(one, box)] = i, box
                 for job in wait(coming, return_when=FIRST_COMPLETED).done:
                     i, box = coming.pop(job)
-                    got = job.result()
+                    try:
+                        got = job.result()
+                        if got is None:
+                            cut.extend((i, b) for b in quarters(box))
+                    except Exception as e:
+                        wrong = wrong or e
+                        continue
                     seen.add(i)
                     if got is None:
                         full.add(i)
                         left[i] += 3
-                        cut.extend((i, b) for b in quarters(box))
                         continue
                     parts[i].append(got)
                     left[i] -= 1
                     if not left[i]:
                         yield i, join(parts.pop(i))
+            if wrong:
+                raise wrong
         finally:
             ex.shutdown(wait=True, cancel_futures=True)
 
@@ -434,12 +442,10 @@ def from_earth_engine(area_id, area, progress, stopped):
         def tick(n):
             if progress:
                 progress(len(jobs) - len(todo) + n, len(jobs))
-            if stopped():
-                raise areas.Stopped()
         tick(0)
         with closing(fetch_all(ask, todo, across, lambda box, shapes: make(area, shapes, box), limit.top())) as squares_:
             for n, (i, made) in enumerate(squares_, 1):
-                new.add(made, i)
+                new.add(made, i)            # Stop: ask() raises it, and the squares on their way are kept
                 tick(n)
         if len(todo) >= 10:
             analysis.outline_seconds(time.monotonic() - t0, len(todo))
