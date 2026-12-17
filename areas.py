@@ -8,9 +8,15 @@ has them, <id>.outlines.sqlite (the buildings' outlines, for the map: outlines.p
 - ob: the obstacle image of analysis.layers() (Open Buildings 2.5D roof heights on the
   Copernicus surface model, or the surface itself: metres above sea level) on a STEP_M grid,
   stored in decimetres (NODATA where Earth Engine had nothing): int16, or int32 where something
-  is higher than 3,276 m (compact()).
+  is higher than 3,276 m. A large area in the mountains: "high", int16 above a base height (write()).
 - g: the ground image (FABDEM or Copernicus, as the app's --ground) on the city ground grid
   (city.GRID_DEG, about 25 m; the source is 30 m). An area is used only with the same ground.
+The grids are not packed (since 0.592): they stay on the disk and the system reads only the places that
+are looked at (_open()), so the size of an area hardly matters for the memory. Areas from before are
+packed: loaded as before, up to 1,000 km² each.
+
+A download on its way: <id>.heights.tmp (Unfinished), every piece as it came. Stop, an error or a closed app
+lose nothing: the page lists it, and it goes on from there.
 
 Sampling: Earth Engine takes the highest pixel inside the ray's strip (or the route corridor),
 per bin_m step along the ray. Here the strip is sampled every SAMPLE_M (less than one pixel), so
@@ -19,12 +25,21 @@ one pixel at the strip's edges.
 
 python3 areas.py list | compare MISSION_FILE [AREA_ID]  (compare: local vs Earth Engine, a few rays)
 """
+import gc
 import json
 import math
+import os
 import re
+import shutil
+import sqlite3
+import struct
+import sys
 import threading
 import time
 import uuid
+import zipfile
+import zlib
+from contextlib import closing
 
 import numpy as np
 
@@ -39,7 +54,11 @@ SCALE = 10         # obstacle stored in decimetres
 NODATA = -32768
 TILE = 1024        # pixels per side of one download request: 4 km, 4 MB as int32 (Earth Engine allows
                    # 48 MB); small enough that reading it at 2 m stays well inside Earth Engine's limits
-MAX_KM2 = 1000     # largest area (30 x 33 km): about 125 MB in memory (250 MB in high mountains)
+MAX_KM2 = 5000     # largest area (70 x 70 km): 655 MB on the disk. The limit of 32-bit Windows, the same for all
+# versions. A program has 2 GB of addresses there. Measured with the app loaded (test/test_big_area.py): 1,620 MB of them
+# free in one piece, 950 MB with an area of this size open. A route from one area into another needs two at a time.
+BITS32 = sys.maxsize < 2 ** 32
+OPEN_BYTES = 900e6 if BITS32 else math.inf   # the areas kept open together: they share those addresses
 MIN_KM2 = 0.01
 KX, KY = 111320.0, 110574.0   # metres per degree of longitude (x cos lat) and of latitude, as analysis.py
 BATCH = 400_000    # samples per batch: about 50 MB at the peak, per thread (up to 8: [performance] threads)
@@ -106,8 +125,9 @@ def estimate(bbox):
     import outlines
     bbox = check_bbox(bbox)
     *_, width, height = ob_grid(bbox)
-    return {"bbox": list(bbox), "km2": round(box_km2(bbox), 1), "mb": round(width * height * 2 / 1e6, 1),
-            "requests": len(tiles(width, height)) + 1, "outline_requests": len(outlines.squares(bbox)),
+    *_, gw, gh = g_grid(bbox)
+    return {"bbox": list(bbox), "km2": round(box_km2(bbox), 1), "mb": round((width * height * 2 + gw * gh * 4) / 1e6, 1),
+            "requests": len(tiles(width, height)) + len(tiles(gw, gh)), "outline_requests": len(outlines.squares(bbox)),
             "step_m": STEP_M}
 
 
@@ -157,25 +177,29 @@ def replace(src, dst):
 
 
 def unlink(file):
-    """Remove a file that may not be there. Windows refuses while it is being read: tried again for 2 s."""
+    """Remove a file that may not be there. Windows refuses while it is being read or mapped: tried again for 2 s."""
     for attempt in range(20):
         try:
             file.unlink(missing_ok=True)
             return
         except PermissionError:
+            if attempt == 0:
+                gc.collect()             # an old error can still hold an area that is used no more
             if attempt == 19:
                 raise
             time.sleep(0.1)
 
 
 def tidy():
-    """At start: files of downloads that were cut off (the app closed, a power cut). Unfinished outlines
-    of an area that is still here stay: outlines.download() goes on with them."""
+    """At start: files of downloads that were cut off (the app closed, a power cut). Unfinished heights stay (the page
+    lists them), and so do unfinished outlines of an area that is still here: both go on from there."""
     import ob_files
     ob_files.tidy()
-    waiting = {m["id"] for m in metas() if "outlines" not in m}
+    have = metas()
+    waiting, done = {m["id"] for m in have if "outlines" not in m}, {m["id"] for m in have}
     for f in DIR.glob("*.tmp*") if DIR.is_dir() else []:
-        if not (".outlines.tmp" in f.name and f.name.split(".")[0] in waiting):
+        area_id = f.name.split(".")[0]
+        if not (".outlines.tmp" in f.name and area_id in waiting or ".heights.tmp" in f.name and area_id not in done):
             try:
                 f.unlink(missing_ok=True)
             except OSError:
@@ -199,14 +223,18 @@ def remove(area_id):
     check_id(area_id)
     with _lock:
         if JOB["state"] == "running" and JOB["id"] == area_id:
-            raise ValueError("its outlines are being downloaded: press Stop first")
-    outlines.remove(area_id)
+            raise ValueError("it is being downloaded: press Stop first")
+        _cache.pop(area_id, None)
     found = False
-    for ext in (".npz", ".json"):
-        p = DIR / f"{area_id}{ext}"
+    unlink(unfinished_file(area_id).with_name(f"{area_id}.heights.tmp-journal"))
+    for p in (unfinished_file(area_id), DIR / f"{area_id}.npz", DIR / f"{area_id}.json"):   # the .npz first: it can refuse
         if p.exists():
-            p.unlink()
+            try:
+                unlink(p)
+            except PermissionError:   # Windows: a check is reading it
+                raise ValueError("it is being used by a check: try again in a moment") from None
             found = True
+    outlines.remove(area_id)
     with _lock:
         _cache.pop(area_id, None)
         _metas = None
@@ -217,8 +245,8 @@ def remove(area_id):
 class Area:
     """A downloaded area's grids, with look-ups at many points at once."""
 
-    def __init__(self, meta, ob, g):
-        self.meta = meta
+    def __init__(self, meta, ob, g, base=0):
+        self.meta, self.base = meta, base   # base: decimetres to add to ob
         self.bbox = tuple(meta["bbox"])
         self.lon0, self.lat1, self.dlon, self.dlat = meta["ob_grid"]
         self.glon0, self.glat1, self.gstep = meta["g_grid"]
@@ -229,11 +257,18 @@ class Area:
         r = np.floor((self.lat1 - lat) / self.dlat).astype(np.int64)
         c = np.floor((lon - self.lon0) / self.dlon).astype(np.int64)
         ok = (r >= 0) & (r < self.ob.shape[0]) & (c >= 0) & (c < self.ob.shape[1])
-        v = np.full(len(r), NODATA, self.ob.dtype)
-        v[ok] = self.ob[r[ok], c[ok]]
-        if self.ob.dtype.itemsize == 2 and np.any(v == 32767):
-            raise ValueError(CLIPPED)
+        v = np.full(len(r), NODATA, np.int32)
+        v[ok] = self.values(r[ok], c[ok])
         return np.where(v == NODATA, -np.inf, v / SCALE)
+
+    def values(self, r, c):
+        """Obstacle (decimetres above sea level, NODATA) of pixels of the grid."""
+        v = self.ob[r, c].astype(np.int32)
+        if self.base:
+            v[v != NODATA] += self.base
+        elif self.ob.dtype.itemsize == 2 and np.any(v == 32767):
+            raise ValueError(CLIPPED)
+        return v
 
     def g_at(self, lon, lat):
         """Ground (m above sea level) at many points; -inf outside or without data."""
@@ -246,12 +281,77 @@ class Area:
 
 
 def compact(ob):
-    """The obstacle grid in 2 bytes per pixel when every height fits (up to 3,276.6 m), half the
-    memory of 4: up to 3 areas are kept loaded. 32767 itself never goes into int16: there it marks
-    the clipped heights of areas downloaded before 0.578 (Area.ob_at())."""
+    """The obstacle grid in 2 bytes per pixel when every height fits (up to 3,276.6 m). 32767 itself never goes into
+    int16: there it marks the clipped heights of areas downloaded before 0.578 (Area.values())."""
     if ob.dtype != np.int16 and ob.size and ob.min() >= NODATA and ob.max() < 32767:
         return ob.astype(np.int16)
     return ob
+
+
+_sound = set()     # files whose checksums were right, as they are now on the disk
+_sound_lock = threading.Lock()
+
+
+def check_file(file):
+    """Once per start (and when it changed): every byte of an area's file against its checksum. A grid on the disk is
+    not read whole any more, and a damaged one must never give wrong heights. Is it one to read from the disk?"""
+    about = file.stat()
+    key = file.name, about.st_mtime_ns, about.st_size
+    with zipfile.ZipFile(file) as z:
+        if any(i.compress_type != zipfile.ZIP_STORED for i in z.infolist()):
+            return False                     # before 0.592, packed: np.load() checks it
+        with _sound_lock:
+            if key not in _sound:
+                if z.testzip() is not None:
+                    raise zipfile.BadZipFile("wrong checksum")
+                _sound.add(key)
+    return True
+
+
+DAMAGED = zipfile.BadZipFile, zlib.error, EOFError, struct.error, KeyError
+
+
+def look_over():
+    """At start, in the background: the checksums, so that the first check does not wait for them."""
+    for m in metas():
+        try:
+            check_file(DIR / f"{m['id']}.npz")
+        except DAMAGED:
+            print(damaged(m), flush=True)
+        except OSError:                      # removed just now
+            pass
+
+
+def damaged(meta):
+    return f"The heights of the downloaded area \"{meta['name']}\" are damaged on the disk. Remove it and download it again."
+
+
+def _grid(file, info):
+    """A grid of an .npz file that is not packed, where it lies on the disk: an array that the system reads as it is used."""
+    with open(file, "rb") as f:
+        f.seek(info.header_offset)
+        head = f.read(30)
+        f.seek(sum(struct.unpack("<HH", head[26:30])), 1)
+        start = f.tell()
+        if np.lib.format.read_magic(f) != (1, 0):
+            raise ValueError("an area file of another kind")
+        shape, by_column, kind = np.lib.format.read_array_header_1_0(f)
+        if by_column or kind.hasobject or f.tell() - start + kind.itemsize * math.prod(shape) != info.file_size:
+            raise ValueError("an area file of another kind")
+        return np.asarray(np.memmap(file, kind, "r", f.tell(), shape))
+
+
+def _open(file):
+    """(ob, g, base) of an area's file."""
+    if not check_file(file):
+        with np.load(file) as z:
+            return compact(z["ob"]), z["g"], 0
+    with zipfile.ZipFile(file) as z:
+        there = {i.filename: i for i in z.infolist()}
+        g = _grid(file, there["g.npy"])
+        if "high.npy" in there:
+            return _grid(file, there["high.npy"]), g, int(_grid(file, there["base.npy"])[0])
+        return _grid(file, there["ob.npy"]), g, 0
 
 
 def load(area_id):
@@ -259,12 +359,21 @@ def load(area_id):
         if area_id in _cache:
             _cache[area_id] = _cache.pop(area_id)   # most recently used last
             return _cache[area_id]
-    with np.load(DIR / f"{area_id}.npz") as z:
-        meta = json.loads((DIR / f"{area_id}.json").read_text())
-        area = Area(meta, compact(z["ob"]), z["g"])
+    meta, file = json.loads((DIR / f"{area_id}.json").read_text()), DIR / f"{area_id}.npz"
     with _lock:
-        while len(_cache) >= 3:
+        room = OPEN_BYTES - file.stat().st_size
+        while _cache and (len(_cache) >= 3 or sum(a.ob.nbytes + a.g.nbytes for a in _cache.values()) > room):
             _cache.pop(next(iter(_cache)))
+    try:
+        area = Area(meta, *_open(file))
+    except (MemoryError, OSError) as e:
+        if isinstance(e, MemoryError) or getattr(e, "winerror", None) in (8, 1455):   # not enough memory; or page file
+            raise ValueError(f"Not enough memory for the downloaded area \"{meta['name']}\" ({meta['km2']:,.0f} km²). Close other "
+                             "programs, or use the 64-bit version of uavmap.") from e
+        raise
+    except DAMAGED:
+        raise ValueError(damaged(meta)) from None
+    with _lock:
         _cache[area_id] = area
     return area
 
@@ -484,12 +593,39 @@ def _begin(**values):
 
 
 def start(bbox, name):
-    """Start downloading a box in the background (one at a time), with its outlines. Returns the estimate."""
+    """Start downloading a box in the background (one at a time), with its outlines. A box that was begun before goes
+    on from there. Returns the estimate."""
+    import analysis
     est = estimate(bbox)
     name = re.sub(r"\s+", " ", str(name or "")).strip()[:60] or "Area"
-    _begin(what="area", new=True, total=est["requests"], name=name, id=None, bbox=est["bbox"])
-    threading.Thread(target=_run, args=(est["bbox"], name), daemon=True).start()
+    old = next((u for u in unfinished() if u["ground"] == analysis.GROUND and np.allclose(u["bbox"], est["bbox"], atol=1e-7)), None)
+    need = est["mb"] * 2e6 + 2e8   # the pieces, and the file that is made of them
+    DIR.mkdir(parents=True, exist_ok=True)
+    if not old and shutil.disk_usage(DIR).free < need:
+        raise ValueError(f"not enough disk space: {need / 1e9:.1f} GB needed while it is downloaded")
+    area_id = old["id"] if old else uuid.uuid4().hex[:12]
+    _begin(what="area", new=True, total=est["requests"], name=old["name"] if old else name, id=area_id, bbox=est["bbox"])
+    try:
+        if not old:
+            Unfinished(area_id, est["bbox"], name, analysis.GROUND).close()
+    except BaseException:
+        _set(state="idle")
+        raise
+    threading.Thread(target=_run, args=(est["bbox"], name, area_id), daemon=True).start()
     return est
+
+
+def resume(area_id):
+    """Go on with a download that was stopped."""
+    import analysis
+    check_id(area_id)
+    u = next((u for u in unfinished() if u["id"] == area_id), None)
+    if not u:
+        raise ValueError("unknown area")
+    if u["ground"] != analysis.GROUND:
+        raise ValueError(f"it was begun with {u['ground']} ground: start the app with --ground {u['ground']} to go on, or remove it")
+    _begin(what="area", new=True, total=u["total"], name=u["name"], id=area_id, bbox=u["bbox"])
+    threading.Thread(target=_run, args=(u["bbox"], u["name"], area_id), daemon=True).start()
 
 
 def start_outlines(area_id, ee_ok=True):
@@ -532,109 +668,238 @@ class Pace:
         return round((total - done) * t / n) if t >= 3 and n > 0 else None
 
 
-def _run(bbox, name, area_id=None, ee_ok=True):
+def _run(bbox, name, area_id, ee_ok=True):
+    """The job. A new area: first its heights (unfinished_file() is there), then its outlines."""
     import outlines
     pace = Pace()
+    heights = unfinished_file(area_id).is_file()
 
     def progress(done, total, unit="part"):
         _set(done=done, total=total, unit=unit, left=pace.left(done, total, unit))
-    new = area_id is None
     try:
-        if new:
+        if heights:
             with outlines.ahead(bbox):
-                area_id = download(bbox, name, progress=progress)
-            _set(what="outlines", done=0, total=0, left=None, id=area_id)
+                download(area_id, progress=progress)
+            heights = False
+            _set(what="outlines", done=0, total=0, unit="part", left=None)
         n = outlines.download(area_id, progress=progress, stopped=_stop.is_set, ee_ok=ee_ok)
         threading.Thread(target=outlines.warm, daemon=True).start()
         _set(state="done", note=f"{n:,} building outlines." if n else
              "Google has no building outlines there: the map shows the heights as before.")
     except Stopped:
-        if area_id:   # the heights are in: the area is kept, without outlines
+        if not heights:   # the heights are in: the area is kept, without outlines
             _set(state="done", note="Stopped. + outlines goes on from here.")
         else:
-            _set(state="idle")
+            _set(state="idle", note=_kept(area_id))
     except Exception as e:   # shown in the page
-        if area_id:
+        if not heights:
             _set(state="done", note="Outlines not finished: " + _why(e) + " + outlines goes on from here.")
         else:
-            _set(state="error", error=_why(e))
+            _set(state="error", error=_why(e), note=_kept(area_id))
 
 
-def download(bbox, name, progress=None):
-    """Fetch both grids for the box from Earth Engine and save them. Returns the new area's id."""
+def _kept(area_id):
+    """After a download that did not end: what to say. Nothing came yet: its file goes."""
+    u = next((u for u in unfinished(running=True) if u["id"] == area_id), None)
+    if u and u["done"]:
+        return f"{100 * u['done'] // u['total']} % is here and kept: press \u25b6 in the list to go on."
+    unlink(unfinished_file(area_id))
+    return None
+
+
+# ---------------------------------------------------------------- the heights while they come in
+def unfinished_file(area_id):
+    return DIR / f"{area_id}.heights.tmp"
+
+
+class Unfinished:
+    """An area's heights while they come in: <id>.heights.tmp, every piece as it came (an SQLite file: a power cut
+    leaves it whole). about: {bbox, name, ground}; done: {(grid, number of the piece)}."""
+    # what the pieces depend on: another version of this begins again
+    MADE_BY = f"1 {STEP_M:g} {FINE_M:g} {TILE}"
+
+    def __init__(self, area_id, bbox=None, name=None, ground=None):
+        file = unfinished_file(area_id)
+        if bbox is None and not file.is_file():
+            raise ValueError("unknown area")
+        self.lock = threading.Lock()
+        self.db = sqlite3.connect(file, check_same_thread=False, isolation_level=None, timeout=20)
+        try:
+            if bbox is not None:
+                self.db.executescript("""CREATE TABLE part(grid TEXT, i INTEGER, low INTEGER, high INTEGER, n INTEGER, data BLOB,
+                                                           PRIMARY KEY(grid, i));
+                                         CREATE TABLE about(v TEXT);""")
+                self.db.execute("INSERT INTO about VALUES(?)", (json.dumps(
+                    {"made_by": self.MADE_BY, "bbox": list(bbox), "name": name, "ground": ground}),))
+            self.about = json.loads(self.db.execute("SELECT v FROM about").fetchone()[0])
+            if self.about["made_by"] != self.MADE_BY:
+                self.db.execute("DELETE FROM part")
+            self.done = set(self.db.execute("SELECT grid, i FROM part"))
+        except BaseException:
+            self.db.close()
+            raise
+
+    def close(self):
+        self.db.close()
+
+    def add(self, grid, i, a):
+        """A piece (int32 decimetres, or float32 metres), from any thread."""
+        real = a[a != NODATA] if grid == "ob" else a[:0]
+        row = (grid, i, *((int(real.min()), int(real.max())) if real.size else (None, None)), int(real.size), zlib.compress(a.tobytes(), 1))
+        with self.lock:
+            self.db.execute("INSERT OR REPLACE INTO part VALUES(?,?,?,?,?,?)", row)
+            self.done.add((grid, i))
+
+    def range(self):
+        """(lowest, highest, how many) of the obstacle pixels with data."""
+        low, high, n = self.db.execute("SELECT min(low), max(high), sum(n) FROM part WHERE grid = 'ob'").fetchone()
+        return (0, 0, 0) if low is None else (low, high, n)
+
+    def bands(self, grid, pieces, width, kind):
+        """The grid from top to bottom, one row of pieces at a time: never all of it in memory."""
+        band, top = None, 0
+        for i, (r, c, h, w) in enumerate(pieces):
+            if band is None or r != top:
+                if band is not None:
+                    yield band
+                band, top = np.empty((h, width), kind), r
+            data, = self.db.execute("SELECT data FROM part WHERE grid = ? AND i = ?", (grid, i)).fetchone()
+            band[:, c:c + w] = np.frombuffer(zlib.decompress(data), kind).reshape(h, w)
+        yield band
+
+
+def unfinished(running=False):
+    """The downloads that did not end: [{id, name, bbox, km2, ground, done, total}], without the one that is running."""
+    out = []
+    for f in sorted(DIR.glob("*.heights.tmp")) if DIR.is_dir() else []:
+        area_id = f.name.split(".")[0]
+        with _lock:
+            if not running and JOB["state"] == "running" and JOB["id"] == area_id:
+                continue
+        if (DIR / f"{area_id}.json").is_file():   # closed at the very end: it is in the list
+            continue
+        try:
+            with closing(Unfinished(area_id)) as u:
+                about, done = u.about, len(u.done)
+            bbox = check_bbox(about["bbox"])
+            out.append({"id": area_id, "name": about["name"], "bbox": list(bbox), "km2": round(box_km2(bbox), 1),
+                        "ground": about["ground"], "done": done, "total": estimate(bbox)["requests"]})
+        except (sqlite3.Error, ValueError, KeyError, TypeError):   # not readable: nothing to go on with
+            continue
+    return out
+
+
+def download(area_id, progress=None):
+    """Fetch what is missing of both grids of an unfinished area from Earth Engine, then make its file."""
     import ee
     import analysis
-    bbox = check_bbox(bbox)
-    lon0, lat1, dlon, dlat, width, height = ob_grid(bbox)
-    glon0, glat1, gstep, gw, gh = g_grid(bbox)
-    _, obstacle, ground = analysis.layers()
-    # Open Buildings has 4 m pixels in its own (UTM) grid; this grid's 4 m pixels do not line up with
-    # them, so reading one value per pixel could skip a building pixel. Read at FINE_M (as the checks
-    # do, analysis los_scale) and keep the highest of each 4 m pixel: never lower than Earth Engine.
-    fine = (obstacle.unmask(NODATA / SCALE)
-            .reproject(crs="EPSG:4326", scale=FINE_M)
-            .reduceResolution(reducer=ee.Reducer.max(), maxPixels=64))
-    ob_img = fine.multiply(SCALE).round().max(NODATA).toInt32().rename("ob")
-    jobs = tiles(width, height)
-    total = len(jobs) + 1
-    ob = np.full((height, width), NODATA, np.int32)
+    with closing(Unfinished(area_id)) as parts:
+        bbox, name = check_bbox(parts.about["bbox"]), parts.about["name"]
+        lon0, lat1, dlon, dlat, width, height = ob_grid(bbox)
+        glon0, glat1, gstep, gw, gh = g_grid(bbox)
+        _, obstacle, ground = analysis.layers()
+        # Open Buildings has 4 m pixels in its own (UTM) grid; this grid's 4 m pixels do not line up with
+        # them, so reading one value per pixel could skip a building pixel. Read at FINE_M (as the checks
+        # do, analysis los_scale) and keep the highest of each 4 m pixel: never lower than Earth Engine.
+        fine = (obstacle.unmask(NODATA / SCALE)
+                .reproject(crs="EPSG:4326", scale=FINE_M)
+                .reduceResolution(reducer=ee.Reducer.max(), maxPixels=64))
+        ob_img = fine.multiply(SCALE).round().max(NODATA).toInt32().rename("ob")
+        g_img = ground.unmask(-9999).toFloat().rename("ground")
+        pieces = {"ob": tiles(width, height), "g": tiles(gw, gh)}
+        jobs = [(grid, i, at) for grid in ("ob", "g") for i, at in enumerate(pieces[grid])]
+        todo = [j for j in jobs if j[:2] not in parts.done]
 
-    def grid(x0, y1, sx, sy, w, h):
-        return {"dimensions": {"width": int(w), "height": int(h)},
-                "affineTransform": {"scaleX": sx, "shearX": 0, "translateX": x0,
-                                    "shearY": 0, "scaleY": -sy, "translateY": y1},
-                "crsCode": "EPSG:4326"}
+        def grid(x0, y1, sx, sy, w, h):
+            return {"dimensions": {"width": int(w), "height": int(h)},
+                    "affineTransform": {"scaleX": sx, "shearX": 0, "translateX": x0,
+                                        "shearY": 0, "scaleY": -sy, "translateY": y1},
+                    "crsCode": "EPSG:4326"}
 
-    def fetch(tile):
-        if _stop.is_set():
-            raise Stopped()
-        r, c, h, w = tile
-        arr = analysis.ee_call(lambda: ee.data.computePixels({
-            "expression": ob_img, "fileFormat": "NUMPY_NDARRAY",
-            "grid": grid(lon0 + c * dlon, lat1 - r * dlat, dlon, dlat, w, h)}))
-        a = np.asarray(arr["ob"], np.int32)
-        if a.shape != (h, w):
-            raise ValueError(f"unexpected tile shape {a.shape}")
-        ob[r:r + h, c:c + w] = a
-        return True
+        def fetch(job):
+            if _stop.is_set():
+                raise Stopped()
+            which, i, (r, c, h, w) = job
+            image, band, kind, x0, y1, sx, sy = ((ob_img, "ob", np.int32, lon0, lat1, dlon, dlat) if which == "ob"
+                                                 else (g_img, "ground", np.float32, glon0, glat1, gstep, gstep))
+            arr = analysis.ee_call(lambda: ee.data.computePixels({
+                "expression": image, "fileFormat": "NUMPY_NDARRAY",
+                "grid": grid(x0 + c * sx, y1 - r * sy, sx, sy, w, h)}))
+            a = np.asarray(arr[band], kind)
+            if a.shape != (h, w):
+                raise ValueError(f"unexpected tile shape {a.shape}")
+            if which == "g":
+                a = np.where(a <= -9000, np.nan, a).astype(np.float32)
+            parts.add(which, i, a)
 
-    done = [0]
-
-    def tick(n):
-        done[0] = n
+        def tick(n):
+            if progress:
+                progress(len(jobs) - len(todo) + n, len(jobs))
+        tick(0)
+        analysis.run_parallel(fetch, todo, analysis.ee_parallel(), done=tick)
         if progress:
-            progress(n, total)
-        if _stop.is_set():
-            raise Stopped()
-    if progress:
-        progress(0, total)
-    analysis.run_parallel(fetch, jobs, analysis.ee_parallel(), done=tick)
-    garr = analysis.ee_call(lambda: ee.data.computePixels({
-        "expression": ground.unmask(-9999).toFloat().rename("ground"), "fileFormat": "NUMPY_NDARRAY",
-        "grid": grid(glon0, glat1, gstep, gstep, gw, gh)}))
-    g = np.asarray(garr["ground"], np.float32)
-    if g.shape != (gh, gw):
-        raise ValueError(f"unexpected ground grid shape {g.shape}")
-    g = np.where(g <= -9000, np.nan, g).astype(np.float32)
-    if progress:
-        progress(total, total)
-    return save(bbox, name, ob, g, (lon0, lat1, dlon, dlat), (glon0, glat1, gstep), analysis.GROUND)
+            progress(0, 0, "save")
+        write(area_id, bbox, name, (height, width), parts.bands("ob", pieces["ob"], width, np.int32), parts.range(),
+              (gh, gw), parts.bands("g", pieces["g"], gw, np.float32), (lon0, lat1, dlon, dlat), (glon0, glat1, gstep),
+              parts.about["ground"])
+    unlink(unfinished_file(area_id))
+    return area_id
 
 
 def save(bbox, name, ob, g, ob_grid_, g_grid_, ground):
+    """Two whole grids as a new area (tests, tools). Returns its id."""
+    ob, area_id = compact(ob), uuid.uuid4().hex[:12]
+    real = ob[ob != NODATA]
+    about = (int(real.min()), int(real.max()), int(real.size)) if real.size else (0, 0, 0)
+    return write(area_id, bbox, name, ob.shape, [ob], about, g.shape, [g], ob_grid_, g_grid_, ground,
+                 as_is=ob.dtype == np.int16)
+
+
+def write(area_id, bbox, name, shape, obs, about, g_shape, gs, ob_grid_, g_grid_, ground, as_is=False):
+    """Make an area's file and its description. obs, gs: the grids in bands from top to bottom (decimetres; metres);
+    about: (lowest, highest, how many) of the obstacle pixels with data; as_is: int16 already."""
     global _metas
     DIR.mkdir(parents=True, exist_ok=True)
-    ob = compact(ob)
-    area_id = uuid.uuid4().hex[:12]
+    low, high, with_data = about
+    km2, base, kind, array = box_km2(bbox), 0, np.int16, "ob"
+    if high >= 32767 and not as_is:          # over 3,276.6 m: 4 bytes, as always...
+        kind = np.int32
+        if km2 > MAX_KM2 / 2 and high - low <= 65533:   # ...but a large one would not fit into 32-bit Windows then
+            kind, array, base = np.int16, "high", low + 32767
+    tmp = DIR / f"{area_id}.tmp.npz"
+
+    def put(z, name, kind, shape, bands):
+        with z.open(zipfile.ZipInfo(name + ".npy", time.localtime()[:6]), "w", force_zip64=True) as f:
+            np.lib.format.write_array_header_1_0(f, {"descr": np.lib.format.dtype_to_descr(np.dtype(kind)), "fortran_order": False,
+                                                     "shape": tuple(map(int, shape))})
+            rows = 0
+            for a in bands:
+                if base and name == "high":
+                    a = np.where(a == NODATA, NODATA, a - base)
+                f.write(np.ascontiguousarray(a, kind).tobytes())
+                rows += len(a)
+            if rows != shape[0]:
+                raise ValueError("the pieces of the area do not fit together")
+    try:
+        with open(tmp, "wb") as raw:
+            with zipfile.ZipFile(raw, "w", zipfile.ZIP_STORED) as z:
+                put(z, array, kind, shape, obs)
+                put(z, "g", np.float32, g_shape, gs)
+                if base:
+                    put(z, "base", np.int32, (1,), [np.array([base], np.int32)])
+            raw.flush()
+            os.fsync(raw.fileno())           # before its description: a power cut must not leave an area of zeros
+        mb = round(tmp.stat().st_size / 1e6, 1)
+        replace(tmp, DIR / f"{area_id}.npz")
+    finally:
+        tmp.unlink(missing_ok=True)
     meta = {"id": area_id, "name": name, "bbox": [round(v, 7) for v in bbox], "ground": ground,
             "ob_grid": list(ob_grid_), "g_grid": list(g_grid_), "step_m": STEP_M,
-            "km2": round(box_km2(bbox), 1), "created": time.strftime("%Y-%m-%d %H:%M"), "t": time.time(),
-            "height_bits": int(ob.dtype.itemsize * 8), "pixels": int(ob.size), "with_data": int((ob != NODATA).sum())}
-    tmp = DIR / f"{area_id}.tmp.npz"
-    np.savez_compressed(tmp, ob=ob, g=g)
-    meta["mb"] = round(tmp.stat().st_size / 1e6, 1)
-    tmp.replace(DIR / f"{area_id}.npz")
-    (DIR / f"{area_id}.json").write_text(json.dumps(meta))
+            "km2": round(km2, 1), "created": time.strftime("%Y-%m-%d %H:%M"), "t": time.time(),
+            "height_bits": 8 * np.dtype(kind).itemsize, "pixels": int(shape[0]) * int(shape[1]), "with_data": with_data, "mb": mb}
+    note = DIR / f"{area_id}.json.tmp"
+    note.write_text(json.dumps(meta))
+    replace(note, DIR / f"{area_id}.json")
     with _lock:
         _metas = None
     return area_id

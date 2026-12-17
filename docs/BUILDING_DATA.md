@@ -71,7 +71,15 @@ worked out locally, from the same images, in seconds, and also offline.
 
 - **This mission's area**: home and the route, 500 m more on every side. **Draw a box**: drag
   on the map (Esc cancels). The box, its size and the download size show first; **Download**
-  confirms. Up to 1,000 km² per area.
+  confirms. Up to 5,000 km² per area (70 x 70 km; until 0.591: 1,000).
+- **A stopped download goes on** (since 0.592): what came is kept, the list shows the area with its
+  percentage, and **▶** gets the rest. It is used for checks when it is complete.
+- Disk: about 130 MB per 1,000 km², plus the outlines. Hardly any memory: the app reads only the
+  places it needs. Why not larger: 32-bit Windows gives a program 2 GB of addresses. Measured there
+  with the app loaded: 1,620 MB free in one piece; an area of 5,000 km² takes 655 MB, and a route from
+  one area into another needs two at a time.
+- A ray or a piece of the route is worked out here only when one area holds all of it. So one large
+  area is better than several small ones next to each other.
 - Open Buildings every 4 m (Earth Engine reads it at 2 m and keeps the highest value of each
   4 m pixel, so a downloaded area is never lower than Earth Engine), ground heights every 25 m.
 - Rays and route samples inside an area skip Earth Engine; the rest still use it. The time

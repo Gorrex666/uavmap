@@ -12,6 +12,14 @@ The 32-bit version can use at most 2 GB of memory on 32-bit Windows (4 GB on 64-
 
 ### New in VERSION
 
+- **Downloaded areas can have up to 5,000 km²** (70 x 70 km). It was 1,000 km². That is what 32-bit Windows can open; the limit is the same for every version. A large area takes time: about 65 Earth Engine requests per 1,000 km².
+- **A stopped download goes on.** Stop, an error or closing the app keeps the heights that came. The area is in the list with its percentage: press ▶.
+- **Less memory:** the app no longer loads an area, it reads only the places it needs from the disk. The results are the same. New areas take about 130 MB of disk per 1,000 km² (they are not packed any more); exported files are packed.
+- A damaged area file gives a message, never wrong heights.
+- Areas you already have work as before. Areas can be exchanged with 0.591 (`share_areas.py`); only a large one in mountains over 3,276 m needs 0.592 on both computers.
+
+### New in 0.591
+
 - **Building outlines come many times faster.** For large areas they now come from Google's own files, not from hundreds of Earth Engine requests. 957 km² with 1.4 million outlines, measured with a made-up file of that size: 12 s of work for the computer, 53 s in all at 100 Mbit/s. Small areas still come from Earth Engine, with 16 requests at a time (it was 4). The app takes the way that will be done first.
 - A new area gets Google's file while its heights are still coming in. For greater Buenos Aires that file is 650 MB. It is kept 7 days, so that the next area nearby needs no download, and then removed.
 - The page shows how many MB are done and how long it still takes.

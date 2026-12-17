@@ -129,7 +129,10 @@ The box "Building data" in the page:
   Downloaded areas      Open Buildings and ground heights for a box, kept on
                         this computer: checks there need no Earth Engine, and
                         work offline. "This mission's area" is home and route
-                        plus 500 m. Up to 1,000 km2 each
+                        plus 500 m. Up to 5,000 km2 each (70 x 70 km), about
+                        130 MB on the disk per 1,000 km2, plus the outlines.
+                        Stop, or closing the app, keeps what came: the area is
+                        in the list with its percentage, the arrow goes on
   Building outlines     the sharp shape of each building, from Google, on top of
                         the Open Buildings squares. They come with a new area.
                         For an area you already have: "+ outlines" in its row.

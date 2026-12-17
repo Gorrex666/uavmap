@@ -65,7 +65,7 @@ class RaysC(Structure):
 class AreaC(Structure):
     _fields_ = [("ob", c_void_p), ("g", c_void_p)] \
         + [(k, c_double) for k in ("lon0", "lat1", "dlon", "dlat", "glon0", "glat1", "gstep")] \
-        + [(k, c_int32) for k in ("rows", "cols", "grows", "gcols", "wide", "nodata")]
+        + [(k, c_int32) for k in ("rows", "cols", "grows", "gcols", "wide", "nodata", "base")]
 
 
 def _open(path):
@@ -287,7 +287,7 @@ def area_c(area, nodata):
     if ob.dtype not in (np.int16, np.int32):
         ob = ob.astype(np.int32)
     a = AreaC(ptr(ob), ptr(g), area.lon0, area.lat1, area.dlon, area.dlat, area.glon0, area.glat1, area.gstep,
-              *ob.shape, *g.shape, ob.itemsize == 4, nodata)
+              *ob.shape, *g.shape, ob.itemsize == 4, nodata, area.base)
     a.keep = (ob, g)
     return a
 

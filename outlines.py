@@ -176,11 +176,9 @@ def _make(area, shapes, box):
     who, col, row = covered(at, ring, ring_at, whose)
     col, row = col >> 1, row >> 1          # the 4 m pixel of each 2 m point
     ok = mine[who] & (row >= 0) & (row < area.ob.shape[0]) & (col >= 0) & (col < area.ob.shape[1])
-    who, got = who[ok], area.ob[row[ok], col[ok]].astype(np.int64)
+    who, got = who[ok], area.values(row[ok], col[ok])
     ok = got != areas.NODATA
     who, got = who[ok], got[ok]
-    if area.ob.dtype.itemsize == 2 and np.any(got == 32767):
-        return None
     got = got[np.lexsort((got, who))]
     m = np.bincount(who.astype(np.intp), minlength=count)
     first, has = np.cumsum(m) - m, m > 0
@@ -547,7 +545,7 @@ class Store:
         reads a few places of the file, not thousands."""
         parts = self.db.execute("SELECT height, box, size FROM part ORDER BY i").fetchall()
         height, box, size = (np.concatenate([np.frombuffer(p[k], np.int32) for p in parts]) for k in range(3))
-        del parts
+        del parts                            # 24 bytes per outline
         box, end = box.reshape(-1, 4), np.cumsum(size, dtype=np.int64)
         order = by_place((box[:, 0] + box[:, 1].astype(np.int64)) / 2, (box[:, 2] + box[:, 3].astype(np.int64)) / 2)
         raw = new.with_name(new.name + ".raw.tmp")   # the shapes as they came, to pick them from in any order
@@ -565,7 +563,7 @@ class Store:
                     CREATE TABLE cover(cx INTEGER, cy INTEGER, PRIMARY KEY(cx, cy)) WITHOUT ROWID;
                     CREATE TABLE meta(k TEXT PRIMARY KEY, v TEXT);
                     BEGIN;""")
-                with mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as shapes:
+                with shapes_in(f, int(end[-1])) as shapes:
                     for k in range(0, len(order), SOME):
                         o = order[k:k + SOME]
                         at = zip((height[o] / 10).tolist(), (end[o] - size[o]).tolist(), end[o].tolist())
@@ -578,6 +576,26 @@ class Store:
         finally:
             db.close()
             areas.unlink(raw)
+
+
+class _Reader:
+    """f[a:b] of a file, read piece by piece."""
+    def __init__(self, f):
+        self.f = f
+
+    def __getitem__(self, at):
+        self.f.seek(at.start)
+        return self.f.read(at.stop - at.start)
+
+
+@contextmanager
+def shapes_in(f, size):
+    """Bytes [a:b] of an open file. Mapped, the fast way; a large one on 32-bit is read: its addresses are scarce."""
+    if areas.BITS32 and size > 100e6:
+        yield _Reader(f)
+        return
+    with mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as m:
+        yield m
 
 
 def by_place(x, y):

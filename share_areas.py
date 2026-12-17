@@ -109,7 +109,8 @@ def check_heights(file):
     """The .npz holds the two grids, of the kinds the app makes (numpy's format: a header, then plain numbers)."""
     try:
         with zipfile.ZipFile(file) as z:
-            for name, kinds in (("ob.npy", ("<i2", "<i4")), ("g.npy", ("<f4",))):
+            obstacles = [("high.npy", ("<i2",), 2), ("base.npy", ("<i4",), 1)] if "high.npy" in z.namelist() else [("ob.npy", ("<i2", "<i4"), 2)]
+            for name, kinds, sides in obstacles + [("g.npy", ("<f4",), 2)]:
                 with z.open(name) as f:
                     start = f.read(8)
                     if start[:6] != b"\x93NUMPY":
@@ -118,7 +119,7 @@ def check_heights(file):
                     if size > 10_000:
                         raise ValueError(name)
                     about = ast.literal_eval(f.read(size).decode("latin-1"))
-                if about["descr"] not in kinds or about["fortran_order"] or len(about["shape"]) != 2 or 0 in about["shape"]:
+                if about["descr"] not in kinds or about["fortran_order"] or len(about["shape"]) != sides or 0 in about["shape"]:
                     raise ValueError(name)
     except (zipfile.BadZipFile, KeyError, ValueError, SyntaxError, TypeError, IndexError, struct.error, OSError) as e:
         raise Problem("its heights are damaged") from e
@@ -169,13 +170,19 @@ def put(z, file, name, tell):
             db.execute("BEGIN")
             db.execute("SELECT count(*) FROM meta").fetchone()
         info = zipfile.ZipInfo.from_file(file, name, strict_timestamps=False)
-        # the grids are packed already; the outlines get about a third smaller
-        info.compress_type = zipfile.ZIP_DEFLATED if db else zipfile.ZIP_STORED
+        # outlines, and the grids since 0.592: packed for the way
+        info.compress_type = zipfile.ZIP_DEFLATED if db or not packed(file) else zipfile.ZIP_STORED
         with open(file, "rb") as src, z.open(info, "w", force_zip64=True) as dst:
             copy(src, dst, tell)
     finally:
         if db:
             db.close()
+
+
+def packed(file):
+    """Are the grids in this .npz packed already (areas downloaded before 0.592)?"""
+    with zipfile.ZipFile(file) as z:
+        return any(i.compress_type != zipfile.ZIP_STORED for i in z.infolist())
 
 
 def export(data, target=None, only=()):
@@ -335,6 +342,8 @@ def add(z, folder, m, old, parts, bar):
             made.append((tmp, folder / (m["id"] + part)))
             with z.open(m["id"] + part) as src, open(tmp, "wb") as dst:
                 copy(src, dst, bar.add)
+                dst.flush()
+                os.fsync(dst.fileno())       # before its description: a power cut must not leave an area of zeros
             if part == PARTS[0]:
                 check_heights(tmp)
             else:

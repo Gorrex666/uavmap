@@ -897,9 +897,17 @@ typedef struct {
     double lon0, lat1, dlon, dlat; /* obstacle grid */
     double glon0, glat1, gstep;    /* ground grid */
     int32_t rows, cols, grows, gcols, wide, nodata;
+    int32_t base;                  /* added to every obstacle (high mountains in int16), 0 = none */
 } Area;
 
-static int32_t ob_value(const Area *a, int64_t k) { return a->wide ? ((const int32_t *)a->ob)[k] : ((const int16_t *)a->ob)[k]; }
+static int32_t ob_value(const Area *a, int64_t k)
+{
+    const int32_t v = a->wide ? ((const int32_t *)a->ob)[k] : ((const int16_t *)a->ob)[k];
+    return v == a->nodata ? v : v + a->base;
+}
+
+/* A clipped height of an area downloaded before 0.578 (they had no base). */
+static int old_clip(const Area *a, int32_t v) { return v == 32767 && !a->wide && !a->base; }
 
 /* areas.los_bins(): the highest obstacle (decimetres) and ground per step of each ray.
  * Returns 1 when a clipped height of an old area was read (int16 32767), 2 = out of memory. */
@@ -957,7 +965,7 @@ API int uf_area_rays(const Area *a, int32_t n, const double *ux, const double *u
                     }
                     v = ob_value(a, (int64_t)row[q] * a->cols + col[q]);
                     if (v <= ob[at] || v == a->nodata) continue;
-                    if (!a->wide && v == 32767) clipped = 1;
+                    if (old_clip(a, v)) clipped = 1;
                     ob[at] = v;
                 }
                 p += m;
@@ -1022,7 +1030,7 @@ API int uf_area_route(const Area *a, int32_t n, const double *strip, const int32
                     const int32_t i2 = floor_int((a->glat1 - lat) / a->gstep), j2 = floor_int((lon - a->glon0) / a->gstep);
                     if (i1 >= 0 && j1 >= 0 && i1 < a->rows && j1 < a->cols) {
                         const int32_t v = ob_value(a, (int64_t)i1 * a->cols + j1);
-                        if (!a->wide && v == 32767) clipped = 1;
+                        if (old_clip(a, v)) clipped = 1;
                         if (v > ob && v != a->nodata) ob = v;
                     }
                     if (i2 >= 0 && j2 >= 0 && i2 < a->grows && j2 < a->gcols) {
@@ -1277,7 +1285,7 @@ API int64_t uf_outline_make(const Area *a, double w, double s, double e, double 
                 if (line[col - c0]) {
                     const int32_t h = ob_value(a, (int64_t)big * a->cols + col / 2);
                     if (h == a->nodata) continue;
-                    if (!a->wide && h == 32767) { answer = -2; goto end; }
+                    if (old_clip(a, h)) { answer = -2; goto end; }
                     values[m++] = h;
                 }
         }

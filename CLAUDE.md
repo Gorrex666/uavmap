@@ -109,7 +109,12 @@ take them again when the screen changes.
   (closes the old file first: Windows cannot replace an open file). Page: Building data box.
 - `areas.py`: downloaded areas: Earth Engine's obstacle (Open Buildings on the surface model, read at `FINE_M` 2 m,
   highest of each `STEP_M` 4 m pixel kept: never lower than Earth Engine) and ground for a box, `computePixels` tiles
-  through `ee_call()`, kept in `DATA/areas/<id>.npz` + `.json` (`MAX_KM2`). `los_bins()` / `route()` sample them like
+  through `ee_call()`, kept in `DATA/areas/<id>.npz` + `.json`. Since 0.592 the .npz is not packed and `_open()` maps its grids
+  from the disk (`Area.ob` is read-only and may lie in a file: use `Area.values()`, it adds `base`); `check_file()` reads the
+  checksums once per start; older packed files are loaded as before. `MAX_KM2` = what 32-bit Windows can map, for all versions (the
+  user's choice; measured in test/test_big_area.py with 2 GB of addresses: do not raise it without that test). Mountains over 3,276 m:
+  int32, or `high` + `base` in int16 when the area is large (`write()`). `Unfinished` = `<id>.heights.tmp`, the pieces of a download
+  that can go on (`resume()`, page: ▶). Windows does not remove a mapped file: `remove()`, `unlink()` (gc). `los_bins()` / `route()` sample them like
   Earth Engine (every `SAMPLE_M`, below one pixel: no pixel skipped), so `analysis.line_of_sight()` / `analyze()` /
   `estimate()` send only what no area holds to Earth Engine; an area is used only with the ground model it was
   downloaded with. `/api/areas` (estimate, download job, cancel, remove); page: Building data box, switch
