@@ -12,6 +12,12 @@ The 32-bit version can use at most 2 GB of memory on 32-bit Windows (4 GB on 64-
 
 ### New in VERSION
 
+- **FPV video on Windows too.** Put kp_live-avx2.exe and kp_live.exe in one folder; the app uses kp_live-avx2.exe, or kp_live.exe on processors without AVX2. kp_live.exe switches the card to USB 3 itself.
+- **Video settings window:** Telemetry box > "Video receiver…", beside the left panel. Folder, program, channel, quality, colour and the rest; Save, Save and restart, Start/Stop. It refuses wrong values and says why.
+- New `raw_io` setting (Windows only, off): faster USB reading in kp_live, still being tried.
+
+### New in 0.593
+
 - **FPV video in the flight panel** (Linux, with Kepyur's kp_live and its Wi-Fi card as the receiver). The camera button next to ↗ at the top of the panel starts the receiver; press it again to stop. Closing the app stops it too.
 - While it runs, the picture fills the flight display, in the map's panel and in the pop-out window. Over it: only the speed and altitude boxes and the vertical speed.
 - The button shows when kp_live is found in ~/kepyur. The app switches the card to USB 3 first if needed.
