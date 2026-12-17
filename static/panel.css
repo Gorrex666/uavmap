@@ -67,7 +67,8 @@ body.light .tp .lq .snr{color:#424242}
 .tp.vidmode .hz,.tp.vidmode .fl{display:none}
 .tp.vidmode .pfd{display:block;padding:3px}
 .tp.vidmode .pfd .vidc{display:block;position:absolute;left:3px;top:3px;width:calc(100% - 6px);height:calc(100% - 6px);object-fit:cover;border-radius:4px;background:#000}
-.tp.vidmode .pfdc{position:relative}
 .tp .vmsg{display:none;position:absolute;left:8px;right:8px;bottom:8px;font-size:11px;color:#fff;background:rgba(0,0,0,.7);padding:3px 6px;border-radius:4px;overflow-wrap:anywhere}
-.tp.vidmode .strip{display:none}
+.tp.vidmode .strip{display:grid;grid-template-columns:1fr auto 44px;align-items:start;font-size:11px;color:#bbb;padding:0 0 0 4px}   /* stays: same panel size */
+.tp.vidmode .pfdc{position:relative}
+.tp.vidmode.vidfix .pfdc{position:absolute;left:3px;top:3px;width:calc(100% - 6px);height:calc(100% - 6px);object-fit:contain}   /* classic style: the horizon's height */
 .tp.stale.vidmode .pfd{opacity:1} .tp.stale.vidmode .pfdc{opacity:.4}   /* the video is not old when the telemetry is */
