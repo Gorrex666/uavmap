@@ -1,0 +1,162 @@
+"""FPV video for the telemetry panel (video_feed.py): config.ini [video] -> kp_live's options, and the
+pictures from a made-up kp_live (test/fake_video.py) to the page."""
+import os
+import struct
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import config_layout   # noqa: E402
+import los_settings   # noqa: E402
+import video_feed   # noqa: E402
+
+FAKE = Path(__file__).resolve().parent / "fake_video.py"
+KP = str(Path("/k") / "build/desktop/kp_live")   # \\k\\build\\... on Windows
+
+
+def values(**more):
+    v, _ = los_settings.parse(config_layout.render())
+    s = {k: v["video", k] for (sec, k) in los_settings.RANGES if sec == "video"}
+    s.update(more)
+    return s
+
+
+class VideoSettingsTest(unittest.TestCase):
+    def test_defaults_give_the_command_that_worked_by_hand(self):
+        argv, env, folder = video_feed.command(values(kepyur_folder="/k"))
+        self.assertEqual(argv, [KP, "--watch", "5865", "--kind", "analog", "--frames"])
+        self.assertEqual(folder, Path("/k"))
+        self.assertEqual(env["KP_FRAME_H"], "576")
+        self.assertEqual((env["KP_EVERY"], env["KP_GREY"], env["KP_RATE"]), ("2", "1", "3"))
+        for k in ("KP_LITE", "KP_COMB"):
+            self.assertNotIn(k, env)
+        self.assertNotIn("KP_RATE", video_feed.command(values(quality="full"))[1])
+        self.assertNotIn("KP_GREY", video_feed.command(values(colour=True))[1])
+
+    def test_each_setting_reaches_kp_live(self):
+        argv, env, _ = video_feed.command(values(
+            kepyur_folder="/k", colour=False, quality="low", comb_filter=True, light_decoder=True,
+            dc_repair=False, antennas=2.0, picture_every=1.0, picture_size="720x484", channel_mhz=5740.0,
+            extra_options="--gain 15"))
+        self.assertEqual(argv, [KP, "--watch", "5740", "--kind", "analog",
+                                "--antennas", "2", "--no-undc", "--gain", "15", "--frames"])
+        self.assertEqual((env["KP_GREY"], env["KP_RATE"], env["KP_LITE"], env["KP_COMB"], env["KP_FRAME_H"]),
+                         ("1", "3", "1", "1", "484"))
+        self.assertNotIn("KP_EVERY", env)
+        self.assertEqual(video_feed.command(values(quality="lowest"))[1]["KP_RATE"], "4")
+
+    def test_kp_settings_of_the_app_terminal_are_not_passed_on(self):
+        with patch.dict(os.environ, {"KP_LITE": "1"}):
+            env = video_feed.command(values())[1]
+        self.assertNotIn("KP_LITE", env)
+
+    def test_bad_values_are_warned_about_and_defaulted(self):
+        text = config_layout.render().replace("quality = low", "quality = best")
+        v, warnings = los_settings.parse(text)
+        self.assertEqual(v["video", "quality"], "low")
+        self.assertTrue(any("[video] quality" in w for w in warnings))
+
+    def test_size(self):
+        self.assertEqual(video_feed.size_of("720x576"), (720, 576))
+        self.assertEqual(video_feed.size_of(" 960 X 720 "), (960, 720))
+        self.assertIsNone(video_feed.size_of("720"))
+
+    def test_button_only_when_kp_live_is_there(self):
+        self.assertFalse(video_feed.available(values(kepyur_folder="/nowhere")))
+        self.assertTrue(video_feed.available(values(enabled="yes", kepyur_folder="/nowhere")))
+        self.assertTrue(video_feed.available(values(program=str(FAKE))))
+        self.assertFalse(video_feed.available(values(enabled="no", program=str(FAKE))))
+
+
+class VideoStreamTest(unittest.TestCase):
+    def run_fake(self, **more):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        s = values(program=str(FAKE), kepyur_folder=tmp.name, picture_size="64x48", switch_usb3=False)
+        s.update(page_size="full")
+        s.update(more)
+        for p in (patch.object(video_feed, "settings", lambda: s),
+                  patch.object(video_feed, "LOG", Path(tmp.name) / "kp_live.log")):
+            p.start()
+            self.addCleanup(p.stop)
+        v = video_feed.Video()
+        self.addCleanup(v.stop)
+        v.start()
+        v.watch()   # a page reads the pictures
+        self.assertIsNone(v.error)
+        return v
+
+    def frames(self, v, n=3):
+        got, seen = [], 0
+        end = time.monotonic() + 10
+        while len(got) < n and time.monotonic() < end:
+            f = v.next_frame(seen)
+            if f:
+                seen = f[0]
+                got.append(f)
+        self.assertEqual(len(got), n)
+        return got
+
+    def test_colour_pictures(self):
+        v = self.run_fake(colour=True)
+        for number, head, pixels in self.frames(v):
+            magic, w, h, bpp, _, _, num = video_feed.HEADER.unpack(head)
+            self.assertEqual(len(head), 16)
+            self.assertEqual((magic, w, h, bpp, num), (b"UMV1", 64, 48, 4, number))
+            self.assertEqual(len(pixels), 64 * 48 * 4)
+            self.assertEqual(pixels[-4:], bytes((90, 80, 60, 0)))   # ground, bottom right
+        self.assertTrue(v.status()["running"])
+
+    def test_black_and_white_sends_one_byte_a_pixel(self):
+        v = self.run_fake(colour=False)   # the default
+        _, head, pixels = self.frames(v, 1)[0]
+        self.assertEqual(struct.unpack_from("<B", head, 8)[0], 1)
+        self.assertEqual(len(pixels), 64 * 48)
+        self.assertEqual(pixels[-1], 80)
+
+    def test_runs_until_stopped_by_hand(self):
+        v = self.run_fake(colour=True)
+        self.frames(v, 1)
+        proc = v.proc
+        v.unwatch()   # no page reading: it goes on, pictures are only taken off the pipe
+        time.sleep(0.5)
+        self.assertIs(v.proc, proc)
+        v.start()   # a second start does nothing
+        self.assertIs(v.proc, proc)
+        v.stop()
+        self.assertIsNone(v.proc)
+        proc.wait(5)
+        status = v.status()
+        self.assertFalse(status["running"])
+        self.assertIsNone(status["error"])   # stopped by hand: not an error
+        self.assertIsNone(v.next_frame(0, timeout=0.2))
+
+    def test_half_size(self):
+        v = self.run_fake(colour=False, page_size="half")
+        _, head, pixels = self.frames(v, 1)[0]
+        self.assertEqual(video_feed.HEADER.unpack(head)[1:4], (32, 24, 1))
+        self.assertEqual(len(pixels), 32 * 24)
+
+    def test_shrink(self):
+        import numpy as np
+        a = np.random.default_rng(1).integers(0, 255, (7, 5, 4), np.uint8)   # odd sizes too
+        buf = bytearray(a.tobytes())
+        self.assertEqual(video_feed.shrink(buf, 5, 7, True, False), a[:, :, 0].tobytes())
+        self.assertEqual(video_feed.shrink(buf, 5, 7, False, False), a.tobytes())
+        self.assertEqual(video_feed.shrink(buf, 5, 7, True, True), a[::2, ::2, 0].tobytes())
+        self.assertEqual(video_feed.shrink(buf, 5, 7, False, True), a[::2, ::2].tobytes())
+
+    def test_missing_program_says_so(self):
+        s = values(kepyur_folder="/nowhere", enabled="yes")
+        with patch.object(video_feed, "settings", lambda: s):
+            v = video_feed.Video()
+            v.start()
+            self.assertIn("kp_live not found", v.status()["error"])
+
+
+if __name__ == "__main__":
+    unittest.main()

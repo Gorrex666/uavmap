@@ -12,6 +12,14 @@ The 32-bit version can use at most 2 GB of memory on 32-bit Windows (4 GB on 64-
 
 ### New in VERSION
 
+- **FPV video in the flight panel** (Linux, with Kepyur's kp_live and its Wi-Fi card as the receiver). The camera button next to ↗ at the top of the panel starts the receiver; press it again to stop. Closing the app stops it too.
+- While it runs, the picture fills the flight display, in the map's panel and in the pop-out window. Over it: only the speed and altitude boxes and the vertical speed.
+- The button shows when kp_live is found in ~/kepyur. The app switches the card to USB 3 first if needed.
+- New `[video]` section in config.ini: channel, quality (full, low, lowest), colour or black and white, comb filter, light decoder, every Nth picture, most pictures a second, picture size sent to the page. Used at the next start.
+- Light on the processor: the page gets a quarter-size picture (enough for the panel; `page_size = full` for a sharper one), one byte a pixel in black and white, nothing while the page is hidden or the panel folded.
+
+### New in 0.592
+
 - **Downloaded areas can have up to 5,000 km²** (70 x 70 km). It was 1,000 km². That is what 32-bit Windows can open; the limit is the same for every version. A large area takes time: about 65 Earth Engine requests per 1,000 km².
 - **A stopped download goes on.** Stop, an error or closing the app keeps the heights that came. The area is in the list with its percentage: press ▶.
 - **Less memory:** the app no longer loads an area, it reads only the places it needs from the disk. The results are the same. New areas take about 130 MB of disk per 1,000 km² (they are not packed any more); exported files are packed.

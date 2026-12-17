@@ -1,4 +1,4 @@
-# uavmap settings (layout 14). Notes on every setting: README at the end of this file.
+# uavmap settings (layout 15). Notes on every setting: README at the end of this file.
 # Edit a value and save (here, or in the config.ini box at the bottom of the page's left
 # panel): the app uses most settings at once, no restart. Updates never replace this file.
 
@@ -131,6 +131,27 @@ diagnostic_flush_ms = 1000
 diagnostic_max_size_mb = 20
 diagnostic_keep_files = 10
 
+[video]
+enabled = auto
+kepyur_folder = ~/kepyur
+program = build/desktop/kp_live
+channel_mhz = 5865
+kind = analog
+picture_size = 720x576
+
+quality = low
+colour = no
+comb_filter = no
+light_decoder = no
+dc_repair = yes
+antennas = 1
+picture_every = 2
+max_fps = 25
+page_size = half
+extra_options =
+
+switch_usb3 = yes
+
 [debug]
 trace = no
 
@@ -149,6 +170,7 @@ trace = no
 #   [battery]     the battery pack (colour of the battery box)
 #   [recording]   flight recordings
 #   [adsb]        aircraft from adsb.fi, adsb.lol and OpenSky on the map (information only, not for avoiding traffic)
+#   [video]       FPV video in the telemetry panel, from a Wi-Fi card used as a receiver (Kepyur kp_live)
 #   [debug]       tracing problems
 #
 # Values: yes/no (also on/off, true/false); numbers without units (the unit is in the note);
@@ -494,6 +516,57 @@ trace = no
 #     Start a new CSV file at this size, in MB.
 # diagnostic_keep_files = 10
 #     Keep this many CSV files; older ones are deleted.
+#
+# ---- [video] -----------------------------------------------------------------------------
+# FPV video in the telemetry panel, from a Wi-Fi card used as a receiver (Kepyur kp_live).
+# enabled = auto
+#     auto = the telemetry panel gets a video button when kp_live is found (kepyur_folder
+#     and program below). yes = always (a message says what is wrong). no = no button. The
+#     button starts kp_live, and the video shows in every telemetry panel; the button again
+#     stops it (so does closing the app). Changes here are used at the next start.
+# kepyur_folder = ~/kepyur
+#     The Kepyur folder (kp_live runs there).
+# program = build/desktop/kp_live
+#     kp_live, inside kepyur_folder (or a full path). Its messages go to logs/kp_live.log in
+#     the app's data folder.
+# channel_mhz = 5865
+#     Channel of the video transmitter in MHz (5865 = band A channel 1).
+# kind = analog
+#     Video system, as kp_live --kind takes it (analog).
+# picture_size = 720x576
+#     Size of the pictures, width x height: 720x576 for PAL, 720x484 for NTSC (look at the
+#     'pictures' line kp_live writes when it stops). Pictures of another size are left out.
+# quality = low
+#     full = 20 million samples a second (the sharpest, the most work for the processor).
+#     low = 10 (about half the work; a softer picture, colour may show stripes:
+#     comb_filter). lowest = 5 (black and white only; may not lock). Needs the KP_RATE
+#     change in kp_live.
+# colour = no
+#     no = black and white: less work for kp_live, and a quarter of the data to the page.
+# comb_filter = no
+#     yes = kp_live's comb filter: removes colour stripes (useful with quality = low), costs
+#     some processor time.
+# light_decoder = no
+#     yes = kp_live without the tracking that holds the picture through weak signal (less
+#     work, but the picture breaks up sooner far away).
+# dc_repair = yes
+#     no = kp_live --no-undc: less work, a slightly worse picture.
+# antennas = 1
+#     2 = both antennas of the card combined (more processor time). 1-2.
+# picture_every = 2
+#     kp_live sends only every Nth picture (2 = 25 a second for PAL). 1-10.
+# max_fps = 25
+#     Most pictures a second sent to the page (newer ones replace older ones; lower = less
+#     work for the browser). 1-60.
+# page_size = half
+#     half = the page gets every other pixel of every other line: a quarter of the data and
+#     of the browser's work, enough for the panel (about 300 px wide). full = sharper in a
+#     large panel.
+# extra_options =
+#     More kp_live options, as typed in a terminal (like --gain 15).
+# switch_usb3 = yes
+#     yes = before starting kp_live, switch the card to USB 3 if it came up as USB 2 (with
+#     wsdr_usbmode from kepyur_folder; Linux).
 #
 # ---- [debug] -----------------------------------------------------------------------------
 # Tracing problems.
