@@ -162,7 +162,7 @@ def make(area, shapes, box):
 def _make(area, shapes, box):
     """uf_outline_make() of native/fast.c in numpy: the same numbers, the same bytes."""
     w, s, e, n = box
-    nr, ring, xy = shapes
+    nr, ring, xy = shapes[0].astype(np.intp), shapes[1].astype(np.intp), shapes[2]   # np.repeat needs the index type (32-bit: int32)
     count = len(nr)
     ring_at, whose = np.cumsum(ring) - ring, np.repeat(np.arange(count), nr)
     first_ring = np.cumsum(nr) - nr
@@ -182,7 +182,7 @@ def _make(area, shapes, box):
     if area.ob.dtype.itemsize == 2 and np.any(got == 32767):
         return None
     got = got[np.lexsort((got, who))]
-    m = np.bincount(who, minlength=count)
+    m = np.bincount(who.astype(np.intp), minlength=count)
     first, has = np.cumsum(m) - m, m > 0
     height, size, geom = np.zeros(count, np.int32), np.zeros(count, np.int32), []
     height[has] = got[first[has] + np.rint(PART * (m[has] - 1)).astype(np.int64)]
@@ -209,11 +209,11 @@ def covered(at, ring, ring_at, whose):
     spans = [(own[flat], y0[flat], np.minimum(a[flat, 0], b[flat, 0]), np.maximum(a[flat, 0], b[flat, 0]))]
     side = np.flatnonzero(~flat)
     if len(side):
-        many = (y1 - y0)[side] + 1
+        many = ((y1 - y0)[side] + 1).astype(np.intp)   # the index type, as in _make()
         k = np.repeat(side, many)
         y = y0[k] + np.arange(len(k)) - np.repeat(np.cumsum(many) - many, many)
         x = a[k, 0] + (y - a[k, 1]) * ((b[k, 0] - a[k, 0]) / (b[k, 1] - a[k, 1]))
-        twice = 1 + ((y == y1[k]) & (y < lowest[k]))   # a side that ends here: where the next one begins, or a tip
+        twice = (1 + ((y == y1[k]) & (y < lowest[k]))).astype(np.intp)   # a side that ends here: where the next one begins, or a tip
         k, y, x = np.repeat(own[k], twice), np.repeat(y, twice), np.repeat(x, twice)
         order = np.lexsort((x, y, k))
         k, y, x = k[order], y[order], x[order]
@@ -221,7 +221,7 @@ def covered(at, ring, ring_at, whose):
         ok = x1 >= x0
         spans.append((k[::2][ok], y[::2][ok], x0[ok], x1[ok]))
     k, y, x0, x1 = (np.concatenate(v) for v in zip(*spans))
-    many = x1 - x0 + 1
+    many = (x1 - x0 + 1).astype(np.intp)
     i = np.repeat(np.arange(len(k)), many)
     x = x0[i] + np.arange(len(i)) - np.repeat(np.cumsum(many) - many, many)
     k, y = whose[k[i]], y[i]
@@ -601,7 +601,7 @@ def fill_index(db, box):
     depth, number = 0, 2                    # node 1 is the root
     while True:
         first = np.arange(0, len(cells), room)
-        count = np.diff(np.append(first, len(cells)))
+        count = np.diff(np.append(first, len(cells))).astype(np.intp)
         top = len(first) == 1
         ids = np.array([1]) if top else np.arange(number, number + len(first))
         number += len(first)
