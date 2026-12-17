@@ -124,6 +124,27 @@ class VideoSettingsSaveTest(unittest.TestCase):
             with patch.object(video_feed, "WINDOWS", False):
                 self.assertEqual(video_feed.program(values(kepyur_folder=d, program="kp_live")).name, "kp_live")
 
+    def test_windows_looks_in_the_usual_places(self):
+        with tempfile.TemporaryDirectory() as home, patch.object(video_feed, "WINDOWS", True), \
+                patch.dict(os.environ, {"HOME": home, "USERPROFILE": home}):
+            got = lambda **v: video_feed.program(values(**v))
+            dl = Path(home) / "Downloads" / "kepyur"
+            self.assertEqual(got(), Path(home) / "kepyur" / "build" / "desktop" / "kp_live.exe")   # nothing anywhere
+            dl.mkdir(parents=True)
+            (dl / "kp_live.exe").write_bytes(b"")
+            self.assertEqual(got(), dl / "kp_live.exe")   # the defaults find Downloads\kepyur
+            (dl / "kp_live-avx2.exe").write_bytes(b"")
+            self.assertEqual(got(), dl / "kp_live-avx2.exe")
+            with patch.object(video_feed, "NO_AVX2", True):
+                self.assertEqual(got(), dl / "kp_live.exe")
+                self.assertEqual(got(program=str(dl / "kp_live-avx2.exe")), dl / "kp_live.exe")   # chosen by hand
+            self.assertEqual(got(program=str(dl / "kp_live-avx2.exe")), dl / "kp_live-avx2.exe")
+            own = Path(home) / "mine"
+            own.mkdir()
+            (own / "kp_live.exe").write_bytes(b"")
+            self.assertEqual(got(kepyur_folder=str(own)), own / "kp_live.exe")   # the Kepyur folder first
+            self.assertEqual(got(kepyur_folder=str(own), program="kp_live.exe"), own / "kp_live.exe")
+
 
 class VideoStreamTest(unittest.TestCase):
     def run_fake(self, **more):
