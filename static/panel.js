@@ -163,7 +163,7 @@ window.TelemetryPanel = (() => {
   // Over the FPV video (video on): the picture stays clean. Speed and altitude boxes where the tapes'
   // boxes are and the vertical speed bar on the right; no horizon, scales or shading. The line under it
   // (GS km/h, ALT m ASL, vertical speed) stays, so the panel keeps its size.
-  const OUTLINE = 2;   // black edge round the video's numbers, in display units (292 across)
+  const OUTLINE = 1.5;   // medium (the user's choice): black edge round the video's numbers, in display units (292 across)
   function overlay(c, kmh, alt, vs) {
     const g = c.getContext('2d'), W = 292, H = 260, CY = 130, K = c.width / W;
     g.setTransform(K, 0, 0, K, 0, 0);
