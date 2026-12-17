@@ -1,0 +1,18 @@
+--- a/libusb/os/windows_winusb.c	2026-12-17 22:50:04.150788387 +0000
++++ b/libusb/os/windows_winusb.c	2026-12-17 23:00:52.891970684 +0000
+@@ -2740,6 +2740,15 @@
+ 			AUTO_CLEAR_STALL, sizeof(UCHAR), &policy))
+ 			usbi_dbg(HANDLE_CTX(dev_handle), "failed to enable AUTO_CLEAR_STALL for endpoint %02X", endpoint_address);
+ 
++		/* kepyur: KP_RAW_IO=1 posts bulk-IN reads straight to the host controller (WinUSB RAW_IO), as ac54_sdr
++		   streams at 20 MS/s. Every read must then be a multiple of the packet size: opt-in. */
++		if ((endpoint_address & LIBUSB_ENDPOINT_IN) && getenv("KP_RAW_IO") && getenv("KP_RAW_IO")[0] == '1') {
++			if (!WinUSBX[sub_api].SetPipePolicy(winusb_handle, endpoint_address, RAW_IO, sizeof(UCHAR), &policy))
++				usbi_warn(HANDLE_CTX(dev_handle), "failed to enable RAW_IO for endpoint %02X", endpoint_address);
++			else
++				usbi_dbg(HANDLE_CTX(dev_handle), "RAW_IO on for endpoint %02X", endpoint_address);
++		}
++
+ 		if (sub_api == SUB_API_LIBUSBK) {
+ 			if (!WinUSBX[sub_api].SetPipePolicy(winusb_handle, endpoint_address,
+ 				ISO_ALWAYS_START_ASAP, sizeof(UCHAR), &policy))

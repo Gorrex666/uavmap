@@ -1,0 +1,248 @@
+diff --git a/native/radio/radio.cpp b/native/radio/radio.cpp
+index 0e86090..9fd867e 100644
+--- a/native/radio/radio.cpp
++++ b/native/radio/radio.cpp
+@@ -14,8 +14,14 @@
+ #include "stream88xx.h"
+ #include "stream_cu.h"
+ 
++#ifdef _WIN32
++#define WIN32_LEAN_AND_MEAN
++#define NOMINMAX
++#include <windows.h>
++#else
+ #include <sys/resource.h>
+ #include <unistd.h>
++#endif
+ 
+ namespace kp {
+ 
+@@ -24,6 +30,21 @@ int64_t now_ms() {
+       .count();
+ }
+ 
++#ifdef _WIN32
++double thread_cpu_s() {
++  FILETIME c, e, k, u;
++  if (!GetThreadTimes(GetCurrentThread(), &c, &e, &k, &u)) return 0;
++  const auto t = [](const FILETIME &f) { return (static_cast<uint64_t>(f.dwHighDateTime) << 32 | f.dwLowDateTime) * 1e-7; };
++  return t(k) + t(u);
++}
++
++// Windows: no per-thread nice; a negative nice (the stream and decode threads) is a higher thread priority
++void boost_thread(const char *what, int nice) {
++  const int prio = nice <= -15 ? THREAD_PRIORITY_TIME_CRITICAL : nice < 0 ? THREAD_PRIORITY_HIGHEST : THREAD_PRIORITY_NORMAL;
++  const bool ok = SetThreadPriority(GetCurrentThread(), prio);
++  KP_LOGI("radio: %s thread %lu nice %d -> priority %d: %s", what, GetCurrentThreadId(), nice, prio, ok ? "ok" : "refused");
++}
++#else
+ double thread_cpu_s() {
+   timespec ts{};
+   clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts);
+@@ -35,6 +56,7 @@ void boost_thread(const char *what, int nice) {
+   const int rc = setpriority(PRIO_PROCESS, tid, nice);
+   KP_LOGI("radio: %s thread %d nice %d: %s", what, tid, nice, rc == 0 ? "ok" : "refused");
+ }
++#endif
+ 
+ namespace {
+ constexpr double kStep = 20e6;  // analog scan: a hump up to ~13 MHz wide is fully inside some step's span
+diff --git a/native/radio/watch_analog.cpp b/native/radio/watch_analog.cpp
+index c70f7fa..a514758 100644
+--- a/native/radio/watch_analog.cpp
++++ b/native/radio/watch_analog.cpp
+@@ -3,6 +3,7 @@
+ #include <algorithm>
+ #include <cmath>
+ #include <cstring>
++#include <cstdlib>
+ 
+ #include "log.h"
+ #include "radio.h"
+@@ -175,7 +176,10 @@ void Radio::watch_analog(Bank &b) {
+   if (std::fabs(b.centre_hz + b.shift_hz - req) > 1e3 || b.fs != wsdr::Receiver::rate_of(req_rate)) return;
+   if (req_centre > 0 && b.centre_hz != req_centre) return;
+   if (!_fe || b.fs != _fe_fs || b.shift_hz != _fe_shift) {
+-    _fe = std::make_shared<FrontEnd>(b.fs, b.shift_hz, [this](const Frame &f) { on_frame(f); }, DecoderOpts{},
++    DecoderOpts dopts;
++    dopts.colour = !std::getenv("KP_GREY");  // KP_GREY=1: black and white
++    if (std::getenv("KP_LITE")) dopts.hold = false, dopts.channel_filter = false;  // KP_LITE=1: lighter decoder
++    _fe = std::make_shared<FrontEnd>(b.fs, b.shift_hz, [this](const Frame &f) { on_frame(f); }, dopts,
+                                      PictureOpts{.comb = _watch_comb.load(), .strips = _strips.load()});
+     _fe_fs = b.fs;
+     _fe_shift = b.shift_hz;
+diff --git a/native/tools/kp_live.cpp b/native/tools/kp_live.cpp
+index 65ba99d..ecdea49 100644
+--- a/native/tools/kp_live.cpp
++++ b/native/tools/kp_live.cpp
+@@ -15,7 +15,12 @@
+ //                                           --frames still writes whole pictures, each put together from its strips
+ //   ... --frames | ffplay -f rawvideo -pixel_format rgb0 -video_size 720x484 -framerate 60 -fflags nobuffer -i -
+ //                                           (PAL: 720x576)
++//   ... --usb3 | --no-usb3                  switch an adapter found at USB 2 to USB 3 first (default on Windows)
++// Environment: KP_RATE (watch rate_sel: 2 = 20 MS/s, 3 = 10, 4 = 5), KP_GREY=1 (black and white), KP_LITE=1 (no
++// hold, no channel filter), KP_COMB=1 (comb filter), KP_EVERY=N (--frames: every Nth picture), KP_FRAME_H=H
++// (--frames: only pictures H lines tall). --kind is accepted and ignored (analog only).
+ // Status JSON goes to stderr once a second.
++#include <algorithm>
+ #include <map>
+ #include <atomic>
+ #include <chrono>
+@@ -26,20 +31,69 @@
+ #include <string>
+ #include <thread>
+ #include <vector>
++#ifdef _WIN32
++#include <fcntl.h>
++#include <io.h>
++#endif
++
++#include <libusb.h>
+ 
+ #include "log.h"
+ #include "radio.h"
++#include "session.h"
++#include "usbmode.h"
+ 
+ using namespace kp;
+ static std::atomic<bool> g_stop{false};
+ 
++// The adapter at USB 2 (after a cold plug) cannot stream the watch: switch an RTL8812BU to USB 3 first, as
++// wsdr_usbmode does, and wait for it to come back. On by default on Windows (there is no wsdr_usbmode step before
++// kp_live there); --usb3 elsewhere, --no-usb3 to leave the adapter as it is.
++static void ensure_usb3() {
++  libusb_context *ctx = nullptr;
++  if (libusb_init(&ctx) != 0) return;
++  int bus = -1, speed = 0;
++  std::string port;
++  libusb_device **list = nullptr;
++  const ssize_t n = libusb_get_device_list(ctx, &list);
++  for (ssize_t i = 0; i < n && bus < 0; i++) {
++    libusb_device_descriptor dd{};
++    if (libusb_get_device_descriptor(list[i], &dd) != 0 || wsdr::realtek_pid(dd.idVendor, dd.idProduct) != wsdr::kPid8812bu)
++      continue;
++    speed = libusb_get_device_speed(list[i]);
++    bus = libusb_get_bus_number(list[i]);
++    uint8_t p[8];
++    const int k = libusb_get_port_numbers(list[i], p, sizeof p);
++    for (int j = 0; j < k; j++) port += (j ? "." : "") + std::to_string(p[j]);
++  }
++  if (n >= 0) libusb_free_device_list(list, 1);
++  libusb_exit(ctx);
++  if (bus < 0 || speed >= LIBUSB_SPEED_SUPER) return;
++  std::string detail;
++  const auto r = wsdr::request_usb3(wsdr::kPid8812bu, bus, port, &detail);
++  std::fprintf(stderr, "kp_live: adapter at USB 2 (bus %d port %s): USB 3 switch %s%s%s\n", bus, port.c_str(),
++               wsdr::usb3_switch_name(r), detail.empty() ? "" : ": ", detail.c_str());
++  if (r == wsdr::Usb3Switch::Requested) std::this_thread::sleep_for(std::chrono::seconds(5));  // re-enumerating
++}
++
+ int main(int argc, char **argv) {
++#ifdef __AVX2__
++  if (!__builtin_cpu_supports("avx2") || !__builtin_cpu_supports("fma")) {
++    std::fprintf(stderr, "kp_live: this build needs a processor with AVX2; use the plain kp_live.exe\n");
++    return 3;
++  }
++#endif
+   std::string mode = "scan";
+   double mhz = 5769, secs = 60, rec_secs = 0, stop_after = -1, retune_s = -1, retune_mhz = 0, gain = Radio::kGainAuto;
+   std::string rec_prefix;
+   int rate = 1, watch_rate = 2;
+   Diversity diversity = Diversity::One;
+   bool frames = false, strips = false, undc = true;
++#ifdef _WIN32
++  bool usb3 = true;
++#else
++  bool usb3 = false;
++#endif
+   for (int i = 1; i < argc; i++) {
+     const std::string k = argv[i];
+     if (k == "--scan") mode = "scan";
+@@ -50,7 +104,10 @@ int main(int argc, char **argv) {
+     else if (k == "--stop-after" && i + 1 < argc) stop_after = std::atof(argv[++i]);
+     else if (k == "--retune" && i + 2 < argc) { retune_s = std::atof(argv[++i]); retune_mhz = std::atof(argv[++i]); }
+     else if (k == "--frames") frames = true;
++    else if (k == "--kind" && i + 1 < argc) ++i;  // analog is the only kind (older builds took --kind analog)
+     else if (k == "--no-undc") undc = false;
++    else if (k == "--usb3") usb3 = true;
++    else if (k == "--no-usb3") usb3 = false;
+     else if (k == "--strips") strips = true;
+     else if (k == "--antennas" && i + 1 < argc) {
+       const std::string v = argv[++i];
+@@ -60,25 +117,37 @@ int main(int argc, char **argv) {
+     else if (k == "-v") set_log_debug(true);
+     else {
+       std::fprintf(stderr, "usage: kp_live [--scan [--stop-after SECONDS] | --watch MHZ [--retune SECONDS MHZ] | --test RATE_SEL SECONDS] "
+-                           "[--antennas 1|2|best] [--rate 40|20] [--gain DB|auto] [--record SECONDS PREFIX] [--frames] [--strips] [-v]\n");
++                           "[--antennas 1|2|best] [--rate 40|20] [--gain DB|auto] [--record SECONDS PREFIX] [--frames] [--strips] [--usb3|--no-usb3] [-v]\n");
+       return 2;
+     }
+   }
+   std::signal(SIGINT, [](int) { g_stop = true; });
+   std::signal(SIGTERM, [](int) { g_stop = true; });
++#ifdef SIGPIPE
+   std::signal(SIGPIPE, [](int) { g_stop = true; });
++#endif
++#ifdef _WIN32
++  _setmode(_fileno(stdout), _O_BINARY);  // the pictures are bytes: no \n -> \r\n
++#endif
+   std::vector<uint8_t> pic;  // as a screen that draws only the lines a frame says are new (Frame::y0, y1)
+   std::map<std::pair<int, int>, long> written;  // --frames: the pictures written, by size (said at the end)
+   Radio radio([&](const Frame &f) {
+     if (!frames || g_stop) return;
++    if (const char *h = std::getenv("KP_FRAME_H")) if (f.height != std::atoi(h)) return;  // only pictures this tall
++    static const int every = std::getenv("KP_EVERY") ? std::max(1, std::atoi(std::getenv("KP_EVERY"))) : 1;
++    static long seen = 0;
++    if (f.y1 >= f.height && seen++ % every) return;  // KP_EVERY=N: only every Nth picture
+     const size_t rowb = static_cast<size_t>(f.width) * 4;
+     pic.resize(rowb * f.height);
+     std::memcpy(pic.data() + f.y0 * rowb, f.data + f.y0 * rowb, (f.y1 - f.y0) * rowb);
+     if (f.y1 < f.height) return;  // (a picture's last strip, or all of it)
+-    std::fwrite(pic.data(), 1, pic.size(), stdout);
+-    std::fflush(stdout);
++    if (std::fwrite(pic.data(), 1, pic.size(), stdout) != pic.size() || std::fflush(stdout)) {
++      g_stop = true;  // the reader went away (Windows has no SIGPIPE)
++      return;
++    }
+     written[{f.width, f.height}]++;
+   });
++  if (usb3) ensure_usb3();
+   try {
+     radio.open(-1);
+   } catch (const std::exception &e) {
+@@ -88,6 +157,8 @@ int main(int argc, char **argv) {
+   radio.set_diversity(diversity);
+   radio.set_gain(gain);
+   radio.set_watch_rate(watch_rate);
++  if (const char *r = std::getenv("KP_RATE")) radio.set_watch_rate(std::atoi(r));  // 2 = 20 MS/s, 3 = 10, 4 = 5
++  if (std::getenv("KP_COMB")) radio.set_comb(true);
+   radio.set_strips(strips);
+   radio.set_blind_spot_repair(undc);
+   if (rec_secs > 0) radio.record(rec_secs, rec_prefix);
+diff --git a/third_party/wifi-sdr/src/recording.cpp b/third_party/wifi-sdr/src/recording.cpp
+index f4fb53a..b45d5a5 100644
+--- a/third_party/wifi-sdr/src/recording.cpp
++++ b/third_party/wifi-sdr/src/recording.cpp
+@@ -3,6 +3,22 @@
+ 
+ #include <fcntl.h>
+ #include <unistd.h>
++#ifdef _WIN32
++// Windows (MinGW): no O_CLOEXEC / O_DIRECTORY / sync_file_range / posix_fadvise. Files are opened binary (O_BINARY
++// in place of O_CLOEXEC), a directory cannot be opened (its fsync is skipped), _commit is fsync.
++#include <io.h>
++#include <sys/types.h>
++#define O_CLOEXEC O_BINARY
++#define O_DIRECTORY 0  // opening a directory fails on Windows: no fsync of it
++#define fsync _commit
++#define SYNC_FILE_RANGE_WRITE 0
++#define SYNC_FILE_RANGE_WAIT_BEFORE 0
++#define SYNC_FILE_RANGE_WAIT_AFTER 0
++#define POSIX_FADV_DONTNEED 0
++static inline int sync_file_range(int, off_t, off_t, unsigned) { return 0; }
++static inline int posix_fadvise(int, off_t, off_t, int) { return 0; }
++static inline struct tm *gmtime_r(const time_t *t, struct tm *out) { return gmtime_s(out, t) == 0 ? out : nullptr; }
++#endif
+ 
+ #include <cerrno>
+ #include <chrono>
