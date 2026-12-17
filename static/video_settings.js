@@ -24,7 +24,7 @@
     ['h', 'Program'],
     ['enabled', 'Video button', 'choice', [['auto', 'when kp_live is found'], ['yes', 'always'], ['no', 'never']], 'The camera button at the top of the flight panel'],
     ['kepyur_folder', 'Kepyur folder', 'text', null, 'kp_live runs in this folder'],
-    ['program', 'kp_live', 'text', null, 'Inside the Kepyur folder, or a full path. Windows: kp_live-avx2.exe or kp_live.exe is found by itself'],
+    ['program', 'kp_live', 'text', null, 'Inside the Kepyur folder, or a full path. Windows: the kp_live that comes with uavmap is used when this one is not there'],
     ['extra_options', 'More options', 'text', null, 'More kp_live options, as in a terminal (like --gain 15)'],
     ['switch_usb3', 'Switch to USB 3', 'yesno', null, 'Before starting, if the card came up on USB 2 (Linux; on Windows kp_live does it)'],
     ['raw_io', 'WinUSB RAW_IO', 'yesno', null, 'Windows: kp_live.exe reads the card with RAW_IO (may take less processor time; not yet tried with the card)'],

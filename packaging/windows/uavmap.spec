@@ -17,6 +17,11 @@ except ImportError:
 # so a missing one is an error here
 FAST = glob.glob(ROOT + "/native/fast-windows-*bit.dll")
 assert len(FAST) == 1, f"python fast.py build first: {FAST}"
+# kp_live for the FPV video (Kepyur, GPL-2.0: its source link, patches and licences go with it)
+KP = SPECPATH + "/kepyur"
+for f in ("kp_live-avx2.exe", "kp_live.exe", "README.txt", "COPYING.kepyur.txt", "COPYING.libusb.txt",
+          "kepyur-windows.patch", "libusb-raw-io.patch"):
+    assert glob.glob(KP + "/" + f), f"packaging/windows/kepyur/{f} is missing"
 
 a = Analysis(
     [SPECPATH + "/uavmap_win.py"],
@@ -27,6 +32,7 @@ a = Analysis(
         (ROOT + "/airports.csv", "."),
         (ROOT + "/icao_aircraft.json", "."),
         (ROOT + "/demo", "demo"),
+        (KP, "kepyur"),   # video_feed.BUNDLED
         (ROOT + "/native/fast.c", "native"),   # fast.py checks that the library was made from it
     ] + collect_data_files("ee") + OPENCL_DATA,
     hiddenimports=collect_submodules("ee") + ["serial", "serial.tools.list_ports"] + OPENCL,

@@ -124,6 +124,12 @@ class VideoSettingsSaveTest(unittest.TestCase):
             with patch.object(video_feed, "WINDOWS", False):
                 self.assertEqual(video_feed.program(values(kepyur_folder=d, program="kp_live")).name, "kp_live")
 
+    def test_the_installer_brings_kp_live(self):
+        kp = Path(__file__).resolve().parent.parent / "packaging" / "windows" / "kepyur"
+        for f in ("kp_live-avx2.exe", "kp_live.exe", "COPYING.kepyur.txt", "kepyur-windows.patch"):
+            self.assertTrue((kp / f).is_file(), f)
+        self.assertEqual((kp / "kp_live.exe").read_bytes()[:2], b"MZ")
+
     def test_windows_looks_in_the_usual_places(self):
         with tempfile.TemporaryDirectory() as home, patch.object(video_feed, "WINDOWS", True), \
                 patch.dict(os.environ, {"HOME": home, "USERPROFILE": home}):
@@ -139,6 +145,10 @@ class VideoSettingsSaveTest(unittest.TestCase):
                 self.assertEqual(got(), dl / "kp_live.exe")
                 self.assertEqual(got(program=str(dl / "kp_live-avx2.exe")), dl / "kp_live.exe")   # chosen by hand
             self.assertEqual(got(program=str(dl / "kp_live-avx2.exe")), dl / "kp_live-avx2.exe")
+            with patch.object(video_feed, "BUNDLED", Path(home) / "app" / "kepyur"):   # the installer's
+                (Path(home) / "app" / "kepyur").mkdir(parents=True)
+                (Path(home) / "app" / "kepyur" / "kp_live.exe").write_bytes(b"")
+                self.assertEqual(got(), Path(home) / "app" / "kepyur" / "kp_live.exe")   # before Downloads
             own = Path(home) / "mine"
             own.mkdir()
             (own / "kp_live.exe").write_bytes(b"")
