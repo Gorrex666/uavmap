@@ -80,6 +80,7 @@ Type: filesandordirs; Name: "{%TEMP}\uavmap-*"
 [Icons]
 Name: "{group}\uavmap"; Filename: "{app}\uavmap.exe"; Comment: "Mission check and live telemetry (opens in the browser)"
 Name: "{group}\uavmap - Earth Engine sign-in"; Filename: "{app}\uavmap.exe"; Parameters: "--sign-in"; Comment: "Sign in once, to check new missions"
+Name: "{group}\uavmap - Share areas"; Filename: "{app}\uavmap.exe"; Parameters: "--share-areas"; Comment: "Copy downloaded areas and building outlines to or from another computer"
 Name: "{group}\uavmap data folder"; Filename: "{localappdata}\uavmap"; Comment: "Settings (config.ini), city data, missions, recordings"
 Name: "{autodesktop}\uavmap"; Filename: "{app}\uavmap.exe"; Tasks: desktopicon
 

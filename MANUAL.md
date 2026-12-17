@@ -109,6 +109,16 @@ Before you go, with internet:
 
 Another computer for the field: [FIELD_INSTALL.txt](FIELD_INSTALL.txt).
 
+## Copy downloaded areas to another computer
+
+Linux and Windows, in any direction. The building outlines come along.
+
+| | Linux (in the app folder) | Windows |
+|---|---|---|
+| **1. Here** | `python3 share_areas.py export` | Start menu > *uavmap - Share areas*, then **E** |
+| **2.** | Copy the file from Downloads to the other computer | The same |
+| **3. There** | `python3 share_areas.py import FILE` | Drop the file on the uavmap icon |
+
 ## Which home is used
 
 The first one there is:

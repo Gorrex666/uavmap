@@ -82,6 +82,8 @@ def _open(path):
             ("uf_near", [D, D, D, D, D, D, D, POINTER(CityC), P], I),
             ("uf_roof_grid", [POINTER(CityC), D, D, D, D, D, D, D, D, D, D, I, I, P, P], None),
             ("uf_line_cuts", [D, D, D, D, D, D, D, POINTER(CityC), P, P, P], I),
+            ("uf_outline_rows", [P, L, D, D, D, D, P, P, P, P], None),
+            ("uf_outline_make", [POINTER(AreaC), D, D, D, D, D, I, P, P, P, P, P, P, P], L),
             ("uf_area_route", [POINTER(AreaC), I, P, P, D, D, D, I, P, P, I, P, P, P, P, P], c_int),
             ("uf_area_rays", [POINTER(AreaC), I, P, P, P, P, D, D, D, D, D, P, I, D, P, P], c_int)):
         f = getattr(lib, name)
@@ -302,6 +304,28 @@ def area_route(L, area, strip, first, kx, ky, sample, wide, line, nodata):
     clipped = L.uf_area_route(ctypes.byref(a), n, ptr(strip), ptr(first), kx, ky, sample, wide.shape[1], ptr(wide[0]), ptr(wide[1]),
                               line.shape[1], ptr(line[0]), ptr(line[1]), *map(ptr, out))
     return out, bool(clipped)
+
+
+def outline_rows(L, text, box):
+    """outlines.read_rows(): ((rings per outline, points per ring, points), lines read, lines that were not readable)."""
+    data = np.frombuffer(text, np.uint8)
+    xy, count = np.empty((len(data) // 4 + 2, 2), np.int32), np.zeros(5, np.int64)
+    ring, rings = np.empty(len(data) // 8 + 2, np.int32), np.empty(len(data) // 8 + 2, np.int32)
+    L.uf_outline_rows(ptr(data), len(data), *box, ptr(xy), ptr(ring), ptr(rings), ptr(count))
+    lines, n, nr, points, bad = count.tolist()
+    return (rings[:n], ring[:nr], xy[:points]), lines, bad
+
+
+def outline_make(L, area, shapes, box, part, nodata):
+    """outlines.make(): (heights, boxes, sizes, bytes) of all the shapes; size 0: left out. None: a clipped height."""
+    rings, ring, xy = (np.ascontiguousarray(v, np.int32) for v in shapes)
+    n, a = len(rings), area_c(area, nodata)
+    height, size, boxes = np.empty(n, np.int32), np.empty(n, np.int32), np.empty((n, 4), np.int32)
+    out = np.empty(32 * n + 4 * len(ring) + 9 * len(xy) + 1, np.uint8)
+    used = L.uf_outline_make(ctypes.byref(a), *box, part, n, ptr(rings), ptr(ring), ptr(xy), ptr(height), ptr(boxes), ptr(size), ptr(out))
+    if used == -1:
+        raise MemoryError("not enough memory for the building outlines")
+    return None if used == -2 else (height, boxes, size, out[:used].tobytes())
 
 
 def area_rays(L, area, h0, kx, ky, lon, lat, D, steps, bm, offs, sample, nodata):

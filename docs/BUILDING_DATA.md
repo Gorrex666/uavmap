@@ -96,7 +96,24 @@ roof height, from the squares inside it.
 - **Map only.** The route check and the line of sight read the squares, as before.
 - Coverage: Africa, Latin America, the Caribbean, South and Southeast Asia. Elsewhere the app says
   that there are none, and the area works as before.
-- One request per 1.2 km square, more where houses are dense. About 170 bytes per building on disk.
+- About 140 bytes per building on disk.
+
+**Where they come from (since 0.591).** The app takes the way that will be done first:
+
+- **Google's files**, for large areas. One file per S2 cell of level 6 (about 140 km wide), the ones Google's own
+  download notebook uses: `storage.googleapis.com/open-buildings-data/v3/polygons_s2_level_6_gzip_no_header/`. Greater
+  Buenos Aires is `95bd`, 650 MB. No account and no Earth Engine. The app reads the file while it comes in and keeps the
+  buildings of your area. The file stays 7 days in `areas/google/`, for the next area nearby.
+- **Earth Engine**, for small areas: one request per 1.2 km square, more where houses are dense, 16 at a time. Also when
+  the files cannot be reached, or your connection is slow.
+
+It is the same data set, so the same outlines and heights come out.
+
+### Copy areas to another computer
+
+`python3 share_areas.py export` writes your downloaded areas, with their outlines, into one file in Downloads.
+`python3 share_areas.py import FILE` adds them on the other computer. Linux and Windows, in any direction. Windows: Start
+menu > *uavmap - Share areas*, or drop the file on the uavmap icon. All options: `python3 share_areas.py --help`.
 
 **How good is it?** Measured in December 2026 against the Buenos Aires city data (Tejido Urbano),
 120 pieces of 1 km². The outlines in this table are the city's own shapes: the best case. Google's real

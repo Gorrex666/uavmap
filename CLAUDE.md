@@ -115,17 +115,30 @@ take them again when the screen changes.
   downloaded with. `/api/areas` (estimate, download job, cancel, remove); page: Building data box, switch
   `[map] show_areas` (overlay; labels take the mouse, the boxes do not). test/test_areas.py checks every pixel
   Earth Engine would count is read and nothing farther than one pixel; `python3 areas.py compare MISSION`.
-- `outlines.py` (0.585): building outlines of a downloaded area: Open Buildings v3 polygons (no heights) through
-  `getInfo()` per 1.2 km square (`fetch()`: a full answer of `LIMIT` is cut in four; a building belongs to the square that
-  holds its middle), each with one roof height from the area's 4 m pixels inside it (`roofs()`, `PART`). Kept in
+- `outlines.py` (0.585, 0.591): building outlines of a downloaded area: Open Buildings v3 polygons (no heights), each with one
+  roof height from the area's 4 m pixels inside it (`make()`, `PART`; every outline looks at its own pixels only). `download()`:
+  Google's files (`from_files()`, `ob_files.py`) or Earth Engine (`from_earth_engine()`: `getInfo()` per 1.2 km square, `fetch()`: a
+  full answer of `LIMIT` is cut in four; `fetch_all()`: several at a time, quarters too; `EE_TABLE_LIMIT`, 16 at a time), whichever
+  `files_sooner()` expects to be done first (`analysis.outline_seconds()` learns Earth Engine's speed, `Files.hurry` gives up on a slow
+  connection). A building belongs to the area or square that holds its middle. `ahead()`: the files come while a new area's
+  heights do. `read_rows()`, `make()`: in fast.c (`uf_outline_rows`, `uf_outline_make`) and in numpy, the same numbers; what is
+  inside an outline follows Pillow's polygon() (`covered()`). `fill_index()` writes the R-tree's own tables (rtreecheck() in the tests). Kept in
   `DATA/areas/<id>.outlines.sqlite`, same tables as the city data, so `city.tile_png()` / `building_at()` draw and read it, but
   heights are above SEA LEVEL and it has no ground grid. Map and mouse label only (`/outlines/z/x/y.png`, `/api/ob_at?outlines=`
   one map pixel in m, page layer `outlines`: same place in the order as Open Buildings, cuts nothing): never use it to lower or drop
   an obstacle in a check (missing outlines; measured in docs/BUILDING_DATA.md). `areas.JOB.what` = area, then outlines; an error
   or Stop there keeps the area. test/test_outlines.py builds the requests with Google's own library, offline;
-  `test/outlines_vs_city.py` compares a real area with the city data. `Store` (0.586) = the file being made (`<id>.outlines.tmp`,
-  table `done` = squares already in it): a stopped, failed or closed download goes on from there; `areas.tidy()` at start removes the
+  `test/outlines_vs_city.py` compares a real area with the city data. `Store` (0.586) = what has come so far (`<id>.outlines.tmp`,
+  a row per square; `finish()` sorts it by place into the area's file): a stopped, failed or closed download goes on from there; `areas.tidy()` at start removes the
   other leftovers. Map squares up to `KEPT_ZOOM` are kept in the file (table `LOW`), `warm()` makes them in the background.
+- `ob_files.py` (0.591): Google's Open Buildings v3 files, one per S2 cell of level 6 (`cells()`; greater Buenos Aires `95bd`, 650 MB):
+  `PARALLEL` ranges of `PIECE` bytes into `DATA/areas/google/`, read in order while they come (`Files.text()`), resumed by piece, kept
+  `KEEP_DAYS`. No file for a place is not believed alone: Earth Engine is asked. Not reachable from Claude's cloud:
+  test/test_ob_files.py plays the server.
+- `share_areas.py` (0.591): areas from one computer to another (export / import / list, a menu without arguments); in uavmap.exe as
+  `--share-areas`, or a file dropped on the icon. Standard library only, Python 3.8, must work copied alone: import nothing of the app.
+  What comes in is checked (`checked()`, `check_heights()`, `check_outlines()`): it ends up in the page. Keep the file format
+  (`FORMAT`) readable by older versions. `areas.metas()` sees new areas by the folder's time. test/test_share_areas.py.
 - `mission_io.py`: lossless read/write of INAV/mwp `.mission` files; `mission_edit.py`: waypoint edits through it
   (op `new`: a mission of one waypoint; `to_one`: deleting down to one, only for a mission started on the map).
   A file can hold several missions (each ends with flag 165): one is checked and edited at a time

@@ -4,6 +4,8 @@
   uavmap.exe --sign-in           sign in to Earth Engine (once)
   uavmap.exe buildings.zip       install building data from a file (or drop it on the icon);
                                  the page does the same: Building data > Import file
+  uavmap.exe --share-areas       copy downloaded areas to or from another computer (share_areas.py); a
+                                 file made by it can also be dropped on the icon
   uavmap.exe --selftest          check the packaged libraries work (used by the build)
   any other options go to app.py (--demo, --fake-obstacles, --preset CUSTOM ...); --no-browser
   does not open the browser.
@@ -60,6 +62,13 @@ def build_city(path):
     pause()
 
 
+def share(args):
+    import share_areas
+    code = share_areas.main(args)
+    pause()
+    sys.exit(code)
+
+
 def project_id(args):
     """Earth Engine project ID: asked once at the first start and saved in config.ini
     ([earthengine] project) in the data folder, where the app reads it. An older
@@ -79,7 +88,7 @@ def selftest():
         raise SystemExit("selftest: not in UTF-8 mode (uavmap.spec: X utf8=1)")
     for name in ("ee", "googleapiclient.discovery", "shapely", "shapefile", "PIL.Image", "numpy", "serial",
                  "app", "analysis", "ee_setup", "radio_feed", "mission_io", "mission_edit", "feed", "trace_log",
-                 "rays", "los_settings", "los_profiles", "areas", "outlines", "fast", "route_file"):
+                 "rays", "los_settings", "los_profiles", "areas", "outlines", "ob_files", "share_areas", "fast", "route_file"):
         importlib.import_module(name)
         print("import", name, "OK")
     import shapefile
@@ -164,6 +173,12 @@ def main():
         return selftest()
     if args[:1] == ["--sign-in"]:
         return sign_in()
+    if args[:1] == ["--share-areas"]:
+        return share(args[1:])
+    if args and args[0].lower().endswith(".zip"):
+        import share_areas
+        if share_areas.is_export(args[0]):
+            return share(["import", args[0]])
     if args and args[0].lower().endswith((".shp", ".zip", ".geojson", ".json", ".geojsonl", ".geojsonseq")):
         return build_city(args[0])
     browser = "--no-browser" not in args

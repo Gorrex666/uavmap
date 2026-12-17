@@ -12,6 +12,16 @@ The 32-bit version can use at most 2 GB of memory on 32-bit Windows (4 GB on 64-
 
 ### New in VERSION
 
+- **Building outlines come many times faster.** For large areas they now come from Google's own files, not from hundreds of Earth Engine requests. 957 km² with 1.4 million outlines, measured with a made-up file of that size: 12 s of work for the computer, 53 s in all at 100 Mbit/s. Small areas still come from Earth Engine, with 16 requests at a time (it was 4). The app takes the way that will be done first.
+- A new area gets Google's file while its heights are still coming in. For greater Buenos Aires that file is 650 MB. It is kept 7 days, so that the next area nearby needs no download, and then removed.
+- The page shows how many MB are done and how long it still takes.
+- **Copy downloaded areas to another computer**, with their outlines, Linux and Windows in any direction:
+  - Linux: `python3 share_areas.py export` makes one file in Downloads. On the other computer: `python3 share_areas.py import FILE`.
+  - Windows: Start menu > **uavmap - Share areas**, or drop the file on the uavmap icon.
+- The roof heights of the outlines can differ a little from 0.590 (86 % by less than 0.5 m, 1 in 100 by more than 4 m). Route check and line of sight do not use them: they are the same.
+
+### New in 0.590
+
 - **Right click on the map opens the small menu** (add waypoint, home, target, new mission). **Middle click places the target.** Until 0.588 these two were the other way round.
 - The left button is as it was: drag the map, click for the roof height, double-click to add a waypoint. In 0.589 a left click opened the menu: that was a mistake.
 - **The shadow** from a building to the part of the route it blocks is lighter than in 0.588: 65 % see-through.

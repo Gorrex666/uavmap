@@ -1096,9 +1096,11 @@ def ee_busy(error):
 
 
 class EELimit:
-    """How many Earth Engine requests this app may have running at once (shared by all checks)."""
+    """How many Earth Engine requests this app may have running at once (shared by all checks).
+    least: at least this many, also when [performance] ee_parallel is lower."""
 
-    def __init__(self):
+    def __init__(self, least=1):
+        self.least = least
         self.cond = threading.Condition()
         self.running = 0
         self.cap = None
@@ -1106,7 +1108,7 @@ class EELimit:
         self.busy = 0   # busy answers seen (terminal line, tests)
 
     def top(self):
-        return ee_parallel()
+        return max(self.least, ee_parallel())
 
     def __enter__(self):
         with self.cond:
@@ -1132,19 +1134,23 @@ class EELimit:
 
 
 EE_LIMIT = EELimit()
+# Building outlines (outlines.py): Earth Engine only reads a table for them, no aggregation, so more can run at
+# once than for the checks. Google allows 40 requests at a time per project; busy answers halve it as above.
+EE_TABLE_LIMIT = EELimit(16)
 
 
-def ee_call(fn, sleep=time.sleep):
+def ee_call(fn, sleep=time.sleep, limit=None):
     """fn() (one Earth Engine request) within the shared limit; tried again on busy answers."""
+    limit = limit or EE_LIMIT
     for wait in EE_WAITS + (None,):
         try:
-            with EE_LIMIT:
+            with limit:
                 return fn()
         except Exception as error:   # ee.EEException, or an HTTP error from the client library
             if wait is None or not ee_busy(error):
                 raise
             print(f"Earth Engine busy ({str(error)[:80]}): trying again in {wait} s, "
-                  f"{EE_LIMIT.cap} request(s) at a time", flush=True)
+                  f"{limit.cap} request(s) at a time", flush=True)
             sleep(wait * (0.75 + random.random() / 2))
 
 
@@ -1511,24 +1517,44 @@ def _timing():
         return {}
 
 
-def record_timing(info, n_ee):
-    """Keep how long this computer took, per device: seconds per ray-km (buildings) and per
-    Earth Engine ray; the last 10 checks."""
-    s = info["seconds"]
+def _learn(change):
+    """change(what timing.json holds), and keep it."""
     with _timing_lock:
         t = _timing()
-        d = t.setdefault(info.get("device") or "none", {"local": [], "ee": []})
-        if info["ray_km"] > 0.05:
-            d["local"] = (d["local"] + [(s["rays"] + s["profiles"] + s["choose"]) / info["ray_km"]])[-10:]
-        if n_ee:
-            d["ee"] = (d["ee"] + [s["ee"] / n_ee])[-10:]
-        t["last_device"] = info.get("device")
+        change(t)
         try:
             tmp = TIMING.with_name("timing.json.tmp")
             tmp.write_text(json.dumps(t))
             tmp.replace(TIMING)
         except OSError:
             pass
+
+
+def record_timing(info, n_ee):
+    """Keep how long this computer took, per device: seconds per ray-km (buildings) and per
+    Earth Engine ray; the last 10 checks."""
+    s = info["seconds"]
+
+    def change(t):
+        d = t.setdefault(info.get("device") or "none", {"local": [], "ee": []})
+        if info["ray_km"] > 0.05:
+            d["local"] = (d["local"] + [(s["rays"] + s["profiles"] + s["choose"]) / info["ray_km"]])[-10:]
+        if n_ee:
+            d["ee"] = (d["ee"] + [s["ee"] / n_ee])[-10:]
+        t["last_device"] = info.get("device")
+    _learn(change)
+
+
+def outline_seconds(took=None, squares=0):
+    """Seconds Earth Engine takes per square of building outlines (outlines.py): the middle of the last 5
+    downloads, None before the first. took, squares: one more download."""
+    if took is not None:
+        _learn(lambda t: t.update(outline_squares=(list(t.get("outline_squares") or []) + [took / squares])[-5:]))
+    try:
+        known = [float(v) for v in _timing().get("outline_squares") or []]
+    except (TypeError, ValueError):   # somebody edited the file
+        known = []
+    return float(np.median(known)) if known else None
 
 
 def estimate(text, home=None, alt_mode="auto", home_alt=None, home_g=None, mission=1):

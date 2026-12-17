@@ -1548,15 +1548,15 @@ def areas_post(body):
             raise ValueError("not with --fake-obstacles (made-up data: nothing to download)")
         if EE["problem"] or ee_changed():
             ee_test()
-        if EE["problem"]:
-            raise ValueError("Earth Engine is not working: " + EE["problem"])
-        if op == "outlines":
-            areas.start_outlines(body.get("id"))
+        if op == "outlines":   # without Earth Engine they still come from Google's files
+            areas.start_outlines(body.get("id"), ee_ok=not EE["problem"])
             print(f"Downloading the building outlines of area \"{areas.job()['name']}\"")
             return {"ok": True}, 200
+        if EE["problem"]:
+            raise ValueError("Earth Engine is not working: " + EE["problem"])
         est = areas.start(body.get("bbox"), body.get("name"))
         print(f"Downloading area \"{areas.job()['name']}\": {est['km2']} km², about {est['mb']} MB, "
-              f"{est['requests'] + est['outline_requests']} Earth Engine requests")
+              f"{est['requests']} Earth Engine requests, then its building outlines")
         return est, 200
     if op == "cancel":
         areas.cancel()

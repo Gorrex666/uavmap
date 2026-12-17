@@ -50,12 +50,35 @@ class Server:
     def __init__(self, features):
         self.f, self.asked = features, []
         self.box = [(min(p[0] for p in r), min(p[1] for p in r), max(p[0] for p in r), max(p[1] for p in r))
-                    for r in (outlines.rings(f["geometry"])[0].tolist() for f in features)]
+                    for r in ([p for ring in outlines.rings(f["geometry"]) for p in ring] for f in features)]
 
     def __call__(self, box):
         self.asked.append(box)
         w, s, e, n = box
         return [f for f, b in zip(self.f, self.box) if b[0] <= e and b[2] >= w and b[1] <= n and b[3] >= s][:outlines.LIMIT]
+
+
+EVERYWHERE = (-180, -90, 180, 90)
+
+
+def fetched(server, area, boxes=None, workers=1):
+    """What Earth Engine's way makes of a box: [(square, Made)]."""
+    boxes = boxes or outlines.squares(BOX)
+    across = len({b[0] for b in boxes})
+    return list(outlines.fetch_all(server, list(enumerate(boxes)), across, lambda box, shapes: outlines.make(area, shapes, box), workers))
+
+
+def roofs(area, features):
+    """The roof of each feature in metres, nan without one."""
+    got = [outlines.make(area, outlines.shapes_of([f]), EVERYWHERE) for f in features]
+    return np.array([m.height[0] / 10 if len(m.size) else np.nan for m in got])
+
+
+def made(tops, features):
+    """Features with roofs given by hand."""
+    n, shapes = len(features), outlines.shapes_of(features)
+    flat = areas.Area({"bbox": BOX, "ob_grid": (-180, 90, 90, 90), "g_grid": (0, 0, 1)}, np.zeros((2, 4), np.int16), np.zeros((1, 1), np.float32))
+    return outlines.make(flat, shapes, EVERYWHERE)._replace(height=np.round(np.array(tops) * 10).astype(np.int32)) if n else None
 
 
 class OutlineTest(test_areas.AreaTest):   # its setUp(): a data folder of its own
@@ -82,9 +105,8 @@ class OutlineTest(test_areas.AreaTest):   # its setUp(): a data folder of its ow
                           (glon0, glat1, gstep), "fabdem")
 
     def put(self, aid, features):
-        shapes = [outlines.rings(f["geometry"]) for f in features]
         with outlines.Store(aid) as new:
-            new.add(shapes, outlines.roofs(areas.load(aid), shapes))
+            new.add(outlines.make(areas.load(aid), outlines.shapes_of(features), EVERYWHERE), 0)
             return new.finish()
 
     # ------------------------------------------------------------ which buildings
@@ -96,15 +118,45 @@ class OutlineTest(test_areas.AreaTest):   # its setUp(): a data folder of its ow
         boxes = outlines.squares(BOX)
         lines = np.array([(b[2], (b[1] + b[3]) / 2) for b in boxes] + [((b[0] + b[2]) / 2, b[3]) for b in boxes])
         server = Server([square(x, y, 8) for x, y in np.concatenate((far, near, lines))])
-        with patch.object(outlines, "LIMIT", 500):
-            got = [r for b in boxes for r in outlines.fetch(server, b)]
-        mids = [(round((r[0][:, 0].min() + r[0][:, 0].max()) / 2, 7), round((r[0][:, 1].min() + r[0][:, 1].max()) / 2, 7)) for r in got]
-        all_ = [middle(f) for f in server.f]
-        want = {(round(x, 7), round(y, 7)) for x, y in all_ if w <= x < e - 1e-9 and s <= y < n - 1e-9}
-        self.assertEqual(len(mids), len(set(mids)))                 # none twice
-        self.assertEqual(want - set(mids), set())                   # none missing
-        self.assertTrue(all(abs(x - e) < 1e-6 or abs(y - n) < 1e-6 for x, y in set(mids) - want))   # else only the box's own edge
-        self.assertGreater(len(server.asked), len(boxes))           # the crowded squares were cut
+        area = areas.load(self.area(bbox=(w - .01, s - .01, e + .01, n + .01)))
+        for workers in (1, 8):
+            del server.asked[:]
+            with patch.object(outlines, "LIMIT", 500):
+                got = fetched(server, area, boxes, workers)
+            self.assertEqual(sorted(i for i, _ in got), list(range(len(boxes))))
+            got = [m for _, m in got]
+            mids = [(a + b, c + d) for m in got for a, b, c, d in m.box.tolist()]   # twice the middle, 1e-7 degrees
+            all_ = np.array([middle(f) for f in server.f])
+            inside = (all_[:, 0] >= w) & (all_[:, 0] < e - 1e-6) & (all_[:, 1] >= s) & (all_[:, 1] < n - 1e-6)
+            self.assertEqual(len(mids), len(set(mids)))                 # none twice
+            found = {(round(x / 20), round(y / 20)) for x, y in mids}                # 1e-6 degrees, give or take one
+            missing = [(x, y) for x, y in np.round(all_[inside] * 1e6).astype(int).tolist()
+                       if not any((x + i, y + j) in found for i in (-1, 0, 1) for j in (-1, 0, 1))]
+            self.assertEqual(missing, [])
+            self.assertLessEqual(abs(len(mids) - inside.sum()), len(lines))   # else only the box's own edge
+            self.assertGreater(len(server.asked), len(boxes))           # the crowded squares were cut
+
+    def test_full_squares_all_around_are_cut_before_asking(self):
+        rnd = np.random.default_rng(5)
+        w, s, e, n = BOX
+        server, area = Server([square(x, y, 8) for x, y in zip(rnd.uniform(w, e, 3000), rnd.uniform(s, n, 3000))]), areas.load(self.area())
+        with patch.object(outlines, "LIMIT", 300):
+            got = sum(len(m.size) for _, m in fetched(server, area))
+        self.assertGreater(got, 2980)
+        self.assertLess(len(server.asked), 5 * len(outlines.squares(BOX)))   # each whole, then in four
+
+    def test_an_error_or_stop_ends_all_requests(self):
+        calls = []
+
+        def ask(box):
+            calls.append(box)
+            time.sleep(0.02)
+            if len(calls) > 2:
+                raise areas.Stopped()
+            return []
+        with self.assertRaises(areas.Stopped):
+            fetched(ask, areas.load(self.area()), outlines.squares((-58.5, -34.7, -58.3, -34.5)), workers=4)
+        self.assertLess(len(calls), 12)
 
     def test_squares_cover_the_box_without_gaps(self):
         b = outlines.squares(BOX)
@@ -129,16 +181,15 @@ class OutlineTest(test_areas.AreaTest):   # its setUp(): a data folder of its ow
         a, b, c = (-58.450, -34.590), (-58.4495, -34.590), (-58.44, -34.585)
         aid = self.area([(*a, 40, 30.0), (*b, 40, 60.0), (*c, 60, 45.0)])
         small = square(*c, 2.5)                                     # smaller than a pixel, inside a big one
-        shapes = [outlines.rings(f["geometry"]) for f in (square(*a, 40), square(*b, 40), square(*c, 60, "MultiPolygon"), small,
-                                                          square(-58.455, -34.595, 20), square(-58.30, -34.59, 20))]
-        got = outlines.roofs(areas.load(aid), shapes)
+        got = roofs(areas.load(aid), [square(*a, 40), square(*b, 40), square(*c, 60, "MultiPolygon"), small,
+                                      square(-58.455, -34.595, 20), square(-58.30, -34.59, 20)])
         np.testing.assert_allclose(got[:5], [30, 60, 45, 45, 10])   # the 60 m tower next door does not count in a
         self.assertTrue(np.isnan(got[5]))                           # outside the area: no height, not 0
 
     def test_one_high_pixel_is_not_the_roof(self):
         at = (-58.45, -34.59)
         aid = self.area([(*at, 40, 20.0), (-58.45 + 16 / KX, -34.59, 4, 90.0)])
-        self.assertEqual(outlines.roofs(areas.load(aid), [outlines.rings(square(*at, 40)["geometry"])])[0], 20)
+        self.assertEqual(roofs(areas.load(aid), [square(*at, 40)])[0], 20)
 
     # ------------------------------------------------------------ map and mouse
     def test_map_colour_and_label_are_the_same_roof(self):
@@ -196,13 +247,10 @@ class OutlineTest(test_areas.AreaTest):   # its setUp(): a data folder of its ow
         """areas._run() for an area that is already here, with a made-up Earth Engine."""
         aid = more.pop("aid", None) or self.area([(-58.45, -34.59, 30, 30.0)])
 
-        def download(area_id, progress=None, stopped=lambda: False):
+        def download(area_id, progress=None, stopped=lambda: False, ee_ok=True):
             with outlines.Store(area_id) as new:
-                for k, b in enumerate(outlines.squares(BOX)):
-                    if stopped():
-                        raise areas.Stopped()
-                    shapes = outlines.fetch(server, b)
-                    new.add(shapes, outlines.roofs(areas.load(area_id), shapes), k)
+                for k, m in fetched(server, areas.load(area_id)):
+                    new.add(m, k)
                     progress(k + 1, 4)
                 return new.finish()
         with patch.object(outlines, "download", more.pop("download", download)):
@@ -241,7 +289,7 @@ class OutlineTest(test_areas.AreaTest):   # its setUp(): a data folder of its ow
         aid = self.area([(-58.45, -34.59, 30, 30.0)])
         self.put(aid, [square(-58.45, -34.59, 30)])
         with self.assertRaises(OSError), outlines.Store(aid) as new:
-            new.add([outlines.rings(square(-58.44, -34.59, 30)["geometry"])], [50.0])
+            new.add(made([50.0], [square(-58.44, -34.59, 30)]), 0)
             raise OSError("cut off")
         self.assertEqual(outlines.roof_at(-58.45, -34.59), 30)
         self.assertIsNone(outlines.roof_at(-58.44, -34.59))
@@ -325,11 +373,14 @@ class OutlineTest(test_areas.AreaTest):   # its setUp(): a data folder of its ow
             sent.append((count, limit["limit"]))
             return len(got) if count else {"type": "FeatureCollection", "features": got}
         ee.data.computeValue = compute
+        p = patch.object(outlines, "from_files", lambda *a: None)   # Earth Engine is faster
+        p.start()
+        self.addCleanup(p.stop)
         aid, steps = self.area([(-58.45, -34.59, 30, 30.0)]), []
         self.assertEqual(outlines.download(aid, progress=lambda *a: steps.append(a)), 2)
         squares = len(outlines.squares(BOX))
         self.assertEqual(sorted(sent), [(False, outlines.LIMIT)] * squares + [(True, 1)])
-        self.assertEqual((steps[0], steps[-1]), ((0, squares), (squares, squares)))
+        self.assertEqual((steps[0], steps[-2:]), ((0, squares), [(squares, squares), (0, 0, "save")]))
         self.assertEqual(outlines.roof_at(-58.45, -34.59), 30)
         with self.assertRaises(areas.Stopped):
             outlines.download(aid, stopped=lambda: True)
@@ -345,19 +396,19 @@ class OutlineTest(test_areas.AreaTest):   # its setUp(): a data folder of its ow
         self.assertEqual(outlines.download(aid, progress=lambda *a: steps.append(a)), 2)
         self.assertLess(len(sent) - 2 - had, squares)               # not all of them again
         self.assertGreater(steps[1][0], 0)
-        self.assertEqual(steps[-1], (squares, squares))
+        self.assertEqual(steps[-2], (squares, squares))
         self.assertEqual((outlines.roof_at(-58.45, -34.59), areas.metas()[0]["outlines"]), (30, 2))
         self.assertFalse(outlines.unfinished(aid).exists())
 
     def test_an_unfinished_file_that_cannot_be_used_is_made_again(self):
         aid, tmp = self.area([(-58.45, -34.59, 30, 30.0)]), None
         tmp = outlines.unfinished(aid)
-        shapes = [outlines.rings(square(-58.45, -34.59, 30)["geometry"])]
+        one = made([30.0], [square(-58.45, -34.59, 30)])
         for spoil in (lambda: tmp.write_bytes(b"not a database"), lambda: tmp.write_bytes(tmp.read_bytes()[:6000]),
                       lambda: patch.object(outlines.Store, "MADE_BY", "another way").start()):
             self.addCleanup(patch.stopall)
             with outlines.Store(aid) as new:
-                new.add(shapes, [30.0], 0)
+                new.add(one, 0)
             with outlines.Store(aid) as again:
                 self.assertEqual((again.done, again.count), ({0}, 1))
             spoil()
