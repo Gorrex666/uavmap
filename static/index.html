@@ -30,6 +30,16 @@
  #report div{margin:3px 0}
  #maptip{position:fixed;display:none;z-index:2000;pointer-events:none;background:rgba(0,0,0,.85);color:#fff;border:1px solid #0f0;border-radius:3px;padding:3px 6px;font:bold 12px monospace}
  .prec{background:#232a2e;padding:6px;border-radius:4px;margin:6px 0} .prec select{font-size:14px;margin-top:3px}
+ #vidpop{position:fixed;z-index:3100;width:330px;max-height:calc(100vh - 16px);overflow:auto;box-sizing:border-box;background:#232a2e;color:#e0e0e0;border:1px solid #546e7a;border-radius:6px;padding:8px 10px;box-shadow:0 4px 16px rgba(0,0,0,.6);font:13px system-ui,sans-serif}
+ #vidpop[hidden]{display:none}
+ #vidpop .vphead{display:flex;align-items:center;justify-content:space-between;margin-bottom:4px} #vidpop .vphead button{padding:0 6px}
+ #vidpop .vpgrid{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 8px;align-items:center}
+ #vidpop .vpgrid label{color:#b0bec5} #vidpop .vpgrid input:not([type=checkbox]),#vidpop .vpgrid select{width:100%;box-sizing:border-box;margin:0;font-size:13px}
+ #vidpop .vph{grid-column:1/3;font-weight:bold;margin-top:6px;border-bottom:1px solid #455a64}
+ #vidpop .vpstate{padding:3px 6px;border-radius:3px;background:#37474f;white-space:pre-line;overflow-wrap:anywhere} #vidpop .vpstate.on{background:#1b5e20} #vidpop .vpstate.bad{background:#8d4b00}
+ #vidpop .vpmsg{min-height:1em;margin-top:6px;white-space:pre-line} #vidpop .vpmsg.bad{color:#ffab91}
+ #vidpop .vpbtns{display:flex;gap:6px;margin-top:6px} #vidpop .vpnote{color:#90a4ae;font-size:12px;margin-top:4px}
+ body.light #vidpop{background:#eceff1;color:#212121;border-color:#90a4ae} body.light #vidpop .vpgrid label{color:#455a64} body.light #vidpop .vpstate{background:#cfd8dc} body.light #vidpop .vpstate.on{background:#a5d6a7} body.light #vidpop .vpstate.bad{background:#ffcc80} body.light #vidpop .vpmsg.bad{color:#bf360c}
  #map.leaflet-grab,#map .leaflet-grab,#map .leaflet-interactive{cursor:crosshair}
  #map.leaflet-dragging .leaflet-grab{cursor:move}
  #map.picking,#map.picking .leaflet-grab,#map.picking .leaflet-interactive{cursor:cell}
@@ -275,6 +285,7 @@ body.light .arealegend{background:rgba(255,255,255,.92);border-color:#ccc;color:
   <div id="telhome">Home <select id="homerule" style="width:auto"><option value="FIRST_ARM">first arm after power-on (INAV default)</option><option value="EACH_ARM">every arm</option></select></div>
   <div id="telstat" style="color:#555;margin-top:3px"></div>
   <button id="panelbtn" style="margin-top:4px">Telemetry in its own window ↗</button>
+  <button id="vidbtn" style="margin-top:4px" aria-haspopup="dialog" aria-expanded="false" title="FPV video: channel, quality, colour and the other receiver settings (config.ini [video])">Video receiver…</button>
  </div>
  <div id="report"></div>
  <div class="prec" id="bldbox"><b>Building data</b>
@@ -323,6 +334,7 @@ body.light .arealegend{background:rgba(255,255,255,.92);border-color:#ccc;color:
  <p><button id="demoflight" title="Replays a recorded flight of a demo mission over Palermo (Buenos Aires) through the telemetry panel. Telemetry switches to Replay; choose your radio again in the Telemetry box when done.">Load demo flight</button></p>
  <div id="savebar"><button id="savemission" title="Save the mission as an INAV / mwp .mission file (altitudes: config.ini [waypoints])">Save mission</button></div>
 </aside>
+<div id="vidpop" role="dialog" aria-label="Video receiver settings" hidden></div>
 <div id="mapbox"><div id="map"></div><button class="panelbtn" id="show" title="Show panel">☰</button><div class="over" id="leftcol"><div id="osd"></div><div id="nextwp"></div></div><div class="over" id="legend">m ASL</div><div id="tpanel"></div><i id="mapspot" hidden></i><div id="mapmenu" role="menu" aria-label="Map menu" hidden></div>
  <div id="replaytag">REPLAY · not live</div>
  <div id="replaybar"><button id="rplay" title="Play / pause">▶</button><button id="rspeed" title="Replay speed">1×</button>
@@ -337,4 +349,5 @@ body.light .arealegend{background:rgba(255,255,255,.92);border-color:#ccc;color:
 <script src="/adsb_icons.js"></script>
 <script src="/adsb.js"></script>
 <script src="/app.js"></script>
+<script src="/video_settings.js"></script>
 </body></html>

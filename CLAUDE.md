@@ -182,6 +182,9 @@ take them again when the screen changes.
   at most `max_fps`), the page draws them under the flight display (`Video()` and `overlay()` in panel.js: only the speed
   and altitude boxes and vertical speed over the picture, the user's choice). `[video]` settings in config_layout.py, read
   with los_settings.py; they become kp_live options and the `KP_*` variables of the user's patched kp_live (`command()`).
+  Settings popup beside the left panel (Telemetry box > "Video receiver…", `static/video_settings.js`): `POST /api/video`
+  `{"settings": {...}}` -> `save_settings()` checks every value, then `los_settings.set_option()`. Windows: `program()` adds
+  `.exe`, kp_live.exe does the USB 3 switch, no console window.
   test/test_video.py with `test/fake_video.py` (made-up pictures, also for trying it by hand).
 - `trace_log.py`: optional freeze/bug tracing to `logs/` (`config.ini [debug] trace`)
 - `static/`: the page (`index.html`, `app.js`, telemetry panel `panel.*`); Leaflet is vendored, don't edit it.

@@ -24,7 +24,7 @@ import time
 from pathlib import Path
 
 import los_settings
-from paths import DATA
+from paths import DATA, WINDOWS
 
 import numpy as np
 
@@ -52,7 +52,14 @@ def program(s=None):
     """The kp_live program as a Path (may not exist)."""
     s = s or settings()
     p = Path(os.path.expanduser(s["program"]))
-    return p if p.is_absolute() else Path(os.path.expanduser(s["kepyur_folder"])) / p
+    p = p if p.is_absolute() else Path(os.path.expanduser(s["kepyur_folder"])) / p
+    if WINDOWS and not p.suffix and not p.is_file():   # the same setting finds the Windows builds
+        avx2 = p.with_name(p.name + "-avx2.exe")   # faster; exits with code 3 on a processor without AVX2
+        return avx2 if avx2.is_file() and not NO_AVX2 else p.with_suffix(".exe")
+    return p
+
+
+NO_AVX2 = False   # kp_live-avx2.exe said this processor has no AVX2: kp_live.exe from then on
 
 
 def command(s=None):
@@ -82,6 +89,8 @@ def command(s=None):
         env["KP_LITE"] = "1"
     if s["comb_filter"]:
         env["KP_COMB"] = "1"
+    if s["raw_io"] and WINDOWS:
+        env["KP_RAW_IO"] = "1"
     return argv, env, Path(os.path.expanduser(s["kepyur_folder"]))
 
 
@@ -140,7 +149,7 @@ class Video:
             return
         LOG.parent.mkdir(parents=True, exist_ok=True)
         log = open(LOG, "wb")
-        if s["switch_usb3"] and sys.platform.startswith("linux"):
+        if s["switch_usb3"] and sys.platform.startswith("linux"):   # Windows: kp_live.exe does it itself
             try:
                 usb3(folder, log)
             except (OSError, subprocess.SubprocessError) as e:
@@ -151,7 +160,8 @@ class Video:
         try:
             self.proc = subprocess.Popen(argv, cwd=folder if folder.is_dir() else None, env=env,
                                          stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=log,
-                                         bufsize=0, start_new_session=True)
+                                         bufsize=0, start_new_session=not WINDOWS,
+                                         creationflags=subprocess.CREATE_NO_WINDOW if WINDOWS else 0)
             # if the app is killed, kp_live's next picture finds the pipe closed and it ends (SIGPIPE)
         except OSError as e:
             log.close()
@@ -202,7 +212,14 @@ class Video:
                 self.lock.notify_all()
         code = proc.wait()
         proc.stdout.close()
+        global NO_AVX2
         with self.lock:
+            if self.proc is proc and code == 3 and Path(proc.args[0]).name.endswith("-avx2.exe"):
+                NO_AVX2 = True   # no AVX2 here: the build for any processor, at once
+                print("video: this processor has no AVX2, using kp_live.exe")
+                self.proc = None
+                self._start()
+                return
             if self.proc is proc:
                 self.proc = None
                 self.frame = None
@@ -261,7 +278,8 @@ class Video:
                     "fps": self.fps if running else None, "pictures": self.number if running else 0,
                     "size": s["picture_size"], "colour": s["colour"], "quality": s["quality"],
                     "max_fps": s["max_fps"], "error": None if running else self.error,
-                    "program": str(program(s))}
+                    "program": str(program(s)), "found": program(s).is_file(), "windows": WINDOWS,
+                    "settings": s, "warnings": [w for w in los_settings.get()[1] if w.startswith("[video]")]}
 
 
 def shrink(buf, w, h, grey, half):
@@ -272,6 +290,45 @@ def shrink(buf, w, h, grey, half):
     if grey:
         return np.frombuffer(buf, np.uint8).reshape(h, w, 4)[::2, ::2, 0].tobytes()
     return np.frombuffer(buf, np.uint32).reshape(h, w)[::2, ::2].tobytes()   # a pixel = 4 bytes, moved whole
+
+
+def save_settings(new):
+    """The settings popup of the page: {key: value} into config.ini [video], each checked first (nothing is
+    written if one is wrong). Used at the next start of the receiver."""
+    if not isinstance(new, dict) or not new:
+        raise ValueError("send the settings to change")
+    lines = {}
+    for key, value in new.items():
+        rule = los_settings.RANGES.get(("video", key))
+        if rule is None:
+            raise ValueError(f"unknown video setting: {key}")
+        kind, lo, hi = rule
+        if kind == "yesno":
+            if not isinstance(value, bool):
+                raise ValueError(f"{key}: true or false")
+            text = "yes" if value else "no"
+        elif kind.startswith("choice:"):
+            if value not in kind[7:].split("|"):
+                raise ValueError(f"{key}: one of {kind[7:].replace('|', ', ')}")
+            text = value
+        elif kind == "num":
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not lo <= value <= hi:
+                raise ValueError(f"{key}: a number from {lo:g} to {hi:g}")
+            text = f"{value:g}"
+        else:
+            if not isinstance(value, str) or any(c in value for c in "\r\n#") or len(value) > 500:
+                raise ValueError(f"{key}: one line of text, without #")
+            text = value.strip()
+            if key == "picture_size" and not size_of(text):
+                raise ValueError("picture size: width x height, like 720x576")
+            if key == "extra_options":
+                try:
+                    shlex.split(text)
+                except ValueError as e:
+                    raise ValueError(f"more kp_live options: {e}") from None
+        lines[key] = text
+    for key, text in lines.items():
+        los_settings.set_option("video", key, text)
 
 
 def _reap(proc):
