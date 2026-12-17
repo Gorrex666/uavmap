@@ -1,5 +1,6 @@
 """Large downloaded areas (0.592): heights read from the disk, a download that goes on after a stop, mountains in
 2 bytes, damaged files, and the largest area in a program with the 2 GB of addresses of 32-bit Windows."""
+import gc
 import json
 import math
 import os
@@ -183,8 +184,9 @@ class Big(test_areas.AreaTest):
         with np.load(areas.DIR / f"{a}.npz") as z:            # every older version reads it
             ob, g = z["ob"], z["g"]
         self.assertTrue((ob == new.ob).all() and ob.dtype == np.int16)
-        del new
+        del new, grid
         areas._cache.clear()                                  # Windows cannot write over an open file
+        gc.collect()
         np.savez_compressed(areas.DIR / f"{a}.npz", ob=ob, g=g)
         old = areas.load(a)
         self.assertNotIsInstance(old.ob.base, np.memmap)
@@ -234,6 +236,7 @@ class Big(test_areas.AreaTest):
         for spoil in (lambda d: d[:len(d) // 2] + bytes(4096) + d[len(d) // 2 + 4096:],   # a hole, as after a power cut
                       lambda d: d[:-5000], lambda d: bytes(len(d))):
             areas._cache.clear()
+            gc.collect()
             file.write_bytes(spoil(good))
             os.utime(file, ns=(1, time.time_ns()))
             with self.assertRaisesRegex(ValueError, "damaged on the disk"):

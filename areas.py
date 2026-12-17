@@ -25,6 +25,7 @@ one pixel at the strip's edges.
 
 python3 areas.py list | compare MISSION_FILE [AREA_ID]  (compare: local vs Earth Engine, a few rays)
 """
+import gc
 import json
 import math
 import os
@@ -53,8 +54,9 @@ SCALE = 10         # obstacle stored in decimetres
 NODATA = -32768
 TILE = 1024        # pixels per side of one download request: 4 km, 4 MB as int32 (Earth Engine allows
                    # 48 MB); small enough that reading it at 2 m stays well inside Earth Engine's limits
-MAX_KM2 = 5000     # largest area (70 x 70 km): 625 MB on the disk. The limit of 32-bit Windows, the same for all
-# versions: a program has 2 GB of addresses there, and the file needs one free piece of them (test/test_big_area.py)
+MAX_KM2 = 5000     # largest area (70 x 70 km): 655 MB on the disk. The limit of 32-bit Windows, the same for all
+# versions. A program has 2 GB of addresses there. Measured with the app loaded (test/test_big_area.py): 1,620 MB of them
+# free in one piece, 950 MB with an area of this size open. A route from one area into another needs two at a time.
 BITS32 = sys.maxsize < 2 ** 32
 OPEN_BYTES = 900e6 if BITS32 else math.inf   # the areas kept open together: they share those addresses
 MIN_KM2 = 0.01
@@ -175,12 +177,14 @@ def replace(src, dst):
 
 
 def unlink(file):
-    """Remove a file that may not be there. Windows refuses while it is being read: tried again for 2 s."""
+    """Remove a file that may not be there. Windows refuses while it is being read or mapped: tried again for 2 s."""
     for attempt in range(20):
         try:
             file.unlink(missing_ok=True)
             return
         except PermissionError:
+            if attempt == 0:
+                gc.collect()             # an old error can still hold an area that is used no more
             if attempt == 19:
                 raise
             time.sleep(0.1)

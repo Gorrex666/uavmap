@@ -1,6 +1,6 @@
 # uavmap version history
 
-Every version, newest first, and what it changed. Current version: **0.591** (16 Dec 2026).
+Every version, newest first, and what it changed. Current version: **0.592** (17 Dec 2026).
 
 Made on 16 Dec 2026 from the git tags, commits and release notes of this repository, and the author's development notes. Dates are Buenos Aires time. "PR" is the pull request on GitHub. For a new version: add a line to the table and a section above the last one.
 
@@ -8,7 +8,8 @@ Made on 16 Dec 2026 from the git tags, commits and release notes of this reposit
 
 | Version | Date | Main change |
 |---|---|---|
-| **0.591** | 16 Dec | Building outlines many times faster, areas can be copied to another computer |
+| **0.592** | 17 Dec | Downloaded areas up to 5,000 km², a stopped download goes on |
+| 0.591 | 16 Dec | Building outlines many times faster, areas can be copied to another computer |
 | 0.590 | 16 Dec | Right click opens the map menu, middle click places the target |
 | 0.589 | 16 Dec | Map menu on the left click (a mistake, corrected in 0.590) |
 | 0.588 | 16 Dec | Radio signal shown on the route line |
@@ -51,7 +52,15 @@ Made on 16 Dec 2026 from the git tags, commits and release notes of this reposit
 
 ---
 
-## December 14 to 16: speed, fixes, mission making
+## December 14 to 17: speed, fixes, mission making
+
+### 0.592 (17 Dec 2026, PR #95)
+
+- **Downloaded areas can have up to 5,000 km²** (70 x 70 km). It was 1,000 km². That is what 32-bit Windows can open; the limit is the same for every version.
+- **A stopped download goes on.** Stop, an error or closing the app keeps the heights that came. The area is in the list with its percentage: press ▶.
+- The app no longer loads an area into memory: it reads only the places it needs from the disk. Same results. New areas take about 130 MB of disk per 1,000 km² (they are not packed any more).
+- A damaged area file gives a message, never wrong heights. Each file is looked over once per start.
+- Areas you already have work as before.
 
 ### 0.591 (16 Dec 2026, PR #93)
 

@@ -1,5 +1,6 @@
 """Downloaded areas (areas.py): the same maxima as Earth Engine, no Earth Engine for what they cover."""
 import contextlib
+import gc
 import json
 import math
 import os
@@ -42,6 +43,7 @@ class AreaTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(gc.collect)          # Windows: an area's file is open as long as something holds the area
         for p in (patch.object(areas, "DIR", Path(self.tmp.name) / "areas"),
                   patch.object(areas, "_metas", None), patch.dict(areas._cache, clear=True),
                   patch.object(analysis, "CITY", None),
@@ -106,8 +108,7 @@ class AreaTest(unittest.TestCase):
         self.assertEqual(list(areas.owner([inside_both, only_a, (-60, -35, -59.9, -34.9)], "fabdem")),
                          [b, a, None])
         self.assertEqual(list(areas.owner([inside_both], "copernicus")), [None])   # other ground model
-        area = areas.load(a)
-        self.assertEqual(area.ob.dtype, np.int16)
+        self.assertEqual(areas.load(a).ob.dtype, np.int16)
         areas.remove(a)
         self.assertEqual([m["id"] for m in areas.metas()], [b])
         with self.assertRaises(ValueError):

@@ -3071,7 +3071,7 @@ async function areaRefresh() {
   const unfinished = (s.unfinished || []).map(u => {   // stopped while its heights came in: goes on from there
     const [w, so, e, n] = u.bbox, row = document.createElement('div'), name = document.createElement('span');
     row.className = 'ds';
-    name.textContent = `${u.name} · ${u.km2} km² · ${Math.floor(100 * u.done / u.total)} % here`;
+    name.textContent = `${Math.floor(100 * u.done / u.total)} % here: ${u.name} · ${u.km2} km²`;   // what does not fit is cut off
     name.title = `${u.name}: the download was stopped, ${u.done} of ${u.total} parts are here. Not used yet. ▶ goes on.`;
     const btn = (txt, title, fn) => { const x = document.createElement('button'); x.textContent = txt; x.title = title; x.onclick = fn; return x; };
     const go = btn('▶', 'Go on with this download', async () => {
