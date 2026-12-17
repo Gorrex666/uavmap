@@ -163,17 +163,18 @@ window.TelemetryPanel = (() => {
   // Over the FPV video (video on): the picture stays clean. Speed and altitude boxes where the tapes'
   // boxes are and the vertical speed bar on the right; no horizon, scales or shading. The line under it
   // (GS km/h, ALT m ASL, vertical speed) stays, so the panel keeps its size.
+  const OUTLINE = 2;   // black edge round the video's numbers, in display units (292 across)
   function overlay(c, kmh, alt, vs) {
     const g = c.getContext('2d'), W = 292, H = 260, CY = 130, K = c.width / W;
     g.setTransform(K, 0, 0, K, 0, 0);
     g.clearRect(0, 0, W, H);
-    for (const left of [true, false]) {   // speed and altitude where the tapes' boxes are: no box, a shadow for contrast
+    for (const left of [true, false]) {   // speed and altitude where the tapes' boxes are: no box, a black outline
       const v = left ? kmh : alt, ok = has(v) && isFinite(v);
-      const txt = ok ? String(Math.round(v)) : '—';
+      const txt = ok ? String(Math.round(v)) : '—', x = left ? 4 : 276;
       g.font = `bold ${txt.length > 3 ? 15 : 18}px monospace`; g.textAlign = left ? 'left' : 'right';
-      g.fillStyle = '#fff'; g.shadowColor = 'rgba(0,0,0,.95)';
-      for (const b of [6, 2]) { g.shadowBlur = b; g.fillText(txt, left ? 4 : 276, 136); }   // a soft halo, then a tight one
-      g.shadowBlur = 0;
+      g.lineJoin = 'round'; g.strokeStyle = '#000'; g.lineWidth = OUTLINE * 2;
+      g.strokeText(txt, x, 136);
+      g.fillStyle = '#fff'; g.fillText(txt, x, 136);
     }
     // vertical speed bar, as on the flight display but with nothing behind it
     g.strokeStyle = '#fff'; g.lineWidth = 1;
