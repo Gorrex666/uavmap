@@ -176,10 +176,8 @@ window.TelemetryPanel = (() => {
       g.strokeText(txt, x, 136);
       g.fillStyle = '#fff'; g.fillText(txt, x, 136);
     }
-    // vertical speed bar, as on the flight display but with nothing behind it
-    g.strokeStyle = '#fff'; g.lineWidth = 1;
-    for (const y of [10, 70, 190, 250]) { g.beginPath(); g.moveTo(283, y); g.lineTo(292, y); g.stroke(); }
-    if (has(vs)) {
+    // vertical speed bar, as on the flight display but with nothing behind it and no marks
+    if (has(vs)) {   // only the middle line: no scale marks over the video (the user's choice)
       const h = Math.max(-1, Math.min(1, vs / TP_VS_FULL)) * 120;
       g.fillStyle = vs >= 0 ? '#4caf50' : '#e53935';
       g.fillRect(283, h >= 0 ? CY - h : CY, 8, Math.abs(h));
