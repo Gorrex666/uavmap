@@ -26,6 +26,11 @@ def values(**more):
 
 
 class VideoSettingsTest(unittest.TestCase):
+    def setUp(self):   # the same on every system (Windows adds .exe and KP_RAW_IO: test_windows_finds_the_exe)
+        p = patch.object(video_feed, "WINDOWS", False)
+        p.start()
+        self.addCleanup(p.stop)
+
     def test_defaults_give_the_command_that_worked_by_hand(self):
         argv, env, folder = video_feed.command(values(kepyur_folder="/k"))
         self.assertEqual(argv, [KP, "--watch", "5865", "--kind", "analog", "--frames"])
@@ -114,7 +119,8 @@ class VideoSettingsSaveTest(unittest.TestCase):
                 with patch.object(video_feed, "NO_AVX2", True):   # it exited with code 3 once
                     self.assertEqual(video_feed.program(values(kepyur_folder=d, program="kp_live")).name, "kp_live.exe")
                 self.assertEqual(video_feed.command(values(raw_io=True))[1].get("KP_RAW_IO"), "1")
-            self.assertNotIn("KP_RAW_IO", video_feed.command(values(raw_io=True))[1])   # Windows only
+            with patch.object(video_feed, "WINDOWS", False):   # Windows only
+                self.assertNotIn("KP_RAW_IO", video_feed.command(values(raw_io=True))[1])
             with patch.object(video_feed, "WINDOWS", False):
                 self.assertEqual(video_feed.program(values(kepyur_folder=d, program="kp_live")).name, "kp_live")
 
