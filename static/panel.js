@@ -161,32 +161,31 @@ window.TelemetryPanel = (() => {
   }
 
   // Over the FPV video (video on): the picture stays clean. Speed and altitude boxes where the tapes'
-  // boxes are, vertical speed under altitude; no horizon, scales or shading.
+  // boxes are and the vertical speed bar on the right; no horizon, scales or shading. The line under it
+  // (GS km/h, ALT m ASL, vertical speed) stays, so the panel keeps its size.
   function overlay(c, kmh, alt, vs) {
-    const g = c.getContext('2d'), W = 292, H = 260, K = c.width / W;
+    const g = c.getContext('2d'), W = 292, H = 260, CY = 130, K = c.width / W;
     g.setTransform(K, 0, 0, K, 0, 0);
     g.clearRect(0, 0, W, H);
-    g.shadowColor = '#000'; g.shadowBlur = 3;
-    g.fillStyle = '#fff'; g.font = '8px sans-serif';
-    g.textAlign = 'left'; g.fillText('km/h', 3, 113);
-    g.textAlign = 'right'; g.fillText('m ASL', 289, 113);
-    g.shadowBlur = 0;
-    for (const left of [true, false]) {
+    for (const left of [true, false]) {   // the boxes of the tapes, at the same place (units and m/s: the line below)
       const v = left ? kmh : alt, ok = has(v) && isFinite(v);
       g.fillStyle = '#000'; g.strokeStyle = '#fff'; g.lineWidth = 1.2; g.beginPath();
       if (left) { g.moveTo(1, 118); g.lineTo(40, 118); g.lineTo(47, 130); g.lineTo(40, 142); g.lineTo(1, 142); }
-      else { g.moveTo(244, 130); g.lineTo(251, 118); g.lineTo(290, 118); g.lineTo(290, 142); g.lineTo(251, 142); }
+      else { g.moveTo(234, 130); g.lineTo(241, 118); g.lineTo(278, 118); g.lineTo(278, 142); g.lineTo(241, 142); }
       g.closePath(); g.fill(); g.stroke();
       const txt = ok ? String(Math.round(v)) : '—';
       g.fillStyle = '#fff'; g.font = `bold ${txt.length > 3 ? 13 : 16}px monospace`; g.textAlign = left ? 'right' : 'left';
-      g.fillText(txt, left ? 36 : 255, 136);
+      g.fillText(txt, left ? 36 : 245, 136);
     }
-    g.shadowBlur = 3; g.textAlign = 'right';
-    g.fillStyle = has(vs) && vs > 0.3 ? '#7CFC7C' : has(vs) && vs < -0.3 ? '#ff6b6b' : '#fff';
-    g.font = 'bold 11px monospace';
-    g.fillText(has(vs) ? (vs > 0 ? '+' : '') + num(vs, 1) : '—', 289, 156);
-    g.fillStyle = '#fff'; g.font = '8px sans-serif'; g.fillText('m/s', 289, 166);
-    g.shadowBlur = 0;
+    // vertical speed bar, as on the flight display but with nothing behind it
+    g.strokeStyle = '#fff'; g.lineWidth = 1;
+    for (const y of [10, 70, 190, 250]) { g.beginPath(); g.moveTo(283, y); g.lineTo(292, y); g.stroke(); }
+    if (has(vs)) {
+      const h = Math.max(-1, Math.min(1, vs / TP_VS_FULL)) * 120;
+      g.fillStyle = vs >= 0 ? '#4caf50' : '#e53935';
+      g.fillRect(283, h >= 0 ? CY - h : CY, 8, Math.abs(h));
+    }
+    g.strokeStyle = '#fff'; g.lineWidth = 2; g.beginPath(); g.moveTo(280, CY); g.lineTo(292, CY); g.stroke();
   }
 
   // moving tape: left = speed (ticks on its right edge), else altitude; v may be unknown.
@@ -390,7 +389,7 @@ window.TelemetryPanel = (() => {
       if (Number.isFinite(s.cell_mohm)) pack.mohm = s.cell_mohm;
       inv.pitch = !!s.invert_pitch; inv.roll = !!s.invert_roll;
       const st = s.panel_style === 'classic' ? 'classic' : 'pfd';
-      if (st !== style) { style = st; root.classList.toggle('pfdmode', st === 'pfd'); if (last !== undefined) update(last); }
+      if (st !== style) { style = st; root.classList.toggle('pfdmode', st === 'pfd'); video.refit(); if (last !== undefined) update(last); }
     }
     const video = Video(root, q, () => { if (last !== undefined) update(last); });
     return { update, setFolded, setInvert, setScale, setTarget, head: q('head') };
@@ -399,7 +398,7 @@ window.TelemetryPanel = (() => {
   // While it runs, every panel shows the video under its flight display; a folded panel shows none.
   function Video(root, q, redraw) {
     const btn = q('vid'), cv = q('vidc'), msg = q('vmsg');
-    let avail = false, running = false, error = null, ctrl = null, retry = null, img = null, d32 = null, ready = null, drawn = true;
+    let avail = false, running = false, error = null, ctrl = null, fitted = false, retry = null, img = null, d32 = null, ready = null, drawn = true;
     // nothing is fetched or drawn while the page is hidden (another tab, minimised) or the panel folded
     const showing = () => avail && running && !document.hidden && !root.classList.contains('collapsed');
     let said = null;
@@ -415,14 +414,15 @@ window.TelemetryPanel = (() => {
       if (f.bpp === 1) for (let i = 0; i < n; i++) d[i] = 0xFF000000 | (p[i] * 0x010101);   // grey
       else { const p4 = new Uint32Array(p.buffer, p.byteOffset, n); for (let i = 0; i < n; i++) d[i] = p4[i] | 0xFF000000; }
       g.putImageData(img, 0, 0);
+      fit();
       say('');
     }
     async function run(c) {
+      say('Starting the video receiver…');
       const r = await fetch('/video/stream', { signal: c.signal, cache: 'no-store' });
       const rd = r.body.getReader();
       const head = new Uint8Array(16);
       let hn = 0, need = 0, have = 0, cur = null, spare = null, w = 0, h = 0, bpp = 0;
-      say('Starting the video receiver…');
       for (;;) {
         const { value, done } = await rd.read();
         if (done) return;
@@ -449,10 +449,24 @@ window.TelemetryPanel = (() => {
         }
       }
     }
+    // classic style: the video takes the height of the horizon and the line under it, so the panel keeps its
+    // size (the flight display style keeps it by itself). Measured with the video off for a moment, not painted.
+    function unfit() { root.querySelector('.pfd').style.height = ''; root.classList.remove('vidfix'); fitted = false; }
+    function fit() {
+      if (fitted || root.classList.contains('pfdmode') || !root.classList.contains('vidmode')) return;
+      unfit();
+      root.classList.remove('vidmode');
+      const h = root.querySelector('.hz').offsetHeight + root.querySelector('.fl').offsetHeight;
+      root.classList.add('vidmode');
+      if (!h) return;   // not shown yet: at the next picture
+      root.querySelector('.pfd').style.height = Math.max(60, h - root.querySelector('.strip').offsetHeight) + 'px';
+      root.classList.add('vidfix'); fitted = true;
+    }
     function start() {
       if (ctrl) return;
       const c = ctrl = new AbortController();
       root.classList.add('vidmode');
+      fit();
       run(c).catch(e => { if (e.name !== 'AbortError') console.warn('video:', e); }).finally(() => {
         if (ctrl !== c) return;   // turned off
         ctrl = null;
@@ -468,6 +482,7 @@ window.TelemetryPanel = (() => {
       if (ctrl) { const c = ctrl; ctrl = null; c.abort(); }
       ready = null;
       root.classList.remove('vidmode');
+      unfit();
       redraw();
     }
     function sync() {
@@ -487,7 +502,7 @@ window.TelemetryPanel = (() => {
     // every 2 s: another panel (or the map page) may have started or stopped it
     const check = () => fetch('/api/video').then(r => r.json()).then(got).catch(() => {});
     check(); setInterval(check, 2000);
-    return { showing: () => showing() && !!ctrl, sync };
+    return { showing: () => showing() && !!ctrl, sync, refit: () => { unfit(); fit(); } };
   }
 
   return { create, stamp, age };
