@@ -1,6 +1,6 @@
 # uavmap version history
 
-Every version, newest first, and what it changed. Current version: **0.593** (17 Dec 2026).
+Every version, newest first, and what it changed. Current version: **0.594** (17 Dec 2026).
 
 Made on 16 Dec 2026 from the git tags, commits and release notes of this repository, and the author's development notes. Dates are Buenos Aires time. "PR" is the pull request on GitHub. For a new version: add a line to the table and a section above the last one.
 
@@ -8,7 +8,8 @@ Made on 16 Dec 2026 from the git tags, commits and release notes of this reposit
 
 | Version | Date | Main change |
 |---|---|---|
-| **0.593** | 17 Dec | FPV video in the flight panel |
+| **0.594** | 17 Dec | FPV video on Windows, video settings window |
+| 0.593 | 17 Dec | FPV video in the flight panel |
 | 0.592 | 17 Dec | Downloaded areas up to 5,000 km², a stopped download goes on |
 | 0.591 | 16 Dec | Building outlines many times faster, areas can be copied to another computer |
 | 0.590 | 16 Dec | Right click opens the map menu, middle click places the target |
@@ -54,6 +55,12 @@ Made on 16 Dec 2026 from the git tags, commits and release notes of this reposit
 ---
 
 ## December 14 to 17: speed, fixes, mission making
+
+### 0.594 (17 Dec 2026, PR #97)
+
+- FPV video works on Windows too, with the Windows build of kp_live (kp_live-avx2.exe, or kp_live.exe on processors without AVX2: used by itself when the first one cannot run).
+- "Video receiver…" in the Telemetry box opens a window with every video setting; Save, Save and restart, Start/Stop. No need to edit config.ini by hand.
+- New setting `raw_io` (Windows only, off): kp_live's faster USB reading, still being tried.
 
 ### 0.593 (17 Dec 2026, PR #96)
 
