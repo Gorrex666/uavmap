@@ -53,10 +53,29 @@ def program(s=None):
     s = s or settings()
     p = Path(os.path.expanduser(s["program"]))
     p = p if p.is_absolute() else Path(os.path.expanduser(s["kepyur_folder"])) / p
-    if WINDOWS and not p.suffix and not p.is_file():   # the same setting finds the Windows builds
-        avx2 = p.with_name(p.name + "-avx2.exe")   # faster; exits with code 3 on a processor without AVX2
-        return avx2 if avx2.is_file() and not NO_AVX2 else p.with_suffix(".exe")
+    if WINDOWS:
+        return windows_program(p, Path(os.path.expanduser(s["kepyur_folder"])))
     return p
+
+
+def windows_program(p, folder):
+    """Windows: the Windows builds of kp_live, wherever the usual places have them.
+
+    The setting as it is first, then kp_live-avx2.exe (faster; exits with code 3 on a processor without AVX2)
+    or kp_live.exe next to it, in the Kepyur folder, and in Downloads\\kepyur / kepyur of the user's folder."""
+    avx2 = p.name.endswith("-avx2.exe")
+    if p.is_file() and not (avx2 and NO_AVX2):
+        return p
+    stem = p.name[:-len("-avx2.exe")] if avx2 else (p.stem if p.suffix.lower() == ".exe" else p.name)
+    names = ([] if NO_AVX2 else [stem + "-avx2.exe"]) + [stem + ".exe"]
+    if stem != "kp_live":
+        names += ([] if NO_AVX2 else ["kp_live-avx2.exe"]) + ["kp_live.exe"]
+    home = Path(os.path.expanduser("~"))
+    for d in dict.fromkeys((p.parent, folder, home / "Downloads" / "kepyur", home / "kepyur")):
+        for n in names:
+            if (d / n).is_file():
+                return d / n
+    return p if p.suffix else p.with_suffix(".exe")
 
 
 NO_AVX2 = False   # kp_live-avx2.exe said this processor has no AVX2: kp_live.exe from then on
@@ -145,7 +164,7 @@ class Video:
             return
         argv, env, folder = command(s)
         if not program(s).is_file():
-            self.error = f"kp_live not found: {program(s)} (config.ini [video] kepyur_folder and program)"
+            self.error = f"kp_live not found: {program(s)} (Telemetry box > Video receiver…: folder and program)"
             return
         LOG.parent.mkdir(parents=True, exist_ok=True)
         log = open(LOG, "wb")

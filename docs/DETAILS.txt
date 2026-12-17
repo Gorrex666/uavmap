@@ -481,8 +481,10 @@ with kp_live.exe):
   - Telemetry box > "Video receiver…" opens these settings beside the left panel:
     Save writes them to config.ini, "Save and restart" uses them at once, Start /
     Stop works like the camera button. A wrong value is refused, nothing is saved.
-  - Windows: program = build/desktop/kp_live also finds kp_live-avx2.exe (faster,
-    used when it is there) or kp_live.exe (any 64-bit PC). Without AVX2 in the
+  - Windows: when the program is not where the settings say, the app looks for
+    kp_live-avx2.exe (faster, used when it is there) or kp_live.exe (any 64-bit
+    PC) next to it, in kepyur_folder, then in Downloads\kepyur and kepyur of the
+    user's folder. So the default settings find C:\Users\<you>\Downloads\kepyur. Without AVX2 in the
     processor the app changes to kp_live.exe by itself. kp_live.exe switches the
     card to USB 3 itself. raw_io = yes tries WinUSB RAW_IO (not yet tried).
   - No card: [video] program = the full path of test/fake_video.py shows a moving

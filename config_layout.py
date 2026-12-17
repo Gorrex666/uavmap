@@ -259,8 +259,9 @@ SECTIONS = [
          "the app). Changes here are used at the next start."),
         ("kepyur_folder", "~/kepyur", "The Kepyur folder (kp_live runs there)."),
         ("program", "build/desktop/kp_live", "kp_live, inside kepyur_folder (or a full path). Its messages go to "
-         "logs/kp_live.log in the app's data folder. Windows: kp_live-avx2.exe (faster) is used when it is there, "
-         "else kp_live.exe; without AVX2 in the processor it changes to kp_live.exe by itself."),
+         "logs/kp_live.log in the app's data folder. Windows: when it is not there, kp_live-avx2.exe (faster) "
+         "or kp_live.exe is looked for next to it, in kepyur_folder, and in Downloads\\kepyur of your user folder; "
+         "without AVX2 in the processor it changes to kp_live.exe by itself."),
         ("channel_mhz", "5865", "Channel of the video transmitter in MHz (5865 = band A channel 1)."),
         ("kind", "analog", "Video system, as kp_live --kind takes it (analog)."),
         ("picture_size", "720x576", "Size of the pictures, width x height: 720x576 for PAL, 720x484 for NTSC (look "
