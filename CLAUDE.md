@@ -180,7 +180,7 @@ take them again when the screen changes.
   and stopped by hand with the panel's camera button (`POST /api/video`, the user's choice: never start or stop it by
   itself, except at app exit); `/video/stream` sends raw pictures (16-byte `HEADER`, then 1 byte a pixel grey or 4 rgb0,
   at most `max_fps`), the page draws them under the flight display (`Video()` and `overlay()` in panel.js: only the speed
-  and altitude boxes and the vertical speed bar, nothing behind it, over the picture, the user's choice; the line under it
+  and altitude numbers (a shadow, no box) and the vertical speed bar, nothing behind it, over the picture, the user's choice; the line under it
   stays and the classic style keeps the horizon's height (`fit()`): the panel does not change size). `[video]` settings in config_layout.py, read
   with los_settings.py; they become kp_live options and the `KP_*` variables of the user's patched kp_live (`command()`).
   Settings popup beside the left panel (Telemetry box > "Video receiver…", `static/video_settings.js`): `POST /api/video`

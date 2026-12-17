@@ -167,15 +167,13 @@ window.TelemetryPanel = (() => {
     const g = c.getContext('2d'), W = 292, H = 260, CY = 130, K = c.width / W;
     g.setTransform(K, 0, 0, K, 0, 0);
     g.clearRect(0, 0, W, H);
-    for (const left of [true, false]) {   // the boxes of the tapes, at the same place (units and m/s: the line below)
+    for (const left of [true, false]) {   // speed and altitude where the tapes' boxes are: no box, a shadow for contrast
       const v = left ? kmh : alt, ok = has(v) && isFinite(v);
-      g.fillStyle = '#000'; g.strokeStyle = '#fff'; g.lineWidth = 1.2; g.beginPath();
-      if (left) { g.moveTo(1, 118); g.lineTo(40, 118); g.lineTo(47, 130); g.lineTo(40, 142); g.lineTo(1, 142); }
-      else { g.moveTo(234, 130); g.lineTo(241, 118); g.lineTo(278, 118); g.lineTo(278, 142); g.lineTo(241, 142); }
-      g.closePath(); g.fill(); g.stroke();
       const txt = ok ? String(Math.round(v)) : '—';
-      g.fillStyle = '#fff'; g.font = `bold ${txt.length > 3 ? 13 : 16}px monospace`; g.textAlign = left ? 'right' : 'left';
-      g.fillText(txt, left ? 36 : 245, 136);
+      g.font = `bold ${txt.length > 3 ? 15 : 18}px monospace`; g.textAlign = left ? 'left' : 'right';
+      g.fillStyle = '#fff'; g.shadowColor = 'rgba(0,0,0,.95)';
+      for (const b of [6, 2]) { g.shadowBlur = b; g.fillText(txt, left ? 4 : 276, 136); }   // a soft halo, then a tight one
+      g.shadowBlur = 0;
     }
     // vertical speed bar, as on the flight display but with nothing behind it
     g.strokeStyle = '#fff'; g.lineWidth = 1;
