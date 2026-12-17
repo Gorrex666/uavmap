@@ -463,6 +463,21 @@ opens it in its own window, for a second screen.
 Pitch is turned round ([horizon] invert_pitch = yes) because INAV sends it that
 way. That is right. panel_style = classic gives a round horizon.
 
+FPV video (Linux, with Kepyur's kp_live and its Wi-Fi card as a receiver):
+  - The camera button next to the arrow at the top of the panel starts the receiver;
+    pressed again, it stops it. Closing the app stops it too. While it runs, the
+    picture fills the flight display of every panel (the map's and the pop-out
+    window), with only the speed and altitude boxes and the vertical speed over it.
+  - The button shows when kp_live is found: [video] kepyur_folder (~/kepyur) and
+    program (build/desktop/kp_live). The app switches the card to USB 3 first if it
+    came up on USB 2 (switch_usb3). kp_live's messages: logs/kp_live.log.
+  - Channel, quality (full, low, lowest = 20, 10, 5 million samples a second),
+    colour or black and white, comb filter, light decoder, every Nth picture and
+    the most pictures a second for the page: [video] in config.ini, used at the
+    next start. Black and white sends a quarter of the data to the page.
+  - No card: [video] program = the full path of test/fake_video.py shows a moving
+    made-up picture.
+
 
 14. RECORDINGS AND REPLAY
 

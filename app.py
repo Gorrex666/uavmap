@@ -43,6 +43,7 @@ import adsb_feed
 from adsb_live import LiveFeed, sources
 from adsb_diagnostics import diagnostics
 import trace_log
+import video_feed
 
 from paths import APP, DATA, WINDOWS
 from version import VERSION
@@ -306,6 +307,10 @@ class Handler(mwp_feed.Handler):
                         "fake": args.fake_obstacles, "ee_problem": EE["problem"]})
         elif self.path == "/api/telemetry":
             self.reply(radio_feed.info())
+        elif self.path == "/api/video":   # FPV video in the telemetry panel (video_feed.py)
+            self.reply(video_feed.VIDEO.status())
+        elif self.path == "/video/stream":
+            video_feed.serve(self)
         elif self.path.partition("?")[0] == "/api/los_progress":
             page = parse_qs(urlsplit(self.path).query).get("page", [""])[0][:40]
             self.reply(progress_for(page))
@@ -355,11 +360,21 @@ class Handler(mwp_feed.Handler):
                               "/api/mission_edit", "/api/mission_export", "/api/trace",
                               "/api/buildings/download", "/api/buildings/remove", "/api/buildings/restore",
                               "/api/buildings/build", "/api/buildings/cancel", "/api/buildings/order", "/api/map_layers", "/api/adsb", "/api/config",
-                              "/api/areas", "/api/building_shapes", "/api/missions/clear")
+                              "/api/areas", "/api/building_shapes", "/api/missions/clear", "/api/video")
                 or self.headers.get("Content-Type") != "application/json"):
             return self.send_error(404)
         if self.path == "/api/buildings/download":
             return self.reply(*buildings_start("download", None))
+        if self.path == "/api/video":   # the panel's video button: {"on": true} starts the receiver, false stops it
+            try:
+                size = int(self.headers.get("Content-Length", 0))
+                on = json.loads(self.rfile.read(min(size, 1000))).get("on")
+                if not isinstance(on, bool):
+                    raise ValueError("send on: true or false")
+            except (ValueError, TypeError, AttributeError) as e:
+                return self.reply({"error": str(e)[:300]}, 400)
+            (video_feed.VIDEO.start if on else video_feed.VIDEO.stop)()
+            return self.reply(video_feed.VIDEO.status())
         if self.path == "/api/areas":
             try:
                 size = int(self.headers.get("Content-Length", 0))
@@ -1714,6 +1729,7 @@ def main():
         pass
     finally:   # stop the tile workers with the app
         server.shutdown()
+        video_feed.VIDEO.stop()   # frees the Wi-Fi card
         adsb_stop.set()
         if adsb_worker:
             adsb_worker.join()

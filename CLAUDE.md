@@ -176,6 +176,13 @@ take them again when the screen changes.
   `test/fake_flight.py --mission demo/demo_flight.mission --port 14550 --ground 12 --arm-away 0 --cruise 40
   --max 40 --turn-speed 25 --slow-dist 15` while the app recorded). "Load demo flight" (`/api/demo_flight`,
   `radio_feed.load_demo()`) copies it to recordings/ as `flight_demo.jsonl` and replays it. Packaged in both builds.
+- `video_feed.py`: FPV video in the telemetry panel from Kepyur's `kp_live` (Wi-Fi card as a 5.8 GHz receiver). Started
+  and stopped by hand with the panel's camera button (`POST /api/video`, the user's choice: never start or stop it by
+  itself, except at app exit); `/video/stream` sends raw pictures (16-byte `HEADER`, then 1 byte a pixel grey or 4 rgb0,
+  at most `max_fps`), the page draws them under the flight display (`Video()` and `overlay()` in panel.js: only the speed
+  and altitude boxes and vertical speed over the picture, the user's choice). `[video]` settings in config_layout.py, read
+  with los_settings.py; they become kp_live options and the `KP_*` variables of the user's patched kp_live (`command()`).
+  test/test_video.py with `test/fake_video.py` (made-up pictures, also for trying it by hand).
 - `trace_log.py`: optional freeze/bug tracing to `logs/` (`config.ini [debug] trace`)
 - `static/`: the page (`index.html`, `app.js`, telemetry panel `panel.*`); Leaflet is vendored, don't edit it.
   Next-waypoint card (app.js `showNext()`): `nextIdx` from route matching. The A button is always shown: `autoNext`

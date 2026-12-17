@@ -1,5 +1,5 @@
 """Line-of-sight settings from config.ini, read again whenever the file changes:
-[earthengine] inside_city, [performance] and [custom_preset].
+[earthengine] inside_city, [performance] and [custom_preset]; also [video] (video_feed.py).
 
 A wrong value never stops a check: numbers outside their range are brought into it and text
 that is not a number uses the default, each with a warning (shown in the terminal and the page).
@@ -39,6 +39,23 @@ RANGES = {
     ("custom_preset", "adaptive_vertical_m"): ("num", 0.5, 5),
     ("custom_preset", "adaptive_max_gap_m"): ("num", 10, 500),
     ("custom_preset", "adaptive_alt_margin_m"): ("num", 0, 200),
+    # FPV video in the telemetry panel (video_feed.py)
+    ("video", "enabled"): ("choice:auto|yes|no", None, None),
+    ("video", "kepyur_folder"): ("text", None, None),
+    ("video", "program"): ("text", None, None),
+    ("video", "channel_mhz"): ("num", 4900, 6100),
+    ("video", "kind"): ("text", None, None),
+    ("video", "picture_size"): ("text", None, None),
+    ("video", "quality"): ("choice:full|low|lowest", None, None),
+    ("video", "colour"): ("yesno", None, None),
+    ("video", "comb_filter"): ("yesno", None, None),
+    ("video", "light_decoder"): ("yesno", None, None),
+    ("video", "dc_repair"): ("yesno", None, None),
+    ("video", "antennas"): ("num", 1, 2),
+    ("video", "picture_every"): ("num", 1, 10),
+    ("video", "max_fps"): ("num", 1, 60),
+    ("video", "extra_options"): ("text", None, None),
+    ("video", "switch_usb3"): ("yesno", None, None),
 }
 YES = {"yes": True, "on": True, "true": True, "1": True, "no": False, "off": False, "false": False, "0": False}
 

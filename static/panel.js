@@ -18,14 +18,14 @@ window.TelemetryPanel = (() => {
   const inv = { pitch: true, roll: false };   // until the saved settings arrive
   const HTML = `
 <div class="t head"><span class="fm">—</span><span class="st"></span>
- <button class="pop" title="Open in its own window">↗</button><button class="fold" title="Fold / unfold">–</button></div>
+ <button class="vid" title="FPV video (config.ini [video])" style="display:none"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="2" y="6" width="14" height="12" rx="2"/><path d="M16 10l6-3v10l-6-3z"/></svg></button><button class="pop" title="Open in its own window">↗</button><button class="fold" title="Fold / unfold">–</button></div>
 <div class="msg"></div>
 <div class="body">
  <div class="t two link data">
   <div><div class="l">Uplink</div><div class="lq"><span class="ulq">—</span><span class="u udu"></span><span class="snr usn"></span></div><div class="bar"><i class="ubar"></i></div><div class="small ux"></div></div>
   <div><div class="l">Downlink</div><div class="lq"><span class="dlq">—</span><span class="u ddu"></span><span class="snr dsn"></span></div><div class="bar"><i class="dbar"></i></div><div class="small dx"></div></div>
  </div>
- <div class="t pfd data"><canvas class="pfdc" width="580" height="516"></canvas></div>
+ <div class="t pfd data"><canvas class="vidc" width="720" height="576"></canvas><canvas class="pfdc" width="580" height="516"></canvas><div class="vmsg"></div></div>
  <div class="strip data"><span>GS km/h</span><span>ALT m ASL</span><span class="vsv"><b class="vsp">—</b>m/s</span></div>
  <div class="t data">
   <div class="hdgrow"><span class="l">Heading</span> <span class="n28 hdg">—</span></div>
@@ -160,6 +160,35 @@ window.TelemetryPanel = (() => {
     g.strokeStyle = '#ddd'; g.lineWidth = 2; g.beginPath(); g.moveTo(280, CY); g.lineTo(292, CY); g.stroke();
   }
 
+  // Over the FPV video (video on): the picture stays clean. Speed and altitude boxes where the tapes'
+  // boxes are, vertical speed under altitude; no horizon, scales or shading.
+  function overlay(c, kmh, alt, vs) {
+    const g = c.getContext('2d'), W = 292, H = 260, K = c.width / W;
+    g.setTransform(K, 0, 0, K, 0, 0);
+    g.clearRect(0, 0, W, H);
+    g.shadowColor = '#000'; g.shadowBlur = 3;
+    g.fillStyle = '#fff'; g.font = '8px sans-serif';
+    g.textAlign = 'left'; g.fillText('km/h', 3, 113);
+    g.textAlign = 'right'; g.fillText('m ASL', 289, 113);
+    g.shadowBlur = 0;
+    for (const left of [true, false]) {
+      const v = left ? kmh : alt, ok = has(v) && isFinite(v);
+      g.fillStyle = '#000'; g.strokeStyle = '#fff'; g.lineWidth = 1.2; g.beginPath();
+      if (left) { g.moveTo(1, 118); g.lineTo(40, 118); g.lineTo(47, 130); g.lineTo(40, 142); g.lineTo(1, 142); }
+      else { g.moveTo(244, 130); g.lineTo(251, 118); g.lineTo(290, 118); g.lineTo(290, 142); g.lineTo(251, 142); }
+      g.closePath(); g.fill(); g.stroke();
+      const txt = ok ? String(Math.round(v)) : '—';
+      g.fillStyle = '#fff'; g.font = `bold ${txt.length > 3 ? 13 : 16}px monospace`; g.textAlign = left ? 'right' : 'left';
+      g.fillText(txt, left ? 36 : 255, 136);
+    }
+    g.shadowBlur = 3; g.textAlign = 'right';
+    g.fillStyle = has(vs) && vs > 0.3 ? '#7CFC7C' : has(vs) && vs < -0.3 ? '#ff6b6b' : '#fff';
+    g.font = 'bold 11px monospace';
+    g.fillText(has(vs) ? (vs > 0 ? '+' : '') + num(vs, 1) : '—', 289, 156);
+    g.fillStyle = '#fff'; g.font = '8px sans-serif'; g.fillText('m/s', 289, 166);
+    g.shadowBlur = 0;
+  }
+
   // moving tape: left = speed (ticks on its right edge), else altitude; v may be unknown.
   // tgt (altitude tape only): altitude of the target waypoint, drawn as a magenta copy of the
   // altitude box over the scale and under the box itself; off the tape it stops at the edge.
@@ -246,6 +275,7 @@ window.TelemetryPanel = (() => {
       root.classList.toggle('collapsed', f);
       q('fold').textContent = f ? '+' : '–';
       if (opts.onFold) opts.onFold(f);
+      video.sync();
     }
 
     function link(u, up) {
@@ -310,8 +340,9 @@ window.TelemetryPanel = (() => {
       q('sats').textContent = has(u.sats) ? `${u.sats}` + (u.fix >= 3 ? '' : ' · no fix') : '—';
 
       const vs = u.vario_ms, bar = q('vsi');
-      if (style === 'pfd') {
-        pfd(pfdCanvas, u.pitch_deg, u.roll_deg, has(u.speed_ms) ? u.speed_ms * 3.6 : null, u.alt_asl_m, vs, target);
+      if (style === 'pfd' || video.showing()) {
+        if (video.showing()) overlay(pfdCanvas, has(u.speed_ms) ? u.speed_ms * 3.6 : null, u.alt_asl_m, vs);
+        else pfd(pfdCanvas, u.pitch_deg, u.roll_deg, has(u.speed_ms) ? u.speed_ms * 3.6 : null, u.alt_asl_m, vs, target);
         const vp = q('vsp');
         vp.textContent = has(vs) ? (vs > 0 ? '+' : '') + num(vs, 1) : '—';
         vp.style.color = has(vs) && vs > 0.3 ? '#4caf50' : has(vs) && vs < -0.3 ? '#e53935' : '';
@@ -361,7 +392,100 @@ window.TelemetryPanel = (() => {
       const st = s.panel_style === 'classic' ? 'classic' : 'pfd';
       if (st !== style) { style = st; root.classList.toggle('pfdmode', st === 'pfd'); if (last !== undefined) update(last); }
     }
+    const video = Video(root, q, () => { if (last !== undefined) update(last); });
     return { update, setFolded, setInvert, setScale, setTarget, head: q('head') };
   }
+  // FPV video (video_feed.py): the video button starts and stops the receiver (kp_live) in the app, by hand.
+  // While it runs, every panel shows the video under its flight display; a folded panel shows none.
+  function Video(root, q, redraw) {
+    const btn = q('vid'), cv = q('vidc'), msg = q('vmsg');
+    let avail = false, running = false, error = null, ctrl = null, retry = null, img = null, ready = null, drawn = true;
+    const showing = () => avail && running && !root.classList.contains('collapsed');
+    function say(t) { msg.textContent = t || ''; msg.style.display = t ? 'block' : 'none'; }
+    function draw() {
+      drawn = true;
+      const f = ready;
+      if (!f || !ctrl) return;
+      if (cv.width !== f.w || cv.height !== f.h) { cv.width = f.w; cv.height = f.h; img = null; }
+      const g = cv.getContext('2d');
+      if (!img) img = g.createImageData(f.w, f.h);
+      const d = new Uint32Array(img.data.buffer), n = f.w * f.h, p = f.pix;
+      if (f.bpp === 1) for (let i = 0; i < n; i++) d[i] = 0xFF000000 | (p[i] * 0x010101);   // grey
+      else { const p4 = new Uint32Array(p.buffer, p.byteOffset, n); for (let i = 0; i < n; i++) d[i] = p4[i] | 0xFF000000; }
+      g.putImageData(img, 0, 0);
+      say('');
+    }
+    async function run(c) {
+      const r = await fetch('/video/stream', { signal: c.signal, cache: 'no-store' });
+      const rd = r.body.getReader();
+      const head = new Uint8Array(16);
+      let hn = 0, need = 0, have = 0, cur = null, spare = null, w = 0, h = 0, bpp = 0;
+      say('Starting the video receiver…');
+      for (;;) {
+        const { value, done } = await rd.read();
+        if (done) return;
+        let i = 0;
+        while (i < value.length) {
+          if (hn < 16) {
+            const k = Math.min(16 - hn, value.length - i);
+            head.set(value.subarray(i, i + k), hn); hn += k; i += k;
+            if (hn < 16) break;
+            const dv = new DataView(head.buffer);
+            if (String.fromCharCode(...head.subarray(0, 4)) !== 'UMV1') throw new Error('not a video stream');
+            w = dv.getUint16(4, true); h = dv.getUint16(6, true); bpp = dv.getUint8(8);
+            need = w * h * bpp; have = 0;
+            if (!cur || cur.length !== need) { cur = new Uint8Array(need); spare = new Uint8Array(need); }
+          }
+          const k = Math.min(need - have, value.length - i);
+          cur.set(value.subarray(i, i + k), have); have += k; i += k;
+          if (have === need) {   // a whole picture: drawn at the next screen frame, older ones skipped
+            ready = { w, h, bpp, pix: cur };
+            [cur, spare] = [spare, cur];
+            hn = 0;
+            if (drawn) { drawn = false; requestAnimationFrame(draw); }
+          }
+        }
+      }
+    }
+    function start() {
+      if (ctrl) return;
+      const c = ctrl = new AbortController();
+      root.classList.add('vidmode');
+      run(c).catch(e => { if (e.name !== 'AbortError') console.warn('video:', e); }).finally(() => {
+        if (ctrl !== c) return;   // turned off
+        ctrl = null;
+        c.abort();   // closes the connection (the browser keeps only a few open to the app)
+        clearTimeout(retry);
+        retry = setTimeout(check, 1000);   // stopped, or the page was away: look again
+      });
+      redraw();
+    }
+    function stop() {
+      if (!ctrl && !root.classList.contains('vidmode')) return;
+      clearTimeout(retry);
+      if (ctrl) { const c = ctrl; ctrl = null; c.abort(); }
+      ready = null;
+      root.classList.remove('vidmode');
+      redraw();
+    }
+    function sync() {
+      btn.style.display = avail ? '' : 'none';
+      btn.classList.toggle('on', avail && running);
+      btn.title = running ? 'Stop the video receiver' : 'Start the video receiver (FPV video, config.ini [video])';
+      if (showing()) start(); else stop();
+      if (!ctrl) say(avail && !running ? error : '');   // it failed: why, at the foot of the flight display
+    }
+    function got(s) { avail = !!s.available; running = !!s.running; error = s.error; sync(); }
+    btn.onclick = () => {
+      btn.disabled = true;
+      fetch('/api/video', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ on: !running }) })
+        .then(r => r.json()).then(got).catch(() => {}).finally(() => { btn.disabled = false; });
+    };
+    // every 2 s: another panel (or the map page) may have started or stopped it
+    const check = () => fetch('/api/video').then(r => r.json()).then(got).catch(() => {});
+    check(); setInterval(check, 2000);
+    return { showing: () => showing() && !!ctrl, sync };
+  }
+
   return { create, stamp, age };
 })();
