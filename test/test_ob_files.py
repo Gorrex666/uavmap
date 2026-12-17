@@ -216,7 +216,7 @@ class Files(test_outlines.OutlineTest):
     def test_a_clipped_height_of_an_old_area_is_refused(self):
         aid = self.area([(-58.45, -34.59, 30, 30.0)])
         area = areas.load(aid)
-        area.ob[area.ob == 300] = 32767
+        area.ob = np.where(area.ob == 300, 32767, area.ob).astype(np.int16)
         shapes = outlines.shapes_of([square(-58.45, -34.59, 20)])
         for how in (contextlib.nullcontext, no_library):
             with how(), self.assertRaisesRegex(ValueError, "clipped"):
@@ -316,12 +316,17 @@ class Files(test_outlines.OutlineTest):
         self.fill(self.city())
         whole = math.ceil(len(self.google.files["95bd"]) / 20_000)
 
-        def heights(bbox, name, progress=None):                     # areas.download(): Earth Engine, minutes
+        def heights(area_id, progress=None):                        # areas.download(): Earth Engine, minutes
             for _ in range(500):
                 if len(ob_files.File("95bd").done) == whole:
                     break
                 time.sleep(0.01)
-            return self.place()
+            made = self.place()                                     # under the name the job has
+            for end in (".npz", ".json"):
+                (areas.DIR / (made + end)).rename(areas.DIR / (area_id + end))
+            note = areas.DIR / f"{area_id}.json"
+            note.write_text(note.read_text().replace(made, area_id))
+            areas.unlink(areas.unfinished_file(area_id))
         with self.no_earth_engine(), patch.object(outlines, "SQUARE_S", 100), patch.object(areas, "download", heights):
             areas.start(BOX, "new")
             self.wait()

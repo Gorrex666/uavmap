@@ -214,7 +214,7 @@ class Share(test_outlines.OutlineTest):
         a, _ = self.two()
         self.export("--area", a)
         good = json.loads((areas.DIR / f"{a}.json").read_text())
-        for wrong in ({"id": "../../../config"}, {"id": a.upper()}, {"id": None}, {"bbox": [1, 2, 3]}, {"bbox": [0, 0, float("nan"), 1]},
+        for wrong in ({"id": "../../../config"}, {"id": "ABCDEF012345"}, {"id": None}, {"bbox": [1, 2, 3]}, {"bbox": [0, 0, float("nan"), 1]},
                       {"bbox": ["a"] * 4}, {"ob_grid": None}, {"ground": "<img>"}, {"ob_grid": [0, 0, 0, 1]}):
             self.change(lambda parts: parts.update({share_areas.LIST: json.dumps({"format": 1, "areas": [{**good, **wrong}]}).encode()}))
             self.assertIn("not a file with uavmap areas", self.bring(code=1), wrong)

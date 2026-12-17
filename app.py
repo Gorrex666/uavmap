@@ -705,6 +705,7 @@ def tidy_up():
     saved before 0.5 as plain text (up to 70 MB each): packed, they take about a tenth."""
     try:
         areas.tidy()
+        areas.look_over()
         for f in [*CACHE.glob("*.tmp"), *DRAFTS.glob("*.tmp")]:
             if time.time() - f.stat().st_mtime > 3600:   # not one being written now
                 f.unlink(missing_ok=True)
@@ -1533,17 +1534,17 @@ EE = {"project": None, "problem": None}   # Earth Engine state, shown in the pag
 def areas_status():
     """Downloaded areas (areas.py) for the Building data box."""
     return {"areas": [dict(m, used=m.get("ground") == analysis.GROUND) for m in areas.metas()],
-            "job": areas.job(), "ground": analysis.GROUND, "max_km2": areas.MAX_KM2,
+            "unfinished": areas.unfinished(), "job": areas.job(), "ground": analysis.GROUND, "max_km2": areas.MAX_KM2,
             "outlines": outlines.stamp(),
             "fake": bool(args.fake_obstacles)}
 
 
 def areas_post(body):
-    """{op: estimate | download | outlines | cancel | remove, bbox: [w, s, e, n], name, id}."""
+    """{op: estimate | download | resume | outlines | cancel | remove, bbox: [w, s, e, n], name, id}."""
     op = body.get("op")
     if op == "estimate":
         return areas.estimate(body.get("bbox")), 200
-    if op in ("download", "outlines"):
+    if op in ("download", "resume", "outlines"):
         if args.fake_obstacles:
             raise ValueError("not with --fake-obstacles (made-up data: nothing to download)")
         if EE["problem"] or ee_changed():
@@ -1554,6 +1555,10 @@ def areas_post(body):
             return {"ok": True}, 200
         if EE["problem"]:
             raise ValueError("Earth Engine is not working: " + EE["problem"])
+        if op == "resume":
+            areas.resume(body.get("id"))
+            print(f"Going on with the download of area \"{areas.job()['name']}\"")
+            return {"ok": True}, 200
         est = areas.start(body.get("bbox"), body.get("name"))
         print(f"Downloading area \"{areas.job()['name']}\": {est['km2']} km², about {est['mb']} MB, "
               f"{est['requests']} Earth Engine requests, then its building outlines")

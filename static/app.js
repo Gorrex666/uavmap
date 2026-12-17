@@ -3067,7 +3067,27 @@ async function areaRefresh() {
     ? `${areaList.length} area${areaList.length > 1 ? 's' : ''} · ${Math.round(km2).toLocaleString()} km² · `
       + `${mb >= 1 ? Math.round(mb) : mb >= 0.1 ? mb.toFixed(1) : '<0.1'} MB on this computer`
     : 'None on this computer yet.';
-  $('arealist').replaceChildren(...s.areas.map(a => {
+  const bad = e => { $('areajob').textContent = e.message; $('areajob').style.color = '#ff8a80'; };
+  const unfinished = (s.unfinished || []).map(u => {   // stopped while its heights came in: goes on from there
+    const [w, so, e, n] = u.bbox, row = document.createElement('div'), name = document.createElement('span');
+    row.className = 'ds';
+    name.textContent = `${u.name} · ${u.km2} km² · ${Math.floor(100 * u.done / u.total)} % here`;
+    name.title = `${u.name}: the download was stopped, ${u.done} of ${u.total} parts are here. Not used yet. ▶ goes on.`;
+    const btn = (txt, title, fn) => { const x = document.createElement('button'); x.textContent = txt; x.title = title; x.onclick = fn; return x; };
+    const go = btn('▶', 'Go on with this download', async () => {
+      try { await areaPostJson({ op: 'resume', id: u.id }); } catch (err) { bad(err); return; }
+      areaWas = 'running'; areaRefresh();
+    });
+    go.disabled = busy || s.fake;
+    row.append(name, go, btn('⌖', 'Show it on the map', () => map.fitBounds([[so, w], [n, e]], { padding: [20, 20] })),
+      btn('✕', 'Remove what came of it', async () => {
+        if (!confirm(`Remove the unfinished download "${u.name}"?`)) return;
+        try { await areaPostJson({ op: 'remove', id: u.id }); } catch (err) { bad(err); return; }
+        areaRefresh();
+      }));
+    return row;
+  });
+  $('arealist').replaceChildren(...unfinished, ...s.areas.map(a => {
     const [w, so, e, n] = a.bbox, b = L.latLngBounds([so, w], [n, e]);
     const row = document.createElement('div'); row.className = 'ds'; row.dataset.id = a.id;
     row.onmouseenter = () => areaHighlight(a.id, true);
@@ -3103,8 +3123,8 @@ async function areaRefresh() {
   $('areamission').title = s.fake ? 'Not with --fake-obstacles (made-up data)' : "A box around home and the mission's route, 500 m more on every side";
   $('areastop').style.display = busy ? '' : 'none';
   if (busy) $('areajob').textContent = areaJobText(j);
-  else if (j.state === 'error' && areaWas === 'running') $('areajob').textContent = 'Not downloaded: ' + j.error;
-  else if (j.state === 'idle' && areaWas === 'running') $('areajob').textContent = 'Stopped: nothing was kept.';
+  else if (j.state === 'error' && areaWas === 'running') $('areajob').textContent = 'Not downloaded: ' + j.error + (j.note ? '\n' + j.note : '');
+  else if (j.state === 'idle' && areaWas === 'running') $('areajob').textContent = 'Stopped' + (j.note ? ': ' + j.note : ': nothing had come yet.');
   else if (j.state === 'done' && areaWas === 'running') {
     $('areajob').textContent = `Done: "${j.name}".` + (j.new ? ' Checks inside it no longer ask Earth Engine.' : '') + (j.note ? '\n' + j.note : '');
     updateEstimate();
@@ -3135,7 +3155,7 @@ async function areaChoose(b, name) {   // show the box and what downloading it m
   catch (err) { $('areajob').textContent = 'This box: ' + err.message; $('areajob').style.color = '#ff8a80'; return; }
   areaPending = e.bbox;
   $('areaest').textContent = `${e.km2} km²: Open Buildings every ${e.step_m} m and ground heights, `
-    + `about ${e.mb} MB before compression, ${e.requests.toLocaleString()} Earth Engine requests. Then the building outlines, from Google's files or Earth Engine, whichever is faster.`;
+    + `about ${e.mb} MB on this computer, ${e.requests.toLocaleString()} Earth Engine requests. Then the building outlines, from Google's files or Earth Engine, whichever is faster.`;
   $('areaname').value = name;
   $('areaform').style.display = 'block';
   $('areajob').textContent = 'Check the orange box on the map, then Download.';

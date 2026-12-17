@@ -1,4 +1,5 @@
 """Downloaded areas (areas.py): the same maxima as Earth Engine, no Earth Engine for what they cover."""
+import contextlib
 import json
 import math
 import os
@@ -257,50 +258,74 @@ class AreaTest(unittest.TestCase):
 
     # ------------------------------------------------------------ download: tiles put together right
     def test_download_puts_the_tiles_together(self):
-        def value(lon, lat):   # a different number for every pixel, from its centre
-            return (np.round((lon + 58.5) * 1e4) + 3 * np.round((lat + 34.6) * 1e4)).astype(np.int64) % 30000
-
-        class Img:
-            def __init__(self, name=None):
-                self.name = name
-
-            def __getattr__(self, attr):   # unmask, multiply, round, max, min, toInt16, toFloat
-                return lambda *a, **k: self
-
-            def rename(self, name):
-                return Img(name)
-
-        def compute(req):
-            g = req["grid"]
-            w, h = g["dimensions"]["width"], g["dimensions"]["height"]
-            t = g["affineTransform"]
-            cc, rr = np.meshgrid(np.arange(w), np.arange(h))
-            lon = t["translateX"] + (cc + 0.5) * t["scaleX"]
-            lat = t["translateY"] + (rr + 0.5) * t["scaleY"]
-            name = req["expression"].name
-            out = np.zeros((h, w), dtype=[(name, "f4" if name == "ground" else "i2")])
-            out[name] = value(lon, lat) if name == "ob" else 12.5
-            return out
-        fake_ee = type(sys)("ee")
-        fake_ee.data = type(sys)("ee.data")
-        fake_ee.data.computePixels = compute
-        fake_ee.Reducer = type(sys)("ee.Reducer")
-        fake_ee.Reducer.max = lambda: "max"
         box = (-58.44, -34.58, -58.43, -34.57)
-        with patch.dict(sys.modules, {"ee": fake_ee}), patch.object(areas, "TILE", 70), \
-             patch.object(analysis, "layers", lambda: (None, Img(), Img())):
+        with google() as asked, patch.object(areas, "TILE", 70):
             steps = []
-            area_id = areas.download(box, "tiles", progress=lambda d, t: steps.append((d, t)))
+            area_id = begin(box, "tiles")
+            areas.download(area_id, progress=lambda *a: steps.append(a))
             a = areas.load(area_id)
             h, w = a.ob.shape
             self.assertGreater(len(areas.tiles(w, h)), 4)   # several tiles, edges not whole
-        cc, rr = np.meshgrid(np.arange(w), np.arange(h))
-        expect = value(a.lon0 + (cc + 0.5) * a.dlon, a.lat1 - (rr + 0.5) * a.dlat)
-        self.assertTrue((a.ob == expect).all())
-        self.assertTrue(np.all(a.g == 12.5))
-        self.assertEqual(steps[-1][0], steps[-1][1])
+            self.assertEqual(len(asked), areas.estimate(box)["requests"])
+        self.check_grid(a)
+        self.assertEqual((steps[-2][0], steps[-1]), (steps[-2][1], (0, 0, "save")))
         meta = json.loads((areas.DIR / f"{area_id}.json").read_text())
-        self.assertEqual((meta["name"], meta["ground"]), ("tiles", analysis.GROUND))
+        self.assertEqual((meta["name"], meta["ground"], meta["with_data"]), ("tiles", analysis.GROUND, h * w))
+        self.assertEqual([p.name for p in areas.DIR.glob("*.tmp*")], [])
+
+    def check_grid(self, a):
+        h, w = a.ob.shape
+        cc, rr = np.meshgrid(np.arange(w), np.arange(h))
+        self.assertTrue((a.ob == pixel(a.lon0 + (cc + 0.5) * a.dlon, a.lat1 - (rr + 0.5) * a.dlat)).all())
+        self.assertTrue(np.all(a.g == 12.5))
+
+
+def pixel(lon, lat):   # a different number for every pixel, from its centre
+    return (np.round((lon + 58.5) * 1e4) + 3 * np.round((lat + 34.6) * 1e4)).astype(np.int64) % 30000
+
+
+def begin(box, name, ground=None):
+    """What areas.start() does before its thread."""
+    area_id = os.urandom(6).hex()
+    areas.DIR.mkdir(parents=True, exist_ok=True)
+    areas.Unfinished(area_id, areas.check_bbox(box), name, ground or analysis.GROUND).close()
+    return area_id
+
+
+@contextlib.contextmanager
+def google(before=lambda n: None, value=pixel):
+    """A made-up Earth Engine for areas.download(): gives the list of what it was asked for. before(n): called
+    before the n-th answer."""
+    asked = []
+
+    class Img:
+        def __init__(self, name=None):
+            self.name = name
+
+        def __getattr__(self, attr):   # unmask, multiply, round, max, min, toInt32, toFloat
+            return lambda *a, **k: self
+
+        def rename(self, name):
+            return Img(name)
+
+    def compute(req):
+        g, name = req["grid"], req["expression"].name
+        w, h, t = g["dimensions"]["width"], g["dimensions"]["height"], g["affineTransform"]
+        asked.append((name, t["translateX"], t["translateY"]))
+        before(len(asked))
+        cc, rr = np.meshgrid(np.arange(w), np.arange(h))
+        lon = t["translateX"] + (cc + 0.5) * t["scaleX"]
+        lat = t["translateY"] + (rr + 0.5) * t["scaleY"]
+        out = np.zeros((h, w), dtype=[(name, "f4" if name == "ground" else "i4")])
+        out[name] = value(lon, lat) if name == "ob" else 12.5
+        return out
+    fake = type(sys)("ee")
+    fake.data = type(sys)("ee.data")
+    fake.data.computePixels = compute
+    fake.Reducer = type(sys)("ee.Reducer")
+    fake.Reducer.max = lambda: "max"
+    with patch.dict(sys.modules, {"ee": fake}), patch.object(analysis, "layers", lambda: (None, Img(), Img())):
+        yield asked
 
 
 if __name__ == "__main__":
