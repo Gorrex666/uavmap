@@ -62,8 +62,7 @@ def windows_program(p, folder):
     """Windows: the Windows builds of kp_live, wherever the usual places have them.
 
     The setting as it is first, then kp_live-avx2.exe (faster; exits with code 3 on a processor without AVX2)
-    or kp_live.exe next to it, in the Kepyur folder, the ones the installer brings (BUNDLED), and in
-    Downloads\\kepyur / kepyur of the user's folder."""
+    or kp_live.exe next to it, in the Kepyur folder, then the ones the installer brings (BUNDLED). Nowhere else."""
     avx2 = p.name.endswith("-avx2.exe")
     if p.is_file() and not (avx2 and NO_AVX2):
         return p
@@ -71,8 +70,7 @@ def windows_program(p, folder):
     names = ([] if NO_AVX2 else [stem + "-avx2.exe"]) + [stem + ".exe"]
     if stem != "kp_live":
         names += ([] if NO_AVX2 else ["kp_live-avx2.exe"]) + ["kp_live.exe"]
-    home = Path(os.path.expanduser("~"))
-    for d in dict.fromkeys((p.parent, folder, BUNDLED, home / "Downloads" / "kepyur", home / "kepyur")):
+    for d in dict.fromkeys((p.parent, folder, BUNDLED)):
         for n in names:
             if (d / n).is_file():
                 return d / n
