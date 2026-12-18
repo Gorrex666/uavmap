@@ -12,6 +12,11 @@ The 32-bit version can use at most 2 GB of memory on 32-bit Windows (4 GB on 64-
 
 ### New in VERSION
 
+- **Clearer video settings:** Resolution, Frame skip, Max FPS, Size, Fast decoder, Level fix... Hover over a name to see what it does.
+- **Quality in MS/s** (million samples a second): 40 (new, the sharpest, USB 3 only), 20, 10 (half the CPU), 5 (may not lock).
+
+### New in 0.597
+
 - **kp_live always stops** when you turn the camera off or close the app. A copy left running from before is closed on Linux too.
 - The manual has an FPV video part: the drone's video transmitter, the Wi-Fi card, Zadig on Windows, the Video receiver window, and settings for a slow computer.
 
