@@ -153,7 +153,7 @@ in controlled airspace.
 
 Before you go, with internet:
 
-1. Open each mission you will fly. It is then in **Saved missions** and opens without internet.
+1. Open each mission you will fly. It is then in **Saved** (Mission section) and opens without internet.
    (Made it on the map? Save it first, then open the file.)
    **Clear all** removes everything in that list. Your mission files stay.
 2. Outside the city building data: **Building data > This mission's area > Download**. New
@@ -208,7 +208,7 @@ Most are in **All settings (config.ini)**, at the bottom of the left panel. Chan
 | No home altitude | Type it in **Home m ASL** |
 | STALE | No new position for 10 seconds: do not trust the map |
 | !ERR | INAV refuses to arm: look at the OSD |
-| No camera button | kp_live not found: **Video receiver…** > Kepyur folder and kp_live. Linux: `sh packaging/linux/2video_setup.sh check` |
+| No camera button | kp_live not found: **Video receiver…** > **Kepyur folder** and **Program**. Linux: `sh packaging/linux/2video_setup.sh check` |
 | Video: "permission denied" | Windows: give the card WinUSB with Zadig. Linux: `sh packaging/linux/2video_setup.sh`. Then unplug and plug it in |
 | Video: no picture, or snow | Channel in MHz must match the VTX; card in a blue USB 3 port |
 | Video breaks up | Settings for a slow computer, above. Close other programs |

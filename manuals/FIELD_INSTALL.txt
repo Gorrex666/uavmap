@@ -1,9 +1,9 @@
 UAVMAP: FIELD NOTEBOOK INSTALLATION (Linux Mint)
 
 ON THIS PC (where the app already works), with internet
-  1. Start the app once (icon or ./run.sh), wait for "City map tiles ready"
-     in the terminal, and load the missions you will fly
-     (each one is checked as soon as you choose the file).
+  1. Start the app once (icon or ./run.sh). If the terminal says "Drawing
+     ... city map tiles", wait for "City map tiles ready". Then load the
+     missions you will fly (each one is checked as soon as you choose it).
      Flying outside the city data? Download the area too: Building data >
      This mission's area > Download. Then stop the app (Ctrl+C).
   2. Pack everything:

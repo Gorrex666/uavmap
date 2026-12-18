@@ -90,8 +90,8 @@ C. Keep this file open, or print it:
 
 4. OPTIONAL TEST 3: MWP AT THE SAME TIME
 -------------------------------------------------------------------------
-4.1 With the app still on Radio over WiFi: tick "Also send to mwp on
-    UDP port" 3000.
+4.1 With the app still on Radio over WiFi: tick "Also send to mwp, UDP
+    port" (3000).
 4.2 In a terminal:
       mwp -d udp://:3000 -a --no-poll
     In mwp choose CRSF. mwp should show the UAV like before.

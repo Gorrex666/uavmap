@@ -193,7 +193,7 @@ All Python files except `app.py` (which starts the program and puts `lib/` on th
   kp_live-avx2.exe / kp_live.exe (bundled: `packaging/windows/kepyur`, built from Kepyur GPL-2.0 with the patches there; `BUNDLED`),
   kp_live.exe does the USB 3 switch, no console window. A failure: one short line in the terminal (`cause()`), the same
   one again only after `SAME_S` (5 min), the rest in the session log; no error text in the HUD (the user's choice).
-  Linux: `card()` finds the three TP-Link cards (`CARDS`, also in 2video_setup.sh).
+  Linux: `card()` finds the three TP-Link cards and Realtek's own ID (`CARDS`, also in 2video_setup.sh).
   test/test_video.py with `test/fake_video.py` (made-up pictures, also for trying it by hand).
 - `trace_log.py`: optional freeze/bug tracing to `logs/` (`config.ini [debug] trace`)
 - `session_log.py` (0.600): `logs/uavmap.log`, written again at each start (`start()` only after the port is taken: a
@@ -248,7 +248,8 @@ All Python files except `app.py` (which starts the program and puts `lib/` on th
   fixed number (the user's choice). The list is made when the buildings under all marks are known (0.587). Only for showing. test/test_radio_obstacles.js, test/test_building_shapes.py.
   A re-check of the same mission after an edit keeps the progress (`_sameWps`, `syncProgress()`). Waypoint markers
   sit above the home marker (zIndexOffset 850 > 800). Re-check box = `[waypoints] recheck_delay_s` (`/api/recheck_delay`).
-- `test/`: hand-run tools (fake flight, GPS rate test, radio probe), not unit tests
+- `test/`: the unit tests (`test_*.py`, `test_*.js`), and hand-run tools that are not tests (fake flight, fake video,
+  GPS rate test, radio probe, `outlines_vs_city.py`, `manual_pictures/`)
 - `paths.py`: `APP` (the app folder: app.py, static, native, demo), `LIB` (lib/: the Python files and their data) and `DATA` (everything the app writes). Never use `__file__` for data:
   the Windows build keeps data in `%LOCALAPPDATA%\uavmap`. `version.py`: the version number.
 - `packaging/windows/`: `uavmap_win.py` (entry of uavmap.exe: browser, project ID, `--sign-in`,

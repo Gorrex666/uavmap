@@ -2,7 +2,7 @@
 
 uavmap checks your route against **local building data** where you have it (exact, works
 offline) and against **Google Open Buildings 2.5D** everywhere else. Everything below is in
-the page, in the **Building data** box on the left.
+the page, in the **Building data** section of the left panel.
 
 > **Planning aid only.** Every dataset misses things (new buildings, masts, antennas, cranes,
 > wires, trees) and some heights are estimates. Always check the route yourself.
@@ -34,20 +34,20 @@ restart.
 
 **Remove** goes back to Open Buildings everywhere.
 
-**Map shows** picks what the map draws where both have buildings (saved in `config.ini`).
-It only changes the map: the route check uses **Buildings:** above it.
+**Map shows** (Map and graph section) picks what the map draws where both have buildings (saved in
+`config.ini`). It only changes the map: the route check uses **Buildings** (Route check section).
 
 **Missing heights:** where your data covers the map, Open Buildings is not used for the route
 check, so a building left out for having no height is not checked at all. The app warns when
-more than 1 in 5 buildings had no height. Then use another source, or choose **Buildings:
-highest of both** and set `inside_city = earthengine` in `config.ini [earthengine]`. With the
+more than 1 in 5 buildings had no height. Then use another source, or choose **Buildings** >
+*Highest of both* and set `inside_city = earthengine` in `config.ini [earthengine]`. With the
 normal `local`, Open Buildings is not asked inside your data, so *highest of both* alone changes
 nothing there.
 
 ## Several datasets (since 0.5)
 
 In the import form, **Use** chooses *instead of the data you have* (as before) or *added below
-the data you have*. The box then lists the datasets, highest first:
+the data you have*. The section then lists the datasets, highest first:
 
 - Each is kept on its own in `city_sources/` (data folder), and they are **merged** into the
   data the app uses (`city_buildings.sqlite`).
@@ -83,7 +83,7 @@ worked out locally, from the same images, in seconds, and also offline.
 - Open Buildings every 4 m (Earth Engine reads it at 2 m and keeps the highest value of each
   4 m pixel, so a downloaded area is never lower than Earth Engine), ground heights every 25 m.
 - Rays and route samples inside an area skip Earth Engine; the rest still use it. The time
-  estimate under the precision menu counts them.
+  estimate under **Line of sight** (Route check section) counts them.
 - Areas downloaded with one ground model (FABDEM or Copernicus) are not used with the other.
 - **Downloaded areas on the map** (switch under *Map shows*, `config.ini [map] show_areas`) draws
   them as dashed boxes with their names: hover a name for its details, click it to zoom.
@@ -187,7 +187,7 @@ non-commercial data (GlobalBuildingAtlas heights, FABDEM ground) must not be use
   open it in [QGIS](https://qgis.org/), right-click the layer → Export → Save Features As →
   Format *GeoJSON*, CRS *EPSG:4326* → then import that file.
 - **Several sources together**: import them one by one with **Use: added below the data you
-  have** (see below). Or merge them in QGIS (Vector → Data Management Tools → Merge Vector
+  have** (see above). Or merge them in QGIS (Vector → Data Management Tools → Merge Vector
   Layers), export as above, and import the result.
 - **Height in another field**: rename the field to `height` in QGIS (or in the file).
 

@@ -173,8 +173,9 @@ SECTIONS = [
     ], [
         ("live_refresh_ms", "1000", "Time between requests to each network, in ms, counted from the start of "
          "each request (one at a time, so a slow answer never means two at once): 1000 = the fastest their rules "
-         "allow (1 request a second each). The second network starts half this time after the first, so with "
-         "both the map gets a new answer about every 0.5 s. 1000 or more. One request for all open tabs."),
+         "allow (1 request a second each); adsb.lol and opensky are asked less often, so their daily limit lasts "
+         "(see sources). The networks start a share of this time apart, so their answers do not all come at "
+         "once. 1000 or more. One request for all open tabs."),
         ("refresh_ms", "250", "How often the page asks the app for aircraft, in ms (local, cheap). 250 or "
          "more."),
         ("timeout_ms", "3000", "How long to wait for an answer from a network, in ms."),

@@ -98,8 +98,8 @@ aircraft change with every metre even when the view from home does not.
 
 ## The page's "lost below" / "full signal from" lines
 
-The page tests lower altitudes than planned with the same rays (`linkFloor()` searches from
-the ground up). Rays chosen for the planned altitude were tested lower down
+The page tests lower altitudes than planned with the same rays (`Link.floor()` in `app.js` searches
+from the ground up). Rays chosen for the planned altitude were tested lower down
 ([v0.5/prototypes/adaptive_low.py](v0.5/prototypes/adaptive_low.py)):
 
 | Planned | Rays chosen for | Tested at | Rays | Worst optimistic |
@@ -110,17 +110,19 @@ the ground up). Rays chosen for the planned altitude were tested lower down
 | 120 m | 60 m | 60 m | 100% | 0.0 dB |
 
 So: choose rays for `planned altitude - adaptive_alt_margin_m` (default 50 m), so the
-lines stay right down to that height. Below it, the page draws the lines dashed/grey with
-"approximate below N m". With a low plan, that margin brings back every ray, which is right.
+lines stay right down to that height. Below it they are approximate, and the check's details
+say so ("exact down to N m below the planned altitude"). With a low plan, that margin brings
+back every ray, which is right.
 
-## How the app uses it now (0.599)
+## How the app uses it now (0.600)
 
 - **Automatic** (the normal precision): a ray every 2 m of route and a height every 5 m along each
   ray, on any route up to 100 km. Adaptive rays leave out the ones no building can reach, so the
   precision stays the same with less work. Only a very large check spreads its rays a little
   (the page says so: "rays every N m").
 - **Custom**: your own numbers in `config.ini [custom_preset]`, with its own adaptive settings.
-- The line under the precision menu shows the real number of rays and the time it should take.
+- The lines under **Line of sight** (Route check section) show the real number of rays and the
+  time it should take.
 - Altitude per point comes from the mission (metres above sea level), home height from the ground
   plus 2 m. Changing the planned altitude or home gives another set of rays.
 - Choosing the rays is one pass along the route, in the fast library: well under a second.

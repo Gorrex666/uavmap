@@ -36,7 +36,8 @@ Linux
 
 Windows
   - Run the setup file. Run a newer one to update: settings and data stay.
-  - The Start menu has uavmap, the Earth Engine sign-in and the data folder.
+  - The Start menu has uavmap, the Earth Engine sign-in, Share areas and the
+    data folder.
   - Uninstalling deletes everything uavmap made: settings, city data, missions,
     recordings and downloaded areas.
 
@@ -225,7 +226,8 @@ the other.
   UNSAFE       below it somewhere
   INCOMPLETE   no data at some points: those were not checked
 
-Below the result there is a list with the worst point of each leg that is not OK.
+Under the result, "Details of the check" has the worst point of each leg that is
+not OK.
 Changing the margin, the home height or the altitude menu shows the new result at
 once, without a new check.
 
@@ -254,8 +256,8 @@ Precision menu (Route check section)
   Custom      your own numbers, [custom_preset]. Above 5 m the page marks the
               result "below 5 m"
 The page remembers your choice for the next start.
-The line under the menu shows the route length, the rays and the time it should
-take on this computer. Untick "Line of sight" for the route check alone;
+The lines under "Line of sight" show the route length, the rays and the time it
+should take on this computer. Untick "Line of sight" for the route check alone;
 "Calculate now" works it out later.
 
 The radio link is an estimate from the distance and the buildings in the way. The
@@ -401,7 +403,7 @@ Graph
   - Red: what is right under the route, 1 m to each side.
   - Orange ("alert level"): the highest thing within 20 m, plus the margin.
   - Dotted grey: the link is lost below it. Dashed grey: full signal above it. If
-    a line is too high for the graph, the top edge says how high ("lost 320 m").
+    a line is too high for the graph, the top edge says how high ("lost ↑320 m").
   - Your drone is drawn when it is within 30 m of the route.
   - Move the mouse over it for all the numbers. Click to go there on the map.
 
@@ -555,7 +557,7 @@ with kp_live.exe):
   - Replay: Telemetry section > From = Replay a recording. The mission opens by
     itself. The bar at the bottom of the map has play, speed (1 to 16x) and the
     timeline: red mark = armed, green = disarmed.
-  - The page says "REPLAY - not live". Choose your radio again when you finish.
+  - The page says "REPLAY · not live". Choose your radio again when you finish.
   - To delete one, delete its file in recordings/.
   - "Load demo flight": 5 minutes over Palermo. Its mission is in the controlled
     airspace of Aeroparque: do not fly it.
