@@ -1,4 +1,4 @@
-UAVMAP: THE DETAILS (version 0.599)
+UAVMAP: THE DETAILS (version 0.600)
 
 You do not need this to use the app. The manual is MANUAL.md, in this folder
 (short, with pictures). Look here when you want to know exactly how something works.
@@ -6,7 +6,7 @@ You do not need this to use the app. The manual is MANUAL.md, in this folder
 Planning aid only, not collision avoidance. See 19, LIMITS.
 
    1  Install, update, start        11  Next waypoint card and target
-   2  Where things are kept         12  Telemetry from the radio
+   2  Where things are kept         12  Telemetry
    3  Earth Engine                  13  Flight panel
    4  Building data                 14  Recordings and replay
    5  Ground heights                15  Aircraft (ADS-B)
@@ -43,7 +43,14 @@ Windows
 Computer: Linux 64-bit or Windows 10/11, processor from about 2006 on (SSE3),
 2 GB of memory (4 GB for long line of sight checks). No graphics card needed.
 
-The page is http://127.0.0.1:8766. Only one copy can run at a time.
+The page is http://127.0.0.1:8766. Only one copy can run at a time: a second
+one stops at once and says so ("Port 8766 is in use").
+
+FPV video on Linux, once, with the card plugged in (see 13):
+  sh packaging/linux/2video_setup.sh          set it up (asks for your password)
+  sh packaging/linux/2video_setup.sh check    what is ready and what is missing
+  sh packaging/linux/2video_setup.sh undo     the card is a normal Wi-Fi card again
+The installer offers it too (step 6/7).
 
 Start options (./run.sh OPTION, or uavmap.exe OPTION):
   --source usb | udp | replay   where telemetry comes from
@@ -80,10 +87,19 @@ Your data. Linux: the app folder (~/uavmap). Windows: Start menu > uavmap data f
   city_ground_fabdem.npz    ground heights of the city
   city_edges-*.bin, city_tiles/   made by the app to be faster
   timing.json               how fast this computer is, for the time estimate
-  logs/                     only if you turn on [debug] trace
+  logs/uavmap.log           what happened in this session: errors of the app and
+                            of the page, what kp_live said. Written again at each
+                            start. Send it with a bug report
+  logs/                     also kp_live.log, and trace files if you turn on
+                            [debug] trace
 
-To check everything again from zero: "Clear all", next to Saved missions in the
-left panel. It asks first and says how much space comes free. It removes every
+The left panel has seven sections: Mission, Home and heights, Route check,
+Telemetry, Map and graph, Building data, All settings (config.ini). Click a title
+to fold or open it; the page remembers. A folded one shows its main value in the
+title (the home, the margin and radio, the telemetry state...).
+
+To check everything again from zero: "Clear all", next to Saved in the Mission
+section. It asks first and says how much space comes free. It removes every
 saved mission and line of sight on this computer. A mission that you never saved
 as a file is lost. Your mission files, recordings, city data, downloaded areas
 and settings stay, and so does the mission on the map.
@@ -110,7 +126,7 @@ More: manuals/EARTH_ENGINE.md
 
 4. BUILDING DATA
 
-The menu "Buildings:" chooses what the check uses:
+The menu "Buildings" (Route check section) chooses what the check uses:
 
   City data (normal)     inside the city data: city data
                          at its edge: the highest of both
@@ -123,7 +139,7 @@ Important: inside the city data the app does not ask for Open Buildings. There,
 INCOMPLETE. To really compare the two inside the city, set
 [earthengine] inside_city = earthengine (slower, needs internet).
 
-The box "Building data" in the page:
+The section "Building data" in the left panel:
   Import file...        a .zip (shapefile or GeoJSON) or .geojson, in GPS
                         coordinates. The app finds the height field and you
                         confirm. "Use": instead of your data, or below it
@@ -132,7 +148,6 @@ The box "Building data" in the page:
                         the order, the cross removes one
   Remove                back to Open Buildings only. The file stays in the data
                         folder as city_buildings.sqlite.bak
-  Map shows             only what the map draws, not what is checked
   Downloaded areas      Open Buildings and ground heights for a box, kept on
                         this computer: checks there need no Earth Engine, and
                         work offline. "This mission's area" is home and route
@@ -150,6 +165,8 @@ The box "Building data" in the page:
                         A large area: from Google's files, also without Earth
                         Engine. A small one: from Earth Engine
                         On / off: the layers button, top right of the map
+"Map shows" (Map and graph section) is only what the map draws, not what is
+checked.
 
 Copy downloaded areas to another computer, with their outlines (Linux, Windows,
 any direction):
@@ -203,7 +220,7 @@ the other.
   - The highest building or ground within 20 m to each side counts.
   - Between two waypoints the drone is taken to fly in a straight line.
 
-  CLEAR        everywhere at least "Margin m" above it (10 m)
+  CLEAR        everywhere at least "Margin" above it (10 m)
   CAUTION      above it, but by less than the margin
   UNSAFE       below it somewhere
   INCOMPLETE   no data at some points: those were not checked
@@ -228,9 +245,9 @@ Speed
 
 For every 2 m of the route the app draws a line ("ray") from home to the drone
 and looks for what is in the way: every 5 m along it, 15 m to each side.
-The antenna at home is taken to be 2 m above "Home m ASL".
+The antenna at home is taken to be 2 m above "Home m ASL" (Home and heights).
 
-Precision menu
+Precision menu (Route check section)
   Automatic   rays every 2 m on any route up to 100 km. Fewer where no building
               can reach the line ("adaptive rays"): same precision, less work.
               Only a huge check gets rays further apart, and the page says so
@@ -293,7 +310,7 @@ How the rays are placed: manuals/ADAPTIVE_RAYS.md
 Files: INAV Configurator and mwp .mission files. The app keeps everything in the
 file it does not use (RTH, parameters, comments).
 
-The altitude menu says how to read the heights in the file:
+The menu "WP heights" (Home and heights) says how to read the heights in the file:
   Auto               as each waypoint says (normal)
   Relative to home   metres above the ground at home
   ASL                metres above sea level
@@ -327,7 +344,7 @@ Save mission
   - Nothing is sent to the drone. Load the file in INAV yourself.
 
 Special cases
-  Several missions in one file   a menu under the file chooser picks one. Save
+  Several missions in one file   "Which one", under the file chooser, picks one. Save
                                  writes the whole file
   JUMP                           checked in the order it is flown, each repeat
                                  too. An endless JUMP is checked once round
@@ -356,8 +373,8 @@ one there is:
     roof. Heights in the mission always count from the ground.
 
 INAV does not send its home, so the app takes the GPS position when the flight
-mode goes from disarmed to armed. The menu "Home" in the telemetry box:
-  first arm after power-on   as INAV normally does
+mode goes from disarmed to armed. "Home is set at" in the Telemetry section:
+  first arm                  as INAV normally does (after power-on)
   every arm                  if you set inav_reset_home = EACH_ARM
 A new battery (the mode WAIT) clears home. If the app starts when the drone is
 already armed, home is not known: set it on the map.
@@ -372,12 +389,12 @@ Map
   - Move the mouse over a building to see the height of the roof under it, from
     zoom 15: the same height as its colour. For Open Buildings from the internet,
     hold the mouse still. Click to keep the label; close it with its cross.
-  - "Show GPS coordinates" adds the position. A click copies it.
+  - "GPS coordinates at the mouse" adds the position. A click copies it.
   - Your drone: white ring, the red dot is the exact position. The line points
     where it flies; longer = faster. Grey = old data.
-  - The box "Clearance 32 m +- 15" in the panel is the live height above the
-    obstacles within 20 m. Green = enough even with the GPS error, orange = maybe
-    not, red = below. More than 20 m from the route it says OFF ROUTE.
+  - The box "Clearance 32 m" in the left panel is the live height above the
+    obstacles within 20 m. Green = at least the margin, orange = less, red =
+    below. More than 20 m from the route it says OFF ROUTE.
 
 Graph
   - Green line: your flight, with the waypoint numbers.
@@ -420,7 +437,7 @@ show it instead of the waypoints. It is not part of the mission and is not saved
 in the file.
 
 
-12. TELEMETRY FROM THE RADIO
+12. TELEMETRY
 
 The app only listens. It never sends anything to the radio or the drone.
 
@@ -430,6 +447,8 @@ USB
   - Linux: usually /dev/ttyACM0. The installer gives you permission; log out and
     in once. By hand: sudo usermod -aG dialout $USER
   - Windows: COM3 or similar (Device Manager > Ports).
+
+Choose it in the Telemetry section, "From".
 
 WiFi
   - ELRS backpack telemetry, UDP port 14550 ([telemetry] udp_port).
@@ -453,8 +472,11 @@ STALE = no new position for 10 s. Under 4 satellites the app says there is no fi
 
 13. FLIGHT PANEL
 
-Drag it by the top, resize it at the corner, fold it with the minus. The arrow
-opens it in its own window, for a second screen.
+Drag it by the top, fold it with the minus. Resize it by pulling its right edge,
+its bottom edge or the corner: it keeps its shape, only bigger or smaller. It
+does not grow past the bottom of the window. The arrow (or "Flight panel window"
+in the Telemetry section) opens it in its own window, for a second screen; that
+window can be resized the same way.
 
   - Horizon with speed (km/h) and altitude (m above sea level, from the GPS).
   - Bar at the right: climb green, sink red, full at 10 m/s. If the drone sends no
@@ -481,7 +503,14 @@ with kp_live.exe):
   - The button shows when kp_live is found: [video] kepyur_folder (~/kepyur) and
     program (build/desktop/kp_live). The app switches the card to USB 3 first if it
     came up on USB 2 (switch_usb3). kp_live's messages: logs/kp_live.log.
-  - Telemetry box > "Video receiver…" opens the settings beside the left panel.
+  - Linux: sh packaging/linux/2video_setup.sh builds kp_live in ~/kepyur and gives
+    you the card (see 1). For TP-Link Archer T4U v3, T3U, T3U Plus and other
+    RTL8812BU cards. The card then works only for video, until "undo".
+  - If the receiver stops with an error, the terminal says why in one short line
+    (for example "Wi-Fi card not found. Is it plugged in?"). The same one again
+    only after 5 minutes. The flight panel shows no error text. All of what
+    kp_live said: logs/uavmap.log.
+  - Telemetry section > "Video receiver…" opens the settings beside the left panel.
     Hover over one: a box beside the window says what it does. Save writes them to
     config.ini [video], "Save and restart" uses them at once, Start / Stop works like
     the camera button. A wrong value is refused, nothing is saved.
@@ -523,7 +552,7 @@ with kp_live.exe):
 
   - Every flight is recorded, from 30 s before arming to 10 s after disarming,
     with the mission that was open. [recording] record_flights = no stops it.
-  - Replay: Telemetry from the radio > Replay a recording. The mission opens by
+  - Replay: Telemetry section > From = Replay a recording. The mission opens by
     itself. The bar at the bottom of the map has play, speed (1 to 16x) and the
     timeline: red mark = armed, green = disarmed.
   - The page says "REPLAY - not live". Choose your radio again when you finish.
@@ -562,7 +591,8 @@ An aircraft seen by several is shown once, with its newest position.
 
 16. CONFIG.INI
 
-Edit it in the box at the bottom of the left panel, or with any text editor.
+Edit it in the section "All settings (config.ini)" at the bottom of the left
+panel, or with any text editor.
 Most settings work at once, without a restart. An update never replaces it.
 
 The end of the file has a note on every setting, with its limits. The sections:
@@ -578,6 +608,7 @@ The end of the file has a note on every setting, with its limits. The sections:
   [adsb]           aircraft
   [video]          FPV video receiver (see 13)
   [debug]          trace = yes writes what the app does to logs/, to find a problem
+                   (logs/uavmap.log is always written, see 2)
 
 Save is refused if the text has a mistake, or if the file changed meanwhile: press
 Reload and edit again. If a new version changes the order of the file, your values
@@ -597,8 +628,8 @@ manuals/FIELD_INSTALL.txt explains how to copy everything to a notebook. In shor
 
 Run these in a terminal, in the app folder.
 
-A pretend flight over WiFi. Close mwp, choose "Radio over WiFi (UDP)", open the
-mission in the app, then:
+A pretend flight over WiFi. Close mwp, choose Telemetry > From = "Radio over WiFi
+(UDP)", open the mission in the app, then:
   python3 test/fake_flight.py                  test/dummy_mission.mission, 4 min.
                                                It arms 40 m from the planned home,
                                                so you see the home move
@@ -625,8 +656,8 @@ What the radio sends over WiFi: test/WIFI_TEST.txt
   - Open Buildings is an estimate, and never more than 100 m high.
   - Inside the city data, Open Buildings is not checked (see 4).
   - Home to waypoint 1, the last waypoint to home, and RTH are not checked.
-  - The live height is the GPS height. It was 15 m wrong in a real flight: keep
-    "UAV GPS altitude error" at 15 or more.
+  - The live height is the GPS height. It was 15 m wrong in a real flight. The
+    margin has to cover that too: 10 m is the default, use more if you can.
   - The live clearance works only within 20 m of the route.
   - The radio link is an estimate, not a promise.
 

@@ -1,4 +1,11 @@
-import json, random, math, subprocess, os
+# Made-up buildings and a mission for the manual's pictures (manuals/img). Writes, in the current folder:
+#   city.geojson     made-up buildings, about 26,000
+#   example.mission  five waypoints over them
+# Then import the buildings into a separate data folder, so nothing lands in the repository:
+#   mkdir -p /tmp/pics && cd /tmp/pics && python3 ~/uavmap/test/manual_pictures/make_city.py
+#   UAVMAP_DATA=/tmp/pics/data ~/uavmap/.venv/bin/python ~/uavmap/lib/build_city.py city.geojson --source "Example city (made-up buildings)"
+# and take the pictures with pics.js (how: at its top).
+import json, random, math
 random.seed(7); feats=[]; lat0, lon0, n = -34.645, -58.490, 170
 for i in range(n):
     for j in range(n):

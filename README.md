@@ -11,7 +11,7 @@ live on the map. Made for Buenos Aires; works in other places that have building
 - **Checks the route** of an INAV / mwp `.mission` file: CLEAR, CAUTION, UNSAFE or INCOMPLETE, with the worst point of each leg.
 - **Radio link:** line of sight and estimated signal from home, along the whole route.
 - **Live telemetry** straight from an EdgeTX / ELRS radio, by USB or WiFi. It only listens.
-- **FPV video** in the telemetry panel: analog 5.8 GHz, with a Wi-Fi card as the receiver (Kepyur's kp_live, included in the Windows installer).
+- **FPV video** in the telemetry panel: analog 5.8 GHz, with a Wi-Fi card as the receiver (Kepyur's kp_live: included in the Windows installer; on Linux the installer offers to set up the card).
 - **Mission editor:** double-click the map to start a mission, drag the waypoints, save the file.
 - **Records your flights** and replays them.
 - **Works offline** for missions already checked, and for new ones inside the city data or a downloaded area.
@@ -45,7 +45,7 @@ Help: [manuals/EARTH_ENGINE.md](manuals/EARTH_ENGINE.md)
 
 Click the **uavmap** icon. The page opens at http://127.0.0.1:8766.
 
-No radio? Press **Load demo flight**, at the bottom of the left panel.
+No radio? Press **Load demo flight**, in the **Telemetry** section of the left panel.
 
 ## More
 

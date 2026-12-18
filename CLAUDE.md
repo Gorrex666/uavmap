@@ -6,13 +6,14 @@ live CRSF telemetry straight from an EdgeTX/ELRS radio. Made for Buenos Aires.
 User docs: README.md (GitHub page: short, essentials only, the user's choice, stays at the top); all manuals and text docs
 in `manuals/` (the user's choice): MANUAL.md (the manual, for people who
 don't like to read: pictures, small tables, few words; keep it that way), DETAILS.txt (everything, was README.txt:
-new details go here), FIELD_INSTALL.txt, EARTH_ENGINE.md, BUILDING_DATA.md, ADAPTIVE_RAYS.md, v0.5/ (the 0.5 plan and prototypes). Pictures in manuals/img: the app with made-up buildings and test/fake_flight.py;
-take them again when the screen changes.
+new details go here), FIELD_INSTALL.txt, EARTH_ENGINE.md, BUILDING_DATA.md, ADAPTIVE_RAYS.md, v0.5/ (the 0.5 plan and prototypes). Pictures in manuals/img: the app with made-up buildings and test/fake_flight.py, made by
+`test/manual_pictures/` (`make_city.py`, then `pics.js`; how: at their top); take them again when the screen changes.
 
 ## Run and test
 
 - Install from nothing (users): `wget -qO- https://raw.githubusercontent.com/Gorrex666/uavmap/main/packaging/linux/1install.sh | sh`
-  (clones or updates ~/uavmap, then runs it; `packaging/linux/1install.sh`: keep it working both piped and inside a folder; it finds the app two folders up. `1pack.sh`, `install_launcher.sh` and the CI's `check-install.sh` are there too).
+  (clones or updates ~/uavmap, then runs it; `packaging/linux/1install.sh`: keep it working both piped and inside a folder; it finds the app two folders up. `1pack.sh`, `install_launcher.sh` and the CI's `check-install.sh` are there too; `2video_setup.sh` (0.600: setup, `check`,
+  `undo`; builds kp_live in ~/kepyur and gives the user the RTL8812BU card; offered by 1install.sh step 6/7; test/test_video_setup.py).
   The Earth Engine project ID lives in `config.ini [earthengine] project`, picked up without restart.
 - Setup: `python3 -m venv .venv && .venv/bin/pip install earthengine-api shapely pyshp pillow numpy`
 - No accounts, no radio: `.venv/bin/python app.py --fake-obstacles --demo`, then open http://127.0.0.1:8766
@@ -110,7 +111,7 @@ All Python files except `app.py` (which starts the program and puts `lib/` on th
   `city.py`: queries on it and map tiles (one read-only connection per thread, closed by `weakref.finalize` when
   the thread ends: each web request is a thread). Queries go through `_Conn` / `_Rows`: `City.close()` waits for the one that runs
   (closing a file that is being read crashes Python) and a closed City never opens its file again; `outlines._shut()` for areas. `app.py` `swap_city()` installs new data while running
-  (closes the old file first: Windows cannot replace an open file). Page: Building data box.
+  (closes the old file first: Windows cannot replace an open file). Page: Building data section.
 - `areas.py`: downloaded areas: Earth Engine's obstacle (Open Buildings on the surface model, read at `FINE_M` 2 m,
   highest of each `STEP_M` 4 m pixel kept: never lower than Earth Engine) and ground for a box, `computePixels` tiles
   through `ee_call()`, kept in `DATA/areas/<id>.npz` + `.json`. Since 0.592 the .npz is not packed and `_open()` maps its grids
@@ -121,7 +122,7 @@ All Python files except `app.py` (which starts the program and puts `lib/` on th
   that can go on (`resume()`, page: ▶). Windows does not remove a mapped file: `remove()`, `unlink()` (gc). `los_bins()` / `route()` sample them like
   Earth Engine (every `SAMPLE_M`, below one pixel: no pixel skipped), so `analysis.line_of_sight()` / `analyze()` /
   `estimate()` send only what no area holds to Earth Engine; an area is used only with the ground model it was
-  downloaded with. `/api/areas` (estimate, download job, cancel, remove); page: Building data box, switch
+  downloaded with. `/api/areas` (estimate, download job, cancel, remove); page: Building data section, switch
   `[map] show_areas` (overlay; labels take the mouse, the boxes do not). test/test_areas.py checks every pixel
   Earth Engine would count is read and nothing farther than one pixel; `python3 lib/areas.py compare MISSION`.
 - `outlines.py` (0.585, 0.591): building outlines of a downloaded area: Open Buildings v3 polygons (no heights), each with one
@@ -187,13 +188,25 @@ All Python files except `app.py` (which starts the program and puts `lib/` on th
   and altitude numbers (a black outline, `OUTLINE`, no box) and the vertical speed bar, nothing behind it, over the picture, the user's choice; the line under it
   stays and the classic style keeps the horizon's height (`fit()`): the panel does not change size). `[video]` settings in config_layout.py, read
   with los_settings.py; they become kp_live options and the `KP_*` variables of the user's patched kp_live (`command()`).
-  Settings popup beside the left panel (Telemetry box > "Video receiver…", `static/video_settings.js`): `POST /api/video`
+  Settings popup beside the left panel (Telemetry section > "Video receiver…", `static/video_settings.js`): `POST /api/video`
   `{"settings": {...}}` -> `save_settings()` checks every value (hover: `#vptip` explainer beside the popup, `tipShow()`; Receiver FPS = `picture_every` shown as rates of a 50/60 a second camera, Panel FPS limit = `max_fps`), then `los_settings.set_option()`. Windows: `program()` / `windows_program()` find
   kp_live-avx2.exe / kp_live.exe (bundled: `packaging/windows/kepyur`, built from Kepyur GPL-2.0 with the patches there; `BUNDLED`),
-  kp_live.exe does the USB 3 switch, no console window.
+  kp_live.exe does the USB 3 switch, no console window. A failure: one short line in the terminal (`cause()`), the same
+  one again only after `SAME_S` (5 min), the rest in the session log; no error text in the HUD (the user's choice).
+  Linux: `card()` finds the three TP-Link cards (`CARDS`, also in 2video_setup.sh).
   test/test_video.py with `test/fake_video.py` (made-up pictures, also for trying it by hand).
 - `trace_log.py`: optional freeze/bug tracing to `logs/` (`config.ini [debug] trace`)
+- `session_log.py` (0.600): `logs/uavmap.log`, written again at each start (`start()` only after the port is taken: a
+  second uavmap is refused before it touches any file). Everything printed (stderr marked ERROR), failed requests,
+  page errors (`/api/page_error`, from panel.js), kp_live's last words; a repeated line once with its count; `MAX_BYTES`.
+  `note()` = the log only, `error()`. test/test_session_log.py.
 - `static/`: the page (`index.html`, `app.js`, telemetry panel `panel.*`); Leaflet is vendored, don't edit it.
+  Left panel (0.600): seven `<details class="sec">` sections (Mission, Home and heights, Route check, Telemetry, Map and
+  graph, Building data, All settings (config.ini)), one `.row` a setting; `SECTIONS` in app.js keeps open / folded in
+  localStorage `uavmap-sections`, a folded one shows its main value (`hint-*`). The margin also covers the GPS height
+  error (no separate GPS error box since 0.600, the user's choice). Flight panel (HUD): pulled at the right edge, the
+  bottom or the corner it scales as a whole, same shape (`setScale()`, `opts.room()`; panel.html the same). It and the
+  graph draw only what changed (`drawn`, `parts`): keep that when adding to them.
   Next-waypoint card (app.js `showNext()`): `nextIdx` from route matching. The A button is always shown: `autoNext`
   on (orange) = on to the next waypoint once the one shown is reached (`goOn()`); off = manual, the card and scope stay
   on the chosen one (`pinIdx`) whatever the UAV does, until A (the user's choice: no other release). ◀ ▶ choose and switch

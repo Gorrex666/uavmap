@@ -29,8 +29,8 @@ SECTIONS = [
     ("performance", "line of sight: on or off, where it is worked out, adaptive rays", [[
         ("line_of_sight", "yes", "yes = work out the line of sight from home along the route with every "
          "check (rays). no = route check only (buildings and ground along the route): faster; the page "
-         "shows 'Line of sight: off' with a Calculate now button. The Line of sight box next to "
-         "Calculation precision changes this. The next check uses it, no restart."),
+         "shows 'Line of sight: off' with a Calculate now button. The Line of sight box in the page's "
+         "Route check section changes this. The next check uses it, no restart."),
         ("ray_device", "auto", "Where the rays are worked out. auto = the processor with the fast library (every "
          "installer has it; without it plain processor maths, numpy). cpu = numpy only. shapely = the method of "
          "0.45 (slow; for comparison)."),
@@ -77,10 +77,10 @@ SECTIONS = [
          "where two have buildings in the same place, only the first is drawn there. city = local data "
          "(Buenos Aires Tejido Urbano or what you imported); openbuildings = Google Open Buildings 2.5D "
          "(everywhere). Examples: 'city, openbuildings' (default), 'openbuildings', 'city', 'all' (both, "
-         "city on top). Only changes what the map draws: the route check uses 'Buildings:' in the page."),
-        ("show_areas", "no", "yes = the map shows the downloaded areas (Building data box: Open Buildings and "
+         "city on top). Only changes what the map draws: the route check uses 'Buildings' in the page (Route check)."),
+        ("show_areas", "no", "yes = the map shows the downloaded areas (Building data section: Open Buildings and "
          "ground heights kept on this computer, so checks there need no Earth Engine) as dashed boxes with their "
-         "names. Also the switch 'Downloaded areas on the map' under Map shows. While a new box is being chosen "
+         "names. Also the switch 'Downloaded areas on the map' in the page (Map and graph). While a new box is being chosen "
          "they are shown either way."),
     ], [
         ("aircraft_icon_rate", "0", "How many times a second the aircraft icons (ADS-B) are moved on the map while "
@@ -97,7 +97,7 @@ SECTIONS = [
          "waypoint already has (new ones: asl). The map always shows metres above sea level."),
         ("recheck_delay_s", "3", "Seconds after the last waypoint edit before the route and the line of "
          "sight are checked again; quick edits are checked once. 0 = right away. 0-600. "
-         "Also set with the Re-check box in the page."),
+         "Also set with Re-check in the page (Route check)."),
     ]]),
     ("telemetry", "radio connection and how fast the page follows the UAV", [[
         ("udp_port", "14550", "UDP port for the radio over WiFi (ELRS backpack). The TX12 backpack "
@@ -142,7 +142,7 @@ SECTIONS = [
     ]]),
     ("recording", "flight recordings", [[
         ("record_flights", "yes", "Save every flight (30 s before arming to 10 s after disarming) in the "
-         "recordings folder, to replay it later (Telemetry from the radio > Replay)."),
+         "recordings folder, to replay it later (Telemetry > From = Replay a recording)."),
     ]]),
     ("adsb", "aircraft from adsb.fi, adsb.lol and OpenSky on the map (information only, not for avoiding traffic)", [[
         ("enabled", "yes", "Show real aircraft from free ADS-B networks (personal, non-commercial use). The "
@@ -249,9 +249,10 @@ SECTIONS = [
          "and program below). yes = always (a message says what is wrong). no = no button. The button starts "
          "kp_live, and the video shows in every telemetry panel; the button again stops it (so does closing "
          "the app). Changes here are used at the next start."),
-        ("kepyur_folder", "~/kepyur", "The Kepyur folder (kp_live runs there)."),
+        ("kepyur_folder", "~/kepyur", "The Kepyur folder (kp_live runs there). Linux: "
+         "sh packaging/linux/2video_setup.sh builds kp_live there and sets up the card."),
         ("program", "build/desktop/kp_live", "kp_live, inside kepyur_folder (or a full path). Its messages go to "
-         "logs/kp_live.log in the app's data folder. Windows: when it is not there, kp_live-avx2.exe (faster) "
+         "logs/kp_live.log in the app's data folder (why it stopped: logs/uavmap.log). Windows: when it is not there, kp_live-avx2.exe (faster) "
          "or kp_live.exe is looked for next to it, in kepyur_folder, then the ones the installer brings "
          "(the kepyur folder in uavmap's program folder); "
          "without AVX2 in the processor it changes to kp_live.exe by itself."),
@@ -286,7 +287,7 @@ SECTIONS = [
     ("debug", "tracing problems", [[
         ("trace", "no", "yes = record what the page and the app do (edits, route checks, slow steps, errors) "
          "in logs/trace_<date>.jsonl; if the page freezes, also what it was doing. Turn on to track down "
-         "a problem. no = off (default)."),
+         "a problem. no = off (default). logs/uavmap.log, the log of the session, is always written."),
     ]]),
 ]
 
@@ -321,8 +322,8 @@ def render(values=None, extras=None, extra_sections=None):
     extras = extras or {}
     extra_sections = extra_sections or []
     out = [MARK + " Notes on every setting: README at the end of this file.",
-           "# Edit a value and save (here, or in the config.ini box at the bottom of the page's left",
-           "# panel): the app uses most settings at once, no restart. Updates never replace this file.",
+           "# Edit a value and save (here, or in 'All settings (config.ini)' at the bottom of the page's",
+           "# left panel): the app uses most settings at once, no restart. Updates never replace this file.",
            ""]
     for name, _, groups in SECTIONS:
         out.append(f"[{name}]")

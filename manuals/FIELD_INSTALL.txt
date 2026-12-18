@@ -21,6 +21,9 @@ ON THE NOTEBOOK, with internet (once)
      libraries, adds the desktop and menu icons, and sets up Earth Engine
      (only needed to analyze NEW missions on the notebook). The project ID
      comes along in config.ini; it offers the sign-in and checks it works.
+     FPV video with a USB Wi-Fi card: it offers that too (or later:
+       sh packaging/linux/2video_setup.sh    in the app folder;
+       ... check = what is missing, ... undo = a Wi-Fi card again).
   4. No mwp needed. The installer allows the radio over USB: log out and in
      once (or restart) before using it.
 
@@ -30,6 +33,8 @@ IN THE FIELD (no internet needed)
   the black background and city buildings do not.
   Clicking the icon again while it runs just opens the page.
   To stop: Ctrl+C in the terminal window.
+  Something wrong? logs/uavmap.log (in the app folder) has this session,
+  written again at each start.
 
 A WINDOWS NOTEBOOK
   Run the setup file there. Copy your downloaded areas with Share areas

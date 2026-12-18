@@ -2,8 +2,8 @@
 """Fake radio for testing uavmap at the desk: flies a mission and sends
 the telemetry the way the radio does over WiFi (CRSF frames over UDP).
 
-  1. Start the app. In the left panel: Telemetry from the radio = Radio over WiFi (UDP),
-     port 14550 (close mwp, or it holds that port).
+  1. Start the app. In the left panel, Telemetry: From = Radio over WiFi (UDP),
+     UDP port 14550 (close mwp, or it holds that port).
   2. Load the same mission in the app (Choose File: it is analyzed by itself).
      Keep "Follow UAV home" ticked. The aircraft shows on the graph when it is within
      30 m of the route (not on the legs from and back to home).

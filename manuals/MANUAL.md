@@ -1,6 +1,6 @@
 # uavmap manual
 
-For version 0.599. Short, with pictures. Every detail is in [DETAILS.txt](DETAILS.txt).
+For version 0.600. Short, with pictures. Every detail is in [DETAILS.txt](DETAILS.txt).
 
 > **Planning aid only, not collision avoidance.** Wires, masts, antennas, cranes, trees and new
 > buildings can be missing. Always check the route yourself.
@@ -18,8 +18,8 @@ For version 0.599. Short, with pictures. Every detail is in [DETAILS.txt](DETAIL
 | **3** | Your route on the map |
 | **4** | Your route from the side |
 | **5** | Next waypoint and distance |
-| **6** | Flight panel: drag it by its top, resize it at its corner |
-| **7** | Choose your radio |
+| **6** | Flight panel: drag it by its top. Pull it at a side, the bottom or the corner: it keeps its shape |
+| **7** | **Telemetry**: where the telemetry comes from (your radio) |
 | **8** | Save the mission |
 
 ## The left panel
@@ -28,29 +28,29 @@ For version 0.599. Short, with pictures. Every detail is in [DETAILS.txt](DETAIL
 |---|---|
 | <img src="img/panel-1.png" width="320" alt="Left panel, top half, numbered"> | <img src="img/panel-2.png" width="320" alt="Left panel, bottom half, numbered"> |
 
+Seven sections. Click a title to fold or open it; the app remembers. Folded, it shows its main value.
 Hover over a setting in the app: it says what it does.
 
 | Number | What it is |
 |---|---|
-| **1** | How fine the check is: Automatic, or Custom (your numbers in config.ini). The app remembers your choice. **Line of sight**: the radio check, off = faster. **Re-check**: seconds to wait after a waypoint edit |
-| **2** | Open a `.mission` file. **Saved missions**: ones checked before, they open offline. **Clear all** removes them |
-| **3** | How the mission's heights are read: Auto (the file says), above home, or above the sea |
-| **4** | **Home m ASL**: home height above the sea. **Margin m**: how high above everything counts as clear |
-| **5** | Where home is: set it on the map, back to the file's (**Reset**), or the place the drone armed (**Follow UAV home**). **Approach scope**: the zoomed view near a waypoint |
-| **6** | How wrong the drone's GPS height can be. In flight the clearance turns orange this much sooner |
-| **7** | Which building data the check uses. GPS coordinates on the map. Open Buildings on the graph, to compare |
-| **8** | Your radio (for the line of sight) |
-| **9** | Where the telemetry comes from: radio on USB, over WiFi, or a recording. Also: send it on to mwp, and which arm sets home |
-| **10** | **Telemetry in its own window**, and the **Video receiver** settings (see FPV video) |
-| **11** | Building data of your city: import a file, or remove it |
-| **12** | Download an area for flying without internet (see Fly without internet) |
-| **13** | Which buildings the map shows, and the downloaded areas on the map |
-| **14** | All the settings (config.ini): change, **Save** |
-| **15** | A recorded demo flight, to try the app |
-| **16** | Save the mission (with your edits) as a `.mission` file |
-| **17** | Hide the panel |
-
-Under the telemetry box: the summary of the check (waypoints, length, the radio result).
+| **1** | **Mission**: open a `.mission` file. **Saved**: ones checked before, they open offline. **Clear all** removes them |
+| **2** | The result of the check. **Details of the check** under it |
+| **3** | Where home is: **Set home on map**, back to the file's (**Reset**), or where the drone armed (**Follow UAV home**) |
+| **4** | **Home m ASL**: home height above the sea |
+| **5** | **WP heights**: how the mission's heights are read: Auto (as in the file), above home, or above the sea |
+| **6** | **Margin**: how high above everything counts as clear (10 m) |
+| **7** | **Buildings**: which building data the check uses |
+| **8** | **Radio**: your radio (for the line of sight) |
+| **9** | **Precision**: Automatic, or Custom (your numbers in config.ini). **Re-check**: seconds to wait after a waypoint edit. **Line of sight**: the radio check, off = faster |
+| **10** | Telemetry **From**: radio on USB, over WiFi, or a recording |
+| **11** | **Home is set at**: which arm sets home. Also: send it on to mwp |
+| **12** | **Flight panel window**, **Video receiver…** (see FPV video), **Load demo flight** |
+| **13** | **Map shows**: which buildings. Also: downloaded areas on the map, the approach scope (zoomed view near a waypoint), GPS coordinates at the mouse, Open Buildings on the graph |
+| **14** | Building data of your city: **Import file…**, or **Remove** |
+| **15** | **Downloaded areas**: for flying without internet (see Fly without internet) |
+| **16** | **All settings (config.ini)**: change, **Save**. **Reload** shows the file as it is |
+| **17** | **Save mission** (with your edits) as a `.mission` file |
+| **18** | Hide the panel |
 
 ## Check a mission
 
@@ -63,7 +63,7 @@ Press **Choose File** and pick your mission. It is checked by itself.
 | **UNSAFE** | Lower than a building or the ground |
 | **INCOMPLETE** | No data for part of the route: that part was not checked |
 
-The 10 m is the **Margin m** box.
+The 10 m is the **Margin** box. It also covers the drone's GPS height being wrong (15 m in a real flight): raise it if your GPS is poor.
 
 **Your route on the map (3):**
 
@@ -106,7 +106,7 @@ in INAV yourself.
 
 ## Fly with live telemetry
 
-1. Choose your radio in **Telemetry from the radio**:
+1. Choose your radio in **Telemetry > From**:
    - **USB:** on the radio, USB mode *Serial (VCP)*, and in EdgeTX *System > Hardware > USB-VCP =
      Telemetry Mirror*. On Windows, type its port, like `COM3`.
    - **WiFi:** ELRS backpack telemetry, port 14550. Close mwp first.
@@ -127,11 +127,11 @@ works as the 5.8 GHz receiver. Nothing is sent to the drone.
 
 | On the drone | On this computer |
 |---|---|
-| Any analog 5.8 GHz video transmitter (VTX), PAL or NTSC | TP-Link Wi-Fi card, USB ID `2357:0115`, in a **blue USB 3** port |
+| Any analog 5.8 GHz video transmitter (VTX), PAL or NTSC | TP-Link Archer T4U v3, T3U or T3U Plus (chip RTL8812BU), in a **blue USB 3** port |
 | Note its channel in MHz (A1 = 5865) | Windows: once, [Zadig](https://zadig.akeo.ie) > Options > List All Devices > the card > **WinUSB** > Replace Driver. kp_live comes with uavmap |
-| | Linux: Kepyur's kp_live in `~/kepyur` |
+| | Linux: once, `sh packaging/linux/2video_setup.sh` in the app folder (the installer offers it). `check` = what is missing, `undo` = a Wi-Fi card again |
 
-1. Telemetry box > **Video receiver…**: **Channel** = your VTX's MHz. NTSC: **Resolution** 720x484.
+1. **Telemetry > Video receiver…**: **Channel** = your VTX's MHz. NTSC: **Resolution** 720x484.
 2. Press the camera button at the top of the panel. Press it again to stop.
 
 | Video on | Video receiver… |
@@ -144,9 +144,9 @@ Hover over a setting to see what it does. Receiver FPS = what kp_live sends to u
 
 ## Replay a flight
 
-Every flight is recorded by itself. To see one: **Telemetry from the radio > Replay a recording**.
+Every flight is recorded by itself. To see one: **Telemetry > From > Replay a recording**.
 
-No radio? Press **Load demo flight**, at the bottom of the left panel. Do not fly that mission: it is
+No radio? Press **Load demo flight**, in the **Telemetry** section. Do not fly that mission: it is
 in controlled airspace.
 
 ## Fly without internet
@@ -184,7 +184,7 @@ A saved mission opens with the home it was checked with.
 
 ## Settings
 
-Most are in the **config.ini** box, at the bottom of the left panel. Change the text, press **Save**.
+Most are in **All settings (config.ini)**, at the bottom of the left panel. Change the text, press **Save**.
 
 | I want | Do this |
 |---|---|
@@ -208,10 +208,12 @@ Most are in the **config.ini** box, at the bottom of the left panel. Change the 
 | No home altitude | Type it in **Home m ASL** |
 | STALE | No new position for 10 seconds: do not trust the map |
 | !ERR | INAV refuses to arm: look at the OSD |
-| No camera button | kp_live not found: **Video receiver…** > Kepyur folder and kp_live |
-| Video: "permission denied" | Windows: give the card WinUSB with Zadig, unplug and plug it in |
+| No camera button | kp_live not found: **Video receiver…** > Kepyur folder and kp_live. Linux: `sh packaging/linux/2video_setup.sh check` |
+| Video: "permission denied" | Windows: give the card WinUSB with Zadig. Linux: `sh packaging/linux/2video_setup.sh`. Then unplug and plug it in |
 | Video: no picture, or snow | Channel in MHz must match the VTX; card in a blue USB 3 port |
 | Video breaks up | Settings for a slow computer, above. Close other programs |
+
+Something else? Look in `logs/uavmap.log` (Windows: `%LOCALAPPDATA%\uavmap\logs`): written again at each start, it has everything the terminal shows and more (failed requests, page errors, what kp_live said). Video receiver errors show one short line in the terminal.
 
 More: [EARTH_ENGINE.md](EARTH_ENGINE.md)
 
@@ -220,4 +222,4 @@ More: [EARTH_ENGINE.md](EARTH_ENGINE.md)
 - Wires, masts, antennas, cranes and trees. Buildings newer than 2021 in Buenos Aires.
 - The flight from home to waypoint 1, from the last waypoint to home, and RTH.
 - The radio link is an estimate.
-- The drone's GPS height can be 15 m wrong.
+- The drone's GPS height: it can be 15 m wrong. Keep the **Margin** big enough.
