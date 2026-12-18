@@ -489,8 +489,9 @@ with kp_live.exe):
     source link, patches and licences are in that folder too. Without AVX2 in the
     processor the app changes to kp_live.exe by itself. kp_live.exe switches the
     card to USB 3 itself. raw_io = yes tries WinUSB RAW_IO (not yet tried).
-  - Windows, before kp_live starts: a kp_live still running (a crash, another
-    window) is closed, since only one can hold the card. "permission denied
+  - Before kp_live starts (Linux and Windows): a kp_live of yours still running (a
+    crash, a terminal, another window) is closed, since only one can hold the card.
+    On Windows, "permission denied
     opening the adapter" means another program has the card, or it still has
     its Wi-Fi driver: Zadig > WinUSB, then unplug and plug it in again.
   - No card: [video] program = the full path of test/fake_video.py shows a moving

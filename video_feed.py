@@ -173,8 +173,7 @@ class Video:
                 usb3(folder, log)
             except (OSError, subprocess.SubprocessError) as e:
                 log.write(f"uavmap: USB 3 switch failed: {e}\n".encode())
-        if WINDOWS:
-            leftovers(log)
+        leftovers(log)
         log.write(("uavmap: " + " ".join(f"{k}={v}" for k, v in env.items() if k.startswith("KP_"))
                    + " " + shlex.join(argv) + "\n").encode())
         log.flush()
@@ -364,14 +363,19 @@ def _reap(proc):
 
 
 def leftovers(log):
-    """Windows: close a kp_live still running from before (a crash, another window): only one can hold the card."""
-    for name in ("kp_live-avx2.exe", "kp_live.exe"):
+    """Close a kp_live still running from before (a crash, a terminal, another app): only one can hold the card,
+    and two fight for a slow processor. Only this user's, only programs named kp_live."""
+    if WINDOWS:
+        cmds = [["taskkill", "/F", "/IM", name] for name in ("kp_live-avx2.exe", "kp_live.exe")]
+    else:
+        cmds = [["pkill", "-KILL", "-u", str(os.getuid()), "-x", "kp_live"]]
+    for cmd in cmds:
         try:
-            r = subprocess.run(["taskkill", "/F", "/IM", name], capture_output=True, timeout=10,
-                               creationflags=subprocess.CREATE_NO_WINDOW)
+            r = subprocess.run(cmd, capture_output=True, timeout=10,
+                               creationflags=subprocess.CREATE_NO_WINDOW if WINDOWS else 0)
             if r.returncode == 0:
-                log.write(f"uavmap: closed a {name} that was still running\n".encode())
-                time.sleep(0.5)   # Windows lets the card go
+                log.write(f"uavmap: closed a {cmd[-1]} that was still running\n".encode())
+                time.sleep(0.5)   # the card is let go
         except (OSError, subprocess.SubprocessError):
             pass
 
