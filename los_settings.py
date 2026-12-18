@@ -46,7 +46,7 @@ RANGES = {
     ("video", "channel_mhz"): ("num", 4900, 6100),
     ("video", "kind"): ("text", None, None),
     ("video", "picture_size"): ("text", None, None),
-    ("video", "quality"): ("choice:full|low|lowest", None, None),
+    ("video", "quality"): ("choice:max|full|low|lowest", None, None),
     ("video", "colour"): ("yesno", None, None),
     ("video", "comb_filter"): ("yesno", None, None),
     ("video", "light_decoder"): ("yesno", None, None),

@@ -8,26 +8,27 @@
   // [key, label, kind, extra]: kinds num (min, max, step), yesno, choice (options), text
   const FIELDS = [
     ['h', 'Receiver'],
-    ['channel_mhz', 'Channel (MHz)', 'num', [4900, 6100, 1], 'Of the video transmitter: 5865 = band A channel 1'],
-    ['quality', 'Quality', 'choice', [['full', 'full (20 MS/s)'], ['low', 'low (10 MS/s)'], ['lowest', 'lowest (5 MS/s)']],
-      'Samples a second the card takes in (KP_RATE). full: sharpest, the most work. low: half the work, softer. lowest: black and white only, may not lock'],
-    ['colour', 'Colour', 'yesno', null, 'Off = black and white: less work for kp_live, a quarter of the data to the page'],
-    ['comb_filter', 'Comb filter', 'yesno', null, 'Removes colour stripes (useful with quality low); some processor time'],
-    ['light_decoder', 'Light decoder', 'yesno', null, 'Less work, but the picture breaks up sooner with weak signal (KP_LITE)'],
-    ['dc_repair', 'DC repair', 'yesno', null, 'Off = kp_live --no-undc: less work, a slightly worse picture'],
-    ['antennas', 'Antennas', 'choice', [['1', '1'], ['2', '2 combined']], 'Both antennas of the card combined: more processor time'],
+    ['channel_mhz', 'Channel (MHz)', 'num', [4900, 6100, 1], 'The frequency of the drone\'s video transmitter: 5865 = band A channel 1'],
+    ['quality', 'Quality', 'choice', [['max', '40 MS/s (sharpest, USB 3)'], ['full', '20 MS/s'], ['low', '10 MS/s (half the CPU)'], ['lowest', '5 MS/s (may not lock)']],
+      'MS/s = million samples a second: how finely the card samples the signal. More = a sharper picture and more CPU. 40: only on USB 3, kp_live goes back to 20 if it cannot keep up. 5: black and white only, may give a black screen'],
+    ['colour', 'Colour', 'yesno', null, 'Off = black and white: less CPU, a quarter of the data to the page'],
+    ['comb_filter', 'Colour stripe filter', 'yesno', null, 'Removes colour stripes and crawling dots on edges (comb filter); some CPU'],
+    ['light_decoder', 'Fast decoder', 'yesno', null, 'Less CPU, but the picture breaks up sooner when the signal is weak (KP_LITE)'],
+    ['dc_repair', 'Level fix', 'yesno', null, 'Keeps the picture brightness steady (DC repair). Off = less CPU, a slightly worse picture'],
+    ['antennas', 'Antennas', 'choice', [['1', '1'], ['2', '2 combined']], 'Both antennas of the card combined: a steadier picture, more CPU'],
     ['h', 'Picture'],
-    ['picture_size', 'Picture size', 'size', null, 'PAL 720x576, NTSC 720x484. Pictures of another size are left out'],
-    ['picture_every', 'Every Nth picture', 'num', [1, 10, 1], '2 = every other picture (25 a second for PAL): less work'],
-    ['max_fps', 'Most a second', 'num', [1, 60, 1], 'Pictures a second sent to the page, at most'],
-    ['page_size', 'Size in the page', 'choice', [['half', 'half (lighter)'], ['full', 'full (sharper)']], 'half: a quarter of the data and of the browser\'s work, enough for the panel. full: sharper in a big window'],
+    ['picture_size', 'Resolution', 'size', null, 'PAL 720x576, NTSC 720x484 (as the camera sends it)'],
+    ['picture_every', 'Frame skip', 'choice', [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(n => [String(n), n === 1 ? 'none (every frame)' : n === 2 ? 'every other frame' : `keep 1 of ${n}`]),
+      'Frames kp_live leaves out: every other frame = 25 FPS for PAL, half the CPU'],
+    ['max_fps', 'Max FPS', 'num', [1, 60, 1], 'Frames a second shown in the panel, at most. Lower = less work for the browser'],
+    ['page_size', 'Size', 'choice', [['half', 'half (less CPU)'], ['full', 'full (sharper)']], 'Size of the picture in the panel. half: a quarter of the data and of the browser\'s work, enough for the panel. full: sharper in a big window'],
     ['h', 'Program'],
-    ['enabled', 'Video button', 'choice', [['auto', 'when kp_live is found'], ['yes', 'always'], ['no', 'never']], 'The camera button at the top of the flight panel'],
+    ['enabled', 'Camera button', 'choice', [['auto', 'when kp_live is found'], ['yes', 'always'], ['no', 'never']], 'The camera button at the top of the flight panel'],
     ['kepyur_folder', 'Kepyur folder', 'text', null, 'kp_live runs in this folder'],
-    ['program', 'kp_live', 'text', null, 'Inside the Kepyur folder, or a full path. Windows: the kp_live that comes with uavmap is used when this one is not there'],
-    ['extra_options', 'More options', 'text', null, 'More kp_live options, as in a terminal (like --gain 15)'],
-    ['switch_usb3', 'Switch to USB 3', 'yesno', null, 'Before starting, if the card came up on USB 2 (Linux; on Windows kp_live does it)'],
-    ['raw_io', 'WinUSB RAW_IO', 'yesno', null, 'Windows: kp_live.exe reads the card with RAW_IO (may take less processor time; not yet tried with the card)'],
+    ['program', 'Program', 'text', null, 'kp_live, inside the Kepyur folder or a full path. Windows: the kp_live that comes with uavmap is used when this one is not there'],
+    ['extra_options', 'Extra options', 'text', null, 'More kp_live options, as in a terminal (like --gain 15)'],
+    ['switch_usb3', 'Force USB 3', 'yesno', null, 'Before starting, switch the card to USB 3 if it came up on USB 2 (Linux; on Windows kp_live does it)'],
+    ['raw_io', 'Fast USB reads', 'yesno', null, 'Windows: kp_live.exe reads the card with WinUSB RAW_IO (may take less CPU; not yet tried with the card)'],
   ];
   const esc = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   function form() {
@@ -60,7 +61,7 @@
       if (key === 'h' || !(key in s)) continue;
       const el = $v('vp_' + key);
       if (kind === 'yesno') el.checked = !!s[key];
-      else el.value = kind === 'choice' && key === 'antennas' ? String(Math.round(s[key])) : s[key];
+      else el.value = kind === 'choice' && (key === 'antennas' || key === 'picture_every') ? String(Math.round(s[key])) : s[key];
     }
     filled = true;
   }
@@ -70,7 +71,7 @@
       if (key === 'h') continue;
       const el = $v('vp_' + key);
       if (kind === 'yesno') out[key] = el.checked;
-      else if (kind === 'num' || key === 'antennas') out[key] = Number(el.value);
+      else if (kind === 'num' || key === 'antennas' || key === 'picture_every') out[key] = Number(el.value);
       else out[key] = el.value.trim();
     }
     return out;
@@ -81,7 +82,7 @@
     $v('vpl_switch_usb3').style.display = $v('vpc_switch_usb3').style.display = s.windows ? 'none' : '';
     $v('vpl_raw_io').style.display = $v('vpc_raw_io').style.display = s.windows ? '' : 'none';
     const st = $v('vpstate');
-    st.textContent = s.running ? `Running: ${s.fps ?? 0} pictures a second` + (s.watchers ? '' : ' (no panel showing it)')
+    st.textContent = s.running ? `Running: ${s.fps ?? 0} FPS` + (s.watchers ? '' : ' (no panel showing it)')
       : s.error ? s.error : s.found ? 'Stopped' : `kp_live not found: ${s.program}`;
     st.className = 'vpstate ' + (s.running ? 'on' : s.error || !s.found ? 'bad' : '');
     $v('vprun').textContent = s.running ? 'Stop' : 'Start';

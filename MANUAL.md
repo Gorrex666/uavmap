@@ -101,7 +101,7 @@ works as the 5.8 GHz receiver. Nothing is sent to the drone.
 | Note its channel in MHz (A1 = 5865) | Windows: once, [Zadig](https://zadig.akeo.ie) > Options > List All Devices > the card > **WinUSB** > Replace Driver. kp_live comes with uavmap |
 | | Linux: Kepyur's kp_live in `~/kepyur` |
 
-1. Telemetry box > **Video receiver…**: **Channel** = your VTX's MHz. NTSC: **Picture size** 720x484.
+1. Telemetry box > **Video receiver…**: **Channel** = your VTX's MHz. NTSC: **Resolution** 720x484.
 2. Press the camera button at the top of the panel. Press it again to stop.
 
 | Video on | Video receiver… |
@@ -109,7 +109,7 @@ works as the 5.8 GHz receiver. Nothing is sent to the drone.
 | <img src="docs/img/video-panel.png" width="300" alt="Telemetry panel with the video"> | <img src="docs/img/video-settings.png" width="330" alt="Video receiver settings"> |
 | Speed, altitude and the climb bar stay on the picture | **Save and restart** uses the changes at once |
 
-Slow computer: **Quality** low, **Colour** off, **Light decoder** on, **DC repair** off, **Most a second** 12.
+Slow computer: **Quality** 10 MS/s, **Colour** off, **Fast decoder** on, **Level fix** off, **Frame skip** every other frame, **Max FPS** 12. MS/s = million samples a second: more is sharper and uses more CPU.
 
 ## Replay a flight
 
