@@ -90,6 +90,27 @@ in INAV yourself.
 | <img src="docs/img/card-auto.png" width="266" alt="Card in automatic"> | <img src="docs/img/card-manual.png" width="266" alt="Card in manual"> | <img src="docs/img/card-near.png" width="266" alt="Zoomed view near the waypoint"> |
 | Goes to the next waypoint by itself | Stays on the waypoint you chose with ◀ ▶ | Shows the drone over the waypoint, zoomed |
 
+## FPV video
+
+The drone's analog video, under the speed and altitude, in the telemetry panel. A Wi-Fi card
+works as the 5.8 GHz receiver. Nothing is sent to the drone.
+
+| On the drone | On this computer |
+|---|---|
+| Any analog 5.8 GHz video transmitter (VTX), PAL or NTSC | TP-Link Wi-Fi card, USB ID `2357:0115`, in a **blue USB 3** port |
+| Note its channel in MHz (A1 = 5865) | Windows: once, [Zadig](https://zadig.akeo.ie) > Options > List All Devices > the card > **WinUSB** > Replace Driver. kp_live comes with uavmap |
+| | Linux: Kepyur's kp_live in `~/kepyur` |
+
+1. Telemetry box > **Video receiver…**: **Channel** = your VTX's MHz. NTSC: **Picture size** 720x484.
+2. Press the camera button at the top of the panel. Press it again to stop.
+
+| Video on | Video receiver… |
+|---|---|
+| <img src="docs/img/video-panel.png" width="300" alt="Telemetry panel with the video"> | <img src="docs/img/video-settings.png" width="330" alt="Video receiver settings"> |
+| Speed, altitude and the climb bar stay on the picture | **Save and restart** uses the changes at once |
+
+Slow computer: **Quality** low, **Colour** off, **Light decoder** on, **DC repair** off, **Most a second** 12.
+
 ## Replay a flight
 
 Every flight is recorded by itself. To see one: **Telemetry from the radio > Replay a recording**.
@@ -156,6 +177,10 @@ Most are in the **config.ini** box, at the bottom of the left panel. Change the 
 | No home altitude | Type it in **Home m ASL** |
 | STALE | No new position for 10 seconds: do not trust the map |
 | !ERR | INAV refuses to arm: look at the OSD |
+| No camera button | kp_live not found: **Video receiver…** > Kepyur folder and kp_live |
+| Video: "permission denied" | Windows: give the card WinUSB with Zadig, unplug and plug it in |
+| Video: no picture, or snow | Channel in MHz must match the VTX; card in a blue USB 3 port |
+| Video breaks up | Settings for a slow computer, above. Close other programs |
 
 More: [docs/EARTH_ENGINE.md](docs/EARTH_ENGINE.md)
 

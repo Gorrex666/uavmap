@@ -1,6 +1,6 @@
 # uavmap version history
 
-Every version, newest first, and what it changed. Current version: **0.596** (17 Dec 2026).
+Every version, newest first, and what it changed. Current version: **0.597** (17 Dec 2026).
 
 Made on 16 Dec 2026 from the git tags, commits and release notes of this repository, and the author's development notes. Dates are Buenos Aires time. "PR" is the pull request on GitHub. For a new version: add a line to the table and a section above the last one.
 
@@ -8,7 +8,8 @@ Made on 16 Dec 2026 from the git tags, commits and release notes of this reposit
 
 | Version | Date | Main change |
 |---|---|---|
-| **0.596** | 17 Dec | Panel over the graph, clearer Windows video errors |
+| **0.597** | 17 Dec | kp_live always stops, FPV video in the manual |
+| 0.596 | 17 Dec | Panel over the graph, clearer Windows video errors |
 | 0.595 | 17 Dec | kp_live comes with the Windows installer, cleaner video display |
 | 0.594 | 17 Dec | FPV video on Windows, video settings window |
 | 0.593 | 17 Dec | FPV video in the flight panel |
@@ -57,6 +58,12 @@ Made on 16 Dec 2026 from the git tags, commits and release notes of this reposit
 ---
 
 ## December 14 to 17: speed, fixes, mission making
+
+### 0.597 (17 Dec 2026, PRs #108 to #110)
+
+- Turning the camera off, or closing the app, always ends kp_live (it is killed if it does not end by itself).
+- A kp_live left running from before is closed on Linux too before the video starts.
+- MANUAL.md: FPV video section (the drone's VTX, the card, Zadig, the settings window, settings for a slow computer).
 
 ### 0.596 (17 Dec 2026, PRs #104 to #106)
 
