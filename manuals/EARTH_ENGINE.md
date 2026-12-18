@@ -53,8 +53,8 @@ On Windows, use the Start menu item **uavmap - Earth Engine sign-in**: it signs 
 asks for the project ID if it's missing and runs the same check.
 
 `ee_setup.py` prints OK or FAILED for each dataset (Open Buildings 2.5D, Copernicus DEM,
-FABDEM) and for the query the app runs. Open Buildings only covers parts of the world
-(Africa, Latin America, South and Southeast Asia); elsewhere, import local building data
+FABDEM, Open Buildings v3 outlines) and for the query the app runs. Open Buildings only
+covers parts of the world (Africa, Latin America, South and Southeast Asia); elsewhere, import local building data
 (see [BUILDING_DATA.md](BUILDING_DATA.md)).
 
 **If something goes wrong**

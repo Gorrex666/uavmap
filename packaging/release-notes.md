@@ -12,6 +12,17 @@ The 32-bit version can use at most 2 GB of memory on 32-bit Windows (4 GB on 64-
 
 ### New in VERSION
 
+- **Clearer left panel:** seven sections that fold (Mission, Home and heights, Route check, Telemetry, Map and graph, Building data, All settings). It remembers which are open; a folded one shows its main value.
+- **Flight panel resizes either way:** pull its right edge, its bottom or the corner. It keeps its shape. Same in its own window.
+- **"UAV GPS altitude error" removed:** the margin covers it. It is 10 m by default; the GPS was 15 m wrong in a real flight, so use more if you can.
+- **Video receiver errors:** one short line in the terminal, not repeated for 5 minutes. Nothing in the flight panel.
+- **Session log:** `logs/uavmap.log`, new at each start. Send it with a bug report.
+- **Linux with a TP-Link Archer T4U v3, T3U or T3U Plus card:** run `sh packaging/linux/2video_setup.sh` once in the uavmap folder for the FPV video (`check` to see what is missing, `undo` to get Wi-Fi back). The installer offers it too.
+- **Faster:** the flight panel and the graph draw only what changed. A waypoint edit on a 57 km route: 490 -> 215 ms, same results. After an edit the radio numbers of the rays that did not change are reused: about 30% less again on a long route.
+- **Fixes:** page 1 px too high, replay bar over the flight panel, "Target 10.81 km" on two lines, all three TP-Link cards switched to USB 3, a second uavmap at once is refused, aircraft asked less often while off, the Video receiver window off screen in a narrow window, the flight panel outside the map after showing the left panel again.
+
+### New in 0.599
+
 - **Tidier program folder:** Python files in `lib/`, manuals in `manuals/`, Linux scripts in `packaging/linux/`. Unused files deleted.
 - **One launcher:** `run.sh` starts in Auto; pick Custom in the page and it is remembered.
 - **Graphics card option removed** (it was not faster).

@@ -18,7 +18,7 @@ A. Unzip the kit (puts this file and radio_probe.py in the test folder):
      ls ~/Downloads/uavmap/test/radio_probe.py
 
 B. In the app, Analyze the mission you want to use and leave it in
-   "Saved missions" (new analyses need internet; saved ones open offline).
+   the "Saved" list (new analyses need internet; saved ones open offline).
 
 C. Keep this file open, or print it:
      xdg-open ~/Downloads/uavmap/test/WIFI_TEST.txt
@@ -67,10 +67,10 @@ C. Keep this file open, or print it:
 3.1 Start uavmap (icon, or ./run.sh in its folder).
     Without internet the street map stays empty: the black background,
     city buildings and saved missions work.
-3.2 Left panel, "Telemetry from the radio":
-      Radio over WiFi (UDP), port 14550
+3.2 Left panel, section "Telemetry":
+      From = Radio over WiFi (UDP), UDP port 14550
     The status line should say "Receiving: ... frames".
-3.3 Load your saved mission (Saved missions list).
+3.3 Load your saved mission (Mission section, Saved list).
     Keep "Follow UAV home" ticked.
 3.4 Check the telemetry panel (on the map):
       - Flight mode shows (WAIT / OK), battery voltage, link quality,
@@ -82,7 +82,7 @@ C. Keep this file open, or print it:
     a few seconds, no restart.
 3.5 ARM (props off). Check:
       - The panel strip says ARMED.
-      - Left panel: "Home: UAV arm point" and the H marker moves to the UAV.
+      - Left panel, Home and heights: "Home: UAV arm point" and the H marker moves to the UAV.
       - Offline the mission cannot be re-analyzed for the new home: the
         page says so and keeps the old results. That is expected.
     DISARM.
@@ -90,8 +90,8 @@ C. Keep this file open, or print it:
 
 4. OPTIONAL TEST 3: MWP AT THE SAME TIME
 -------------------------------------------------------------------------
-4.1 With the app still on Radio over WiFi: tick "Also send to mwp on
-    UDP port" 3000.
+4.1 With the app still on Radio over WiFi: tick "Also send to mwp, UDP
+    port" (3000).
 4.2 In a terminal:
       mwp -d udp://:3000 -a --no-poll
     In mwp choose CRSF. mwp should show the UAV like before.

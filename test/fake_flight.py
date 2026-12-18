@@ -2,20 +2,19 @@
 """Fake radio for testing uavmap at the desk: flies a mission and sends
 the telemetry the way the radio does over WiFi (CRSF frames over UDP).
 
-  1. Start the app. In the left panel: Telemetry from the radio = Radio over WiFi (UDP),
-     port 14550 (close mwp, or it holds that port).
+  1. Start the app. In the left panel, Telemetry: From = Radio over WiFi (UDP),
+     UDP port 14550 (close mwp, or it holds that port).
   2. Load the same mission in the app (Choose File: it is analyzed by itself).
      Keep "Follow UAV home" ticked. The aircraft shows on the graph when it is within
      30 m of the route (not on the legs from and back to home).
   3. In a terminal:  python3 test/fake_flight.py
 
-Missions: test/dummy_mission.mission (short, 1.5 km) or, with
-  --mission test/dummy_mission_south.mission, a 14 km loop over the south of the city.
+Missions: test/dummy_mission.mission (short, 1.5 km), demo/demo_flight.mission (the demo flight's).
   test/close_waypoints.mission: 20 waypoints 100 m apart, a turn at each, 2 km loop
   back to home. Fly it slowly, slowing for every waypoint (approach scope, distance):
     python3 test/fake_flight.py --mission test/close_waypoints.mission \
         --cruise 30 --turn-speed 10 --slow-dist 20 --arm-away 0
-  = 30 km/h, down to 10 km/h from 20 m before each waypoint, about 6 minutes.
+  = 30 km/h, down to 10 km/h from 20 m before each waypoint, about 8 minutes.
 
 What it does (--fast 4 makes it 4 times quicker):
   waits for GPS (WAIT), ready (OK), ARMS 40 m from the planned home (so the app moves

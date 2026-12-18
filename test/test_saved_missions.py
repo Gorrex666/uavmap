@@ -190,5 +190,24 @@ class SavedChecksTest(unittest.TestCase):
             self.assertEqual(run.call_count, 4)
 
 
+@unittest.skipUnless(os.name == "posix", "the Linux installer")
+class InstallCountTest(unittest.TestCase):
+    def test_the_installer_counts_what_the_list_shows(self):
+        """packaging/linux/1install.sh says how many saved missions there are: .check files since 0.587, and a
+        mission named like 'close...' is one too."""
+        import subprocess
+        script = (Path(__file__).resolve().parent.parent / "packaging" / "linux" / "1install.sh").read_text()
+        line = next(x for x in script.splitlines() if x.startswith("[ -d missions ]"))
+        with tempfile.TemporaryDirectory() as d:
+            folder = Path(d) / "missions"
+            (folder / "drafts").mkdir(parents=True)
+            for name in ("a_1.check", "a_1.meta.json", "a_1.los.gz", "a_1.los-link", "close_2.check", "old.json",
+                         "old.meta.json", "old.los.json.gz", "close_old.json", "drafts/b_3.check"):
+                (folder / name).write_text("")
+            out = subprocess.run(["sh", "-c", line], cwd=d, capture_output=True, text=True).stdout
+            self.assertEqual(out.split(":")[1].split()[0], str(len(app.check_files(folder))))
+            self.assertIn("Saved missions: 4 ", out)
+
+
 if __name__ == "__main__":
     unittest.main()

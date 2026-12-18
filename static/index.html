@@ -13,23 +13,34 @@
  button{background:#2c2c2c;cursor:pointer;padding:2px 8px} button:hover{background:#3a3a3a}
  input:disabled,select:disabled,button:disabled{color:#777;background:#1a1a1a}
  input[type=checkbox]{accent-color:#26a69a}
- h3{color:#fff}
  body{display:grid;grid-template:1fr 230px/320px 1fr}
- aside{grid-row:1/3;overflow:auto;padding:10px;border-right:1px solid #333;background:#181818}
- #map{min-height:0} #chart{width:100%;height:230px;display:block;border-top:1px solid #333;background:#161616}
+ aside{grid-row:1/3;overflow:auto;padding:8px 10px 10px;border-right:1px solid #333;background:#181818}
+ /* left panel: foldable sections; in them one row a setting, its name at the left, always at the same place */
+ #ptop{display:flex;align-items:center;gap:8px;margin-bottom:6px} #ptop b{font-size:15px;color:#fff} #ptop small{color:#9e9e9e;flex:1}
+ .sec{contain:layout style;background:#202528;border:1px solid #2f373b;border-radius:6px;margin:6px 0}
+ .sec>summary{display:flex;align-items:center;gap:7px;padding:6px 8px;cursor:pointer;font-weight:bold;color:#fff;user-select:none;list-style:none;border-radius:6px;white-space:nowrap} .sec>summary:hover{background:#2a3135}
+ .sec>summary::-webkit-details-marker{display:none} .sec>summary::before{content:'';flex:none;border:4px solid transparent;border-left:6px solid #90a4ae;border-right:0;transition:transform .12s} .sec[open]>summary::before{transform:rotate(90deg)}
+ .sec .hint{margin-left:auto;flex:0 1000 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:normal;font-size:12px;color:#9e9e9e} .sec[open]>summary .hint:not(.always){display:none}
+ .sec>div{display:flex;flex-direction:column;gap:6px;padding:2px 8px 9px}
+ .row{display:grid;grid-template-columns:100px minmax(0,1fr);gap:8px;align-items:center} .row[hidden]{display:none} .row>label{color:#b0bec5;margin:0}
+ .pair{display:flex;gap:6px;align-items:center;justify-content:space-between;min-width:0} .pair select{flex:1;min-width:0} .pair button{flex:none}
+ .btns{display:flex;flex-wrap:wrap;gap:6px}
+ .chk{display:flex;align-items:center;gap:7px;margin:0} .chk input[type=checkbox]{margin:0;flex:none}
+ .note{color:#9e9e9e;font-size:12px;line-height:1.35;overflow-wrap:anywhere} .note:empty,#clearnote:empty,.losest:empty{display:none}
+ #bldjob,#areajob,#telstat{white-space:pre-line}
+ #sec-report{margin:0 2px 8px;color:#cfd8dc} #sec-report summary{cursor:pointer;color:#9e9e9e;font-size:12px} #sec-report:not(.has){display:none}
+ #map{min-height:0} #chart{width:100%;height:230px;box-sizing:border-box;display:block;border-top:1px solid #333;background:#161616}
  textarea,select{width:100%;box-sizing:border-box} textarea{height:90px}
  #cfgtext{height:260px;margin:4px 0;font:11px/1.35 monospace;white-space:pre;overflow-wrap:normal;overflow:auto;resize:vertical}
  input[type=number]{width:70px} label{margin-right:8px}
- #home,#clr{width:35px;-moz-appearance:textfield;appearance:textfield}   /* half width: Home and Margin fit on one line */
- #home::-webkit-inner-spin-button,#clr::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}   /* no arrows: the number keeps the room */
- .box{color:#fff;padding:8px;margin:8px 0;font-weight:bold;background:#37474f}
+ aside select,aside input:not([type=checkbox]){height:24px;box-sizing:border-box} aside select[size]{height:auto} #file{width:100%;height:auto;padding:2px} #teldev{width:100%} #mwpport,#recheck{width:58px}
+ .box{color:#fff;padding:8px;margin:6px 0;font-weight:bold;background:#37474f;border-radius:4px}
  #fake{background:#6a1b9a;display:none}
  #eewarn{background:#8d4b00;display:none;font-weight:normal}
  .dsrow{display:flex;align-items:center;gap:6px;margin-top:3px} .dsrow span{width:54px;color:#9e9e9e} .dsrow select,.dsrow input{flex:1;min-width:0;margin:0}
  body.light .dsrow span{color:#616161}
  #report div{margin:3px 0}
  #maptip{position:fixed;display:none;z-index:2000;pointer-events:none;background:rgba(0,0,0,.85);color:#fff;border:1px solid #0f0;border-radius:3px;padding:3px 6px;font:bold 12px monospace}
- .prec{background:#232a2e;padding:6px;border-radius:4px;margin:6px 0} .prec select{font-size:14px;margin-top:3px}
  #vidpop{position:fixed;z-index:3100;width:330px;max-height:calc(100vh - 16px);overflow:auto;box-sizing:border-box;background:#232a2e;color:#e0e0e0;border:1px solid #546e7a;border-radius:6px;padding:8px 10px;box-shadow:0 4px 16px rgba(0,0,0,.6);font:13px system-ui,sans-serif}
  #vidpop[hidden]{display:none}
  #vidpop .vphead{display:flex;align-items:center;justify-content:space-between;margin-bottom:4px} #vidpop .vphead button{padding:0 6px}
@@ -97,7 +108,7 @@
  #rtime{text-align:right;font:15px monospace;min-width:62px} #rtime small{display:block;color:#9e9e9e;font-size:11px}
  #nextwp{display:none;width:250px;box-sizing:border-box;background:rgba(30,30,30,.95);border:1px solid #444;border-radius:6px;color:#e0e0e0;padding:4px 10px;font:12px system-ui,sans-serif}
  #nextwp .row{display:flex;align-items:baseline;justify-content:space-between}
- #nextwp .wp{font:bold 22px monospace;color:#26c6a6} #nextwp .dist{font:31px monospace}
+ #nextwp .wp{font:bold 22px monospace;color:#26c6a6} #nextwp .dist{font:31px monospace} #nextwp .wp,#nextwp .dist{white-space:nowrap} #nextwp .dist.long{font-size:24px} #nextwp.target .wp{font-size:18px}
  #nextwp small{color:#9e9e9e;font-size:11px} #nextwp.stale{opacity:.45}
  #nextwp{position:relative} #nextwp .nfold{position:absolute;right:4px;top:4px;width:22px;height:18px;padding:0;font-size:13px;line-height:1}
  #nextwp .row{padding-right:26px}
@@ -110,7 +121,6 @@
  .tgticon{background:none;border:0;cursor:grab} .leaflet-dragging .tgticon{cursor:grabbing}
  #nextwp.folded{width:auto;cursor:pointer;display:flex;align-items:center;gap:6px;padding:2px 4px 2px 8px}
  #nextwp.folded .nfold{position:static} #nextwp.folded .wp{font-size:16px}
- #telbox div{margin-top:3px} #preset,#telstat,#telbox span[style]{color:#9e9e9e!important}
  /* map controls, waypoint labels and attribution in dark */
  .leaflet-bar a,.leaflet-control-layers{background:#232323;color:#e0e0e0;border-color:#444}
  .leaflet-bar a:hover{background:#333}
@@ -134,20 +144,20 @@
  .leaflet-tooltip-top:before{border-top-color:#555} .leaflet-tooltip-bottom:before{border-bottom-color:#555}
  .leaflet-tooltip-left:before{border-left-color:#555} .leaflet-tooltip-right:before{border-right-color:#555}
  .leaflet-container .leaflet-control-attribution{background:rgba(24,24,24,.8);color:#aaa}
- .leaflet-container .leaflet-control-attribution a{color:#64b5f6} #telbox input[type=number]{width:70px} #telstat{white-space:pre-wrap}
+ .leaflet-container .leaflet-control-attribution a{color:#64b5f6}
  #tpanel{position:absolute;z-index:1100;max-height:calc(100% - 20px);overflow:auto;box-shadow:0 2px 8px rgba(0,0,0,.5)}
  #legend{right:10px;top:70px;background:rgba(24,24,24,.9);color:#e0e0e0;padding:4px 6px;border:1px solid #444}
  #legend i{display:inline-block;width:12px;height:9px;margin-right:3px;outline:1px solid #666}
  #mapbox,#chart{grid-column:2}
  body.collapsed{grid-template-columns:0 1fr} body.collapsed aside{display:none}
  .panelbtn{cursor:pointer;border:1px solid #555;background:#2c2c2c;color:#e0e0e0;border-radius:4px;font:16px sans-serif;width:30px;height:30px;padding:0}
- #hide{float:right} #show{position:absolute;z-index:1000;left:54px;top:10px;display:none;box-shadow:0 1px 4px rgba(0,0,0,.4)}
+ #show{position:absolute;z-index:1000;left:54px;top:10px;display:none;box-shadow:0 1px 4px rgba(0,0,0,.4)}
  body.collapsed #show{display:block}
 
  /* ---- light theme (body.light), switched with the button at the bottom right ---- */
- #themebtn{position:fixed;right:12px;bottom:12px;z-index:3000;width:34px;height:34px;border-radius:50%;font:17px sans-serif;padding:0;box-shadow:0 1px 4px rgba(0,0,0,.5)}
+ #themebtn{position:fixed;right:12px;bottom:12px;z-index:1050;width:34px;height:34px;border-radius:50%;font:17px sans-serif;padding:0;box-shadow:0 1px 4px rgba(0,0,0,.5)}
  /* aircraft (ADS-B) on/off, just above the theme button; shown only when the app has an ADS-B mode */
- #adsbbtn{position:fixed;right:12px;bottom:54px;z-index:3000;width:34px;height:34px;border-radius:50%;font:18px sans-serif;padding:0;box-shadow:0 1px 4px rgba(0,0,0,.5);opacity:.55}
+ #adsbbtn{position:fixed;right:12px;bottom:54px;z-index:1050;width:34px;height:34px;border-radius:50%;font:18px sans-serif;padding:0;box-shadow:0 1px 4px rgba(0,0,0,.5);opacity:.55}
  #adsbbtn.on{opacity:1;color:#ffcf00;border-color:#ffcf00}
  body.light #adsbbtn.on{color:#9a7400;border-color:#9a7400}
  body.light{background:#f2f2f2;color:#212121;color-scheme:light}
@@ -155,17 +165,16 @@
  body.light input,body.light select,body.light textarea,body.light button{background:#fff;color:#212121;border-color:#b0b0b0}
  body.light button{background:#eee} body.light button:hover{background:#e0e0e0}
  body.light input:disabled,body.light select:disabled,body.light button:disabled{color:#999;background:#f5f5f5}
- body.light h3{color:#111}
  body.light aside{background:#fff;border-right-color:#ccc}
  body.light #chart{background:#fff;border-top-color:#ccc}
- body.light .prec{background:#eceff1}
+ body.light #ptop b,body.light .sec>summary{color:#111} body.light .sec{background:#f3f5f6;border-color:#d5dbde} body.light .sec>summary:hover{background:#e6ebed} body.light .sec>summary::before{border-left-color:#607d8b}
+ body.light .row>label{color:#455a64} body.light .note,body.light .sec .hint,body.light #ptop small,body.light #sec-report summary{color:#616161} body.light #sec-report{color:#37474f}
  body.light #tip{background:rgba(255,255,255,.97);color:#212121;border-color:#90a4ae;box-shadow:0 2px 6px rgba(0,0,0,.25)}
  body.light #osd,body.light #nextwp,body.light #replaybar{background:rgba(255,255,255,.96);border-color:#bbb;color:#212121}
  body.light #osd .pk{border-top-color:#ddd} body.light #osd .pk:hover{background:#f0f0f0} body.light #osd .sel{border-top-color:#999}
  body.light #osd small,body.light #nextwp small,body.light #rtime small{color:#616161}
  body.light #osd .ob.chosen{background:#f3e5f5} body.light #osd .ostrip{background:#ddd} body.light #osd .ob .w{color:#212121} body.light #osd .otitle{color:#616161}
  body.light #nextwp .wp{color:#00897b}
- body.light #preset,body.light #telstat,body.light #telbox span[style]{color:#616161!important}
  body.light .leaflet-bar a,body.light .leaflet-control-layers{background:#fff;color:#333;border-color:#ccc}
  body.light .leaflet-bar a:hover{background:#f4f4f4}
  body.light .lospill{background:rgba(255,255,255,.92);border-color:#ccc;color:#212121} body.light .lospill .ll{color:#616161}
@@ -234,8 +243,7 @@
  body.light #savebar{background:#fff;border-top-color:#ccc}
  @media (max-width:760px){body{grid-template:auto 55vh 230px/1fr;height:auto} aside{grid-row:auto;border:0} #mapbox,#chart{grid-column:auto}
   body.collapsed{grid-template:55vh 230px/1fr}}
-#mapsec{border-top:1px solid #333;margin-top:6px;padding-top:6px;display:flex;flex-direction:column;gap:5px;align-items:flex-start}
-#areasum{color:#9e9e9e;font-size:12px} #arealist .ds.hl span{color:#26a69a}
+#areashow{align-self:flex-start} #areabox{border-top:1px solid #333;padding-top:7px;margin-top:2px;display:flex;flex-direction:column;gap:5px} #areabox>b{font-weight:normal;color:#e0e0e0} #areaform,#bldform{display:flex;flex-direction:column;gap:4px} #arealist .ds.hl span{color:#26a69a}
 button.sw{display:flex;gap:8px;align-items:center;border-radius:14px;padding:3px 12px 3px 5px}
 button.sw .knob{width:28px;height:16px;border-radius:8px;background:#555;position:relative;flex:none}
 button.sw .knob span{position:absolute;left:2px;top:2px;width:12px;height:12px;border-radius:6px;background:#bdbdbd;transition:left .15s}
@@ -246,99 +254,114 @@ button.sw[aria-pressed=true] .knob{background:#26a69a} button.sw[aria-pressed=tr
 .arealegend{background:rgba(24,24,24,.92);border:1px solid #333;border-radius:4px;padding:4px 8px;color:#bdbdbd;font:12px system-ui,sans-serif;display:flex;gap:12px}
 .arealegend i{display:inline-block;width:14px;height:9px;margin-right:5px;vertical-align:-1px;border:1.5px dashed #26a69a;background:rgba(38,166,154,.3)}
 .arealegend i.unused{border-color:#9e9e9e;background:none}
-body.light #mapsec{border-color:#cfd8dc} body.light button.sw[aria-pressed=true]{background:#e0f2f1;border-color:#26a69a}
+body.light #areabox{border-color:#cfd8dc} body.light #areabox>b{color:#212121} body.light button.sw[aria-pressed=true]{background:#e0f2f1;border-color:#26a69a}
 body.light .arealegend{background:rgba(255,255,255,.92);border-color:#ccc;color:#424242}
 #bldlist .ds,#arealist .ds{display:flex;gap:4px;align-items:center;color:#9e9e9e;font-size:12px} #bldlist .ds span,#arealist .ds span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap} #bldlist button,#arealist button{padding:0 5px}
- .losest{font-size:12px;color:#9e9e9e;margin:2px 0 4px;line-height:1.35} .losest .warn{color:#ffa726} .losest .bad{color:#ef5350}
+ .losest{font-size:12px;color:#9e9e9e;line-height:1.35} .losest .warn{color:#ffa726} .losest .bad{color:#ef5350}
  body.light .losest{color:#616161} body.light .losest .warn{color:#e65100} body.light .losest .bad{color:#c62828}
 </style>
 <link rel="stylesheet" href="/adsb.css">
 </head><body>
 <aside>
- <button class="panelbtn" id="hide" title="Hide panel">◀</button>
- <h3>uavmap</h3>
- <p class="prec"><b>Calculation precision</b><br><select id="presetSel"></select>
-  <label title="Line of sight from home along the route (rays). Off = route check only, faster (config.ini [performance] line_of_sight)"><input type="checkbox" id="losOn" checked> Line of sight</label>
-  <button id="losNow" style="display:none" title="Work out the line of sight for this mission now">Calculate now</button><br>
-  <label title="After you move, add or change a waypoint, the route check and the line of sight run again this many seconds after your last change (0 = at once). Saved in config.ini [waypoints] recheck_delay_s">Re-check <input type="number" id="recheck" min="0" max="600" step="1" value="3" style="width:56px"> s after a waypoint edit</label></p>
- <div id="losest" class="losest"></div>
- <div id="preset" style="color:#666"></div>
+ <div id="ptop"><b>uavmap</b><small id="ver"></small><button class="panelbtn" id="hide" title="Hide panel">◀</button></div>
  <div class="box" id="fake">FAKE OBSTACLE HEIGHTS: testing only</div>
  <div class="box" id="eewarn" title="Saved missions still work. See manuals/EARTH_ENGINE.md"></div>
- <input type="file" id="file" accept=".mission,.xml,text/xml">
- <textarea id="text" hidden></textarea>
- <p id="missionrow" hidden title="This file holds several missions (INAV: each ends with flag 165). One is checked at a time.">Check <select id="missionSel"></select></p>
- <p>Saved missions <button id="clearsaved" title="Remove all saved missions and their line of sight results from this computer">Clear all</button><select id="saved"></select><small id="clearnote"></small></p>
- <p><select id="mode"><option value="auto">Auto (P3 flag)</option><option value="rel">Relative to home</option><option value="asl">ASL (AMSL)</option></select></p>
- <p><label>Home m ASL <input type="number" id="home"></label><label>Margin m <input type="number" id="clr" value="10"></label></p>
- <p><span id="homeinfo">Home: from mission file, else WP1</span><br>
- <button id="sethome">Set home on map</button> <button id="resethome" title="Back to the mission file home, or WP1">Reset</button><br>
- <label><input type="checkbox" id="follow" checked> Follow UAV home (arm point)</label><br>
- <label><input type="checkbox" id="scopeon" checked> Approach scope near waypoints</label></p>
- <p><label>UAV GPS altitude error ± m <input type="number" id="err" value="15" min="0"></label></p>
- <p><select id="src"><option value="city">Buildings: city data (Open Buildings outside)</option><option value="ob">Buildings: Open Buildings only</option><option value="max">Buildings: highest of both</option></select><br>
- <label><input type="checkbox" id="coords"> Show GPS coordinates on the map (click copies them)</label><br>
- <label><input type="checkbox" id="compare"> Show Open Buildings on graph (grey dashed, for comparison)</label></p>
- <p><select id="radio"></select></p>
- <div class="box" id="banner" style="display:none"></div>
- <div class="box" id="live">No live data</div>
- <div class="prec" id="telbox"><b>Telemetry from the radio</b>
-  <select id="telsrc"><option value="usb">Radio over USB</option><option value="udp">Radio over WiFi (UDP)</option><option value="replay">Replay a recording</option></select>
-  <div id="telreplay"><select id="recsel" size="4" style="width:100%"></select></div>
-  <div id="telusb">USB device <input id="teldev" size="14" value="/dev/ttyACM0"></div>
-  <div id="teludp">UDP port <input type="number" id="telport" value="14550"></div>
-  <div id="telfwd"><label><input type="checkbox" id="tomwp"> Also send to mwp on UDP port</label> <input type="number" id="mwpport" value="3000"><br>
-   <span style="color:#666">start mwp with: mwp -d udp://:<span id="mwpportx">3000</span> -a --no-poll</span></div>
-  <div id="telhome">Home <select id="homerule" style="width:auto"><option value="FIRST_ARM">first arm after power-on (INAV default)</option><option value="EACH_ARM">every arm</option></select></div>
-  <div id="telstat" style="color:#555;margin-top:3px"></div>
-  <button id="panelbtn" style="margin-top:4px">Telemetry in its own window ↗</button>
-  <button id="vidbtn" style="margin-top:4px" aria-haspopup="dialog" aria-expanded="false" title="FPV video: channel, quality, colour and the other receiver settings (config.ini [video])">Video receiver…</button>
+
+ <details class="sec" id="sec-mission" open><summary>Mission</summary><div>
+  <input type="file" id="file" accept=".mission,.xml,text/xml" title="Open a .mission file: it is checked by itself">
+  <textarea id="text" hidden></textarea>
+  <div class="row" id="missionrow" hidden title="This file holds several missions (INAV: each ends with flag 165). One is checked at a time."><label for="missionSel">Which one</label><select id="missionSel"></select></div>
+  <div class="row" title="Missions checked before: they open offline"><label for="saved">Saved</label><span class="pair"><select id="saved"></select><button id="clearsaved" title="Remove all saved missions and their line of sight results from this computer">Clear all</button></span></div>
+  <small id="clearnote"></small>
+ </div></details>
+
+ <div id="results">
+  <div class="box" id="banner" style="display:none"></div>
+  <div class="box" id="live">No live data</div>
+  <details id="sec-report" open><summary>Details of the check</summary><div id="report"></div></details>
  </div>
- <div id="report"></div>
- <div class="prec" id="bldbox"><b>Building data</b>
-  <div id="bldinfo" style="color:#9e9e9e">…</div>
+
+ <details class="sec" id="sec-home" open><summary>Home and heights<span class="hint" id="hint-home"></span></summary><div>
+  <div id="homeinfo">Home: from mission file, else WP1</div>
+  <div class="btns"><button id="sethome">Set home on map</button><button id="resethome" title="Back to the mission file home, or WP1">Reset</button></div>
+  <label class="chk" title="Home moves to the place where the UAV arms"><input type="checkbox" id="follow" checked>Follow UAV home (arm point)</label>
+  <div class="row" title="Height of the ground station above sea level. Empty = the ground at home"><label for="home">Home m ASL</label><span><input type="number" id="home"></span></div>
+  <div class="row" title="How the waypoint heights in the mission file are read. Auto: as the file says (the P3 flag of each waypoint)"><label for="mode">WP heights</label><select id="mode"><option value="auto">Auto (as in the file)</option><option value="rel">Relative to home</option><option value="asl">Above sea level (ASL)</option></select></div>
+ </div></details>
+
+ <details class="sec" id="sec-check" open><summary>Route check<span class="hint" id="hint-check"></span></summary><div>
+  <div class="row" title="Less than this above a building or the ground = CAUTION. It also has to cover the error of the GPS height (15 m in a real flight)"><label for="clr">Margin</label><span><input type="number" id="clr" value="10"> m</span></div>
+  <div class="row" title="Which building data the check uses"><label for="src">Buildings</label><select id="src"><option value="city">City data (Open Buildings outside)</option><option value="ob">Open Buildings only</option><option value="max">Highest of both</option></select></div>
+  <div class="row" title="Your radio, for the line of sight"><label for="radio">Radio</label><select id="radio"></select></div>
+  <div class="row"><label for="presetSel">Precision</label><select id="presetSel"></select></div>
+  <div class="row" title="After you move, add or change a waypoint, the route check and the line of sight run again this many seconds after your last change (0 = at once). Saved in config.ini [waypoints] recheck_delay_s"><label for="recheck">Re-check</label><span><input type="number" id="recheck" min="0" max="600" step="1" value="3"> s after an edit</span></div>
+  <div class="pair"><label class="chk" title="Line of sight from home along the route (rays). Off = route check only, faster (config.ini [performance] line_of_sight)"><input type="checkbox" id="losOn" checked>Line of sight</label><button id="losNow" style="display:none" title="Work out the line of sight for this mission now">Calculate now</button></div>
+  <div id="losest" class="losest"></div>
+  <div id="preset" class="note"></div>
+ </div></details>
+
+ <details class="sec" id="telbox" open><summary>Telemetry<span class="hint" id="hint-tel"></span></summary><div>
+  <div class="row"><label for="telsrc">From</label><select id="telsrc"><option value="usb">Radio over USB</option><option value="udp">Radio over WiFi (UDP)</option><option value="replay">Replay a recording</option></select></div>
+  <div id="telreplay"><select id="recsel" size="4"></select></div>
+  <div class="row" id="telusb"><label for="teldev">USB device</label><input id="teldev" value="/dev/ttyACM0"></div>
+  <div class="row" id="teludp"><label for="telport">UDP port</label><span><input type="number" id="telport" value="14550"></span></div>
+  <div class="row" id="telhome" title="Which arming sets home, as INAV's inav_reset_home: the first one after power-on (the default), or every one"><label for="homerule">Home is set at</label><select id="homerule"><option value="FIRST_ARM">first arm (INAV default)</option><option value="EACH_ARM">every arm</option></select></div>
+  <div id="telfwd"><label class="chk"><input type="checkbox" id="tomwp">Also send to mwp, UDP port <input type="number" id="mwpport" value="3000"></label>
+   <div class="note">start mwp with: mwp -d udp://:<span id="mwpportx">3000</span> -a --no-poll</div></div>
+  <div id="telstat" class="note"></div>
+  <div class="btns"><button id="panelbtn" title="The flight panel in its own window, for a second screen">Flight panel window ↗</button><button id="vidbtn" aria-haspopup="dialog" aria-expanded="false" title="FPV video: channel, quality, colour and the other receiver settings (config.ini [video])">Video receiver…</button>
+  <button id="demoflight" title="Replays a recorded flight of a demo mission over Palermo (Buenos Aires) through the telemetry panel. Telemetry switches to Replay; choose your radio again when done.">Load demo flight</button></div>
+ </div></details>
+
+ <details class="sec" id="sec-map"><summary>Map and graph</summary><div id="mapsec">
+  <div class="row"><label for="maplayers">Map shows</label><select id="maplayers" title="Saved in config.ini [map] building_layers">
+   <option value="city, openbuildings">city data, Open Buildings outside</option>
+   <option value="openbuildings">Open Buildings only</option>
+   <option value="city">city data only</option>
+   <option value="all">both, on top of each other</option></select></div>
+  <button type="button" id="areashow" class="sw" aria-pressed="false" title="Draw the downloaded areas on the map (saved in config.ini [map] show_areas)"><span class="knob"><span></span></span>Downloaded areas on the map</button>
+  <label class="chk" title="The zoomed view in the next-waypoint card, within 50 m of the waypoint"><input type="checkbox" id="scopeon" checked>Approach scope near waypoints</label>
+  <label class="chk" title="A click on the map copies them"><input type="checkbox" id="coords">GPS coordinates at the mouse</label>
+  <label class="chk" title="Grey dashed line, for comparison"><input type="checkbox" id="compare">Open Buildings on the graph</label>
+ </div></details>
+
+ <details class="sec" id="bldbox"><summary>Building data<span class="hint" id="hint-bld"></span></summary><div>
+  <div id="bldinfo" class="note">…</div>
   <div id="bldlist" title="Several datasets: where they overlap, the higher one in this list is used (manuals/BUILDING_DATA.md)"></div>
-  <button id="bldimp" title="A .zip with a shapefile or GeoJSON, or a .geojson / .geojsonl file, in GPS coordinates, with a height or floors field. Replaces the data you have (kept as city_buildings.sqlite.bak). See manuals/BUILDING_DATA.md for where to get one.">Import file…</button>
-  <button id="bldrm" title="Back to Open Buildings everywhere (the file is kept as city_buildings.sqlite.bak)">Remove</button>
+  <div class="btns"><button id="bldimp" title="A .zip with a shapefile or GeoJSON, or a .geojson / .geojsonl file, in GPS coordinates, with a height or floors field. Then you choose: instead of the data you have, or added below it (the data before is kept as city_buildings.sqlite.bak). See manuals/BUILDING_DATA.md for where to get one.">Import file…</button>
+  <button id="bldrm" title="Back to Open Buildings everywhere (the file is kept as city_buildings.sqlite.bak)">Remove</button></div>
   <input type="file" id="bldfile" accept=".zip,.geojson,.json,.geojsonl,.geojsonseq,.geojsons,.ndjson,.jsonl" hidden>
   <div id="bldform" style="display:none">
-   <div id="bldfound" style="color:#9e9e9e;margin-top:3px"></div>
+   <div id="bldfound" class="note"></div>
    <div class="dsrow"><span>Height</span><select id="bldheight" title="Height in metres above the ground"></select></div>
    <div class="dsrow"><span>Floors</span><select id="bldfloors" title="Used where there is no height: floors × metres per floor"></select></div>
    <div class="dsrow"><span>m/floor</span><input type="number" id="bldperfloor" value="3" min="1" max="10" step="0.5"></div>
    <div class="dsrow"><span>Name</span><input id="bldname" title="Name and licence shown on the map"></div>
    <div class="dsrow"><span>Use</span><select id="bldmode" title="Add: keep the data you have; where both cover a place, the higher one in the list wins (change the order with the arrows)">
     <option value="replace">instead of the data you have</option><option value="add">added below the data you have</option></select></div>
-   <button id="bldgo">Import</button> <button id="bldcancel">Cancel</button>
+   <div class="btns"><button id="bldgo">Import</button><button id="bldcancel">Cancel</button></div>
   </div>
-  <div id="areabox" style="margin-top:6px" title="Open Buildings and ground heights for a box, downloaded once from Earth Engine and kept on this computer. Route checks and line of sight inside a downloaded area need no Earth Engine: much faster on long flights, and they work offline.">Downloaded areas
+  <div id="bldjob" class="note"></div>
+  <div id="areabox" title="Open Buildings and ground heights for a box, downloaded once from Earth Engine and kept on this computer. Route checks and line of sight inside a downloaded area need no Earth Engine: much faster on long flights, and they work offline."><b>Downloaded areas</b>
+   <div id="areasum" class="note"></div>
    <div id="arealist"></div>
-   <button id="areamission" title="A box around home and the mission's route, 500 m more on every side">This mission's area</button>
-   <button id="areadraw" title="Drag a box on the map (Esc: cancel)">Draw a box</button>
+   <div class="btns"><button id="areamission" title="A box around home and the mission's route, 500 m more on every side">This mission's area</button>
+   <button id="areadraw" title="Drag a box on the map (Esc: cancel)">Draw a box</button></div>
    <div id="areaform" style="display:none">
-    <div id="areaest" style="color:#9e9e9e;margin-top:3px"></div>
+    <div id="areaest" class="note"></div>
     <div class="dsrow"><span>Name</span><input id="areaname" maxlength="60"></div>
-    <button id="areago">Download</button> <button id="areaback">Cancel</button>
+    <div class="btns"><button id="areago">Download</button><button id="areaback">Cancel</button></div>
    </div>
-   <div id="areajob" style="color:#9e9e9e;white-space:pre-line"></div>
+   <div id="areajob" class="note"></div>
    <button id="areastop" style="display:none" title="Stop the download. What came is kept: it can go on later">Stop</button>
   </div>
-  <div id="mapsec">
-  <div>Map shows <select id="maplayers" style="width:auto" title="Saved in config.ini [map] building_layers">
-   <option value="city, openbuildings">city data, Open Buildings outside</option>
-   <option value="openbuildings">Open Buildings only</option>
-   <option value="city">city data only</option>
-   <option value="all">both, on top of each other</option></select></div>
-   <button type="button" id="areashow" class="sw" aria-pressed="false" title="Draw the downloaded areas on the map (saved in config.ini [map] show_areas)"><span class="knob"><span></span></span>Downloaded areas on the map</button>
-   <div id="areasum"></div>
-  </div>
-  <div id="bldjob" style="color:#9e9e9e;white-space:pre-line"></div>
- </div>
- <div class="prec" id="cfgbox"><b>config.ini</b> <span id="cfgstat" style="color:#9e9e9e"></span>
- <textarea id="cfgtext" spellcheck="false" title="Your settings. Comments in the file explain each one."></textarea>
- <button id="cfgsave" title="Write config.ini: the app uses most settings at once">Save</button> <button id="cfgreload" title="Show config.ini as it is on disk now">Reload</button>
- </div>
- <p><button id="demoflight" title="Replays a recorded flight of a demo mission over Palermo (Buenos Aires) through the telemetry panel. Telemetry switches to Replay; choose your radio again in the Telemetry box when done.">Load demo flight</button></p>
+ </div></details>
+
+ <details class="sec" id="cfgbox"><summary>All settings (config.ini)<span class="hint always" id="cfgstat"></span></summary><div>
+  <textarea id="cfgtext" spellcheck="false" title="Your settings. Comments in the file explain each one."></textarea>
+  <div class="btns"><button id="cfgsave" title="Write config.ini: the app uses most settings at once">Save</button><button id="cfgreload" title="Show config.ini as it is on disk now">Reload</button></div>
+ </div></details>
+
  <div id="savebar"><button id="savemission" title="Save the mission as an INAV / mwp .mission file (altitudes: config.ini [waypoints])">Save mission</button></div>
 </aside>
 <div id="vidpop" role="dialog" aria-label="Video receiver settings" hidden></div>

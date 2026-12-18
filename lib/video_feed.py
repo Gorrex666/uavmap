@@ -9,6 +9,9 @@ go to the page as they are, without packing: on this computer that costs less th
   GET /video/stream       the pictures: per picture a 16-byte header (HEADER) then the pixels,
                           1 byte a pixel (black and white) or 4 (r, g, b, 0); at most max_fps a second
 
+When it fails, the terminal gets one short line (cause(); the same one again only after SAME_S), the page only
+the state (the flight panel shows no error text, the user's choice); what kp_live said goes to the session log.
+
 Settings: config.ini [video] (config_layout.py; read through los_settings.py). The kp_live options
 KP_GREY, KP_RATE, KP_EVERY, KP_FRAME_H, KP_LITE and KP_COMB are environment variables of the user's
 patched kp_live; an unpatched one ignores them. Listen only: nothing is sent to the aircraft.
@@ -24,6 +27,7 @@ import time
 from pathlib import Path
 
 import los_settings
+import session_log
 from paths import APP, DATA, WINDOWS
 
 import numpy as np
@@ -32,6 +36,9 @@ HEADER = struct.Struct("<4sHHBBHI")   # 16 bytes: b"UMV1", width, height, bytes 
 MAGIC = b"UMV1"
 RATES = {"max": "1", "full": None, "low": "3", "lowest": "4"}   # quality -> KP_RATE (1 = 40 MS/s, 2 = 20, 3 = 10, 4 = 5)
 LOG = DATA / "logs" / "kp_live.log"
+SETUP = "sh packaging/linux/2video_setup.sh"   # Linux: makes kp_live and gives this user the card
+CARDS = {("2357", "0115"), ("2357", "012d"), ("2357", "0138"), ("0bda", "b812")}   # USB IDs kp_live knows (RTL8812BU)
+SAME_S = 300   # the same failure again within this time: only in the log
 
 
 def settings():
@@ -90,7 +97,10 @@ def command(s=None):
         argv += ["--antennas", str(int(s["antennas"]))]
     if not s["dc_repair"]:
         argv.append("--no-undc")
-    argv += shlex.split(s["extra_options"])
+    try:
+        argv += shlex.split(s["extra_options"])
+    except ValueError as e:   # typed in config.ini with a quote left open (the page refuses it)
+        raise ValueError(f"[video] extra_options: {e}") from None
     argv.append("--frames")
     if prog.suffix == ".py":   # a test picture source (test/fake_video.py)
         argv.insert(0, sys.executable)
@@ -119,90 +129,141 @@ def available(s=None):
     return s["enabled"] == "yes" or (s["enabled"] == "auto" and program(s).is_file())
 
 
+def card(sysfs="/sys/bus/usb/devices"):
+    """Linux: the folder in /sys of the first card kp_live can use, or None."""
+    for d in sorted(Path(sysfs).glob("*/idProduct")):
+        try:
+            if ((d.parent / "idVendor").read_text().strip(), d.read_text().strip()) in CARDS:
+                return d.parent
+        except OSError:   # unplugged just now
+            pass
+    return None
+
+
+def speed_of(dev):
+    try:
+        return (dev / "speed").read_text().strip()
+    except OSError:
+        return ""
+
+
 def usb3(folder, log):
     """The card back on USB 3 if it came up on USB 2 (kp_live cannot lock there): wsdr_usbmode, as by hand."""
-    for d in Path("/sys/bus/usb/devices").glob("*/idProduct"):
-        try:
-            if d.read_text().strip() != "0115":
-                continue
-            speed = (d.parent / "speed").read_text().strip()
-        except OSError:
-            continue
-        if speed == "5000":
-            return
-        tool = folder / "build" / "desktop" / "wsdr_usbmode"
-        bus, _, port = d.parent.name.partition("-")
-        if not tool.is_file() or not port:
-            log.write(f"uavmap: the card is on USB {speed} Mbit/s, {tool} not found\n".encode())
-            return
-        log.write(f"uavmap: the card is on {speed} Mbit/s: switching it to USB 3\n".encode())
-        log.flush()
-        subprocess.run([str(tool), "--bus", bus, "--port", port, "--to", "3"], cwd=folder,
-                       stdout=log, stderr=log, timeout=30)
-        time.sleep(5)
+    dev = card()
+    speed = speed_of(dev) if dev else "5000"
+    if speed not in ("12", "480"):   # none, or on USB 3 already
         return
+    tool = folder / "build" / "desktop" / "wsdr_usbmode"
+    bus, _, port = dev.name.partition("-")
+    if not tool.is_file() or not port:
+        log.write(f"uavmap: the card is on USB {speed} Mbit/s, {tool} not found\n".encode())
+        return
+    log.write(f"uavmap: the card is on {speed} Mbit/s: switching it to USB 3\n".encode())
+    log.flush()
+    subprocess.run([str(tool), "--bus", bus, "--port", port, "--to", "3"], cwd=folder,
+                   stdout=log, stderr=log, timeout=30)
+    end = time.monotonic() + 6   # it unplugs itself and comes back, usually in 1 or 2 s; then this user must get it
+    while time.monotonic() < end:
+        time.sleep(0.2)
+        dev = card()
+        if dev and speed_of(dev) not in ("", "12", "480"):
+            try:
+                node = "/dev/bus/usb/%03d/%03d" % tuple(int((dev / n).read_text()) for n in ("busnum", "devnum"))
+            except (OSError, ValueError):
+                continue
+            if os.access(node, os.R_OK | os.W_OK):
+                time.sleep(0.3)
+                return
 
 
 class Video:
     def __init__(self):
         self.lock = threading.Condition()
-        self.proc = None
+        self.launch = threading.Lock()   # one start at a time gets the card ready
+        self.on = None         # off, or the mark of this start: from start() until kp_live ends or stop()
+        self.proc = None       # kp_live; None while the card is being made ready
         self.frame = None      # (header bytes, pixels) of the newest picture
         self.number = 0
         self.watchers = 0      # pages reading the pictures now
-        self.started = None
         self.error = None
         self.fps = None
+        self.said = None, 0.0  # the last failure in the terminal, and when it came last
         self._times = []
 
     # ---- the kp_live process -----------------------------------------------------------------
     def _start(self):
+        """Under the lock. Only what takes no time: the rest is done by _run(), so pages are answered meanwhile."""
         s = settings()
         size = size_of(s["picture_size"])
+        self.number, self.frame, self.fps, self._times = 0, None, None, []
         if not size:
-            self.error = f"[video] picture_size = {s['picture_size']}: use width x height, like 720x576"
-            return
-        argv, env, folder = command(s)
+            return self._failed(f"picture size {s['picture_size']}: use width x height, like 720x576")
         if not program(s).is_file():
-            self.error = f"kp_live not found: {program(s)} (Telemetry box > Video receiver…: folder and program)"
-            return
-        LOG.parent.mkdir(parents=True, exist_ok=True)
-        log = open(LOG, "wb")
-        if s["switch_usb3"] and sys.platform.startswith("linux"):   # Windows: kp_live.exe does it itself
-            try:
-                usb3(folder, log)
-            except (OSError, subprocess.SubprocessError) as e:
-                log.write(f"uavmap: USB 3 switch failed: {e}\n".encode())
-        leftovers(log)
-        log.write(("uavmap: " + " ".join(f"{k}={v}" for k, v in env.items() if k.startswith("KP_"))
-                   + " " + shlex.join(argv) + "\n").encode())
-        log.flush()
+            return self._failed(f"kp_live not found ({program(s)})" + ("" if WINDOWS else f". To set it up: {SETUP}"))
+        self.error = None
+        self.on = mark = object()
+        threading.Thread(target=self._run, args=(mark, s, size), daemon=True, name="kp_live").start()
+
+    def _failed(self, why, log=""):
+        """Under the lock: kp_live is not running any more, and nobody asked it to stop."""
+        what = "stopped" if self.number else "did not start"
+        self.on = self.proc = self.frame = None
+        self.error = why
+        if log:
+            session_log.error("kp_live said:\n" + log)
+        line, now = f"Video receiver {what}: {why}", time.monotonic()
+        if line == self.said[0] and now - self.said[1] < SAME_S:
+            session_log.error(line)   # the button pressed again: the terminal has it already
+        else:
+            print(line)
+        self.said = line, now
+        self.lock.notify_all()
+
+    def _run(self, mark, s, size):
+        """One start: the card ready, kp_live, its pictures until it ends."""
         try:
-            self.proc = subprocess.Popen(argv, cwd=folder if folder.is_dir() else None, env=env,
-                                         stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=log,
-                                         bufsize=0, start_new_session=not WINDOWS,
-                                         creationflags=subprocess.CREATE_NO_WINDOW if WINDOWS else 0)
-            # if the app is killed, kp_live's next picture finds the pipe closed and it ends (SIGPIPE)
-        except OSError as e:
-            log.close()
-            self.error = f"kp_live did not start: {e}"
-            return
-        log.close()
+            with self.launch:
+                proc = self._open(mark, s)
+            if proc:
+                self._read(mark, proc, size, not s["colour"], s["page_size"] == "half", int(s["channel_mhz"]))
+        except (OSError, ValueError) as e:   # ValueError: command()
+            with self.lock:
+                if self.on is mark:
+                    self._failed(f"{getattr(e, 'strerror', None) or e}")
+
+    def _open(self, mark, s):
+        argv, env, folder = command(s)
+        LOG.parent.mkdir(parents=True, exist_ok=True)
+        with open(LOG, "wb") as log:
+            if self.on is not mark:
+                return None
+            if s["switch_usb3"] and sys.platform.startswith("linux"):   # Windows: kp_live.exe does it itself
+                try:
+                    usb3(folder, log)
+                except (OSError, subprocess.SubprocessError) as e:
+                    log.write(f"uavmap: USB 3 switch failed: {e}\n".encode())
+            leftovers(log)
+            line = " ".join(f"{k}={v}" for k, v in env.items() if k.startswith("KP_")) + " " + shlex.join(argv)
+            log.write(f"uavmap: {line}\n".encode())
+            log.flush()
+            session_log.note("Video receiver: " + line)
+            with self.lock:
+                if self.on is not mark:   # turned off meanwhile
+                    return None
+                proc = self.proc = subprocess.Popen(
+                    argv, cwd=folder if folder.is_dir() else None, env=env,
+                    stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=log,
+                    bufsize=0, start_new_session=not WINDOWS,
+                    creationflags=subprocess.CREATE_NO_WINDOW if WINDOWS else 0)
+                # if the app is killed, kp_live's next picture finds the pipe closed and it ends (SIGPIPE)
         try:   # Linux: a 1 MB pipe, so kp_live waits less for this side to take its picture
             import fcntl
-            fcntl.fcntl(self.proc.stdout.fileno(), 1031, 1 << 20)   # F_SETPIPE_SZ
+            fcntl.fcntl(proc.stdout.fileno(), 1031, 1 << 20)   # F_SETPIPE_SZ
         except (ImportError, OSError):
             pass
-        self.error = None
-        self.started = time.monotonic()
-        self.number = 0
-        self.frame = None
-        self._times = []
-        print("video: kp_live started:", shlex.join(argv))
-        threading.Thread(target=self._read, args=(self.proc, size, not s["colour"], s["page_size"] == "half"),
-                         daemon=True).start()
+        return proc
 
-    def _read(self, proc, size, grey, half):
+    def _read(self, mark, proc, size, grey, half, mhz):
         w, h = size
         n = w * h * 4
         buf = bytearray(n)
@@ -221,9 +282,12 @@ class Video:
             # no page reading: kp_live's picture is only taken off the pipe (it waits while the pipe is full)
             pixels = shrink(buf, w, h, grey, half) if self.watchers else None
             with self.lock:
-                if self.proc is not proc:
+                if self.on is not mark:
                     break
                 self.number += 1
+                if self.number == 1:
+                    print(f"Video receiver on, {mhz} MHz")
+                    self.said = None, 0.0   # it worked: the next failure is a new one
                 self.frame = (HEADER.pack(MAGIC, pw, ph, 1 if grey else 4, 0, 0, self.number), pixels) \
                     if pixels is not None else None
                 self._times = [t for t in self._times if now - t < 2] + [now]
@@ -234,25 +298,23 @@ class Video:
         proc.stdout.close()
         global NO_AVX2
         with self.lock:
-            if self.proc is proc and code == 3 and Path(proc.args[0]).name.endswith("-avx2.exe"):
+            if self.on is not mark:
+                return   # stopped by hand
+            if code == 3 and Path(proc.args[0]).name.endswith("-avx2.exe"):
                 NO_AVX2 = True   # no AVX2 here: the build for any processor, at once
-                print("video: this processor has no AVX2, using kp_live.exe")
-                self.proc = None
-                self._start()
-                return
-            if self.proc is proc:
-                self.proc = None
-                self.frame = None
-                self.error = f"kp_live stopped (exit code {code}). Last lines of {LOG}: " + last_lines() + hint(last_lines())
-                print("video:", self.error)
-                self.lock.notify_all()
+                session_log.note("Video receiver: this processor has no AVX2, using kp_live.exe")
+                self.on = self.proc = None
+                return self._start()
+            log = last_lines(12)
+            self._failed(cause(log, code), log)
 
     def _stop(self, wait=False):
-        proc, self.proc = self.proc, None
-        self.frame = None
+        was, proc = self.on and self.number, self.proc
+        self.on = self.proc = self.frame = None
         self.lock.notify_all()
+        if was:
+            print("Video receiver off")
         if proc and proc.poll() is None:
-            print("video: kp_live stopped")
             try:
                 os.killpg(proc.pid, signal.SIGTERM)
             except (OSError, AttributeError):
@@ -272,7 +334,7 @@ class Video:
 
     def start(self):
         with self.lock:
-            if self.proc is None:
+            if self.on is None:
                 self._start()
 
     def watch(self):
@@ -287,7 +349,7 @@ class Video:
         """The newest picture after picture number `seen`: (number, header, pixels), or None (none yet, stopped)."""
         end = time.monotonic() + timeout
         with self.lock:
-            while self.proc is not None and (self.frame is None or self.number == seen):
+            while self.on is not None and (self.frame is None or self.number == seen):
                 left = end - time.monotonic()
                 if left <= 0:
                     return None
@@ -298,13 +360,14 @@ class Video:
 
     def status(self):
         s = settings()
+        prog = program(s)
         with self.lock:
-            running = self.proc is not None
-            return {"available": available(s), "running": running, "watchers": self.watchers,
+            running = self.on is not None
+            return {"available": available(s), "running": running, "starting": running and not self.number, "watchers": self.watchers,
                     "fps": self.fps if running else None, "pictures": self.number if running else 0,
                     "size": s["picture_size"], "colour": s["colour"], "quality": s["quality"],
                     "max_fps": s["max_fps"], "error": None if running else self.error,
-                    "program": str(program(s)), "found": program(s).is_file(), "windows": WINDOWS,
+                    "program": str(prog), "found": prog.is_file(), "windows": WINDOWS, "setup": None if WINDOWS else SETUP,
                     "settings": s, "warnings": [w for w in los_settings.get()[1] if w.startswith("[video]")]}
 
 
@@ -386,21 +449,33 @@ def leftovers(log):
             pass
 
 
-def hint(lines):
-    """What to do, where kp_live's own words are about Linux (it says 'udev rule missing?' on Windows too)."""
-    if WINDOWS and "permission denied" in lines:
-        return (" | Windows: another program has the card (another kp_live, or Windows itself because the card "
-                "still has its Wi-Fi driver). Close it, or give the card the WinUSB driver with Zadig "
-                "(kepyur\\README.txt in uavmap's program folder), unplug it and plug it in again.")
-    return ""
+def cause(log, code):
+    """Why kp_live ended, in a few words, from what it said last. (It says 'udev rule missing?' on Windows too.)"""
+    said = log.lower()
+    if "adapter not found" in said:
+        return "Wi-Fi card not found. Is it plugged in?"
+    if "permission denied" in said or "libusb_error_access" in said:
+        return ("another program has the card, or it needs the WinUSB driver (Zadig)" if WINDOWS
+                else f"no permission for the card. Run once: {SETUP}")
+    if "libusb_error_not_supported" in said:
+        return "the card needs the WinUSB driver (Zadig)" if WINDOWS else "the card cannot be opened"
+    if "adapter busy" in said or "libusb_error_busy" in said:
+        return "another program has the card"
+    if "libusb_error_no_device" in said:
+        return "the card was unplugged"
+    lines = [x.strip() for x in log.splitlines() if x.strip() and not x.startswith(("uavmap:", "{", "pictures "))]
+    last = lines[-1].partition("failed: ")[2] or lines[-1] if lines else "it gave no reason"
+    return f"{last[:100]} (kp_live, exit code {code})"
 
 
 def last_lines(n=3):
+    """The end of kp_live's log, without the lines it repeats (its state, once a second)."""
     try:
-        lines = [x for x in LOG.read_text(errors="replace").splitlines() if x.strip() and "re-phased" not in x]
+        lines = [x for x in LOG.read_text(errors="replace").splitlines()
+                 if x.strip() and "re-phased" not in x and not x.startswith(("{", "uavmap: KP_"))]
     except OSError:
-        return "(no log)"
-    return " | ".join(lines[-n:])[-400:]
+        return ""
+    return "\n".join(x[:400] for x in lines[-n:])
 
 
 assert HEADER.size == 16   # the page reads 16
@@ -423,9 +498,8 @@ def serve(handler):
                 time.sleep(wait)   # then the newest picture: older ones are skipped
             f = VIDEO.next_frame(seen)
             if f is None:
-                with VIDEO.lock:
-                    if VIDEO.proc is None:
-                        return   # kp_live stopped: the page reads /api/video for why, and asks again
+                if VIDEO.on is None:
+                    return   # kp_live stopped: the page reads /api/video, and asks again
                 continue
             seen, head, pixels = f
             sent = time.monotonic()

@@ -336,7 +336,7 @@ def main():
         print(f"(project ID from {where})")
     if not p:
         print("No project ID set: put yours in config.ini, [earthengine] project "
-              "(or run: .venv/bin/python ee_setup.py --set YOUR-PROJECT-ID).")
+              "(or run: .venv/bin/python lib/ee_setup.py --set YOUR-PROJECT-ID).")
         return 2
     return check(p, tuple(a.at))
 

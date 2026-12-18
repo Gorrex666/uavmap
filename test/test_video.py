@@ -1,7 +1,9 @@
 """FPV video for the telemetry panel (video_feed.py): config.ini [video] -> kp_live's options, and the
 pictures from a made-up kp_live (test/fake_video.py) to the page."""
 import libpath  # noqa: F401  (lib/ on the path)
+import io
 import os
+import shutil
 import struct
 import sys
 import tempfile
@@ -126,13 +128,18 @@ class VideoSettingsSaveTest(unittest.TestCase):
             with patch.object(video_feed, "WINDOWS", False):
                 self.assertEqual(video_feed.program(values(kepyur_folder=d, program="kp_live")).name, "kp_live")
 
-    def test_windows_says_what_to_do_when_the_card_is_busy(self):
-        busy = "open failed: permission denied opening the adapter (udev rule missing?)"
+    def test_the_cause_is_short_and_says_what_to_do(self):
+        start = "uavmap: KP_FRAME_H=576 kp_live --watch 5865\n[kepyur I] radio: opening adapter (bus scan)\n"
+        busy = start + "open failed: permission denied opening the adapter (udev rule missing?)"
         with patch.object(video_feed, "WINDOWS", True):
-            self.assertIn("Zadig", video_feed.hint(busy))
-            self.assertEqual(video_feed.hint("adapter not found"), "")
+            self.assertIn("Zadig", video_feed.cause(busy, 1))
         with patch.object(video_feed, "WINDOWS", False):
-            self.assertEqual(video_feed.hint(busy), "")
+            self.assertIn("2video_setup.sh", video_feed.cause(busy, 1))
+            self.assertEqual(video_feed.cause(start + "open failed: adapter not found", 1), "Wi-Fi card not found. Is it plugged in?")
+            self.assertEqual(video_feed.cause(start + "open failed: claim failed (adapter busy?)", 1), "another program has the card")
+            self.assertEqual(video_feed.cause(start + "open failed: something new " + "x" * 300, 7),
+                             "something new " + "x" * 86 + " (kp_live, exit code 7)")   # any other: its last words, cut
+            self.assertIn("exit code 139", video_feed.cause("", 139))
 
     def test_the_installer_brings_kp_live(self):
         kp = Path(__file__).resolve().parent.parent / "packaging" / "windows" / "kepyur"
@@ -179,8 +186,9 @@ class VideoStreamTest(unittest.TestCase):
                 patch.object(video_feed, "LOG", Path(tmp.name) / "kp_live.log"):
             v = video_feed.Video()
             v.start()
+            time.sleep(0.8)
             proc = v.proc
-            time.sleep(0.5)
+            self.assertIsNotNone(proc)
             t = time.monotonic()
             v.stop(wait=True)
             self.assertIsNotNone(proc.poll())   # gone, not left running
@@ -269,6 +277,106 @@ class VideoStreamTest(unittest.TestCase):
             v = video_feed.Video()
             v.start()
             self.assertIn("kp_live not found", v.status()["error"])
+
+
+class VideoMessagesTest(unittest.TestCase):
+    """The terminal: one short line per failure, the same one again only in the log; the page gets no long text."""
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name)
+        self.out, self.log = io.StringIO(), []
+        for p in (patch.object(video_feed, "LOG", self.dir / "kp_live.log"), patch.object(video_feed, "leftovers", lambda log: None),
+                  patch.object(video_feed.session_log, "error", self.log.append), patch("sys.stdout", self.out)):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def receiver(self, code):
+        prog = self.dir / "fails.py"
+        prog.write_text(code)
+        s = values(program=str(prog), kepyur_folder=str(self.dir), picture_size="64x48", switch_usb3=False, colour=True)
+        p = patch.object(video_feed, "settings", lambda: s)
+        p.start()
+        self.addCleanup(p.stop)
+        v = video_feed.Video()
+        v.watch()
+        return v
+
+    def fail(self, v):
+        v.start()
+        end = time.monotonic() + 10
+        while v.status()["running"] and time.monotonic() < end:
+            time.sleep(0.02)
+        self.assertFalse(v.status()["running"])
+
+    def lines(self):
+        return self.out.getvalue().splitlines()
+
+    def test_one_line_for_the_same_failure(self):
+        v = self.receiver("import sys\nsys.exit('[kepyur I] radio: opening adapter (bus scan)\\nopen failed: adapter not found')\n")
+        for _ in range(3):   # the button pressed three times
+            self.fail(v)
+        self.assertEqual(self.lines(), ["Video receiver did not start: Wi-Fi card not found. Is it plugged in?"])
+        self.assertEqual(v.status()["error"], "Wi-Fi card not found. Is it plugged in?")
+        self.assertEqual(sum("opening adapter" in x for x in self.log), 3)   # what kp_live said: in the log, each time
+        with patch.object(video_feed, "SAME_S", 0):   # much later: said again
+            self.fail(v)
+        self.assertEqual(len(self.lines()), 2)
+
+    def test_another_failure_is_said_and_so_is_one_after_it_worked(self):
+        v = self.receiver("import sys\nsys.exit('open failed: adapter not found')\n")
+        self.fail(v)
+        (self.dir / "fails.py").write_text("import sys\nsys.exit('open failed: claim failed (adapter busy?)')\n")
+        self.fail(v)
+        (self.dir / "fails.py").write_text(   # two pictures, then it is unplugged
+            "import sys\nsys.stdout.buffer.write(bytes(64 * 48 * 4 * 2)); sys.stdout.flush()\nsys.exit('libusb_error_no_device')\n")
+        self.fail(v)
+        self.fail(v)
+        self.assertEqual(self.lines(), ["Video receiver did not start: Wi-Fi card not found. Is it plugged in?",
+                                        "Video receiver did not start: another program has the card",
+                                        "Video receiver on, 5865 MHz", "Video receiver stopped: the card was unplugged",
+                                        "Video receiver on, 5865 MHz", "Video receiver stopped: the card was unplugged"])
+
+    def test_options_typed_in_config_ini_with_a_quote_left_open(self):
+        """The page refuses them, config.ini cannot: it must not stay 'Starting…' for ever."""
+        v = self.receiver("import time\ntime.sleep(30)\n")
+        s = video_feed.settings()
+        s["extra_options"] = '--gain "15'
+        self.fail(v)
+        self.assertIn("extra_options", v.status()["error"])
+        self.assertEqual(len(self.lines()), 1)
+
+    def test_pages_are_answered_while_the_card_is_made_ready(self):
+        v = self.receiver("import time\ntime.sleep(30)\n")
+        with patch.object(video_feed, "leftovers", lambda log: time.sleep(1.5)):
+            t = time.monotonic()
+            v.start()
+            s = v.status()
+            self.assertLess(time.monotonic() - t, 0.5)
+            self.assertTrue(s["running"] and s["starting"])
+            v.stop()   # changed his mind: kp_live is never started
+            time.sleep(2)
+            self.assertIsNone(v.proc)
+            self.assertFalse(v.status()["running"])
+        self.assertEqual(self.lines(), [])
+
+
+class CardTest(unittest.TestCase):
+    """Linux: the cards kp_live knows, found in /sys."""
+    def test_every_supported_card(self):
+        with tempfile.TemporaryDirectory() as d:
+            def plug(name, vid, pid):
+                (Path(d) / name).mkdir()
+                for f, v in (("idVendor", vid), ("idProduct", pid), ("speed", "480")):
+                    (Path(d) / name / f).write_text(v + "\n")
+            plug("usb1", "1d6b", "0002")
+            plug("1-1", "0bda", "0115")   # another maker's 0115
+            self.assertIsNone(video_feed.card(d))
+            for n, (vid, pid) in enumerate(sorted(video_feed.CARDS)):
+                plug("2-1", vid, pid)
+                self.assertEqual(video_feed.card(d).name, "2-1")
+                self.assertEqual(video_feed.speed_of(video_feed.card(d)), "480")
+                shutil.rmtree(Path(d) / "2-1")
 
 
 if __name__ == "__main__":

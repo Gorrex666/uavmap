@@ -26,7 +26,10 @@
 .tp.stale .data{opacity:.4}
 .tp.collapsed .body{display:none}
 .tp{position:relative}
-.tp .rsz{position:absolute;right:1px;bottom:1px;width:16px;height:16px;cursor:nwse-resize;touch-action:none;
+/* pull to resize: the corner, the right edge, the bottom edge (the panel keeps its shape) */
+.tp .rsz{position:absolute;touch-action:none}
+.tp .rsz.e{right:0;top:30px;bottom:17px;width:5px;cursor:ew-resize} .tp .rsz.s{left:0;right:17px;bottom:0;height:6px;cursor:ns-resize}
+.tp .rsz.c{right:1px;bottom:1px;width:16px;height:16px;cursor:nwse-resize;
  background:linear-gradient(135deg,transparent 50%,#777 50%,#777 60%,transparent 60%,transparent 72%,#777 72%,#777 82%,transparent 82%)}
 .tp.collapsed .rsz{display:none}
 .tp.collapsed{width:auto}

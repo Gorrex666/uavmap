@@ -1,5 +1,5 @@
 // FPV video receiver settings (config.ini [video], video_feed.py): a popup beside the left panel, opened with
-// "Video receiver…" in the Telemetry box. Saved at once; the receiver uses them at its next start
+// "Video receiver…" in the Telemetry section. Saved at once; the receiver uses them at its next start
 // ("Save and restart" when it runs). Start / Stop here does what the panel's camera button does.
 (() => {
   const btn = document.getElementById('vidbtn'), pop = document.getElementById('vidpop');
@@ -126,8 +126,8 @@
     $v('vpl_switch_usb3').style.display = $v('vpc_switch_usb3').style.display = s.windows ? 'none' : '';
     $v('vpl_raw_io').style.display = $v('vpc_raw_io').style.display = s.windows ? '' : 'none';
     const st = $v('vpstate');
-    st.textContent = s.running ? `Running: ${s.fps ?? 0} FPS` + (s.watchers ? '' : ' (no panel showing it)')
-      : s.error ? s.error : s.found ? 'Stopped' : `kp_live not found: ${s.program}`;
+    st.textContent = s.starting ? 'Starting…' : s.running ? `Running: ${s.fps ?? 0} FPS` + (s.watchers ? '' : ' (no panel showing it)')
+      : s.error ? s.error : s.found ? 'Stopped' : `kp_live not found: ${s.program}` + (s.setup ? `\nTo set it up, in the app folder: ${s.setup}` : '');
     st.className = 'vpstate ' + (s.running ? 'on' : s.error || !s.found ? 'bad' : '');
     $v('vprun').textContent = s.running ? 'Stop' : 'Start';
     $v('vprestart').style.display = s.running ? '' : 'none';
@@ -151,7 +151,8 @@
   const poll = () => fetch('/api/video').then(r => r.json()).then(show).catch(() => {});
   function place() {   // beside the left panel, level with the button, kept on the screen
     const aside = btn.closest('aside'), r = btn.getBoundingClientRect();
-    pop.style.left = (aside ? aside.getBoundingClientRect().right : r.right) + 6 + 'px';
+    // a narrow window (the panel on top, the whole width): over the panel, at the right
+    pop.style.left = Math.max(8, Math.min((aside ? aside.getBoundingClientRect().right : r.right) + 6, innerWidth - pop.offsetWidth - 8)) + 'px';
     pop.style.top = Math.max(8, Math.min(r.top - 40, innerHeight - pop.offsetHeight - 8)) + 'px';
   }
   function open() {

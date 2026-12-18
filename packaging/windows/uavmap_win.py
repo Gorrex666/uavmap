@@ -88,7 +88,8 @@ def selftest():
         raise SystemExit("selftest: not in UTF-8 mode (uavmap.spec: X utf8=1)")
     for name in ("ee", "googleapiclient.discovery", "shapely", "shapefile", "PIL.Image", "numpy", "serial",
                  "app", "analysis", "ee_setup", "radio_feed", "mission_io", "mission_edit", "feed", "trace_log",
-                 "rays", "los_settings", "los_profiles", "areas", "outlines", "ob_files", "share_areas", "fast", "route_file"):
+                 "rays", "los_settings", "los_profiles", "areas", "outlines", "ob_files", "share_areas", "fast", "route_file",
+                 "session_log", "video_feed"):
         importlib.import_module(name)
         print("import", name, "OK")
     import shapefile
@@ -206,6 +207,9 @@ def main():
         app.main()
     except KeyboardInterrupt:
         pass
+    except SystemExit as e:   # wrong options, or the port is taken: readable before the window closes
+        if isinstance(e.code, str):
+            print(e.code)
     print("\nuavmap has stopped.")
     pause()
 

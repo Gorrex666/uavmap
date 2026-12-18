@@ -1,0 +1,111 @@
+"""The Linux setup of the FPV video card (packaging/linux/2video_setup.sh), in scratch folders: nothing is
+installed or downloaded, kp_live is a made-up file."""
+import libpath
+import os
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+import video_feed
+
+SCRIPT = libpath.ROOT / "packaging" / "linux" / "2video_setup.sh"
+
+
+@unittest.skipUnless(os.name == "posix" and shutil.which("sh"), "Linux only")
+class VideoSetupTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name)
+        for d in ("etc", "sys", "net", "home"):
+            (self.dir / d).mkdir()
+        self.rule = self.dir / "etc/udev/rules.d/70-uavmap-video.rules"
+        self.nodriver = self.dir / "etc/modprobe.d/uavmap-video.conf"
+        self.kp = self.dir / "home/kepyur/build/desktop/kp_live"
+
+    def run_it(self, *args):
+        env = {**os.environ, "HOME": str(self.dir / "home"), "UAVMAP_ETC": str(self.dir / "etc"), "KEPYUR_URL": "/nowhere",
+               "UAVMAP_SYS": str(self.dir / "sys"), "UAVMAP_NET": str(self.dir / "net")}
+        env.pop("KEPYUR_DIR", None)
+        r = subprocess.run(["sh", str(SCRIPT), *args], env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+        return r.returncode, r.stdout + r.stderr
+
+    def kp_live(self, text="#!/bin/sh\n# KP_FRAME_H\n"):
+        self.kp.parent.mkdir(parents=True, exist_ok=True)
+        self.kp.write_text(text)
+        self.kp.chmod(0o755)
+
+    def plug(self, vid="2357", pid="0115", speed="5000"):
+        d = self.dir / "sys" / "2-1"
+        d.mkdir()
+        for f, v in (("idVendor", vid), ("idProduct", pid), ("speed", speed), ("busnum", "2"), ("devnum", "7")):
+            (d / f).write_text(v + "\n")
+        return d
+
+    def test_set_up_and_undo(self):
+        self.kp_live()
+        self.assertEqual(self.run_it("ready")[0], 1)
+        code, out = self.run_it()
+        self.assertEqual(code, 0, out)
+        self.assertIn("Ready.", out)
+        rule = self.rule.read_text()
+        for vid, pid in video_feed.CARDS:   # the script, its rule and the app know the same cards
+            self.assertIn(f'ATTR{{idVendor}}=="{vid}", ATTR{{idProduct}}=="{pid}"', rule)
+        self.assertEqual(rule.count("SUBSYSTEM=="), len(video_feed.CARDS))
+        self.assertEqual(rule.count('TAG+="uaccess"'), len(video_feed.CARDS))
+        self.assertIn("blacklist rtw88_8822bu\n", self.nodriver.read_text())
+        self.assertEqual(self.run_it("ready")[0], 0)
+        self.assertIn("Already set up.", self.run_it()[1])
+        code, out = self.run_it("undo")
+        self.assertEqual(code, 0, out)
+        self.assertFalse(self.rule.exists() or self.nodriver.exists())
+        self.assertTrue(self.kp.exists())
+
+    def test_check_changes_nothing_and_says_what_is_missing(self):
+        code, out = self.run_it("check")
+        self.assertEqual(code, 1)
+        self.assertIn("MISSING  kp_live", out)
+        self.assertEqual([p for p in (self.dir / "etc").rglob("*")], [])
+        self.plug(speed="480")
+        self.kp_live("#!/bin/sh\n")
+        out = self.run_it("check")[1]
+        self.assertIn("without uavmap's settings", out)
+        self.assertIn("card 2357:0115 is plugged in, but you may not use it", out)
+        self.assertIn("USB 2 now", out)
+
+    def test_the_wifi_driver_has_the_card(self):
+        self.kp_live()
+        card = self.plug(pid="012d")
+        (card / "2-1:1.0").mkdir()
+        (self.dir / "net" / "wlx1").mkdir()
+        (self.dir / "net" / "wlx1" / "device").symlink_to(card / "2-1:1.0")
+        (self.dir / "net" / "lo").mkdir()
+        self.assertIn("in use by the Wi-Fi driver (wlx1)", self.run_it("check")[1])
+
+    def test_only_known_cards(self):
+        self.plug(vid="0bda", pid="0115")
+        self.assertEqual(self.run_it("plugged")[0], 1)
+        shutil.rmtree(self.dir / "sys" / "2-1")
+        self.plug(vid="0bda", pid="b812")
+        self.assertEqual(self.run_it("plugged")[0], 0)
+
+    def test_a_kepyur_folder_of_yours_is_left_alone(self):
+        mine = self.dir / "home/kepyur/notes.txt"
+        mine.parent.mkdir()
+        mine.write_text("mine")
+        code, out = self.run_it()
+        self.assertEqual(code, 1)
+        self.assertIn("left alone", out)
+        self.assertEqual([p.name for p in mine.parent.iterdir()], ["notes.txt"])
+        self.assertFalse(self.rule.exists())
+
+    def test_wrong_option_shows_the_help(self):
+        code, out = self.run_it("--what")
+        self.assertEqual(code, 2)
+        self.assertIn("2video_setup.sh undo", out)
+
+
+if __name__ == "__main__":
+    unittest.main()

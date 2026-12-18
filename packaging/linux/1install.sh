@@ -49,7 +49,7 @@ if [ ! -f "$0" ] || [ ! -f "$DIR/app.py" ]; then   # piped: $0 is just "sh"
 fi
 
 cd "$DIR"
-step "1/6 System packages (asks for your password)"
+step "1/7 System packages (asks for your password)"
 if [ -z "$SKIP_APT" ]; then
     sudo apt-get update
     sudo apt-get install -y python3 python3-venv xdg-utils
@@ -61,7 +61,7 @@ if [ -z "$SKIP_DIALOUT" ] && ! id -nG "$USER" | grep -qw dialout; then
     sudo usermod -aG dialout "$USER" && NEW_DIALOUT=1
 fi
 
-step "2/6 Python environment in $DIR/.venv"
+step "2/7 Python environment in $DIR/.venv"
 python3 -m venv .venv
 .venv/bin/python -m pip install --upgrade pip
 # NumPy 2.4 and newer need SSE4.2 and POPCNT (processors from about 2009 on). Older ones
@@ -75,7 +75,7 @@ case "$(uname -m)" in x86_64|amd64|i?86)
 esac
 .venv/bin/python -m pip install earthengine-api shapely pyshp pillow numpy
 
-step "3/6 Building data"
+step "3/7 Building data"
 if [ -n "$1" ] && [ -f "$1" ]; then
     .venv/bin/python lib/build_city.py "$1"
 elif [ -f city_buildings.sqlite ]; then
@@ -94,7 +94,7 @@ else
     echo "Later: download tejido.zip (manuals/BUILDING_DATA.md), then Building data > Import file in the page."
 fi
 
-step "4/6 Checks"
+step "4/7 Checks"
 .venv/bin/python -c "import ee, shapely, shapefile, PIL, numpy; print('Python libraries: OK')"
 # the line of sight in C: ready for 64-bit PCs; on others it is compiled here if there is a compiler
 .venv/bin/python lib/fast.py || { command -v cc >/dev/null && .venv/bin/python lib/fast.py build; } || echo "That is fine, only slower."
@@ -102,12 +102,29 @@ if [ -n "$NEW_DIALOUT" ]; then echo "Radio over USB: allowed now. Log out and in
 elif id -nG "$USER" | grep -qw dialout; then echo "Radio over USB (serial port access): OK"
 else echo "For telemetry from the radio over USB run once: sudo usermod -aG dialout $USER   (then log out and in)"; fi
 [ -f city_ground_fabdem.npz ] && echo "Ground heights: OK" || echo "Ground heights: downloaded at the first start with internet."
-[ -d missions ] && echo "Saved missions: $(ls missions | grep '\.json$' | grep -v -e los -e meta | wc -l) (usable offline)" || echo "Saved missions: none yet"
+# a saved route check: <stem>.check (0.587), <stem>.json before (not .los.json, .meta.json: app.py check_files())
+[ -d missions ] && echo "Saved missions: $(ls missions | grep -e '\.check$' -e '\.json$' | grep -v -e '\.los\.json$' -e '\.meta\.json$' | wc -l) (usable offline)" || echo "Saved missions: none yet"
 
-step "5/6 Shortcuts"
+step "5/7 Shortcuts"
 sh packaging/linux/install_launcher.sh
 
-step "6/6 Earth Engine (needed only to analyze NEW missions)"
+step "6/7 FPV video (optional)"
+# a Realtek USB Wi-Fi card as the receiver of the drone's analog video: 2video_setup.sh, also on its own
+VIDEO=packaging/linux/2video_setup.sh
+if sh $VIDEO ready; then echo "Ready. (Check it: sh $VIDEO check)"
+elif [ -z "$SKIP_VIDEO" ] && [ -t 0 ]; then
+    echo "A TP-Link Archer T4U v3, T3U or T3U Plus (or another card with the RTL8812BU chip) can receive the"
+    echo "drone's analog 5.8 GHz video. The card then stops working for Wi-Fi. It takes 1 to 10 minutes."
+    if sh $VIDEO plugged; then printf "Such a card is plugged in. Set it up for video now? [Y/n] "; default=y
+    else printf "Set up this computer for such a card now? [y/N] "; default=n; fi
+    read answer || answer=
+    case "${answer:-$default}" in
+        y|Y|s|S) sh $VIDEO || echo "Not finished. Try again at any time: sh $VIDEO" ;;
+        *) echo "Skipped. Later: sh $VIDEO" ;;
+    esac
+else echo "Skipped. Later: sh $VIDEO"; fi
+
+step "7/7 Earth Engine (needed only to analyze NEW missions)"
 # config.ini now, not at the first start: the project ID goes there, also when skipped below
 .venv/bin/python -c "import sys; sys.path.insert(0, 'lib'); import radio_feed; radio_feed.config()" || true
 # Each user needs their own Google Cloud project registered for Earth Engine:
