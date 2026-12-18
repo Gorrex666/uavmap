@@ -1824,7 +1824,7 @@ function missionMenu(m) {
   $('missionSel').value = missionNo;
 }
 // what the page knows of the altitudes, sent with the line of sight: the server places the rays
-// for them (adaptive rays, docs/v0.5/ADAPTIVE_RAYS.md)
+// for them (adaptive rays, manuals/ADAPTIVE_RAYS.md)
 function sameHome(a, b) {
   return !!a && !!b && Math.abs(a.lat - b.lat) < 1e-7 && Math.abs(a.lon - b.lon) < 1e-7;
 }

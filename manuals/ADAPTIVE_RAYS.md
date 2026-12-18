@@ -1,7 +1,7 @@
 # uavmap 0.5: adaptive ray spacing (plan item 4b, tested)
 
-Part of [PLAN.md](PLAN.md). Prototype and test: [prototypes/adaptive.py](prototypes/adaptive.py)
-(see [README.md](README.md) to run it). Built in 0.5: `make_rays()`, `roof_grid()` and
+How uavmap places its rays (technical). The 0.5 plan and prototypes it came from were removed in 0.599
+(they are in the git history, docs/v0.5). Built in 0.5: `make_rays()`, `roof_grid()` and
 `danger_reach()` in `analysis.py`; tested again there (same results).
 
 ## Idea
@@ -83,7 +83,7 @@ link is better than the truth.
 | | 500 m | 1401 → 339 (24%) | 0.0 dB |
 
 No sample was more than 1 dB optimistic in any case above. The same numbers came out when
-re-run from `docs/v0.5/prototypes/` in this repository.
+re-run from the prototypes (git history, docs/v0.5/prototypes/).
 
 The synthetic city is harsh: one lot in five is 40-120 m tall, everywhere. Real Buenos
 Aires has lower roofs in most areas, so the danger reach is shorter and the savings at
@@ -98,7 +98,7 @@ aircraft change with every metre even when the view from home does not.
 
 The page tests lower altitudes than planned with the same rays (`linkFloor()` searches from
 the ground up). Rays chosen for the planned altitude were tested lower down
-([prototypes/adaptive_low.py](prototypes/adaptive_low.py)):
+(prototype adaptive_low.py, in the git history):
 
 | Planned | Rays chosen for | Tested at | Rays | Worst optimistic |
 |---|---|---|---|---|
