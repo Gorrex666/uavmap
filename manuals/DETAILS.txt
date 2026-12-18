@@ -277,7 +277,7 @@ below your planned altitude, and approximate below that
 ([performance] adaptive_alt_margin_m).
 
 It all runs on the processor. A graphics card: manuals/GRAPHICS_CARD.md
-How the rays are placed: docs/v0.5/ADAPTIVE_RAYS.md
+How the rays are placed: manuals/ADAPTIVE_RAYS.md
 
 
 8. MISSIONS AND THE EDITOR

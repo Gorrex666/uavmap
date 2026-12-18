@@ -13,7 +13,7 @@ rays on any route length (only a route too big for the work limit gets rays furt
 Custom stays. The old names (Low, Mid, High, Extreme) open Automatic. Inside the city data the ground comes
 from the local ground file (config.ini [earthengine] inside_city = local), so city flights
 need no Earth Engine. Rays are placed where the view from home changes (adaptive rays,
-docs/v0.5/ADAPTIVE_RAYS.md) and worked out by rays.py (numpy or OpenCL).
+manuals/ADAPTIVE_RAYS.md) and worked out by rays.py (numpy or OpenCL).
 """
 import collections
 import hashlib
@@ -772,7 +772,7 @@ def roof_grid(h0, xy, cell=50.0):
 
 def danger_reach(grid, xy, A, B):
     """For each route sample: farthest distance from home where a roof + Fresnel zone + 2 m can
-    reach the line from home (A m ASL) to the aircraft (B m ASL). docs/v0.5/ADAPTIVE_RAYS.md."""
+    reach the line from home (A m ASL) to the aircraft (B m ASL). manuals/ADAPTIVE_RAYS.md."""
     L = fast.lib()
     if L:
         return fast.reach(L, grid, xy, A, B, LAM_MAX)

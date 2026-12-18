@@ -230,7 +230,7 @@ trace = no
 #     yes = more rays where the view from home changes fast and buildings can reach the line
 #     (low, close, sideways flight), fewer where they cannot (high, far, straight away): the
 #     same precision with fewer rays. no = a ray every step along the whole route.
-#     docs/v0.5/ADAPTIVE_RAYS.md.
+#     manuals/ADAPTIVE_RAYS.md.
 # adaptive_vertical_m = 1
 #     Largest change of the line's height between two rays, where buildings can reach it, in
 #     metres. 0.5-5.
