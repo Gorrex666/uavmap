@@ -124,6 +124,14 @@ class VideoSettingsSaveTest(unittest.TestCase):
             with patch.object(video_feed, "WINDOWS", False):
                 self.assertEqual(video_feed.program(values(kepyur_folder=d, program="kp_live")).name, "kp_live")
 
+    def test_windows_says_what_to_do_when_the_card_is_busy(self):
+        busy = "open failed: permission denied opening the adapter (udev rule missing?)"
+        with patch.object(video_feed, "WINDOWS", True):
+            self.assertIn("Zadig", video_feed.hint(busy))
+            self.assertEqual(video_feed.hint("adapter not found"), "")
+        with patch.object(video_feed, "WINDOWS", False):
+            self.assertEqual(video_feed.hint(busy), "")
+
     def test_the_installer_brings_kp_live(self):
         kp = Path(__file__).resolve().parent.parent / "packaging" / "windows" / "kepyur"
         for f in ("kp_live-avx2.exe", "kp_live.exe", "COPYING.kepyur.txt", "kepyur-windows.patch"):
