@@ -62,10 +62,11 @@ Made on 16 Dec 2026 from the git tags, commits and release notes of this reposit
 
 ## December 14 to 18: speed, fixes, mission making
 
-### 0.600 (18 Dec 2026)
+### 0.600 (18 Dec 2026, PRs #123 and #124)
 
 - Left panel in seven sections that fold: Mission, Home and heights, Route check, Telemetry, Map and graph, Building data, All settings (config.ini). Open or folded is remembered; a folded one shows its main value.
-- Flight panel (HUD): resize it at the right edge, the bottom or the corner; it keeps its shape. Same in its own window.
+- Flight panel (HUD): resize it at the right edge, the bottom or the corner; it keeps its shape. Same in its own window. Its top bar (flight mode, camera, arrow, minus) keeps its normal size.
+- FPV video in its own window: the camera button with the arrow, beside the panel's camera button. The picture as big as the window, its own camera button.
 - "UAV GPS altitude error" removed: the margin covers it (10 m by default; the GPS was 15 m wrong in a real flight).
 - Video receiver errors: one short line in the terminal, the same one not again for 5 minutes, nothing in the HUD.
 - Session log `logs/uavmap.log`, new at each start, with the page's errors too.

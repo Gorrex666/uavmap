@@ -475,8 +475,9 @@ STALE = no new position for 10 s. Under 4 satellites the app says there is no fi
 13. FLIGHT PANEL
 
 Drag it by the top, fold it with the minus. Resize it by pulling its right edge,
-its bottom edge or the corner: it keeps its shape, only bigger or smaller. It
-does not grow past the bottom of the window. The arrow (or "Flight panel window"
+its bottom edge or the corner: it keeps its shape, only bigger or smaller. Its
+top bar (flight mode, camera, arrow, minus) keeps its normal size. It does not
+grow past the bottom of the window. The arrow (or "Flight panel window"
 in the Telemetry section) opens it in its own window, for a second screen; that
 window can be resized the same way.
 
@@ -502,6 +503,9 @@ with kp_live.exe):
     picture fills the flight display of every panel (the map's and the pop-out
     window), with only the speed and altitude numbers (a thin black outline, no
     box) and the vertical speed bar over it. The panel keeps its size.
+  - The camera button with the arrow (beside it) opens the video alone in its own
+    window (/video): the picture as big as the window, nothing over it, its own
+    camera button in the corner. It does not start the receiver by itself.
   - The button shows when kp_live is found: [video] kepyur_folder (~/kepyur) and
     program (build/desktop/kp_live). The app switches the card to USB 3 first if it
     came up on USB 2 (switch_usb3). kp_live's messages: logs/kp_live.log.

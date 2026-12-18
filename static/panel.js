@@ -36,7 +36,7 @@ window.TelemetryPanel = (() => {
   const inv = { pitch: true, roll: false };   // until the saved settings arrive
   const HTML = `
 <div class="t head"><span class="fm">—</span><span class="st"></span>
- <button class="vid" title="FPV video (config.ini [video])" style="display:none"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="2" y="6" width="14" height="12" rx="2"/><path d="M16 10l6-3v10l-6-3z"/></svg></button><button class="pop" title="Open in its own window">↗</button><button class="fold" title="Fold / unfold">–</button></div>
+ <button class="vid" title="FPV video (config.ini [video])" style="display:none"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="2" y="6" width="14" height="12" rx="2"/><path d="M16 10l6-3v10l-6-3z"/></svg></button><button class="vpop" title="The FPV video in its own window" style="display:none"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="2" y="7" width="13" height="10" rx="2"/><path d="M15 11l4-2v6l-4-2z"/></svg><b>↗</b></button><button class="pop" title="Open in its own window">↗</button><button class="fold" title="Fold / unfold">–</button></div>
 <div class="msg"></div>
 <div class="body">
  <div class="t two link data">
@@ -269,26 +269,33 @@ window.TelemetryPanel = (() => {
     let maxCells = 1;
     const pack = { series: 6, parallel: 2, mohm: 16 };   // config.ini [battery]
     q('pop').style.display = opts.onPopout ? '' : 'none';
-    // size: the whole panel scales (zoom), so everything keeps its place and its proportions, whichever way
-    // it is pulled. opts.room() (optional): the height (px) there is for it.
+    // size: the panel scales (zoom), so everything keeps its place and its proportions, whichever way it is
+    // pulled; only its top bar (mode, camera, ↗, –) keeps its normal size (the user's choice, after 0.600).
+    // opts.room() (optional): the height (px) there is for it.
     let scale = 1;
+    const head = q('head');
     function setScale(s) {
       scale = Math.max(SCALE_MIN, Math.min(SCALE_MAX, s || 1));
       root.style.zoom = scale;
+      head.style.zoom = 1 / scale;   // zoom multiplies: the bar at 1 again, as wide as the panel
       return scale;
     }
-    // its height (px) at scale 1; the outer box is not scaled, so its own measures are screen pixels in every browser
-    const height1 = () => (outer.scrollHeight || 1) / scale;
+    // its height (screen px) at scale s, and the scale for a height: the top bar's height stays, the rest scales.
+    // The outer box is not scaled, so its own measures are screen pixels in every browser.
+    const barH = () => head.getBoundingClientRect().height;
+    const rest1 = () => Math.max(1, (outer.scrollHeight || 1) - barH()) / scale;
+    const heightAt = s => barH() + rest1() * s;
+    const scaleFor = h => (h - barH()) / rest1();
     for (const grip of root.querySelectorAll('.rsz')) {
       if (!opts.resizable) { grip.style.display = 'none'; continue; }
       grip.addEventListener('pointerdown', e => {
         if (e.button) return;
         e.preventDefault(); e.stopPropagation();
-        const axis = grip.dataset.axis, x0 = e.clientX, y0 = e.clientY, s0 = scale, h1 = height1();
-        const most = opts.room ? Math.max(s0, opts.room() / h1) : SCALE_MAX;   // stops growing where it would be cut
+        const axis = grip.dataset.axis, x0 = e.clientX, y0 = e.clientY, s0 = scale, r0 = rest1() * s0;
+        const most = opts.room ? Math.max(s0, scaleFor(opts.room())) : SCALE_MAX;   // stops growing where it would be cut
         const move = ev => {
           setScale(Math.min(most, s0 * (1 + pulled(axis.includes('x') ? (ev.clientX - x0) / (WIDTH * s0) : 0,
-                                                    axis.includes('y') ? (ev.clientY - y0) / (h1 * s0) : 0))));
+                                                    axis.includes('y') ? (ev.clientY - y0) / r0 : 0))));
           if (opts.onScaling) opts.onScaling(scale);
         };
         const up = () => {
@@ -433,12 +440,14 @@ window.TelemetryPanel = (() => {
       if (st !== style) { style = st; root.classList.toggle('pfdmode', st === 'pfd'); video.refit(); again(); }
     }
     const video = Video(root, q, again);
-    return { update, setFolded, setInvert, setScale, setTarget, height1, head: q('head') };
+    return { update, setFolded, setInvert, setScale, setTarget, heightAt, scaleFor, head };
   }
   // FPV video (video_feed.py): the video button starts and stops the receiver (kp_live) in the app, by hand.
   // While it runs, every panel shows the video under its flight display; a folded panel shows none.
+  // The video window (/video, videoWindow()) uses it too, with only the button, the picture and the message.
   function Video(root, q, redraw) {
-    const btn = q('vid'), cv = q('vidc'), msg = q('vmsg');
+    const btn = q('vid'), cv = q('vidc'), msg = q('vmsg'), pop = q('vpop');
+    if (pop) pop.onclick = () => window.open('/video', 'uavvideo', 'width=736,height=600');
     let avail = false, running = false, error = null, ctrl = null, fitted = false, retry = null, img = null, d32 = null, ready = null, drawn = true;
     // nothing is fetched or drawn while the page is hidden (another tab, minimised) or the panel folded
     const showing = () => avail && running && !document.hidden && !root.classList.contains('collapsed');
@@ -492,7 +501,7 @@ window.TelemetryPanel = (() => {
     }
     // classic style: the video takes the height of the horizon and the line under it, so the panel keeps its
     // size (the flight display style keeps it by itself). Measured with the video off for a moment, not painted.
-    function unfit() { root.querySelector('.pfd').style.height = ''; root.classList.remove('vidfix'); fitted = false; }
+    function unfit() { const p = root.querySelector('.pfd'); if (p) p.style.height = ''; root.classList.remove('vidfix'); fitted = false; }
     function fit() {
       if (fitted || root.classList.contains('pfdmode') || !root.classList.contains('vidmode')) return;
       unfit();
@@ -528,6 +537,8 @@ window.TelemetryPanel = (() => {
     }
     function sync() {
       btn.style.display = avail ? '' : 'none';
+      if (pop) pop.style.display = avail ? '' : 'none';
+      root.classList.toggle('vidavail', avail);
       btn.classList.toggle('on', avail && running);
       // it failed: why is in the app's terminal and its log; here only under the mouse on the button (the user's choice)
       btn.title = running ? 'Stop the video receiver' : 'Start the video receiver (FPV video, config.ini [video])' + (error ? `\nLast time: ${error}` : '');
@@ -547,5 +558,17 @@ window.TelemetryPanel = (() => {
     return { showing: () => showing() && !!ctrl, sync, refit: () => { unfit(); fit(); } };
   }
 
-  return { create, stamp, age, pulled, WIDTH };
+  // The FPV video alone, in its own window (/video, video.html): the picture as big as the window, the same
+  // camera button (starts and stops the receiver for every panel), nothing over the picture.
+  function videoWindow(outer) {
+    const root = document.createElement('div');
+    root.className = 'vw pfdmode';   // pfdmode: the picture is not fitted to a classic horizon
+    root.innerHTML = `<canvas class="vidc" width="720" height="576"></canvas><div class="off"></div><div class="vmsg"></div>
+<button class="vid" title="FPV video (config.ini [video])" style="display:none">${HTML.match(/<svg[^]*?<\/svg>/)[0]}</button>`;
+    outer.replaceChildren(root);
+    const q = c => root.querySelector('.' + c);
+    return Video(root, q, () => {});
+  }
+
+  return { create, videoWindow, stamp, age, pulled, WIDTH };
 })();

@@ -18,7 +18,7 @@ For version 0.600. Short, with pictures. Every detail is in [DETAILS.txt](DETAIL
 | **3** | Your route on the map |
 | **4** | Your route from the side |
 | **5** | Next waypoint and distance |
-| **6** | Flight panel: drag it by its top. Pull it at a side, the bottom or the corner: it keeps its shape |
+| **6** | Flight panel: drag it by its top. Pull it at a side, the bottom or the corner: it keeps its shape. Its top bar and buttons keep their size |
 | **7** | **Telemetry**: where the telemetry comes from (your radio) |
 | **8** | Save the mission |
 
@@ -133,6 +133,7 @@ works as the 5.8 GHz receiver. Nothing is sent to the drone.
 
 1. **Telemetry > Video receiver…**: **Channel** = your VTX's MHz. NTSC: **Resolution** 720x484.
 2. Press the camera button at the top of the panel. Press it again to stop.
+3. The camera button with the arrow opens the video alone in its own window, as big as you make it (a second screen). It has its own camera button.
 
 | Video on | Video receiver… |
 |---|---|

@@ -194,6 +194,8 @@ All Python files except `app.py` (which starts the program and puts `lib/` on th
   kp_live.exe does the USB 3 switch, no console window. A failure: one short line in the terminal (`cause()`), the same
   one again only after `SAME_S` (5 min), the rest in the session log; no error text in the HUD (the user's choice).
   Linux: `card()` finds the three TP-Link cards and Realtek's own ID (`CARDS`, also in 2video_setup.sh).
+  Video window (`/video`, static/video.html, `videoWindow()` in panel.js: the same `Video()` with only the button, picture and
+  message; opened by the panel's `vpop` button, shown when the receiver is available; the user's choice: no overlay).
   test/test_video.py with `test/fake_video.py` (made-up pictures, also for trying it by hand).
 - `trace_log.py`: optional freeze/bug tracing to `logs/` (`config.ini [debug] trace`)
 - `session_log.py` (0.600): `logs/uavmap.log`, written again at each start (`start()` only after the port is taken: a
@@ -205,7 +207,8 @@ All Python files except `app.py` (which starts the program and puts `lib/` on th
   graph, Building data, All settings (config.ini)), one `.row` a setting; `SECTIONS` in app.js keeps open / folded in
   localStorage `uavmap-sections`, a folded one shows its main value (`hint-*`). The margin also covers the GPS height
   error (no separate GPS error box since 0.600, the user's choice). Flight panel (HUD): pulled at the right edge, the
-  bottom or the corner it scales as a whole, same shape (`setScale()`, `opts.room()`; panel.html the same). It and the
+  bottom or the corner it scales, same shape (`setScale()`, `opts.room()`; panel.html the same); its top bar (mode,
+  camera, ↗, –) keeps its normal size (zoom 1 / scale, the user's choice): heights through `heightAt()` / `scaleFor()`. It and the
   graph draw only what changed (`drawn`, `parts`): keep that when adding to them.
   Next-waypoint card (app.js `showNext()`): `nextIdx` from route matching. The A button is always shown: `autoNext`
   on (orange) = on to the next waypoint once the one shown is reached (`goOn()`); off = manual, the card and scope stay
