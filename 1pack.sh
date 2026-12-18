@@ -3,7 +3,7 @@
 # (city buildings, ground heights, drawn map tiles, analyzed missions, config.ini with
 # your Earth Engine project ID) into
 #   ~/uavmap_field.tar.gz
-# Copy that file to the field notebook (USB stick) and follow FIELD_INSTALL.txt.
+# Copy that file to the field notebook (USB stick) and follow manuals/FIELD_INSTALL.txt.
 set -e
 DIR="$(cd "$(dirname "$0")" && pwd)"
 NAME="$(basename "$DIR")"

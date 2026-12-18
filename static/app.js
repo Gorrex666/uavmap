@@ -2572,7 +2572,7 @@ function updateEstimate() {
     else if (e.widened) html += ` <span class="warn">Very long check: rays every ${e.step_m} m (not 2 m) to stay within the work limit.</span>`;
     if (e.over_limit) html += ' <span class="bad">Too much work for one check: use larger steps in config.ini [custom_preset], or Automatic.</span>';
     if (e.device && !/graphics card/.test(e.device) && e.seconds != null && e.seconds > 30)
-      html += ' <span class="warn">A graphics card would make this faster (docs/GRAPHICS_CARD.md).</span>';
+      html += ' <span class="warn">A graphics card would make this faster (manuals/GRAPHICS_CARD.md).</span>';
     (e.warnings || []).forEach(w => { html += ` <span class="warn">config.ini: ${esc(w)}</span>`; });
     box.innerHTML = html;
   }, 400);
@@ -2604,7 +2604,7 @@ request('/api/info').then(i => {
     + 'computer, the graphics card and how many buildings are near the route: see the estimate below.';
   losOn = i.los_on !== false; $('losOn').checked = losOn;
   updateEstimate();
-  if (i.ee_problem) {   // Earth Engine can't be used: new missions won't be analyzed (docs/EARTH_ENGINE.md)
+  if (i.ee_problem) {   // Earth Engine can't be used: new missions won't be analyzed (manuals/EARTH_ENGINE.md)
     $('eewarn').textContent = 'New missions can\'t be analyzed. ' + i.ee_problem;
     $('eewarn').style.display = 'block';
   }

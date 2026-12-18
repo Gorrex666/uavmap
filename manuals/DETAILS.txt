@@ -1,6 +1,6 @@
 UAVMAP: THE DETAILS
 
-You do not need this to use the app. The manual is MANUAL.md (short, with
+You do not need this to use the app. The manual is manuals/MANUAL.md (short, with
 pictures). Look here when you want to know exactly how something works.
 
 Planning aid only, not collision avoidance. See 19, LIMITS.
@@ -98,7 +98,7 @@ once for the ground heights of the city. Saved missions never need it.
 Use the project ID, not its name. Every user needs their own.
 The app asks 4 things at a time ([performance] ee_parallel). If Earth Engine is
 busy, it asks for less, waits and tries again by itself.
-More: docs/EARTH_ENGINE.md
+More: manuals/EARTH_ENGINE.md
 
 
 4. BUILDING DATA
@@ -175,7 +175,7 @@ roofs are 9 m too high on average. But 1 in 8 of the roof area 20 m or taller is
 more than 5 m too LOW. Use city data where you can get it.
 
 A building without a height in your file is left out: it is not checked.
-Where to get data, and the same from a terminal: docs/BUILDING_DATA.md
+Where to get data, and the same from a terminal: manuals/BUILDING_DATA.md
 
 
 5. GROUND HEIGHTS
@@ -276,7 +276,7 @@ The two grey lines on the graph (link lost, full signal) are exact down to 50 m
 below your planned altitude, and approximate below that
 ([performance] adaptive_alt_margin_m).
 
-It all runs on the processor. A graphics card: docs/GRAPHICS_CARD.md
+It all runs on the processor. A graphics card: manuals/GRAPHICS_CARD.md
 How the rays are placed: docs/v0.5/ADAPTIVE_RAYS.md
 
 
@@ -565,7 +565,7 @@ stay and the old file is kept as config.ini.bak.
 
 17. A COMPUTER FOR THE FIELD
 
-FIELD_INSTALL.txt explains how to copy everything to a notebook. In short:
+manuals/FIELD_INSTALL.txt explains how to copy everything to a notebook. In short:
   - Check your missions before you go: they open without internet.
   - With the city data and its ground heights on the notebook, new missions inside
     the city are checked without internet too. Also inside a downloaded area.

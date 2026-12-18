@@ -7,7 +7,7 @@ roof height, from the pixels inside it.
 
 For the map and the height at the mouse only. The route check and the line of sight keep reading the
 pixels (areas.py): measured against the Buenos Aires city data, outlines change almost nothing there,
-and a missing outline must never take an obstacle away (docs/BUILDING_DATA.md).
+and a missing outline must never take an obstacle away (manuals/BUILDING_DATA.md).
 
 The outlines come from Google's files (ob_files.py, large areas) or from Earth Engine (small ones),
 whichever is expected to be done first; the buildings and their heights are the same.

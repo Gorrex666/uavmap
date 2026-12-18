@@ -3,9 +3,10 @@
 Local web app (Python standard-library HTTP server + plain JS/Leaflet page) for INAV
 aircraft: checks a `.mission` route against buildings and ground heights, and shows
 live CRSF telemetry straight from an EdgeTX/ELRS radio. Made for Buenos Aires.
-User docs: README.md (GitHub page: short, essentials only, the user's choice), MANUAL.md (the manual, for people who
-don't like to read: pictures, small tables, few words; keep it that way), docs/DETAILS.txt (everything, was README.txt:
-new details go here), FIELD_INSTALL.txt. Pictures in docs/img: the app with made-up buildings and test/fake_flight.py;
+User docs: README.md (GitHub page: short, essentials only, the user's choice, stays at the top); all manuals and text docs
+in `manuals/` (the user's choice): MANUAL.md (the manual, for people who
+don't like to read: pictures, small tables, few words; keep it that way), DETAILS.txt (everything, was README.txt:
+new details go here), FIELD_INSTALL.txt, EARTH_ENGINE.md, BUILDING_DATA.md, GRAPHICS_CARD.md. Pictures in manuals/img: the app with made-up buildings and test/fake_flight.py;
 take them again when the screen changes.
 
 ## Run and test
@@ -131,7 +132,7 @@ take them again when the screen changes.
   `DATA/areas/<id>.outlines.sqlite`, same tables as the city data, so `city.tile_png()` / `building_at()` draw and read it, but
   heights are above SEA LEVEL and it has no ground grid. Map and mouse label only (`/outlines/z/x/y.png`, `/api/ob_at?outlines=`
   one map pixel in m, page layer `outlines`: same place in the order as Open Buildings, cuts nothing): never use it to lower or drop
-  an obstacle in a check (missing outlines; measured in docs/BUILDING_DATA.md). `areas.JOB.what` = area, then outlines; an error
+  an obstacle in a check (missing outlines; measured in manuals/BUILDING_DATA.md). `areas.JOB.what` = area, then outlines; an error
   or Stop there keeps the area. test/test_outlines.py builds the requests with Google's own library, offline;
   `test/outlines_vs_city.py` compares a real area with the city data. `Store` (0.586) = what has come so far (`<id>.outlines.tmp`,
   a row per square; `finish()` sorts it by place into the area's file): a stopped, failed or closed download goes on from there; `areas.tidy()` at start removes the

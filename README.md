@@ -39,7 +39,7 @@ building data, only once). You need your own project ID, free for non-commercial
 3. Give it to the installer, or write it in `config.ini`, under `[earthengine]`:
    `project = ee-yourname`
 
-Help: [docs/EARTH_ENGINE.md](docs/EARTH_ENGINE.md)
+Help: [manuals/EARTH_ENGINE.md](manuals/EARTH_ENGINE.md)
 
 ## Start
 
@@ -49,10 +49,10 @@ No radio? Press **Load demo flight**, at the bottom of the left panel.
 
 ## More
 
-- [Manual](MANUAL.md): short, with pictures
-- [All the details](docs/DETAILS.txt)
-- [Building data for other cities](docs/BUILDING_DATA.md)
-- [Field notebook](FIELD_INSTALL.txt)
+- [Manual](manuals/MANUAL.md): short, with pictures
+- [All the details](manuals/DETAILS.txt)
+- [Building data for other cities](manuals/BUILDING_DATA.md)
+- [Field notebook](manuals/FIELD_INSTALL.txt)
 
 ## Data and credits
 

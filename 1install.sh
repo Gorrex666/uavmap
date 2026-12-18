@@ -74,7 +74,7 @@ case "$(uname -m)" in x86_64|amd64|i?86)
     fi ;;
 esac
 .venv/bin/python -m pip install earthengine-api shapely pyshp pillow numpy
-# optional: line of sight on a graphics card (NVIDIA, AMD, Intel) through OpenCL (docs/GRAPHICS_CARD.md)
+# optional: line of sight on a graphics card (NVIDIA, AMD, Intel) through OpenCL (manuals/GRAPHICS_CARD.md)
 .venv/bin/python -m pip install pyopencl || echo "PyOpenCL not installed: the line of sight uses the processor (fine)."
 
 step "3/6 Building data"
@@ -87,13 +87,13 @@ elif [ -z "$SKIP_CITY" ] && [ -t 0 ]; then
     read answer
     case "$answer" in
         n|N) echo "Skipped: Open Buildings is used."
-             echo "Later: download tejido.zip (docs/BUILDING_DATA.md), then Building data > Import file in the page." ;;
+             echo "Later: download tejido.zip (manuals/BUILDING_DATA.md), then Building data > Import file in the page." ;;
         *) .venv/bin/python build_city.py --download-ba || { echo "Not downloaded. Try again: sh 1install.sh"
-             echo "Later: download tejido.zip (docs/BUILDING_DATA.md), then Building data > Import file in the page."; } ;;
+             echo "Later: download tejido.zip (manuals/BUILDING_DATA.md), then Building data > Import file in the page."; } ;;
     esac
 else
     echo "None: Open Buildings is used."
-    echo "Later: download tejido.zip (docs/BUILDING_DATA.md), then Building data > Import file in the page."
+    echo "Later: download tejido.zip (manuals/BUILDING_DATA.md), then Building data > Import file in the page."
 fi
 
 step "4/6 Checks"
@@ -113,7 +113,7 @@ step "6/6 Earth Engine (needed only to analyze NEW missions)"
 # config.ini now, not at the first start: the project ID goes there, also when skipped below
 .venv/bin/python -c "import radio_feed; radio_feed.config()" || true
 # Each user needs their own Google Cloud project registered for Earth Engine:
-# see docs/EARTH_ENGINE.md. The project ID is saved in config.ini ([earthengine] project).
+# see manuals/EARTH_ENGINE.md. The project ID is saved in config.ini ([earthengine] project).
 if [ -n "$SKIP_EE" ]; then echo "Skipped."
 else
     set +e   # a failed check must not stop the install

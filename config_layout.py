@@ -19,7 +19,7 @@ SECTIONS = [
         ("project", "", "Your Google Cloud project ID, registered for Earth Engine. Needed to check NEW "
          "missions (building and ground heights); saved missions work without it. Use the project ID "
          "(like ee-yourname or my-project-123456), not its display name. How to get one: "
-         "docs/EARTH_ENGINE.md. Each user needs their own. The next new mission uses it, no restart."),
+         "manuals/EARTH_ENGINE.md. Each user needs their own. The next new mission uses it, no restart."),
         ("inside_city", "local", "Where the route and the line of sight are inside the city building data: "
          "local = ground heights from the city ground file on this computer, no Earth Engine (fast, works "
          "offline; Open Buildings is not checked there). earthengine = ask Earth Engine everywhere, as "
@@ -35,7 +35,7 @@ SECTIONS = [
          "fastest; every installer has it); without it an OpenCL graphics card if one works, else plain "
          "processor maths (numpy). gpu = the graphics card (else the processor; the terminal says why). "
          "cpu = the processor, no OpenCL. shapely = the method of 0.45 (slow; for comparison). "
-         "docs/GRAPHICS_CARD.md."),
+         "manuals/GRAPHICS_CARD.md."),
         ("gpu_name", "", "With several OpenCL devices: part of the name of the one to use (like RTX or "
          "Radeon). Empty = the first graphics card found."),
         ("gpu_precision", "double", "Number size on the OpenCL device. double = 64-bit, the same results as "

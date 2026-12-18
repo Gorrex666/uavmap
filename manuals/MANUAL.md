@@ -1,13 +1,13 @@
 # uavmap manual
 
-Short, with pictures. Every detail is in [docs/DETAILS.txt](docs/DETAILS.txt).
+Short, with pictures. Every detail is in [DETAILS.txt](DETAILS.txt).
 
 > **Planning aid only, not collision avoidance.** Wires, masts, antennas, cranes, trees and new
 > buildings can be missing. Always check the route yourself.
 
 ## The screen
 
-![The app with a mission open and a drone in flight](docs/img/screen.png)
+![The app with a mission open and a drone in flight](img/screen.png)
 
 *Example with made-up buildings.*
 
@@ -26,7 +26,7 @@ Short, with pictures. Every detail is in [docs/DETAILS.txt](docs/DETAILS.txt).
 
 | | |
 |---|---|
-| <img src="docs/img/panel-1.png" width="320" alt="Left panel, top half, numbered"> | <img src="docs/img/panel-2.png" width="320" alt="Left panel, bottom half, numbered"> |
+| <img src="img/panel-1.png" width="320" alt="Left panel, top half, numbered"> | <img src="img/panel-2.png" width="320" alt="Left panel, bottom half, numbered"> |
 
 Hover over a setting in the app: it says what it does.
 
@@ -96,7 +96,7 @@ The 10 m is the **Margin m** box.
 | **Click** a waypoint | Opens its box (below) |
 | **Middle click** | Places a target, for example a drop zone. Right-click the target to remove it |
 
-<img src="docs/img/waypoint.png" width="305" alt="Waypoint box"> <img src="docs/img/menu.png" width="245" alt="Right-click menu">
+<img src="img/waypoint.png" width="305" alt="Waypoint box"> <img src="img/menu.png" width="245" alt="Right-click menu">
 
 In the waypoint box: the height, then how many metres it is above the buildings (+67). Below, the
 speed and the type. **+** adds a waypoint before or after. **‹ ›** go to the next box. **✕** deletes.
@@ -117,7 +117,7 @@ in INAV yourself.
 
 | A is orange: automatic | A is grey: manual | Within 50 m |
 |---|---|---|
-| <img src="docs/img/card-auto.png" width="266" alt="Card in automatic"> | <img src="docs/img/card-manual.png" width="266" alt="Card in manual"> | <img src="docs/img/card-near.png" width="266" alt="Zoomed view near the waypoint"> |
+| <img src="img/card-auto.png" width="266" alt="Card in automatic"> | <img src="img/card-manual.png" width="266" alt="Card in manual"> | <img src="img/card-near.png" width="266" alt="Zoomed view near the waypoint"> |
 | Goes to the next waypoint by itself | Stays on the waypoint you chose with ◀ ▶ | Shows the drone over the waypoint, zoomed |
 
 ## FPV video
@@ -136,7 +136,7 @@ works as the 5.8 GHz receiver. Nothing is sent to the drone.
 
 | Video on | Video receiver… |
 |---|---|
-| <img src="docs/img/video-panel.png" width="300" alt="Telemetry panel with the video"> | <img src="docs/img/video-settings.png" width="330" alt="Video receiver settings"> |
+| <img src="img/video-panel.png" width="300" alt="Telemetry panel with the video"> | <img src="img/video-settings.png" width="330" alt="Video receiver settings"> |
 | Speed, altitude and the climb bar stay on the picture | **Save and restart** uses the changes at once |
 
 Slow computer: **Quality** 10 MS/s, **Colour** off, **Fast decoder** on, **Level fix** off, **Receiver FPS** 25, **Panel FPS limit** 12. MS/s = million samples a second: more is sharper and uses more CPU.
@@ -213,7 +213,7 @@ Most are in the **config.ini** box, at the bottom of the left panel. Change the 
 | Video: no picture, or snow | Channel in MHz must match the VTX; card in a blue USB 3 port |
 | Video breaks up | Settings for a slow computer, above. Close other programs |
 
-More: [docs/EARTH_ENGINE.md](docs/EARTH_ENGINE.md)
+More: [EARTH_ENGINE.md](EARTH_ENGINE.md)
 
 ## What is not checked
 
