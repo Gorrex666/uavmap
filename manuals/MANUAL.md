@@ -32,7 +32,7 @@ Hover over a setting in the app: it says what it does.
 
 | Number | What it is |
 |---|---|
-| **1** | How fine the check is (Automatic is fine). **Line of sight**: the radio check, off = faster. **Re-check**: seconds to wait after a waypoint edit |
+| **1** | How fine the check is: Automatic, or Custom (your numbers in config.ini). The app remembers your choice. **Line of sight**: the radio check, off = faster. **Re-check**: seconds to wait after a waypoint edit |
 | **2** | Open a `.mission` file. **Saved missions**: ones checked before, they open offline. **Clear all** removes them |
 | **3** | How the mission's heights are read: Auto (the file says), above home, or above the sea |
 | **4** | **Home m ASL**: home height above the sea. **Margin m**: how high above everything counts as clear |

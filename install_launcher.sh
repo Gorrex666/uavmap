@@ -1,6 +1,6 @@
 #!/bin/sh
 # Creates a "uavmap" icon on the desktop and in the menu.
-# Clicking it opens a terminal running ./run_auto.sh in this folder.
+# Clicking it opens a terminal running ./run.sh in this folder.
 # Run once:  sh install_launcher.sh
 set -e
 DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -20,12 +20,12 @@ if up; then   # already running (e.g. second click): just show the page
 fi
 ( i=0; while [ $i -lt 600 ] && ! up; do sleep 0.5; i=$((i+1)); done
   up && xdg-open "$URL" >/dev/null 2>&1 ) &
-./run_auto.sh
+./run.sh
 echo
 echo "The app has stopped. Press Enter to close this window."
 read dummy
 EOS
-chmod +x "$DIR/start_standalone.sh" "$DIR"/run_*.sh
+chmod +x "$DIR/start_standalone.sh" "$DIR/run.sh"
 
 # the icon picture ships with the app: static/icons/uavmap-256.png
 

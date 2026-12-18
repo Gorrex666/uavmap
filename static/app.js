@@ -2521,7 +2521,9 @@ $('compare').onchange = () => {
   draw();
 };
 // a new preset means a new analysis (saved missions keep the preset they were made with)
-$('presetSel').onchange = () => { updateEstimate(); if ($('text').value.trim()) switchSegment(missionNo); };
+$('presetSel').onchange = () => {
+  try { localStorage.setItem('uavmap-preset', $('presetSel').value); } catch (err) { /* ignore */ }
+  updateEstimate(); if ($('text').value.trim()) switchSegment(missionNo); };
 $('losOn').onchange = async () => {
   losOn = $('losOn').checked;
   try { await request('/api/los_switch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ on: losOn }) }); }
@@ -2595,7 +2597,10 @@ function setDark() {
 request('/api/info').then(i => {
   presetInfo = i.preset_info || {};
   $('presetSel').replaceChildren(...i.presets.map(n => new Option((presetInfo[n] || {}).label || n, n)));
-  $('presetSel').value = i.preset;
+  // the precision chosen in the page stays for the next start (one launcher, run.sh, opens Automatic)
+  let keep = null;
+  try { keep = localStorage.getItem('uavmap-preset'); } catch (err) { /* ignore */ }
+  $('presetSel').value = keep && i.presets.includes(keep) ? keep : i.preset;
   $('presetSel').title = 'Automatic: a ray every 2 m on the whole route, whatever its length (fewer where nothing can '
     + 'get in the way: adaptive rays), and 5 m steps along each ray. Only a check too big for the work limit gets rays '
     + 'further apart, and the line below says so. Custom uses config.ini [custom_preset]. The time depends on this '
