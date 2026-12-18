@@ -592,9 +592,9 @@ line_of_sight = yes
   switching it off, Calculate now, "lost below" approximate under the margin), precision
   section (dynamic timer), offline section, Building data section, OpenCL setup per vendor,
   `--no-los`, `run_extreme.sh`, `run_custom.sh`.
-- `docs/BUILDING_DATA.md`: several datasets, priorities, overlaps, the packed data stored at import.
-- `docs/EARTH_ENGINE.md`: when Earth Engine is still used; chunks.
-- New `docs/GRAPHICS_CARD.md`: OpenCL on NVIDIA / AMD / Intel and on the processor (PoCL),
+- `manuals/BUILDING_DATA.md`: several datasets, priorities, overlaps, the packed data stored at import.
+- `manuals/EARTH_ENGINE.md`: when Earth Engine is still used; chunks.
+- New `manuals/GRAPHICS_CARD.md`: OpenCL on NVIDIA / AMD / Intel and on the processor (PoCL),
   single vs double, Extreme and Custom, typical times, troubleshooting.
 - `README.md` (GitHub): features list.
 - `packaging/release-notes-linux.md`, `release-notes-windows.md`: 0.5 entry.

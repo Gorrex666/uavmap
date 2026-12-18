@@ -2,7 +2,7 @@
 """Earth Engine: which Google Cloud project to use, and a check that it works.
 
 Every user needs a Cloud project of their own, registered for Earth Engine
-(see docs/EARTH_ENGINE.md). The project ID goes in config.ini:
+(see manuals/EARTH_ENGINE.md). The project ID goes in config.ini:
 
   [earthengine]
   project = my-project-123456
@@ -38,7 +38,7 @@ SECTION_TEXT = """# ============================================================
 # Your Google Cloud project ID, registered for Earth Engine. Needed to analyze NEW
 # missions (building and ground heights); saved missions work without it.
 # Use the project ID (like ee-yourname or my-project-123456), not its display name.
-# How to get one: docs/EARTH_ENGINE.md. Each user needs their own.
+# How to get one: manuals/EARTH_ENGINE.md. Each user needs their own.
 # Save the file: the next new mission uses it, no restart needed.
 project = {project}
 """
@@ -82,7 +82,7 @@ def check_id(p):
     """Raise Problem if p can't be a Cloud project ID."""
     if is_placeholder(p):
         raise Problem(f"The project ID is still the example value '{p}'. Put your own project ID "
-                      "in config.ini, [earthengine] project (docs/EARTH_ENGINE.md).", 2)
+                      "in config.ini, [earthengine] project (manuals/EARTH_ENGINE.md).", 2)
     if not ID_RE.match(p):
         hint = (" It has capital letters or spaces: that looks like the project NAME. Use the "
                 "project ID (Cloud console, project picker, ID column).") if re.search(r"[A-Z ]", p) else ""
@@ -297,7 +297,7 @@ def ask(first_time_only=False):
     if not (sys.stdin and sys.stdin.isatty()):
         return None
     print("Earth Engine Cloud project ID, used to analyze new missions (buildings and ground).")
-    print("How to get one: docs/EARTH_ENGINE.md. Enter = skip (saved missions still work).")
+    print("How to get one: manuals/EARTH_ENGINE.md. Enter = skip (saved missions still work).")
     while True:
         p = _clean(input("Project ID: "))
         if not p:
