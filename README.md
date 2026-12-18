@@ -11,6 +11,7 @@ live on the map. Made for Buenos Aires; works in other places that have building
 - **Checks the route** of an INAV / mwp `.mission` file: each leg is UNSAFE, CAUTION or OK.
 - **Radio link:** line of sight and estimated signal from home, along the whole route.
 - **Live telemetry** straight from an EdgeTX / ELRS radio, by USB or WiFi. It only listens.
+- **FPV video** in the telemetry panel: analog 5.8 GHz, with a Wi-Fi card as the receiver (Kepyur's kp_live).
 - **Mission editor:** double-click the map to start a mission, drag the waypoints, save the file.
 - **Records your flights** and replays them.
 - **Works offline** for missions already checked.

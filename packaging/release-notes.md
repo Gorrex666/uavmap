@@ -12,6 +12,11 @@ The 32-bit version can use at most 2 GB of memory on 32-bit Windows (4 GB on 64-
 
 ### New in VERSION
 
+- **kp_live always stops** when you turn the camera off or close the app. A copy left running from before is closed on Linux too.
+- The manual has an FPV video part: the drone's video transmitter, the Wi-Fi card, Zadig on Windows, the Video receiver window, and settings for a slow computer.
+
+### New in 0.596
+
 - **The flight panel can go over the graph:** make it bigger or move it down, to the bottom of the window.
 - Windows video: a kp_live left running is closed first, and "permission denied" now says what to do (another program has the card, or give it the WinUSB driver with Zadig).
 - Windows uses the kp_live that comes with uavmap, or the one in your settings (no more Downloads\kepyur).
