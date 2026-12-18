@@ -16,7 +16,7 @@ take them again when the screen changes.
   The Earth Engine project ID lives in `config.ini [earthengine] project`, picked up without restart.
 - Setup: `python3 -m venv .venv && .venv/bin/pip install earthengine-api shapely pyshp pillow numpy`
 - No accounts, no radio: `.venv/bin/python app.py --fake-obstacles --demo`, then open http://127.0.0.1:8766
-- Real data: `./run_auto.sh` (also run_custom). The Earth Engine project ID comes from
+- Real data: `./run.sh` (one launcher, 0.599; Custom precision is chosen in the page and kept in localStorage `uavmap-preset`). The Earth Engine project ID comes from
   `--project`, `UAVMAP_PROJECT`, `config.ini [earthengine] project` or the old `project_id.txt`
   (all git-ignored; never commit an ID). `ee_setup.py` resolves it, explains Earth Engine errors
   and checks every dataset (`python3 lib/ee_setup.py`).
