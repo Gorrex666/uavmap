@@ -194,6 +194,8 @@ All Python files except `app.py` (which starts the program and puts `lib/` on th
   kp_live.exe does the USB 3 switch, no console window. A failure: one short line in the terminal (`cause()`), the same
   one again only after `SAME_S` (5 min), the rest in the session log; no error text in the HUD (the user's choice).
   Linux: `card()` finds the three TP-Link cards and Realtek's own ID (`CARDS`, also in 2video_setup.sh).
+  Video window (`/video`, static/video.html, `videoWindow()` in panel.js: the same `Video()` with only the button, picture and
+  message; opened by the panel's `vpop` button, shown when the receiver is available; the user's choice: no overlay).
   test/test_video.py with `test/fake_video.py` (made-up pictures, also for trying it by hand).
 - `trace_log.py`: optional freeze/bug tracing to `logs/` (`config.ini [debug] trace`)
 - `session_log.py` (0.600): `logs/uavmap.log`, written again at each start (`start()` only after the port is taken: a

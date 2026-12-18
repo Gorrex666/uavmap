@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>UAV video</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="/favicon.ico">
+<link rel="stylesheet" href="/panel.css">
+<style>html,body{margin:0;height:100%;background:#000;overflow:hidden}</style>
+</head><body>
+<div id="v"></div>
+<script src="/panel.js"></script>
+<script>
+// The FPV video in its own window (the flight panel's video button with the window icon). The receiver is
+// started and stopped only by hand, here or in a flight panel (the user's choice).
+TelemetryPanel.videoWindow(document.getElementById('v'));
+</script>
+</body></html>

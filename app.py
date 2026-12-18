@@ -68,6 +68,7 @@ FILES = {"/": ("index.html", "text/html; charset=utf-8"),
          "/favicon.ico": ("favicon.ico", "image/x-icon"),
          "/icon.svg": ("icons/uavmap-small.svg", "image/svg+xml"),
          "/panel": ("panel.html", "text/html; charset=utf-8"),
+         "/video": ("video.html", "text/html; charset=utf-8"),   # the FPV video in its own window
          "/panel.js": ("panel.js", "text/javascript"),
          "/panel.css": ("panel.css", "text/css"),
          "/images/layers.png": ("images/layers.png", "image/png"),
