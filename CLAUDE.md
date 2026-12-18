@@ -6,7 +6,7 @@ live CRSF telemetry straight from an EdgeTX/ELRS radio. Made for Buenos Aires.
 User docs: README.md (GitHub page: short, essentials only, the user's choice, stays at the top); all manuals and text docs
 in `manuals/` (the user's choice): MANUAL.md (the manual, for people who
 don't like to read: pictures, small tables, few words; keep it that way), DETAILS.txt (everything, was README.txt:
-new details go here), FIELD_INSTALL.txt, EARTH_ENGINE.md, BUILDING_DATA.md, GRAPHICS_CARD.md, ADAPTIVE_RAYS.md. Pictures in manuals/img: the app with made-up buildings and test/fake_flight.py;
+new details go here), FIELD_INSTALL.txt, EARTH_ENGINE.md, BUILDING_DATA.md, ADAPTIVE_RAYS.md, v0.5/ (the 0.5 plan and prototypes). Pictures in manuals/img: the app with made-up buildings and test/fake_flight.py;
 take them again when the screen changes.
 
 ## Run and test
@@ -15,7 +15,6 @@ take them again when the screen changes.
   (clones or updates ~/uavmap, then runs it; keep 1install.sh working both piped and inside a folder).
   The Earth Engine project ID lives in `config.ini [earthengine] project`, picked up without restart.
 - Setup: `python3 -m venv .venv && .venv/bin/pip install earthengine-api shapely pyshp pillow numpy`
-  (optional: `pyopencl`, line of sight on a graphics card; `pyopencl[pocl]` = OpenCL on the processor)
 - No accounts, no radio: `.venv/bin/python app.py --fake-obstacles --demo`, then open http://127.0.0.1:8766
 - Real data: `./run_auto.sh` (also run_custom). The Earth Engine project ID comes from
   `--project`, `UAVMAP_PROJECT`, `config.ini [earthengine] project` or the old `project_id.txt`
@@ -94,7 +93,7 @@ take them again when the screen changes.
   `odd` = several rings or crossing itself: those still go through the database and shapely. `city.packed()` gives the map
   squares (`tile_png()`, also in the worker processes) and `City.decode()` the same outlines; without the file, both use the
   database: same pixels, same polygons (test/test_packed.py); Liang-Barsky clip per (ray, building): in fast.c (`auto`, `cpu`),
-  else numpy or the OpenCL kernel (PyOpenCL, optional; any GPU or PoCL). Must give the same buildings as `City.ray_profile()` (shapely, kept as `ray_device = shapely`).
+  else numpy (`ray_device = cpu`; the graphics card option, OpenCL, was removed in 0.599, the user's choice: `gpu` in an old config.ini becomes `auto`). Must give the same buildings as `City.ray_profile()` (shapely, kept as `ray_device = shapely`).
   With numpy, `pairs()` groups and `clip_numpy()` batches run on `threads` threads.
 - `los_settings.py`: `[earthengine] inside_city`, `[performance]`, `[custom_preset]` from config.ini, re-read when
   the file changes; bad values are clamped / defaulted with a warning, never an error. `set_option()` writes one.
@@ -274,6 +273,6 @@ take them again when the screen changes.
 
 ## Releases
 
-Update `version.py`, `packaging/release-notes.md` and `CHANGELOG.md` (every version: a line in the table, a section above the last one, and "Current version" at the top; short, what changed for the user), merge, and push one tag `vX.Y` matching the version. The Linux job and both Windows jobs (matrix: x64 = `windows-64bit`, x86 = `windows-32bit`, each built with a Python of its own bits) must pass before the publish job creates one GitHub release with three files: `uavmap-X.Y-linux.tar.gz`, `uavmap-X.Y-windows-64bit-setup.exe`, `uavmap-X.Y-windows-32bit-setup.exe`. PyOpenCL has no 32-bit Windows package: the fast library (both bits) does not need it. `uavmap.iss` takes `/DArch=x64|x86`; both share the AppId, so one replaces the other, and every install first removes `{app}\_internal` where uavmap.exe already is (old libraries). Manual workflow runs build artifacts for inspection. NumPy is held at 2.3.x (build-constraints.txt; 1install.sh adds `numpy<2.4` through `PIP_CONSTRAINT` only when /proc/cpuinfo lacks sse4_2 or popcnt): 2.4+ needs x86-64-v2 and crashed on the user's pre-2009 Sony Vaio. Do not raise it without keeping old processors working. Platform differences in code go through `paths.WINDOWS`; the USB radio uses pyserial
+Update `version.py`, `packaging/release-notes.md` and `CHANGELOG.md` (every version: a line in the table, a section above the last one, and "Current version" at the top; short, what changed for the user), merge, and push one tag `vX.Y` matching the version. The Linux job and both Windows jobs (matrix: x64 = `windows-64bit`, x86 = `windows-32bit`, each built with a Python of its own bits) must pass before the publish job creates one GitHub release with three files: `uavmap-X.Y-linux.tar.gz`, `uavmap-X.Y-windows-64bit-setup.exe`, `uavmap-X.Y-windows-32bit-setup.exe`. `uavmap.iss` takes `/DArch=x64|x86`; both share the AppId, so one replaces the other, and every install first removes `{app}\_internal` where uavmap.exe already is (old libraries). Manual workflow runs build artifacts for inspection. NumPy is held at 2.3.x (build-constraints.txt; 1install.sh adds `numpy<2.4` through `PIP_CONSTRAINT` only when /proc/cpuinfo lacks sse4_2 or popcnt): 2.4+ needs x86-64-v2 and crashed on the user's pre-2009 Sony Vaio. Do not raise it without keeping old processors working. Platform differences in code go through `paths.WINDOWS`; the USB radio uses pyserial
 on Windows only.
 

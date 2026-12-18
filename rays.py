@@ -16,8 +16,8 @@ How:
     clipped parts; plus the rectangle's corners that are inside the building. It counts if a
     clipped edge's middle is strictly inside the strip or a corner is inside (= shapely's
     "overlap with area > 0").
-  * That last step runs in numpy, or as an OpenCL kernel (graphics card of any make, or the
-    processor), set by config.ini [performance] ray_device.
+  * That last step runs in fast.c (native/), or here in numpy without the library
+    (config.ini [performance] ray_device = cpu).
   * With numpy, the candidate search and the clipping run in batches on several threads
     (config.ini [performance] threads): numpy works on big arrays without Python's lock.
 """
@@ -73,7 +73,7 @@ class Edges:
         self._grids = {} if index is None else {0.0: index}
         self._grids_lock = threading.Lock()
 
-    # the same in degrees, for the numpy and OpenCL ways (made when first asked for: 400 MB for a city)
+    # the same in degrees, for the numpy way (made when first asked for: 400 MB for a city)
     @cached_property
     def vx(self):
         return self.xy[:, 0] / UNIT
@@ -478,145 +478,18 @@ def _clip_part(X, Y, e, pr, pb, ux, uy, Dr, w, lo, hi, hit):
                 hit |= inside
 
 
-KERNEL = r"""
-#ifdef USE_DOUBLE
-#pragma OPENCL EXTENSION cl_khr_fp64 : enable
-typedef double real;
-#else
-typedef float real;
-#endif
-__kernel void prof(__global const real *ex, __global const real *ey, __global const int *bstart,
-                   __global const int *enext, __global const int *pray, __global const int *pbld,
-                   __global const real *rux, __global const real *ruy, __global const real *rd,
-                   const real w, __global real *lo_out, __global real *hi_out, __global int *hit_out)
-{
-    int i = get_global_id(0);
-    int r = pray[i], b = pbld[i];
-    real ux = rux[r], uy = ruy[r], D = rd[r];
-    real lo = INFINITY, hi = -INFINITY; int hit = 0;
-    int ins0 = 0, ins1 = 0, ins2 = 0, ins3 = 0;
-    for (int k = bstart[b]; k < bstart[b + 1]; k++) {
-        int k2 = enext[k];
-        real ax = ex[k] * ux + ey[k] * uy,  ay = ey[k] * ux - ex[k] * uy;
-        real bx = ex[k2] * ux + ey[k2] * uy, by = ey[k2] * ux - ex[k2] * uy;
-        real dx = bx - ax, dy = by - ay;
-        if ((ay > -w) != (by > -w)) { real xi = ax + (-w - ay) * dx / dy; if (0 < xi) ins0 ^= 1; if (D < xi) ins2 ^= 1; }
-        if ((ay >  w) != (by >  w)) { real xi = ax + ( w - ay) * dx / dy; if (0 < xi) ins1 ^= 1; if (D < xi) ins3 ^= 1; }
-        real t0 = 0, t1 = 1; int ok = 1;
-        real p[4] = {-dx, dx, -dy, dy}, q[4] = {ax, D - ax, ay + w, w - ay};
-        for (int j = 0; j < 4; j++) {
-            if (p[j] == 0) { if (q[j] < 0) ok = 0; }
-            else { real t = q[j] / p[j]; if (p[j] < 0) t0 = fmax(t0, t); else t1 = fmin(t1, t); }
-        }
-        if (!ok || t0 > t1) continue;
-        real ua = ax + t0 * dx, ub = ax + t1 * dx, mv = ay + (t0 + t1) / 2 * dy, mu = (ua + ub) / 2;
-        lo = fmin(lo, fmin(ua, ub)); hi = fmax(hi, fmax(ua, ub));
-        if (fabs(mv) < w && mu > 0 && mu < D) hit = 1;
-    }
-    if (ins0 || ins1) { lo = fmin(lo, (real)0); hi = fmax(hi, (real)0); hit = 1; }
-    if (ins2 || ins3) { lo = fmin(lo, D); hi = fmax(hi, D); hit = 1; }
-    lo_out[i] = lo; hi_out[i] = hi; hit_out[i] = hit && hi > lo;
-}
-"""
-
-
-class OpenCL:
-    """The clipping as an OpenCL kernel on one device."""
-    def __init__(self, dev, double):
-        import pyopencl as cl
-        self.cl = cl
-        self.dev = dev
-        self.double = double and "cl_khr_fp64" in dev.extensions
-        self.ctx = cl.Context([dev])
-        self.q = cl.CommandQueue(self.ctx)
-        self.dt = np.float64 if self.double else np.float32
-        prg = cl.Program(self.ctx, ("#define USE_DOUBLE\n" if self.double else "") + KERNEL).build()
-        self.k = cl.Kernel(prg, "prof")
-        kind = "graphics card" if dev.type & cl.device_type.GPU else "processor"
-        self.name = f"{dev.name.strip()} ({kind}, OpenCL, {'double' if self.double else 'single'})"
-        self.gpu = bool(dev.type & cl.device_type.GPU)
-
-    def clip(self, X, Y, e, pr, pb, ux, uy, D, w):
-        cl, dt = self.cl, self.dt
-        mf = cl.mem_flags
-
-        def buf(a):
-            return cl.Buffer(self.ctx, mf.READ_ONLY | mf.COPY_HOST_PTR, hostbuf=np.ascontiguousarray(a))
-        bx, by = buf(X.astype(dt)), buf(Y.astype(dt))
-        bs, bn = buf(e.bstart.astype(np.int32)), buf(e.nxt.astype(np.int32))
-        bux, buy, bd = buf(ux.astype(dt)), buf(uy.astype(dt)), buf(D.astype(dt))
-        n = len(pr)
-        lo, hi, hit = np.empty(n, dt), np.empty(n, dt), np.empty(n, np.int32)
-        step = 4_000_000
-        for s in range(0, n, step):
-            m = min(step, n - s)
-            lo_b, hi_b, hit_b = (cl.Buffer(self.ctx, mf.WRITE_ONLY, m * a.itemsize) for a in (lo, hi, hit))
-            self.k(self.q, (m,), None, bx, by, bs, bn, buf(pr[s:s + m].astype(np.int32)),
-                   buf(pb[s:s + m].astype(np.int32)), bux, buy, bd, dt(w), lo_b, hi_b, hit_b)
-            for a, b in ((lo, lo_b), (hi, hi_b), (hit, hit_b)):
-                cl.enqueue_copy(self.q, a[s:s + m], b)
-        self.q.finish()
-        return lo.astype(float), hi.astype(float), hit.astype(bool)
-
-
-_device = {"key": None, "dev": None, "note": ""}
-
-
-def device(choice="auto", name="", precision="double"):
-    """(OpenCL engine or None for numpy, plain words for the terminal and page)."""
-    key = (choice, name, precision)
-    if _device["key"] == key:
-        return _device["dev"], _device["note"]
-    dev, note = None, ""
-    if choice in ("auto", "gpu"):
-        try:
-            import pyopencl as cl
-            found = []
-            for p in cl.get_platforms():
-                try:
-                    found += p.get_devices()
-                except cl.Error:
-                    pass
-            if name:
-                found = [d for d in found if name.lower() in d.name.lower()]
-            gpus = [d for d in found if d.type & cl.device_type.GPU]
-            cpus = [d for d in found if not d.type & cl.device_type.GPU]
-            pick = gpus or (cpus if choice == "auto" else [])
-            for d in pick:
-                try:
-                    dev = OpenCL(d, precision == "double")
-                    break
-                except Exception as ex:   # driver problem: try the next one
-                    note = f"OpenCL device {d.name.strip()} could not be used ({str(ex)[:80]}); "
-            if dev is None:
-                note += ("no OpenCL graphics card found" if choice == "gpu" else "no OpenCL device found") + \
-                    (f" matching '{name}'" if name else "") + "; using the processor (numpy)"
-            elif precision == "double" and not dev.double:
-                note = "this device has no 64-bit numbers: using single"
-        except ImportError:
-            note = "PyOpenCL is not installed; using the processor (numpy)"
-        except Exception as ex:
-            note = f"OpenCL not available ({str(ex)[:80]}); using the processor (numpy)"
-    _device.update(key=key, dev=dev, note=note)
-    return dev, note
-
-
-def describe(choice="auto", name="", precision="double"):
+def describe(choice="auto"):
     """One line for the start-up message and --selftest."""
     import fast
     if choice in ("auto", "cpu") and fast.lib():
         return "processor (fast library)"
     if choice == "shapely":
         return "processor (shapely, as 0.45)"
-    if choice == "cpu":
-        return "processor (numpy)"
-    dev, note = device(choice, name, precision)
-    return (dev.name if dev else "processor (numpy)") + (f" - {note}" if note else "")
+    return "processor (numpy)"
 
 
 # ------------------------------------------------------------------------- the call
-def profiles(city, home, targets_lonlat, w, choice="auto", name="", precision="double", stats=None, threads=1,
-             tick=None):
+def profiles(city, home, targets_lonlat, w, choice="auto", stats=None, threads=1, tick=None):
     """For each target: (starts, ends, heights) arrays of the buildings overlapping the strip
     from home, and the tallest suspect height (or None). stats: dict filled with timing.
     threads: for the candidate search and the numpy clipping. tick(): called between batches; it may
@@ -634,18 +507,8 @@ def profiles(city, home, targets_lonlat, w, choice="auto", name="", precision="d
     X = (e.vx - loc.lon0) * loc.kx
     Y = (e.vy - loc.lat0) * loc.ky
     ux, uy = targets[:, 0] / np.maximum(D, 1e-9), targets[:, 1] / np.maximum(D, 1e-9)
-    dev, note = (None, "") if choice == "cpu" else device(choice, name, precision)
-    used = dev.name if dev else "processor (numpy)"
-    lo = hi = hit = None
-    if dev is not None and len(pr):
-        try:
-            lo, hi, hit = dev.clip(X, Y, e, pr, pb, ux, uy, D, w)
-        except Exception as ex:
-            print("OpenCL failed, using the processor (numpy):", str(ex)[:200])
-            used = "processor (numpy) after an OpenCL error"
-            lo = None
-    if lo is None:
-        lo, hi, hit = clip_numpy(X, Y, e, pr, pb, ux, uy, D, w, threads, tick)
+    used, note = "processor (numpy)", ""
+    lo, hi, hit = clip_numpy(X, Y, e, pr, pb, ux, uy, D, w, threads, tick)
     t3 = time.time()
     out = []
     bounds = np.searchsorted(pr, np.arange(len(targets) + 1))

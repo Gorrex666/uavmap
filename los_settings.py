@@ -20,9 +20,7 @@ _cache = {"mtime": None, "values": None, "warnings": []}
 RANGES = {
     ("earthengine", "inside_city"): ("choice:local|earthengine", None, None),
     ("performance", "line_of_sight"): ("yesno", None, None),
-    ("performance", "ray_device"): ("choice:auto|gpu|cpu|shapely", None, None),
-    ("performance", "gpu_name"): ("text", None, None),
-    ("performance", "gpu_precision"): ("choice:double|single", None, None),
+    ("performance", "ray_device"): ("choice:auto|cpu|shapely", None, None),
     ("performance", "threads"): ("num", 0, 32),
     ("performance", "ee_parallel"): ("num", 1, 10),
     ("performance", "adaptive_rays"): ("yesno", None, None),

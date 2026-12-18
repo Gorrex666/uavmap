@@ -49,8 +49,7 @@ jobs:
           path: uavmap-*-linux.tar.gz
 
   windows:
-    # 64-bit and 32-bit installers, each built with a Python of its own bits. PyOpenCL has no
-    # 32-bit Windows package: the 32-bit build works out the line of sight with numpy.
+    # 64-bit and 32-bit installers, each built with a Python of its own bits.
     strategy:
       fail-fast: false
       matrix:
@@ -84,7 +83,6 @@ jobs:
       - name: Libraries
         run: |
           $libs = "pyinstaller", "earthengine-api", "shapely", "pyshp", "pillow", "numpy", "pyserial"
-          if ($env:ARCH -eq "x64") { $libs += "pyopencl" }
           # ready-made packages only: the newest version that has one for these bits (no compiling:
           # e.g. cryptography, needed by the Earth Engine sign-in, has no 32-bit one after 48.0.1)
           pip install --only-binary=:all: -c packaging/build-constraints.txt @libs

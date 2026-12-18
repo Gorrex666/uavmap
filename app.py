@@ -950,7 +950,7 @@ def compute_result(path, body, progress=None):
     check_stem = hashlib.sha256(json.dumps(parts + [document, mission]).encode()).hexdigest()[:32]
     stem = check_stem
     if path == "/api/los":
-        precision = los_settings.value("performance", "gpu_precision")
+        precision = "double"   # was [performance] gpu_precision (graphics card, until 0.598): kept so saved names stay
         device = los_settings.value("performance", "ray_device")
         stem = hashlib.sha256(json.dumps(parts + [wps, alts, precision, device]).encode()).hexdigest()[:32]
     save = not args.fake_obstacles   # never save made-up heights
@@ -1687,7 +1687,7 @@ def main():
     for w in warnings:
         print("config.ini:", w)
     threading.Thread(target=lambda: print("Rays:", __import__("rays").describe(
-        v["performance", "ray_device"], v["performance", "gpu_name"], v["performance", "gpu_precision"])),
+        v["performance", "ray_device"])),
         daemon=True).start()
 
     global EE_OK

@@ -1,4 +1,4 @@
-# uavmap settings (layout 15). Notes on every setting: README at the end of this file.
+# uavmap settings (layout 16). Notes on every setting: README at the end of this file.
 # Edit a value and save (here, or in the config.ini box at the bottom of the page's left
 # panel): the app uses most settings at once, no restart. Updates never replace this file.
 
@@ -9,8 +9,6 @@ inside_city = local
 [performance]
 line_of_sight = yes
 ray_device = auto
-gpu_name =
-gpu_precision = double
 threads = 0
 ee_parallel = 4
 
@@ -203,19 +201,9 @@ trace = no
 #     'Line of sight: off' with a Calculate now button. The Line of sight box next to
 #     Calculation precision changes this. The next check uses it, no restart.
 # ray_device = auto
-#     Where the rays are worked out. auto = the processor with the fast library (since 0.580
-#     the fastest; every installer has it); without it an OpenCL graphics card if one works,
-#     else plain processor maths (numpy). gpu = the graphics card (else the processor; the
-#     terminal says why). cpu = the processor, no OpenCL. shapely = the method of 0.45
-#     (slow; for comparison). manuals/GRAPHICS_CARD.md.
-# gpu_name =
-#     With several OpenCL devices: part of the name of the one to use (like RTX or Radeon).
-#     Empty = the first graphics card found.
-# gpu_precision = double
-#     Number size on the OpenCL device. double = 64-bit, the same results as the processor.
-#     single = 32-bit, faster on gaming cards; can differ by a few metres for walls running
-#     almost along the edge of the checked strip. A device without 64-bit uses single (the
-#     terminal says so).
+#     Where the rays are worked out. auto = the processor with the fast library (every
+#     installer has it; without it plain processor maths, numpy). cpu = numpy only. shapely
+#     = the method of 0.45 (slow; for comparison).
 # threads = 0
 #     Processor threads for the line of sight (finding the buildings along the rays and the
 #     height profiles). 0 = one per processor core, up to 8. 1 = one at a time, as before.

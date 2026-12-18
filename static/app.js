@@ -2571,8 +2571,6 @@ function updateEstimate() {
     } else if (e.below_5m) html += ` <span class="warn">Below 5 m (Custom settings).</span>`;
     else if (e.widened) html += ` <span class="warn">Very long check: rays every ${e.step_m} m (not 2 m) to stay within the work limit.</span>`;
     if (e.over_limit) html += ' <span class="bad">Too much work for one check: use larger steps in config.ini [custom_preset], or Automatic.</span>';
-    if (e.device && !/graphics card/.test(e.device) && e.seconds != null && e.seconds > 30)
-      html += ' <span class="warn">A graphics card would make this faster (manuals/GRAPHICS_CARD.md).</span>';
     (e.warnings || []).forEach(w => { html += ` <span class="warn">config.ini: ${esc(w)}</span>`; });
     box.innerHTML = html;
   }, 400);
