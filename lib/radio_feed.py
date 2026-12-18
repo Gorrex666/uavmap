@@ -67,12 +67,19 @@ POWER_OFF_S = 30       # no frame for this long: treat as a battery change (new 
 FORWARD_SKIP = {0x3A}  # radio-sync frames mwp has no use for (as crsf_bridge.py)
 
 
+def _crc8_of(b):
+    for _ in range(8):
+        b = ((b << 1) ^ 0xD5) & 0xFF if b & 0x80 else (b << 1) & 0xFF
+    return b
+
+
+CRC8 = bytes(_crc8_of(b) for b in range(256))   # DVB-S2, as CRSF
+
+
 def crc8(data):
     c = 0
     for b in data:
-        c ^= b
-        for _ in range(8):
-            c = ((c << 1) ^ 0xD5) & 0xFF if c & 0x80 else (c << 1) & 0xFF
+        c = CRC8[c ^ b]
     return c
 
 
@@ -453,8 +460,23 @@ class Recorder:
             recording_now["name"] = None
 
 
+_infos = {}   # name -> (size and date of the file, its recording_info): the page asks for the list every few seconds
+
+
 def recording_info(path):
     """Header, length and arm / disarm times of a recording (None if unreadable)."""
+    try:
+        st = path.stat()
+        stamp = st.st_mtime_ns, st.st_size
+        if _infos.get(path.name, (None,))[0] != stamp:
+            _infos[path.name] = stamp, _read_info(path)
+        info = _infos[path.name][1]
+        return info and dict(info)
+    except OSError:
+        return None
+
+
+def _read_info(path):
     try:
         with open(path, "rb") as fh:
             head = json.loads(fh.readline())

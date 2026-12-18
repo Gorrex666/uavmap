@@ -13,8 +13,26 @@ const FM_NOTES = {
   OK: ['ready to arm', 'Disarmed, nothing blocks arming.'],
 };
 
+// A bug in the page goes to the app's session log (logs/uavmap.log): each one once, 20 at most
+(() => {
+  if (!window.addEventListener) return;
+  const sent = new Set();
+  const report = text => {
+    text = String(text).slice(0, 1500);
+    if (sent.size >= 20 || sent.has(text)) return;
+    sent.add(text);
+    fetch('/api/page_error', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }) }).catch(() => {});
+  };
+  window.addEventListener('error', e => { if (e.message) report(`${e.error?.stack || e.message} (${e.filename}:${e.lineno})`); });
+  window.addEventListener('unhandledrejection', e => report(e.reason?.stack || e.reason));
+})();
+
 window.TelemetryPanel = (() => {
   const STALE_S = 10;   // same as the map page
+  const WIDTH = 300, SCALE_MIN = 0.6, SCALE_MAX = 2.5;   // px wide at scale 1 (panel.css .tp)
+  // How much bigger (0.1 = 10 %) when it is pulled by dx of its width and dy of its height. The shape stays, so
+  // one number: either way alone does it all; both the same way, the larger one; against each other, what is left.
+  const pulled = (dx, dy) => (dx * dy > 0 ? Math.sign(dx) * Math.max(Math.abs(dx), Math.abs(dy)) : dx + dy);
   const inv = { pitch: true, roll: false };   // until the saved settings arrive
   const HTML = `
 <div class="t head"><span class="fm">—</span><span class="st"></span>
@@ -43,10 +61,11 @@ window.TelemetryPanel = (() => {
  </div>
  <div class="t batt data"><div class="cell">—</div><div class="rest"></div></div>
 </div>
-<div class="rsz" title="Drag to resize"></div>`;
+<div class="rsz e" data-axis="x" title="Drag to resize"></div><div class="rsz s" data-axis="y" title="Drag to resize"></div><div class="rsz c" data-axis="xy" title="Drag to resize"></div>`;
 
+  const FORMATS = [];   // by decimals: making a format takes far longer than using it
   const num = (v, d = 0) => v === null || v === undefined ? '—'
-    : Number(v).toLocaleString(undefined, { minimumFractionDigits: d, maximumFractionDigits: d });
+    : (FORMATS[d] ||= new Intl.NumberFormat(undefined, { minimumFractionDigits: d, maximumFractionDigits: d })).format(v);
   const deg = v => v === null || v === undefined ? '—' : String(Math.round(v) % 360).padStart(3, '0') + '°';
   const has = v => v !== null && v !== undefined;
   // A message from /stream: the app says how old the position and the link numbers are, and from then on
@@ -239,31 +258,47 @@ window.TelemetryPanel = (() => {
     root.className = 'tp' + (opts.draggable ? ' drag' : '');
     root.innerHTML = HTML;
     outer.replaceChildren(root);
-    const q = c => root.querySelector('.' + c);
+    const parts = new Map();   // the boxes of the panel: always the same ones
+    const q = c => parts.get(c) || parts.set(c, root.querySelector('.' + c)).get(c);
+    // only what changed is written: every text written makes the browser lay the panel out again
+    const put = (c, text) => { const e = q(c); if (e._text !== text) { e._text = text; e.textContent = text; } };
+    const tip = (e, text) => { if (e._tip !== text) { e._tip = text; e.title = text; } };
     const canvas = root.querySelector('.hz canvas'), pfdCanvas = q('pfdc');
     let style = 'pfd';   // default until config.ini says otherwise
     root.classList.add('pfdmode');
     let maxCells = 1;
     const pack = { series: 6, parallel: 2, mohm: 16 };   // config.ini [battery]
     q('pop').style.display = opts.onPopout ? '' : 'none';
-    q('rsz').style.display = opts.resizable ? '' : 'none';
-    // size: the whole panel scales (zoom), so everything keeps its proportions
+    // size: the whole panel scales (zoom), so everything keeps its place and its proportions, whichever way
+    // it is pulled. opts.room() (optional): the height (px) there is for it.
     let scale = 1;
     function setScale(s) {
-      scale = Math.max(0.6, Math.min(2.5, s || 1));
+      scale = Math.max(SCALE_MIN, Math.min(SCALE_MAX, s || 1));
       root.style.zoom = scale;
       return scale;
     }
-    if (opts.resizable) q('rsz').addEventListener('pointerdown', e => {
-      e.preventDefault(); e.stopPropagation();
-      const x0 = e.clientX, w0 = 300 * scale;
-      const move = ev => { setScale((w0 + ev.clientX - x0) / 300); if (opts.onScaling) opts.onScaling(scale); };
-      const up = () => {
-        window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up);
-        if (opts.onScale) opts.onScale(scale);
-      };
-      window.addEventListener('pointermove', move); window.addEventListener('pointerup', up);
-    });
+    // its height (px) at scale 1; the outer box is not scaled, so its own measures are screen pixels in every browser
+    const height1 = () => (outer.scrollHeight || 1) / scale;
+    for (const grip of root.querySelectorAll('.rsz')) {
+      if (!opts.resizable) { grip.style.display = 'none'; continue; }
+      grip.addEventListener('pointerdown', e => {
+        if (e.button) return;
+        e.preventDefault(); e.stopPropagation();
+        const axis = grip.dataset.axis, x0 = e.clientX, y0 = e.clientY, s0 = scale, h1 = height1();
+        const most = opts.room ? Math.max(s0, opts.room() / h1) : SCALE_MAX;   // stops growing where it would be cut
+        const move = ev => {
+          setScale(Math.min(most, s0 * (1 + pulled(axis.includes('x') ? (ev.clientX - x0) / (WIDTH * s0) : 0,
+                                                    axis.includes('y') ? (ev.clientY - y0) / (h1 * s0) : 0))));
+          if (opts.onScaling) opts.onScaling(scale);
+        };
+        const up = () => {
+          grip.removeEventListener('pointermove', move); grip.removeEventListener('lostpointercapture', up);
+          if (opts.onScale) opts.onScale(scale);
+        };
+        grip.setPointerCapture(e.pointerId);   // also outside the window; ends by itself when the button goes up
+        grip.addEventListener('pointermove', move); grip.addEventListener('lostpointercapture', up);
+      });
+    }
     q('fold').style.display = opts.foldable ? '' : 'none';
     if (opts.onPopout) q('pop').onclick = opts.onPopout;
     if (opts.foldable) q('fold').onclick = () => setFolded(!root.classList.contains('collapsed'));
@@ -272,7 +307,10 @@ window.TelemetryPanel = (() => {
       q('fold').textContent = f ? '+' : '–';
       if (opts.onFold) opts.onFold(f);
       video.sync();
+      again();
     }
+    const again = () => { if (last !== undefined) update(last); };   // what came while it could not be seen
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) again(); });
 
     function link(u, up) {
       const lq = up ? u.lq_up : u.lq_down;
@@ -280,17 +318,17 @@ window.TelemetryPanel = (() => {
       const rssi = up ? u.rssi_up_dbm : u.rssi_down_dbm, snr = up ? u.snr_up : u.snr_down;
       const pfdStyle = style === 'pfd';
       // pfd style: signal (dBm) big, LQ and SNR small; classic: LQ big, RSSI and SNR small
-      q(up ? 'ulq' : 'dlq').textContent = !fresh ? '—' : pfdStyle ? (has(rssi) ? rssi : '—') : `LQ ${lq}%`;
-      q(up ? 'udu' : 'ddu').textContent = fresh && pfdStyle ? 'dBm' : '';
-      q(up ? 'usn' : 'dsn').textContent = fresh && pfdStyle ? `SNR ${has(snr) ? snr : '—'}` : '';
+      put(up ? 'ulq' : 'dlq', !fresh ? '—' : pfdStyle ? (has(rssi) ? rssi : '—') : `LQ ${lq}%`);
+      put(up ? 'udu' : 'ddu', fresh && pfdStyle ? 'dBm' : '');
+      put(up ? 'usn' : 'dsn', fresh && pfdStyle ? `SNR ${has(snr) ? snr : '—'}` : '');
       const bar = q(up ? 'ubar' : 'dbar');
       bar.style.width = fresh ? `${lq}%` : '0';
       bar.style.background = lq >= 70 ? '#3b7dd8' : lq >= 40 ? '#ff9800' : '#e53935';
       const tx = up && u.tx_mw ? ` · TX ${u.tx_mw} mW` : '';
       // pfd style: SNR on the dBm line; LQ and TX power (watts) below
-      q(up ? 'ux' : 'dx').textContent = !fresh ? '' : pfdStyle
+      put(up ? 'ux' : 'dx', !fresh ? '' : pfdStyle
         ? `LQ ${lq}%` + (up && u.tx_mw ? `  TX ${+(u.tx_mw / 1000).toFixed(3)} W` : '')
-        : `RSSI ${rssi} dBm\nSNR ${has(snr) ? snr : '—'}` + tx;
+        : `RSSI ${rssi} dBm\nSNR ${has(snr) ? snr : '—'}` + tx);
     }
 
     let last, target = null;
@@ -301,83 +339,89 @@ window.TelemetryPanel = (() => {
     }
     function update(u) {
       last = u;
-      if (u && u.stream_hz) canvas.title = pfdCanvas.title =   // the app updates when flight data arrives
-        `Updated ${u.stream_hz} times a second: each time the radio sends attitude/heading or GPS (position, altitude, speed). Limit: config.ini hud_max_rate`;
+      if (u && u.stream_hz) for (const c of [canvas, pfdCanvas]) tip(c,   // the app updates when flight data arrives
+        `Updated ${u.stream_hz} times a second: each time the radio sends attitude/heading or GPS (position, altitude, speed). Limit: config.ini hud_max_rate`);
       const src = { replay: 'recording', usb: 'radio (USB)', udp: 'radio (WiFi)', demo: 'simulator' }[u && u.source] || 'radio';
       let msg = '';
       if (!u) msg = 'App not reachable';
       else if (!u.connected) msg = `No telemetry from ${src}`;
       else if (u.pos_time && age(u, 'pos') > STALE_S && u.source !== 'replay') msg = `STALE: no new position for ${Math.round(age(u, 'pos'))} s`;
       const replaying = !msg && u && u.source === 'replay';
-      q('msg').textContent = replaying ? 'REPLAY · not live' : msg;
+      put('msg', replaying ? 'REPLAY · not live' : msg);
       q('msg').style.display = msg || replaying ? 'block' : 'none';
       q('msg').style.background = replaying ? '#4a2a00' : '';
       q('msg').style.color = replaying ? '#ffcc80' : '';
       root.classList.toggle('stale', !!msg);
       if (opts.onStatus) opts.onStatus(msg);
       if (!u) return;
-
+      if (has(u.volt_v)) maxCells = Math.max(maxCells, Math.ceil(u.volt_v / 4.35));
       const fm = String(u.flight_mode || '').trim().replace(/\*$/, '');
       const why = FM_NOTES[fm];   // INAV's texts while disarmed (telemetry/crsf.c)
-      q('fm').textContent = (u.flight_mode || '—') + (why && !u.armed ? ` · ${why[0]}` : '');
-      q('fm').title = why && !u.armed ? why[1] : '';
-      q('st').textContent = has(u.armed) ? (u.armed ? 'ARMED' : 'disarmed') : '';
-      q('st').className = 'st ' + (u.armed ? 'armed' : 'disarmed');
+      put('fm', (u.flight_mode || '—') + (why && !u.armed ? ` · ${why[0]}` : ''));
+      tip(q('fm'), why && !u.armed ? why[1] : '');
+      put('st', has(u.armed) ? (u.armed ? 'ARMED' : 'disarmed') : '');
+      const armed = 'st ' + (u.armed ? 'armed' : 'disarmed');
+      if (q('st').className !== armed) q('st').className = armed;
+      if (root.classList.contains('collapsed') || document.hidden) return;   // the rest cannot be seen: drawn when it can (unfolded, page in view)
       link(u, true); link(u, false);
 
-      q('hdg').textContent = deg(u.heading_deg);
+      put('hdg', deg(u.heading_deg));
       if (has(u.home_lat) && has(u.lat)) {
         const [d, b] = distBearing(u.home_lat, u.home_lon, u.lat, u.lon);
-        q('rng').textContent = `${num(d)} m`; q('brg').textContent = d < 2 ? '—' : deg(b);
-      } else { q('rng').textContent = '—'; q('brg').textContent = '—'; }
+        put('rng', `${num(d)} m`); put('brg', d < 2 ? '—' : deg(b));
+      } else { put('rng', '—'); put('brg', '—'); }
       const home = has(u.home_lat) ? `Home ${num(u.home_lat, 6)}, ${num(u.home_lon, 6)}` : 'No home yet: taken when the UAV arms';
-      q('rng').parentNode.title = q('brg').parentNode.title = home + (u.home_note ? ` (${u.home_note})` : '') + '. Bearing: from home to the UAV.';
-      q('pos').textContent = has(u.lat) ? `${num(u.lat, 6)}, ${num(u.lon, 6)}` : '—';
-      q('sats').textContent = has(u.sats) ? `${u.sats}` + (u.fix >= 3 ? '' : ' · no fix') : '—';
+      for (const c of ['rng', 'brg']) tip(q(c).parentNode, home + (u.home_note ? ` (${u.home_note})` : '') + '. Bearing: from home to the UAV.');
+      put('pos', has(u.lat) ? `${num(u.lat, 6)}, ${num(u.lon, 6)}` : '—');
+      put('sats', has(u.sats) ? `${u.sats}` + (u.fix >= 3 ? '' : ' · no fix') : '—');
 
       const vs = u.vario_ms, bar = q('vsi');
       if (style === 'pfd' || video.showing()) {
         if (video.showing()) overlay(pfdCanvas, has(u.speed_ms) ? u.speed_ms * 3.6 : null, u.alt_asl_m, vs);
         else pfd(pfdCanvas, u.pitch_deg, u.roll_deg, has(u.speed_ms) ? u.speed_ms * 3.6 : null, u.alt_asl_m, vs, target);
-        const vp = q('vsp');
-        vp.textContent = has(vs) ? (vs > 0 ? '+' : '') + num(vs, 1) : '—';
-        vp.style.color = has(vs) && vs > 0.3 ? '#4caf50' : has(vs) && vs < -0.3 ? '#e53935' : '';
+        put('vsp', has(vs) ? (vs > 0 ? '+' : '') + num(vs, 1) : '—');
+        q('vsp').style.color = has(vs) && vs > 0.3 ? '#4caf50' : has(vs) && vs < -0.3 ? '#e53935' : '';
       } else horizon(canvas, u.pitch_deg, u.roll_deg);
       if (has(vs)) {
         const f = Math.min(1, Math.abs(vs) / TP_VS_FULL) * 50;
         bar.style.background = vs >= 0 ? '#43a047' : '#e53935';
         bar.style.top = vs >= 0 ? `${50 - f}%` : '50%'; bar.style.height = `${f}%`;
-        q('vsn').textContent = (vs > 0 ? '+' : '') + num(vs, 1);
+        put('vsn', (vs > 0 ? '+' : '') + num(vs, 1));
         q('vsn').style.color = vs > 0.3 ? '#43a047' : vs < -0.3 ? '#e53935' : '';
-      } else { bar.style.height = '0'; q('vsn').textContent = '—'; q('vsn').style.color = ''; }
-      q('spd').textContent = has(u.speed_ms) ? num(u.speed_ms * 3.6) : '—';
-      q('alt').textContent = num(u.alt_asl_m);
+      } else { bar.style.height = '0'; put('vsn', '—'); q('vsn').style.color = ''; }
+      put('spd', has(u.speed_ms) ? num(u.speed_ms * 3.6) : '—');
+      put('alt', num(u.alt_asl_m));
 
-      // battery: big = volts per cell (cell count from the highest voltage seen)
-      const v = u.volt_v, b = q('batt');
+      battery(u.volt_v, u.amp_a, u.mah);
+    }
+    // battery: big = volts per cell (cell count from the highest voltage seen)
+    let shownBattery = null;
+    function battery(v, amp, mah) {
+      const cells = pack.series || maxCells, key = [v, amp, mah, cells, pack.series, pack.parallel, pack.mohm].join();
+      if (key === shownBattery) return;
+      shownBattery = key;
+      const b = q('batt');
       if (!has(v) || v < 1) {
         q('cell').textContent = '—'; q('rest').textContent = ''; q('cell').title = ''; b.style.background = '';
-      } else {
-        maxCells = Math.max(maxCells, Math.ceil(v / 4.35));
-        const cells = pack.series || maxCells;
-        const pc = v / cells;
-        // big: volts per cell; below: amps (bigger) - mAh used. Units small.
-        const unit = t => Object.assign(document.createElement('span'), { className: 'unit', textContent: t });
-        q('cell').replaceChildren(`${num(pc, 2)}`, unit(' V'));
-        const rest = [];
-        if (has(u.amp_a)) rest.push(Object.assign(document.createElement('span'), { className: 'amp', textContent: num(u.amp_a, 1) }), unit(' A'));
-        if (has(u.mah)) rest.push(rest.length ? '  -  ' : '', `${num(u.mah)} mAh`);
-        q('rest').replaceChildren(...rest);
-        q('cell').title = `Pack ${num(v, 1)} V`;
-        // under load the voltage drops: add back current per cell x cell resistance
-        const ampCell = has(u.amp_a) ? Math.max(0, u.amp_a) / pack.parallel : 0;
-        const atRest = pc + ampCell * pack.mohm / 1000;
-        const pct = cellPercent(atRest);
-        b.title = `About ${Math.round(pct)} % left: ${num(atRest, 2)} V per cell at rest`
-          + (ampCell ? ` (${num(pc, 2)} V at ${num(ampCell, 1)} A per cell)` : '')
-          + ` · ${pack.series ? `${cells}S${pack.parallel}P (config.ini [battery])` : `${cells} cells guessed from the voltage`}`;
-        b.style.background = pct >= 66 ? '#1b7a1b' : pct >= 33 ? '#e65100' : '#b71c1c';
+        return;
       }
+      const pc = v / cells;
+      // big: volts per cell; below: amps (bigger) - mAh used. Units small.
+      const unit = t => Object.assign(document.createElement('span'), { className: 'unit', textContent: t });
+      q('cell').replaceChildren(`${num(pc, 2)}`, unit(' V'));
+      const rest = [];
+      if (has(amp)) rest.push(Object.assign(document.createElement('span'), { className: 'amp', textContent: num(amp, 1) }), unit(' A'));
+      if (has(mah)) rest.push(rest.length ? '  -  ' : '', `${num(mah)} mAh`);
+      q('rest').replaceChildren(...rest);
+      q('cell').title = `Pack ${num(v, 1)} V`;
+      // under load the voltage drops: add back current per cell x cell resistance
+      const ampCell = has(amp) ? Math.max(0, amp) / pack.parallel : 0;
+      const atRest = pc + ampCell * pack.mohm / 1000;
+      const pct = cellPercent(atRest);
+      b.title = `About ${Math.round(pct)} % left: ${num(atRest, 2)} V per cell at rest`
+        + (ampCell ? ` (${num(pc, 2)} V at ${num(ampCell, 1)} A per cell)` : '')
+        + ` · ${pack.series ? `${cells}S${pack.parallel}P (config.ini [battery])` : `${cells} cells guessed from the voltage`}`;
+      b.style.background = pct >= 66 ? '#1b7a1b' : pct >= 33 ? '#e65100' : '#b71c1c';
     }
     function setInvert(s) {   // s: the [horizon] and [battery] values from config.ini, via /api/telemetry
       if (!s) return;
@@ -386,10 +430,10 @@ window.TelemetryPanel = (() => {
       if (Number.isFinite(s.cell_mohm)) pack.mohm = s.cell_mohm;
       inv.pitch = !!s.invert_pitch; inv.roll = !!s.invert_roll;
       const st = s.panel_style === 'classic' ? 'classic' : 'pfd';
-      if (st !== style) { style = st; root.classList.toggle('pfdmode', st === 'pfd'); video.refit(); if (last !== undefined) update(last); }
+      if (st !== style) { style = st; root.classList.toggle('pfdmode', st === 'pfd'); video.refit(); again(); }
     }
-    const video = Video(root, q, () => { if (last !== undefined) update(last); });
-    return { update, setFolded, setInvert, setScale, setTarget, head: q('head') };
+    const video = Video(root, q, again);
+    return { update, setFolded, setInvert, setScale, setTarget, height1, head: q('head') };
   }
   // FPV video (video_feed.py): the video button starts and stops the receiver (kp_live) in the app, by hand.
   // While it runs, every panel shows the video under its flight display; a folded panel shows none.
@@ -485,9 +529,10 @@ window.TelemetryPanel = (() => {
     function sync() {
       btn.style.display = avail ? '' : 'none';
       btn.classList.toggle('on', avail && running);
-      btn.title = running ? 'Stop the video receiver' : 'Start the video receiver (FPV video, config.ini [video])';
+      // it failed: why is in the app's terminal and its log; here only under the mouse on the button (the user's choice)
+      btn.title = running ? 'Stop the video receiver' : 'Start the video receiver (FPV video, config.ini [video])' + (error ? `\nLast time: ${error}` : '');
       if (showing()) start(); else stop();
-      if (!ctrl) say(avail && !running ? error : '');   // it failed: why, at the foot of the flight display
+      if (!ctrl) say('');
     }
     function got(s) { avail = !!s.available; running = !!s.running; error = s.error; sync(); }
     btn.onclick = () => {
@@ -502,5 +547,5 @@ window.TelemetryPanel = (() => {
     return { showing: () => showing() && !!ctrl, sync, refit: () => { unfit(); fit(); } };
   }
 
-  return { create, stamp, age };
+  return { create, stamp, age, pulled, WIDTH };
 })();

@@ -179,7 +179,10 @@ function placeUav(u, bad) {
 }
 
 function say(id, text, color) {   // an empty text hides the box (the route result box stays hidden until there is one)
-  $(id).textContent = text; $(id).style.background = color || '#37474f'; $(id).style.display = text ? '' : 'none';
+  const box = $(id), key = `${text}|${color}`;
+  if (box._said === key) return;   // in flight, many times a second the same: a text written again is laid out again
+  box._said = key;
+  box.textContent = text; box.style.background = color || '#37474f'; box.style.display = text ? '' : 'none';
 }
 // Home m ASL field = height of the ground station (line of sight and radio only);
 // empty = the ground at home. Relative waypoint altitudes always use the ground at home.
@@ -422,8 +425,8 @@ function renderNow() {
   if (wpDragging) { renderAfterDrag = true; return; }   // a waypoint is being dragged: redraw when it is dropped
   graphVer++;   // the graph's fixed layer is redrawn
   const home = homeAlt(), ground = homeGround(), margin = parseFloat($('clr').value) || 0, mode = $('mode').value;
-  routeLayer.clearLayers(); $('report').textContent = '';
-  if (home === null || ground === null) return say('banner', 'No home altitude: enter it', '#b71c1c');
+  routeLayer.clearLayers(); $('report').textContent = ''; $('sec-report').classList.add('has');
+  if (home === null || ground === null) { $('sec-home').open = true; return say('banner', 'No home altitude: type it in "Home m ASL"', '#b71c1c'); }
   const setAltitude = w => { w.asl = (mode === 'asl' || (mode === 'auto' && (w.p3 & 1))) ? w.alt : ground + w.alt; };
   M.wps.forEach(setAltitude);
   M.edit_wps?.forEach(setAltitude);
@@ -1330,7 +1333,7 @@ function showNext(u, best, stale) {
         : 'Manual: stays on this waypoint. Click for automatic: go to the next one once this one is reached')
       + btn('ntgtuav', '⌖', 'Target here: place a target where the UAV is now (or middle-click the map)');
   const html = nextOpen
-    ? `<button class="nfold" title="Hide">–</button><div class="row"><span class="wp">→ ${name}</span><span class="dist">${fmtDist(dist)}</span></div>`
+    ? `<button class="nfold" title="Hide">–</button><div class="row"><span class="wp">→ ${name}</span><span class="dist${fmtDist(dist).length > 6 ? ' long' : ''}">${fmtDist(dist)}</span></div>`
       + `<div class="nbar"><small>${note}</small><span class="ntools">${tools}</span></div>`
       + (scopeAt ? scopeSvg(u, scopeAt) : '')
     : `<span class="wp">→</span><button class="nfold" title="Show the distance to the next waypoint">+</button>`;
@@ -1403,7 +1406,7 @@ function locate() {
   const age = Math.max(0, Math.round(TelemetryPanel.age(u, 'pos')));
   const lq = u.lq_up !== null && u.lq_up !== undefined && TelemetryPanel.age(u, 'link') < 5 ? `Radio LQ ${u.lq_up}%. ` : '';
   const tag = (u.demo ? 'SIMULATED. ' : '') + `Fix ${age} s old. ` + lq;
-  // UAV altitude straight from the GPS: height above sea level (drifts: see the ± error)
+  // UAV altitude straight from the GPS: height above sea level (it drifts: the margin has to cover that)
   const asl = u.alt_asl_m;
   if (!M) { r.text = tag + `UAV ${Math.round(asl)} m ASL. No mission loaded`; return r; }
   // only route samples near the UAV need the exact (slower) distance: quick check first
@@ -1430,11 +1433,9 @@ function locate() {
   r.onRoute = { d: best && best.off <= M.corridor ? best.d : pick(near).d, asl };
   if (near.some(n => n.p.obs === null)) { r.text = tag + 'No obstacle data here'; r.color = '#e65100'; return r; }
   const clr = asl - Math.max(...near.map(n => n.p.obs));
-  const margin = parseFloat($('clr').value) || 0;
-  const err = Math.max(0, parseFloat($('err').value) || 0);
-  // colour by the worst case within the altitude error
-  r.text = tag + `Clearance ${Math.round(clr)} m ± ${err} (UAV about ${Math.round(asl)} m ASL)`;
-  r.color = clr < 0 ? '#b71c1c' : clr - err < margin ? '#e65100' : '#1b5e20';
+  const margin = parseFloat($('clr').value) || 0;   // also covers the error of the GPS height (the user's choice)
+  r.text = tag + `Clearance ${Math.round(clr)} m (UAV about ${Math.round(asl)} m ASL)`;
+  r.color = clr < 0 ? '#b71c1c' : clr < margin ? '#e65100' : '#1b5e20';
   return r;
 }
 // the drone icon on the map: cheap, so its own limit (config.ini [map] uav_icon_rate)
@@ -1732,18 +1733,30 @@ function drawFixed(g, W, H, X, Y, bottom, top, margin, compare) {
   });
   drawLegend(g, H, compare);
 }
+let chartSize = null;   // kept: asking for it makes the browser lay the page out, many times a second in flight
+let drawn = null;       // what the graph shows now: live updates that move nothing on it draw nothing
+if ('ResizeObserver' in window) new ResizeObserver(() => { chartSize = null; draw(); }).observe($('chart'));
 function draw() {
   const c = $('chart'), g = c.getContext('2d'), r = window.devicePixelRatio || 1;
-  const W = c.clientWidth, H = c.clientHeight;
-  if (c.width !== Math.round(W * r) || c.height !== Math.round(H * r)) { c.width = W * r; c.height = H * r; }
-  g.setTransform(r, 0, 0, r, 0, 0);
-  g.clearRect(0, 0, W, H);
-  if (!M || M.pts[0].plan === undefined) return;
+  const { W, H } = chartSize ||= { W: c.clientWidth, H: c.clientHeight };
+  if (c.width !== Math.round(W * r) || c.height !== Math.round(H * r)) { c.width = W * r; c.height = H * r; drawn = null; }
+  if (!M || M.pts[0].plan === undefined) {
+    if (drawn === '') return;
+    drawn = '';
+    g.setTransform(r, 0, 0, r, 0, 0); g.clearRect(0, 0, W, H);
+    return;
+  }
   const margin = parseFloat($('clr').value) || 0;
   const compare = $('compare').checked && source() !== 'ob' && M.pts[0].ob !== undefined;
   GX = graphLeft(g, compare);
   const { top, bottom, X, Y } = graphScale(W, H, margin, compare);
   const key = `${graphVer}|${W}|${H}|${r}|${top}|${bottom}|${margin}|${compare}|${GX}`;
+  const at = onGraph && [X(onGraph.d), Y(onGraph.asl), speedLine(uav && uav.speed_ms)].map(v => Math.round(2 * v));   // half pixels
+  const now = `${key}|${sel && sel.d}|${hover && hover.d}|${at}|${onGraph && onGraph.forward}|${onGraph && onGraph.inCorridor}`;
+  if (now === drawn) return;
+  drawn = now;
+  g.setTransform(r, 0, 0, r, 0, 0);
+  g.clearRect(0, 0, W, H);
   if (!graphCache || graphCache.key !== key) {
     const off = graphCache && graphCache.canvas || document.createElement('canvas');
     off.width = W * r; off.height = H * r;
@@ -1953,7 +1966,7 @@ async function calcLos() {
 function clearView() {
   EDIT = null;   // (the waypoint popup stays open while an edited route is checked again)
   M = null; LOS = null; sel = null; hover = null; peaks = []; cursor.remove(); $('tip').style.display = 'none'; if (hoverMark) hoverMark.remove();
-  routeLayer.clearLayers(); obLayer.clearLayers(); $('report').textContent = ''; osd(); live(); showLoneHome();
+  routeLayer.clearLayers(); obLayer.clearLayers(); $('report').textContent = ''; $('sec-report').classList.remove('has'); osd(); live(); showLoneHome();
 }
 function reset(text) {
   ticket++;
@@ -2508,9 +2521,26 @@ function setPanel(open) {
 $('hide').onclick = () => setPanel(false);
 $('show').onclick = () => setPanel(true);
 try { if (localStorage.getItem('uavmap-panel') === 'closed') setPanel(false); } catch (e) { /* ignore */ }
+// its sections stay folded or open as you leave them; a folded one says the main thing in its title
+const SECTIONS = [...document.querySelectorAll('aside details')];
+try {
+  const was = JSON.parse(localStorage.getItem('uavmap-sections') || '{}');
+  for (const d of SECTIONS) if (typeof was[d.id] === 'boolean') d.open = was[d.id];
+} catch (e) { /* no storage */ }
+for (const d of SECTIONS) d.addEventListener('toggle', () => {
+  try { localStorage.setItem('uavmap-sections', JSON.stringify(Object.fromEntries(SECTIONS.map(x => [x.id, x.open])))); } catch (e) { /* no storage */ }
+});
+for (const [from, to, text] of [['homeinfo', 'hint-home', t => t.replace(/^Home: /, '')], ['telstat', 'hint-tel', t => t.split('\n')[0]], ['bldinfo', 'hint-bld', t => t]]) {
+  const copy = () => { $(to).textContent = text($(from).textContent); };
+  new MutationObserver(copy).observe($(from), { childList: true, characterData: true, subtree: true });
+  copy();
+}
+function checkHint() { $('hint-check').textContent = `margin ${parseFloat($('clr').value) || 0} m · ${RADIOS[$('radio').selectedIndex]?.name || ''}`; }
 
 RADIOS.forEach(r => $('radio').add(new Option(r.name)));
-$('radio').onchange = render;
+$('radio').onchange = () => { checkHint(); render(); };
+$('clr').addEventListener('input', checkHint);
+checkHint();
 $('src').onchange = render;
 try { $('coords').checked = localStorage.getItem('uavmap-coords') === 'on'; } catch (e) { /* ignore */ }
 $('coords').onchange = () => { try { localStorage.setItem('uavmap-coords', coordsOn() ? 'on' : 'off'); } catch (e) { /* ignore */ } };
@@ -2596,7 +2626,8 @@ function setDark() {
 }
 request('/api/info').then(i => {
   presetInfo = i.preset_info || {};
-  $('presetSel').replaceChildren(...i.presets.map(n => new Option((presetInfo[n] || {}).label || n, n)));
+  $('ver').textContent = i.version || '';
+  $('presetSel').replaceChildren(...i.presets.map(n => new Option(((presetInfo[n] || {}).label || n).split(':')[0], n)));   // the rest of it: the line below
   // the precision chosen in the page stays for the next start (one launcher, run.sh, opens Automatic)
   let keep = null;
   try { keep = localStorage.getItem('uavmap-preset'); } catch (err) { /* ignore */ }
@@ -2604,7 +2635,7 @@ request('/api/info').then(i => {
   $('presetSel').title = 'Automatic: a ray every 2 m on the whole route, whatever its length (fewer where nothing can '
     + 'get in the way: adaptive rays), and 5 m steps along each ray. Only a check too big for the work limit gets rays '
     + 'further apart, and the line below says so. Custom uses config.ini [custom_preset]. The time depends on this '
-    + 'computer, the graphics card and how many buildings are near the route: see the estimate below.';
+    + 'computer and on how many buildings are near the route: see the estimate below.';
   losOn = i.los_on !== false; $('losOn').checked = losOn;
   updateEstimate();
   if (i.ee_problem) {   // Earth Engine can't be used: new missions won't be analyzed (manuals/EARTH_ENGINE.md)
@@ -3238,7 +3269,6 @@ function setLegend() {
     ? (groundGrid ? 'm ASL' : 'm above ground!') : 'm ASL';
 }
 window.onresize = draw;
-$('err').oninput = live;
 // typing in these recalculates at once in the page (clearance, alerts, line of sight, radio):
 // no new Earth Engine request is needed
 ['mode', 'home', 'clr'].forEach(id => { $(id).oninput = render; $(id).onchange = render; });
@@ -3251,25 +3281,39 @@ try { Object.assign(tpState, JSON.parse(localStorage.getItem(TP_KEY)) || {}); } 
 const tpSave = () => { try { localStorage.setItem(TP_KEY, JSON.stringify(tpState)); } catch (e) { /* no storage */ } };
 const tpEl = $('tpanel');
 function tpPopout() {
-  window.open('/panel', 'uavpanel', 'width=320,height=900');
+  const s = tpState.scale || 1;   // as big as it is here; its page then takes the exact height (panel.html)
+  window.open('/panel', 'uavpanel', `width=${Math.round(TelemetryPanel.WIDTH * s) + 8},height=${Math.round(600 * s) + 8}`);
   tpanel.setFolded(true);
 }
 const tpanel = TelemetryPanel.create(tpEl, { foldable: true, onPopout: tpPopout, resizable: true, draggable: true,
   onFold: f => { tpState.folded = f; tpSave(); tpPlace(); },
-  onScaling: () => tpPlace(), onScale: s => { tpState.scale = s; tpSave(); tpPlace(); } });
+  room: () => tpRoom() - 10, onScaling: () => tpPlace(true), onScale: s => { tpState.scale = s; tpPlace(true); tpSave(); } });
 tpanel.setScale(tpState.scale || 1);
 L.DomEvent.disableClickPropagation(tpEl);
 L.DomEvent.disableScrollPropagation(tpEl);
-function tpPlace() {   // keep it inside the map area; it may go down over the graph, to the bottom of the window
-  const box = $('mapbox'), W = box.clientWidth, top = box.getBoundingClientRect().top;
-  const chart = $('chart').getBoundingClientRect();
-  const H = Math.max(box.clientHeight, (chart.height ? chart.bottom : window.innerHeight) - top);
-  const w = tpEl.offsetWidth;
+// the height it can have: down to the foot of the graph, or of the window
+function tpRoom() {
+  const box = $('mapbox'), chart = $('chart').getBoundingClientRect();
+  return Math.max(box.clientHeight, (chart.height ? chart.bottom : window.innerHeight) - box.getBoundingClientRect().top);
+}
+function tpPlace(whole) {   // keep it inside the map area; it may go down over the graph, to the bottom of the window
+  const W = $('mapbox').clientWidth, H = tpRoom(), w = tpEl.offsetWidth;
   if (tpState.x === null) tpState.x = W - w - 60;   // first time: right side, clear of the layers button
   tpState.x = Math.max(0, Math.min(tpState.x, W - w));
-  tpState.y = Math.max(0, Math.min(tpState.y, H - 40));
+  // being resized: it moves up instead of being cut at the foot (elsewhere its lower part may be out of sight)
+  tpState.y = Math.max(0, Math.min(tpState.y, whole === true ? H - 10 - tpEl.scrollHeight : H - 40));
   tpEl.style.maxHeight = Math.max(40, H - 10 - tpState.y) + 'px';
   tpEl.style.left = tpState.x + 'px'; tpEl.style.top = tpState.y + 'px';
+  barPlace();
+}
+// the replay bar, at the foot of the map: beside the flight panel, not over it, and above the zoom bar where it reaches it
+function barPlace() {
+  const W = $('mapbox').clientWidth, w = tpEl.offsetWidth;
+  const bar = $('replaybar').style, inWay = tpState.y + tpEl.offsetHeight > $('mapbox').clientHeight - 80;
+  const right = W - tpState.x - w, [from, to] = !inWay ? [0, W] : tpState.x >= right ? [0, tpState.x] : [tpState.x + w, W];
+  if (to - from < 300) { bar.left = bar.width = bar.bottom = ''; return; }   // no room beside it: as without it
+  const wide = Math.min(560, 0.8 * W, to - from - 20), mid = (from + to) / 2;
+  bar.left = mid + 'px'; bar.width = wide + 'px'; bar.bottom = mid - wide / 2 < 270 ? '48px' : '';
 }
 tpanel.head.addEventListener('pointerdown', e => {
   if (e.target.tagName === 'BUTTON') return;
@@ -3282,6 +3326,7 @@ tpanel.head.addEventListener('pointerdown', e => {
 tpanel.setFolded(tpState.folded);
 window.addEventListener('resize', tpPlace);
 tpPlace();
+if ('ResizeObserver' in window) new ResizeObserver(barPlace).observe(tpEl);   // a line more at its top (REPLAY, STALE)
 tpanel.update(null);
 
 // On each new GPS position, so they follow the link's speed by themselves, each with its own
@@ -3359,7 +3404,7 @@ function telShow(t) {
     if (uav && uav.flight_mode) txt += `\nFlight mode ${uav.flight_mode} (${uav.armed ? 'ARMED' : 'disarmed'})`;
     if (uav && uav.home_note) txt += `\nHome: ${uav.home_note}`;
   }
-  $('telstat').textContent = txt;
+  if ($('telstat').textContent !== txt) $('telstat').textContent = txt;
 }
 async function telLoad() {
   try { telShow(await (await fetch('/api/telemetry')).json()); } catch (e) { /* app stopped */ }
@@ -3398,7 +3443,8 @@ function replayShow(t) {
   $('rspeed').textContent = `${r.speed}×`;
   $('rpos').max = r.dur || 1;
   if (!rDragging) $('rpos').value = r.pos;
-  $('rtime').innerHTML = `<b>${fmtT(r.pos)}</b><small>/ ${fmtT(r.dur)}</small>`;
+  const time = `<b>${fmtT(r.pos)}</b><small>/ ${fmtT(r.dur)}</small>`;
+  if ($('rtime')._html !== time) { $('rtime')._html = time; $('rtime').innerHTML = time; }
   if (replayFile !== r.file) {   // a new recording: marks, and the mission flown with it
     replayFile = r.file;
     $('rmarks').innerHTML = (r.marks || []).map(([s, k]) => {
@@ -3432,7 +3478,7 @@ $('rspeed').onclick = () => {
   const order = [1, 2, 4, 8, 16], now = parseFloat($('rspeed').textContent);
   replayCmd('speed', order[(order.indexOf(now) + 1) % order.length]);
 };
-$('rpos').oninput = () => { rDragging = true; $('rtime').firstChild.textContent = fmtT(+$('rpos').value); };
+$('rpos').oninput = () => { rDragging = true; $('rtime')._html = null; $('rtime').firstChild.textContent = fmtT(+$('rpos').value); };
 $('rpos').onchange = () => { rDragging = false; replayCmd('seek', +$('rpos').value); };
 $('recsel').onchange = telSave;
 L.DomEvent.disableClickPropagation($('replaybar'));
@@ -4055,7 +4101,7 @@ async function adsbOverlayLoop() {
         ADSB.render(data, requestedAt);
         const refresh = Number(data.settings.refresh_ms);
         if (Number.isFinite(refresh) && refresh > 0) {
-            delay = Math.max(250, Math.min(refresh, 60000));
+            delay = Math.max(adsbActive ? 250 : 2000, Math.min(refresh, 60000));   // off: only to see another tab switch it on
         }
     } catch (error) {
         if (round !== adsbRound) return;

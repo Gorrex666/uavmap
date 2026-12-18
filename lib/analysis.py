@@ -23,6 +23,7 @@ import os
 import random
 import re
 import struct
+import sys
 import threading
 import time
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -36,7 +37,7 @@ import fast
 import los_profiles
 import route_file
 import los_settings
-from paths import DATA
+from paths import DATA, WINDOWS
 
 # A ray every 2 m on 2 m route samples (rays sit on samples), 5 m steps along each ray.
 # Automatic: on any route length (up to AUTO_KM; adaptive rays drop the ones that cannot
@@ -465,7 +466,26 @@ class Memo:
 
 
 ROUTE_MEMO = Memo(100_000)        # route samples (about 200 km of route at 2 m, ~35 MB)
-LOS_MEMO = Memo(80_000_000)       # bytes of ray profiles
+
+
+def memo_bytes():
+    """Memory for finished rays: 5 % of the computer's, 80 to 240 MB. A route of 50 km needs about 150 MB: with less, a
+    waypoint edit on it works out again rays that did not change."""
+    if sys.maxsize < 2 ** 32:
+        return 80_000_000
+    try:
+        if WINDOWS:
+            import ctypes
+            size = ctypes.c_ulonglong()   # KB
+            ram = 1024 * size.value if ctypes.windll.kernel32.GetPhysicallyInstalledSystemMemory(ctypes.byref(size)) else 0
+        else:
+            ram = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
+    except (AttributeError, OSError, ValueError):
+        ram = 0
+    return int(min(max(ram * 0.05, 80e6), 240e6))
+
+
+LOS_MEMO = Memo(memo_bytes())     # bytes of ray profiles
 LAST_DEVICE = [None]              # where the last rays were worked out (a check that reused them all)
 
 

@@ -45,6 +45,7 @@ import radio_feed
 import adsb_feed
 from adsb_live import LiveFeed, sources
 from adsb_diagnostics import diagnostics
+import session_log
 import trace_log
 import video_feed
 
@@ -145,8 +146,20 @@ def los_job(page):
                 del los_latest[page]
 
 
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+    request_queue_size = 64   # was 5: a browser that opens many connections at once had to ask again, 1 s later
+    allow_reuse_address = not WINDOWS   # there it would let a second uavmap take the same address
+
+
 class Handler(mwp_feed.Handler):
     disable_nagle_algorithm = True   # small pieces go out at once, not up to 40 ms later
+
+    def log_error(self, text, *args):   # send_error(): into the session log, not the terminal
+        self.failed(text % args)
+
+    def failed(self, why):
+        session_log.error(f"{self.command} {getattr(self, 'path', '').partition('?')[0][:120]}: {why}")
 
     def handle(self):
         try:
@@ -164,6 +177,8 @@ class Handler(mwp_feed.Handler):
 
     def reply(self, obj, status=200):
         """No compression: the page is on this computer, packing took longer than sending."""
+        if status >= 400 and isinstance(obj, dict) and not obj.get("stopped"):
+            self.failed(f"{status} {str(obj.get('error'))[:400]}")
         if isinstance(obj, (LosFile, NewLos)):
             return self.reply_los(obj)
         if isinstance(obj, dict) and isinstance(obj.get("pts"), route_file.Points):
@@ -364,7 +379,7 @@ class Handler(mwp_feed.Handler):
                               "/api/mission_edit", "/api/mission_export", "/api/trace",
                               "/api/buildings/download", "/api/buildings/remove", "/api/buildings/restore",
                               "/api/buildings/build", "/api/buildings/cancel", "/api/buildings/order", "/api/map_layers", "/api/adsb", "/api/config",
-                              "/api/areas", "/api/building_shapes", "/api/missions/clear", "/api/video")
+                              "/api/areas", "/api/building_shapes", "/api/missions/clear", "/api/video", "/api/page_error")
                 or self.headers.get("Content-Type") != "application/json"):
             return self.send_error(404)
         if self.path == "/api/buildings/download":
@@ -499,6 +514,13 @@ class Handler(mwp_feed.Handler):
                     return self.reply(radio_feed.set_show_areas(body["show_areas"]))
                 return self.reply(radio_feed.set_building_layers(body.get("building_layers")))
             except (ValueError, TypeError, AttributeError) as e:
+                return self.reply({"error": str(e)[:200]}, 400)
+        if self.path == "/api/page_error":   # a bug in the page (panel.js): into the session log
+            try:
+                size = int(self.headers.get("Content-Length", 0))
+                session_log.error("page: " + str(json.loads(self.rfile.read(min(size, 20_000)))["text"])[:2000])
+                return self.reply({"ok": True})
+            except (ValueError, TypeError, KeyError) as e:
                 return self.reply({"error": str(e)[:200]}, 400)
         if self.path == "/api/trace":
             try:
@@ -833,9 +855,21 @@ def _move(src, dst):
         pass
 
 
-def _meta(f):
+_metas = {}   # route check -> its _meta(): the list is asked for after every check, with up to hundreds of them
+
+
+def _meta(f, mtime):
     """The few values the mission list shows, from the small file next to a saved route check
     (written with it; made once for checks saved before)."""
+    old = _metas.get(f.stem)
+    if old and old[0] == mtime:
+        return old[1]
+    meta = _read_meta(f)
+    _metas[f.stem] = mtime, meta
+    return meta
+
+
+def _read_meta(f):
     side = f.with_name(f.stem + ".meta.json")
     try:
         return json.loads(side.read_text())
@@ -865,7 +899,7 @@ def saved_missions():
                 pass
     out = []
     for mtime, f, draft in sorted(found, key=lambda x: -x[0]):
-        m = _meta(f)
+        m = _meta(f, mtime)
         if m is None:
             continue
         out.append({"id": f.stem, "label": "%s  %.2f km  %d WPs  %s%s" % (
@@ -1678,6 +1712,11 @@ def main():
         live_adsb = LiveFeed((lat, lon))
     elif not args.demo:
         live_adsb = LiveFeed()   # default: around config.ini [adsb] airport, read again on each poll
+    try:   # first of all: a second uavmap must not touch the files of the one that runs
+        server = Server(("127.0.0.1", args.port), Handler)
+    except OSError as e:
+        sys.exit(f"Port {args.port} is in use: uavmap is probably running already. Open http://127.0.0.1:{args.port}\n({e})")
+    session_log.start(sys.argv[1:])
     args.preset = analysis.OLD_NAMES.get(args.preset, args.preset)   # the page lists AUTO and CUSTOM
     analysis.configure(args.preset, args.ground)
     print(f"uavmap {VERSION}, data in {DATA}")
@@ -1712,20 +1751,19 @@ def main():
     start_city()
     threading.Thread(target=tidy_up, daemon=True).start()
 
-    server = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
     adsb_stop = threading.Event()
     adsb_worker = None
     if args.adsb_demo or live_adsb:
         target = live_adsb.run if live_adsb else adsb_feed.run_demo
         adsb_worker = threading.Thread(target=target, args=(adsb_stop,), daemon=True)
         adsb_worker.start()
-    server.daemon_threads = True
     threading.Thread(target=server.serve_forever, daemon=True).start()
     mwp_feed.state["demo"] = args.demo
     radio_feed.mission_text = lambda: current   # recorder snapshots text and selected segment together
     radio_feed.start(args.source, demo=args.demo)
     trace_log.start()
     print("telemetry source:", "simulated" if args.demo else radio_feed.settings["source"])
+    print(f"log of this session: {session_log.FILE}")
     print(highlight(f"open http://127.0.0.1:{args.port}"))
     import signal
     signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt))
@@ -1746,6 +1784,7 @@ def main():
         stop_pools()
         # files are written atomically, so nothing is lost by not waiting on the other pools
         SAVER.shutdown(wait=True)   # a line of sight still being written: under a second
+        session_log.stop()
         sys.stdout.flush()
         os._exit(0)
 
