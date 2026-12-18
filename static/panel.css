@@ -65,7 +65,7 @@ body.light .tp .lq .snr{color:#424242}
 /* FPV video (config.ini [video]): under the flight display, which then draws only the numbers */
 .tp .head button.vid,.tp .head button.vpop{display:inline-flex;align-items:center;justify-content:center}
 .tp .head button.vpop{width:32px;gap:1px} .tp .head button.vpop b{font-weight:normal;font-size:11px}
-.tp .head button.vid.on{background:#e67e00;border-color:#ffa000}
+.tp .head button.vid.on,.tp .head button.vpop.on{background:#e67e00;border-color:#ffa000}
 .tp .pfd{position:relative}
 .tp .pfd .vidc{display:none}
 .tp.vidmode .hz,.tp.vidmode .fl{display:none}

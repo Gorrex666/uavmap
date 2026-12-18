@@ -197,7 +197,10 @@ All Python files except `app.py` (which starts the program and puts `lib/` on th
   Video window (`videoWindow()` in panel.js: the same `Video()` with only the button, picture and message; the user's choice:
   no overlay), opened by the panel's `vpop` button (shown when the receiver is available), `openVideo()`: always on top
   (the user's choice) through Document Picture-in-Picture (Chrome, Edge), else `/video` (static/video.html). `Video()` uses the
-  timers and screen frames of its own window (`win`, `doc`); `close()` when that window goes.
+  timers and screen frames of its own window (`win`, `doc`); `close()` when that window goes. One picture at a time (the
+  user's choice): while a video window is open and not hidden, the flight panels show no video (`VideoWindows`: the window says
+  it is there every second over BroadcastChannel `uavmap-video`, `open()` = heard in the last 3.5 s; `alone` = the video window);
+  `vpop` again closes every video window (`closeAll()`).
   test/test_video.py with `test/fake_video.py` (made-up pictures, also for trying it by hand).
 - `trace_log.py`: optional freeze/bug tracing to `logs/` (`config.ini [debug] trace`)
 - `session_log.py` (0.600): `logs/uavmap.log`, written again at each start (`start()` only after the port is taken: a
