@@ -173,6 +173,8 @@ class Video:
                 usb3(folder, log)
             except (OSError, subprocess.SubprocessError) as e:
                 log.write(f"uavmap: USB 3 switch failed: {e}\n".encode())
+        if WINDOWS:
+            leftovers(log)
         log.write(("uavmap: " + " ".join(f"{k}={v}" for k, v in env.items() if k.startswith("KP_"))
                    + " " + shlex.join(argv) + "\n").encode())
         log.flush()
@@ -242,7 +244,7 @@ class Video:
             if self.proc is proc:
                 self.proc = None
                 self.frame = None
-                self.error = f"kp_live stopped (exit code {code}). Last lines of {LOG}: " + last_lines()
+                self.error = f"kp_live stopped (exit code {code}). Last lines of {LOG}: " + last_lines() + hint(last_lines())
                 print("video:", self.error)
                 self.lock.notify_all()
 
@@ -359,6 +361,28 @@ def _reap(proc):
         except (OSError, AttributeError):
             proc.kill()
         proc.wait()
+
+
+def leftovers(log):
+    """Windows: close a kp_live still running from before (a crash, another window): only one can hold the card."""
+    for name in ("kp_live-avx2.exe", "kp_live.exe"):
+        try:
+            r = subprocess.run(["taskkill", "/F", "/IM", name], capture_output=True, timeout=10,
+                               creationflags=subprocess.CREATE_NO_WINDOW)
+            if r.returncode == 0:
+                log.write(f"uavmap: closed a {name} that was still running\n".encode())
+                time.sleep(0.5)   # Windows lets the card go
+        except (OSError, subprocess.SubprocessError):
+            pass
+
+
+def hint(lines):
+    """What to do, where kp_live's own words are about Linux (it says 'udev rule missing?' on Windows too)."""
+    if WINDOWS and "permission denied" in lines:
+        return (" | Windows: another program has the card (another kp_live, or Windows itself because the card "
+                "still has its Wi-Fi driver). Close it, or give the card the WinUSB driver with Zadig "
+                "(kepyur\\README.txt in uavmap's program folder), unplug it and plug it in again.")
+    return ""
 
 
 def last_lines(n=3):
