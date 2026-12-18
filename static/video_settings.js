@@ -18,9 +18,9 @@
     ['antennas', 'Antennas', 'choice', [['1', '1'], ['2', '2 combined']], 'Both antennas of the card combined: a steadier picture, more CPU'],
     ['h', 'Picture'],
     ['picture_size', 'Resolution', 'size', null, 'PAL 720x576, NTSC 720x484 (as the camera sends it)'],
-    ['picture_every', 'Frame skip', 'choice', [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(n => [String(n), n === 1 ? 'none (every frame)' : n === 2 ? 'every other frame' : `keep 1 of ${n}`]),
-      'Frames kp_live leaves out: every other frame = 25 FPS for PAL, half the CPU'],
-    ['max_fps', 'Max FPS', 'num', [1, 60, 1], 'Frames a second shown in the panel, at most. Lower = less work for the browser'],
+    ['picture_every', 'Receiver FPS', 'choice', [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(n => [String(n), '']),
+      'How many frames a second kp_live decodes. It drops the others before decoding them, so fewer = less CPU for the receiver. Shown for the camera\'s rate (PAL 25, NTSC 30)'],
+    ['max_fps', 'Panel FPS limit', 'num', [1, 60, 1], 'The most pictures a second the panel draws. Only the browser\'s work: the receiver still decodes every frame it keeps. Above the Receiver FPS it changes nothing'],
     ['page_size', 'Size', 'choice', [['half', 'half (less CPU)'], ['full', 'full (sharper)']], 'Size of the picture in the panel. half: a quarter of the data and of the browser\'s work, enough for the panel. full: sharper in a big window'],
     ['h', 'Program'],
     ['enabled', 'Camera button', 'choice', [['auto', 'when kp_live is found'], ['yes', 'always'], ['no', 'never']], 'The camera button at the top of the flight panel'],
@@ -36,7 +36,7 @@
       + '<div id="vpstate" class="vpstate"></div><div class="vpgrid">';
     for (const [key, label, kind, extra, tip] of FIELDS) {
       if (key === 'h') { h += `<div class="vph">${label}</div>`; continue; }
-      const t = tip ? ` title="${esc(tip)}"` : '';
+      const t = tip ? ` data-tip="${key}"` : '';
       let input;
       if (kind === 'num') input = `<input type="number" id="vp_${key}" min="${extra[0]}" max="${extra[1]}" step="${extra[2]}">`;
       else if (kind === 'yesno') input = `<input type="checkbox" id="vp_${key}">`;
@@ -49,11 +49,54 @@
       + '<button type="button" id="vprestart">Save and restart</button><button type="button" id="vprun"></button></div>'
       + '<div class="vpnote">Saved in config.ini [video]. The receiver uses them at its next start.</div>';
     pop.innerHTML = h;
+    for (const el of pop.querySelectorAll('[data-tip]')) {
+      el.addEventListener('mouseenter', () => tipShow(el.dataset.tip, el));
+      el.addEventListener('mouseleave', tipHide);
+      el.addEventListener('focusin', () => tipShow(el.dataset.tip, el));
+      el.addEventListener('focusout', tipHide);
+    }
+    $v('vp_picture_size').addEventListener('input', () => { rates(); tipFlow(); });
+    $v('vp_picture_every').addEventListener('change', tipFlow);
+    $v('vp_max_fps').addEventListener('input', tipFlow);
+    rates();
     $v('vpx').onclick = close;
     $v('vpsave').onclick = () => save(false);
     $v('vprestart').onclick = () => save(true);
     $v('vprun').onclick = () => send({ on: !state.running });
   }
+  // the explainer beside the popup when the mouse is over a setting (or it has the keyboard)
+  const tip = document.createElement('div');
+  tip.id = 'vptip'; tip.hidden = true; document.body.appendChild(tip);
+  let tipKey = null;
+  const camFps = () => (/x\s*484\b|x\s*480\b/.test($v('vp_picture_size').value) ? 30 : 25);
+  const fmt = n => String(Math.round(n * 10) / 10);
+  function rates() {   // Receiver FPS options in frames a second for the camera's rate
+    const cam = camFps();
+    for (const o of $v('vp_picture_every').options) {
+      const n = Number(o.value);
+      o.textContent = n === 1 ? `${cam} (every frame)` : `${fmt(cam / n)} (${n === 2 ? "half the CPU" : `1 of ${n}`})`;
+    }
+  }
+  function flow() {   // camera -> receiver -> panel, with the values in the form now
+    const cam = camFps(), kept = cam / (Number($v('vp_picture_every').value) || 1);
+    const lim = Number($v('vp_max_fps').value) || kept, shown = Math.min(kept, lim);
+    return `<div class="vtflow"><span>Camera<b>${cam}</b></span>→<span>Receiver decodes<b>${fmt(kept)}</b></span>→<span>Panel draws<b>${fmt(shown)}</b></span></div>`
+      + `<div class="vtnote">frames a second${lim < kept ? `: the panel limit (${fmt(lim)}) drops the rest after decoding` : ''}</div>`;
+  }
+  function tipFlow() { if (tipKey === 'picture_every' || tipKey === 'max_fps') tipShow(tipKey, tip._at); }
+  function tipShow(key, at) {
+    const f = fieldOf(key);
+    if (!f || !f[4] || pop.hidden) return;
+    tipKey = key; tip._at = at;
+    tip.innerHTML = `<b>${esc(f[1])}</b><div>${esc(f[4])}</div>` + (key === 'picture_every' || key === 'max_fps' ? flow() : '');
+    tip.hidden = false;
+    const p = pop.getBoundingClientRect(), r = at.getBoundingClientRect();
+    const right = p.right + 8 + tip.offsetWidth <= innerWidth;
+    tip.style.left = (right ? p.right + 8 : Math.max(8, p.left - 8 - tip.offsetWidth)) + 'px';
+    tip.style.top = Math.max(8, Math.min(r.top + r.height / 2 - 18, innerHeight - tip.offsetHeight - 8)) + 'px';
+    tip.classList.toggle('left', !right);
+  }
+  function tipHide() { tip.hidden = true; tipKey = null; }
   let state = {}, timer = null, filled = false;
   const fieldOf = key => FIELDS.find(f => f[0] === key);
   function fill(s) {   // the values as saved (only when the popup opens, so typing is never overwritten)
@@ -63,6 +106,7 @@
       if (kind === 'yesno') el.checked = !!s[key];
       else el.value = kind === 'choice' && (key === 'antennas' || key === 'picture_every') ? String(Math.round(s[key])) : s[key];
     }
+    rates();
     filled = true;
   }
   function values() {
@@ -118,7 +162,7 @@
     btn.setAttribute('aria-expanded', 'true');
   }
   function close() {
-    pop.hidden = true; clearInterval(timer); timer = null;
+    pop.hidden = true; clearInterval(timer); timer = null; tipHide();
     btn.setAttribute('aria-expanded', 'false');
   }
   btn.onclick = () => (pop.hidden ? open() : close());
