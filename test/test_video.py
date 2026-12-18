@@ -166,6 +166,24 @@ class VideoSettingsSaveTest(unittest.TestCase):
 
 
 class VideoStreamTest(unittest.TestCase):
+    def test_stop_kills_a_kp_live_that_does_not_end(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        prog = Path(tmp.name) / "stubborn.py"   # ignores the polite stop, as a kp_live busy with the card may
+        prog.write_text("import signal, sys, time\nsignal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+                        "sys.stdout.write('x'); sys.stdout.flush()\nwhile True: time.sleep(0.1)\n")
+        s = values(program=str(prog), kepyur_folder=tmp.name, picture_size="64x48", switch_usb3=False)
+        with patch.object(video_feed, "settings", lambda: s), \
+                patch.object(video_feed, "LOG", Path(tmp.name) / "kp_live.log"):
+            v = video_feed.Video()
+            v.start()
+            proc = v.proc
+            time.sleep(0.5)
+            t = time.monotonic()
+            v.stop(wait=True)
+            self.assertIsNotNone(proc.poll())   # gone, not left running
+            self.assertLess(time.monotonic() - t, 5)
+
     def run_fake(self, **more):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
