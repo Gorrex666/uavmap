@@ -19,8 +19,8 @@
     ['h', 'Picture'],
     ['picture_size', 'Resolution', 'size', null, 'PAL 720x576, NTSC 720x484 (as the camera sends it)'],
     ['picture_every', 'Receiver FPS', 'choice', [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(n => [String(n), '']),
-      'How many frames a second kp_live decodes. It drops the others before decoding them, so fewer = less CPU for the receiver. Shown for the camera\'s rate (PAL 25, NTSC 30)'],
-    ['max_fps', 'Panel FPS limit', 'num', [1, 60, 1], 'The most pictures a second the panel draws. Only the browser\'s work: the receiver still decodes every frame it keeps. Above the Receiver FPS it changes nothing'],
+      'Pictures a second kp_live sends to uavmap. kp_live still decodes them all; the ones left out are never copied, sent or drawn, so fewer = less CPU for uavmap and the browser. Shown for the camera (PAL 50, NTSC 60 a second)'],
+    ['max_fps', 'Panel FPS limit', 'num', [1, 60, 1], 'The most pictures a second uavmap passes on to the panel (a newer one replaces one not yet shown). Less work for the browser only. Above the Receiver FPS it changes nothing'],
     ['page_size', 'Size', 'choice', [['half', 'half (less CPU)'], ['full', 'full (sharper)']], 'Size of the picture in the panel. half: a quarter of the data and of the browser\'s work, enough for the panel. full: sharper in a big window'],
     ['h', 'Program'],
     ['enabled', 'Camera button', 'choice', [['auto', 'when kp_live is found'], ['yes', 'always'], ['no', 'never']], 'The camera button at the top of the flight panel'],
@@ -68,20 +68,20 @@
   const tip = document.createElement('div');
   tip.id = 'vptip'; tip.hidden = true; document.body.appendChild(tip);
   let tipKey = null;
-  const camFps = () => (/x\s*484\b|x\s*480\b/.test($v('vp_picture_size').value) ? 30 : 25);
+  const camFps = () => (/x\s*484\b|x\s*480\b/.test($v('vp_picture_size').value) ? 60 : 50);
   const fmt = n => String(Math.round(n * 10) / 10);
   function rates() {   // Receiver FPS options in frames a second for the camera's rate
     const cam = camFps();
     for (const o of $v('vp_picture_every').options) {
       const n = Number(o.value);
-      o.textContent = n === 1 ? `${cam} (every frame)` : `${fmt(cam / n)} (${n === 2 ? "half the CPU" : `1 of ${n}`})`;
+      o.textContent = n === 1 ? `${cam} (every frame)` : `${fmt(cam / n)} (1 of ${n})`;
     }
   }
   function flow() {   // camera -> receiver -> panel, with the values in the form now
     const cam = camFps(), kept = cam / (Number($v('vp_picture_every').value) || 1);
     const lim = Number($v('vp_max_fps').value) || kept, shown = Math.min(kept, lim);
-    return `<div class="vtflow"><span>Camera<b>${cam}</b></span>→<span>Receiver decodes<b>${fmt(kept)}</b></span>→<span>Panel draws<b>${fmt(shown)}</b></span></div>`
-      + `<div class="vtnote">frames a second${lim < kept ? `: the panel limit (${fmt(lim)}) drops the rest after decoding` : ''}</div>`;
+    return `<div class="vtflow"><span>Camera<b>${cam}</b></span>→<span>kp_live sends<b>${fmt(kept)}</b></span>→<span>Panel shows<b>${fmt(shown)}</b></span></div>`
+      + `<div class="vtnote">frames a second${lim < kept ? `: the panel limit (${fmt(lim)}) leaves out the rest` : ''}</div>`;
   }
   function tipFlow() { if (tipKey === 'picture_every' || tipKey === 'max_fps') tipShow(tipKey, tip._at); }
   function tipShow(key, at) {

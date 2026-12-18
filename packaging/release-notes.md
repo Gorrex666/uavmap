@@ -12,7 +12,7 @@ The 32-bit version can use at most 2 GB of memory on 32-bit Windows (4 GB on 64-
 
 ### New in VERSION
 
-- **Clearer video settings:** Resolution, Frame skip, Max FPS, Size, Fast decoder, Level fix... Hover over a name to see what it does.
+- **Clearer video settings:** Resolution, Receiver FPS, Panel FPS limit, Size, Fast decoder, Level fix... Hover over a setting: an explainer opens beside the window (for the two FPS settings it shows camera → kp_live → panel rates).
 - **Quality in MS/s** (million samples a second): 40 (new, the sharpest, USB 3 only), 20, 10 (half the CPU), 5 (may not lock).
 
 ### New in 0.597
