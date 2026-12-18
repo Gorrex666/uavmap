@@ -163,24 +163,21 @@ window.TelemetryPanel = (() => {
   // Over the FPV video (video on): the picture stays clean. Speed and altitude boxes where the tapes'
   // boxes are and the vertical speed bar on the right; no horizon, scales or shading. The line under it
   // (GS km/h, ALT m ASL, vertical speed) stays, so the panel keeps its size.
+  const OUTLINE = 1;   // thin (the user's choice): black edge round the video's numbers, in display units (292 across)
   function overlay(c, kmh, alt, vs) {
     const g = c.getContext('2d'), W = 292, H = 260, CY = 130, K = c.width / W;
     g.setTransform(K, 0, 0, K, 0, 0);
     g.clearRect(0, 0, W, H);
-    for (const left of [true, false]) {   // the boxes of the tapes, at the same place (units and m/s: the line below)
+    for (const left of [true, false]) {   // speed and altitude where the tapes' boxes are: no box, a black outline
       const v = left ? kmh : alt, ok = has(v) && isFinite(v);
-      g.fillStyle = '#000'; g.strokeStyle = '#fff'; g.lineWidth = 1.2; g.beginPath();
-      if (left) { g.moveTo(1, 118); g.lineTo(40, 118); g.lineTo(47, 130); g.lineTo(40, 142); g.lineTo(1, 142); }
-      else { g.moveTo(234, 130); g.lineTo(241, 118); g.lineTo(278, 118); g.lineTo(278, 142); g.lineTo(241, 142); }
-      g.closePath(); g.fill(); g.stroke();
-      const txt = ok ? String(Math.round(v)) : '—';
-      g.fillStyle = '#fff'; g.font = `bold ${txt.length > 3 ? 13 : 16}px monospace`; g.textAlign = left ? 'right' : 'left';
-      g.fillText(txt, left ? 36 : 245, 136);
+      const txt = ok ? String(Math.round(v)) : '—', x = left ? 4 : 276;
+      g.font = `bold ${txt.length > 3 ? 15 : 18}px monospace`; g.textAlign = left ? 'left' : 'right';
+      g.lineJoin = 'round'; g.strokeStyle = '#000'; g.lineWidth = OUTLINE * 2;
+      g.strokeText(txt, x, 136);
+      g.fillStyle = '#fff'; g.fillText(txt, x, 136);
     }
-    // vertical speed bar, as on the flight display but with nothing behind it
-    g.strokeStyle = '#fff'; g.lineWidth = 1;
-    for (const y of [10, 70, 190, 250]) { g.beginPath(); g.moveTo(283, y); g.lineTo(292, y); g.stroke(); }
-    if (has(vs)) {
+    // vertical speed bar, as on the flight display but with nothing behind it and no marks
+    if (has(vs)) {   // only the middle line: no scale marks over the video (the user's choice)
       const h = Math.max(-1, Math.min(1, vs / TP_VS_FULL)) * 120;
       g.fillStyle = vs >= 0 ? '#4caf50' : '#e53935';
       g.fillRect(283, h >= 0 ? CY - h : CY, 8, Math.abs(h));
