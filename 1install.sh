@@ -109,14 +109,14 @@ sh install_launcher.sh
 
 step "6/6 Earth Engine (needed only to analyze NEW missions)"
 # config.ini now, not at the first start: the project ID goes there, also when skipped below
-.venv/bin/python -c "import radio_feed; radio_feed.config()" || true
+.venv/bin/python -c "import sys; sys.path.insert(0, 'lib'); import radio_feed; radio_feed.config()" || true
 # Each user needs their own Google Cloud project registered for Earth Engine:
 # see manuals/EARTH_ENGINE.md. The project ID is saved in config.ini ([earthengine] project).
 if [ -n "$SKIP_EE" ]; then echo "Skipped."
 else
     set +e   # a failed check must not stop the install
     .venv/bin/python lib/ee_setup.py --ask --no-check
-    if .venv/bin/python -c "import ee_setup, sys; sys.exit(0 if ee_setup.project()[0] else 1)"; then
+    if .venv/bin/python -c "import sys; sys.path.insert(0, 'lib'); import ee_setup; sys.exit(0 if ee_setup.project()[0] else 1)"; then
         .venv/bin/python lib/ee_setup.py; rc=$?
         if [ $rc -eq 3 ]; then
             printf "Sign in to Earth Engine now in the browser? [Y/n] "
