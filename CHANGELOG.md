@@ -1,6 +1,6 @@
 # uavmap version history
 
-Every version, newest first, and what it changed. Current version: **0.598** (18 Dec 2026).
+Every version, newest first, and what it changed. Current version: **0.599** (18 Dec 2026).
 
 Made on 16 Dec 2026 from the git tags, commits and release notes of this repository, and the author's development notes. Dates are Buenos Aires time. "PR" is the pull request on GitHub. For a new version: add a line to the table and a section above the last one.
 
@@ -8,7 +8,8 @@ Made on 16 Dec 2026 from the git tags, commits and release notes of this reposit
 
 | Version | Date | Main change |
 |---|---|---|
-| **0.598** | 18 Dec | Clearer video settings, 40 MS/s quality |
+| **0.599** | 18 Dec | Tidier program folder, one launcher, manuals rewritten |
+| 0.598 | 18 Dec | Clearer video settings, 40 MS/s quality |
 | 0.597 | 17 Dec | kp_live always stops, FPV video in the manual |
 | 0.596 | 17 Dec | Panel over the graph, clearer Windows video errors |
 | 0.595 | 17 Dec | kp_live comes with the Windows installer, cleaner video display |
@@ -58,7 +59,15 @@ Made on 16 Dec 2026 from the git tags, commits and release notes of this reposit
 
 ---
 
-## December 14 to 17: speed, fixes, mission making
+## December 14 to 18: speed, fixes, mission making
+
+### 0.599 (18 Dec 2026, PRs #114 to #121)
+
+- Tidier program folder: the Python files and their data are in `lib/`, the manuals in `manuals/`, the Linux install scripts in `packaging/linux/`. Unused files deleted.
+- One launcher, `run.sh` (Auto). Custom precision is chosen in the page and remembered.
+- Graphics card option removed (it was not faster); an old `gpu` setting becomes `auto`.
+- Manuals rewritten for this version; the manual explains the left panel.
+- New install address: `.../main/packaging/linux/1install.sh`. After updating, run `sh packaging/linux/install_launcher.sh` once to fix the menu icon.
 
 ### 0.598 (18 Dec 2026, PRs #111, #113)
 
