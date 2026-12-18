@@ -1,4 +1,5 @@
 """Once at start: files left half written go, old lines of sight in plain text are packed (app.tidy_up)."""
+import libpath  # noqa: F401  (lib/ on the path)
 import gzip
 import json
 import os

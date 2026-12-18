@@ -29,6 +29,9 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
+# the rest of the program is in lib/ (only this file stays at the top, to start it)
+sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
+
 import analysis
 import areas
 import ee_setup

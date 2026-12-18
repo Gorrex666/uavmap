@@ -11,7 +11,7 @@ the page, in the **Building data** box on the left.
 
 The installer offers to download the city's Tejido Urbano data (BA Data, CC BY 2.5 AR).
 Later, download [tejido.zip](https://cdn.buenosaires.gob.ar/datosabiertos/datasets/secretaria-de-desarrollo-urbano/tejido-urbano/tejido.zip) yourself and use **Import file…** (below): the app picks
-the `altura` field by itself. Or in a terminal: `.venv/bin/python build_city.py --download-ba`.
+the `altura` field by itself. Or in a terminal: `.venv/bin/python lib/build_city.py --download-ba`.
 
 ## Another city or source
 
@@ -58,7 +58,7 @@ the data you have*. The box then lists the datasets, highest first:
 - **↑ ↓** change the order, **✕** removes one; the rest are merged again (seconds for a city
   district, a minute or two for a whole city). **Remove** removes them all.
 - The map credits show every dataset in use (*A + B*).
-- Terminal: `build_city.py FILE --add` adds a file below the others, `build_city.py --list` lists them.
+- Terminal: `lib/build_city.py FILE --add` adds a file below the others, `lib/build_city.py --list` lists them.
 - The data you had before the last change is kept as `city_buildings.sqlite.bak` (data folder).
   The page has no button for it: to go back, import your file again.
 
@@ -87,8 +87,8 @@ worked out locally, from the same images, in seconds, and also offline.
 - Areas downloaded with one ground model (FABDEM or Copernicus) are not used with the other.
 - **Downloaded areas on the map** (switch under *Map shows*, `config.ini [map] show_areas`) draws
   them as dashed boxes with their names: hover a name for its details, click it to zoom.
-- To check an area against Earth Engine: `python3 areas.py compare MISSION_FILE` (the largest
-  differences on some rays); `python3 areas.py list` lists them.
+- To check an area against Earth Engine: `python3 lib/areas.py compare MISSION_FILE` (the largest
+  differences on some rays); `python3 lib/areas.py list` lists them.
 
 ### Building outlines (since 0.585)
 
@@ -119,9 +119,9 @@ It is the same data set, so the same outlines and heights come out.
 
 ### Copy areas to another computer
 
-`python3 share_areas.py export` writes your downloaded areas, with their outlines, into one file in Downloads.
-`python3 share_areas.py import FILE` adds them on the other computer. Linux and Windows, in any direction. Windows: Start
-menu > *uavmap - Share areas*, or drop the file on the uavmap icon. All options: `python3 share_areas.py --help`.
+`python3 lib/share_areas.py export` writes your downloaded areas, with their outlines, into one file in Downloads.
+`python3 lib/share_areas.py import FILE` adds them on the other computer. Linux and Windows, in any direction. Windows: Start
+menu > *uavmap - Share areas*, or drop the file on the uavmap icon. All options: `python3 lib/share_areas.py --help`.
 
 **How good is it?** Measured in December 2026 against the Buenos Aires city data (Tejido Urbano),
 120 pieces of 1 km². The outlines in this table are the city's own shapes: the best case. Google's real
@@ -194,10 +194,10 @@ non-commercial data (GlobalBuildingAtlas heights, FABDEM ground) must not be use
 ## From a terminal (optional)
 
 ```sh
-.venv/bin/python build_city.py --download-ba          # Buenos Aires
-.venv/bin/python build_city.py buildings.zip          # any file above; --source "name (licence)"
-.venv/bin/python build_city.py more.geojson --add     # added below the data you have
-.venv/bin/python build_city.py --list                 # the datasets, highest first
+.venv/bin/python lib/build_city.py --download-ba          # Buenos Aires
+.venv/bin/python lib/build_city.py buildings.zip          # any file above; --source "name (licence)"
+.venv/bin/python lib/build_city.py more.geojson --add     # added below the data you have
+.venv/bin/python lib/build_city.py --list                 # the datasets, highest first
 ```
 
 Restart the app afterwards (the page buttons don't need a restart). On Windows, drop the

@@ -1,4 +1,5 @@
 """Automatic precision: 2 m rays on any route length; only the work limit spreads them."""
+import libpath  # noqa: F401  (lib/ on the path)
 import math
 import unittest
 from unittest.mock import patch

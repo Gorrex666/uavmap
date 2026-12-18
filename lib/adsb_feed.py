@@ -10,7 +10,7 @@ import time
 
 from adsb_diagnostics import DEFAULTS as DIAGNOSTIC_DEFAULTS, config_number, diagnostics
 import config_file
-from paths import APP, DATA
+from paths import DATA, LIB
 
 DEFAULTS = {
     "enabled": "yes",
@@ -92,7 +92,7 @@ DEFAULTS.update({
 DEFAULTS["icon_scale"] = "1.0"
 
 CONFIG_FILE = DATA / "config.ini"
-AIRPORTS_FILE = APP / "airports.csv"
+AIRPORTS_FILE = LIB / "airports.csv"
 _AIRPORTS = {}       # code -> (lat, lon, name, geoid_m)
 _AIRPORT_LIST = []   # every row once, for geoid_near()
 

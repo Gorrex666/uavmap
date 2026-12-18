@@ -33,6 +33,7 @@ Options: --port 14550  --cruise 60  --max 120 (km/h)  --sprint-leg 2000 (m)  --f
          --vario (also send a vario frame; your UAV does not, so off by default)
          --ground 25 (m ASL, ground height at the arm point)
 """
+import libpath  # noqa: F401  (lib/ on the path)
 import argparse
 import math
 import re

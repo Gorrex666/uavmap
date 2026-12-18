@@ -1,4 +1,5 @@
 """Route check: CITY.strip_max_many() gives the same numbers as strip_max() one strip at a time."""
+import libpath  # noqa: F401  (lib/ on the path)
 import math
 import random
 import sqlite3

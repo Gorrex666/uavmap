@@ -1,8 +1,8 @@
 import json
 
-from paths import APP
+from paths import LIB
 
-DATABASE_PATH = APP / "icao_aircraft.json"
+DATABASE_PATH = LIB / "icao_aircraft.json"
 
 try:
     AIRCRAFT = json.loads(

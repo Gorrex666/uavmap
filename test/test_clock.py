@@ -1,5 +1,6 @@
 """The computer's clock is corrected while the app runs (a laptop gets internet, in flight too): telemetry
 goes on, an old position still shows as old, live aircraft stay, and Earth Engine is asked again."""
+import libpath  # noqa: F401  (lib/ on the path)
 import json
 import sys
 import time

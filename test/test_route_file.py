@@ -1,5 +1,6 @@
 """The samples of a route check as columns (route_file.py): the same values as the dicts of before, and the bytes
 the page reads (static/app.js checkFile(), test/test_check_file.js)."""
+import libpath  # noqa: F401  (lib/ on the path)
 import json
 import math
 import random

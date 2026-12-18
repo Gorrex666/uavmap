@@ -1,5 +1,6 @@
 """One building out of its roof parts (city.building_shapes(), /api/building_shapes): the marks of the radio
 obstacle list that stand on one tower are one obstacle. Only for showing: no check uses it."""
+import libpath  # noqa: F401  (lib/ on the path)
 import sys
 import unittest
 from pathlib import Path

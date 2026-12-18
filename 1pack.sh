@@ -11,7 +11,7 @@ OUT="$HOME/uavmap_field.tar.gz"
 [ -f "$DIR/city_buildings.sqlite" ] || echo "Note: no building data here: the notebook uses Open Buildings (or Import file in the page)."
 [ -f "$DIR/city_ground_fabdem.npz" ] || echo "Note: no ground heights yet: start the app once with internet before packing, or the notebook downloads them."
 [ -d "$DIR/missions" ] || echo "Note: no analyzed missions yet: Analyze the ones you will fly before packing (they then work offline)."
-if [ -f "$DIR/.venv/bin/python" ] && ! (cd "$DIR" && .venv/bin/python -c "import ee_setup, sys; ee_setup.move_old_file(); sys.exit(0 if ee_setup.from_config() else 1)") 2>/dev/null; then
+if [ -f "$DIR/.venv/bin/python" ] && ! (cd "$DIR" && .venv/bin/python -c "import sys; sys.path.insert(0, 'lib'); import ee_setup; ee_setup.move_old_file(); sys.exit(0 if ee_setup.from_config() else 1)") 2>/dev/null; then
     echo "Note: no Earth Engine project ID in config.ini: the notebook can't analyze NEW missions until you set it there."
 fi
 echo "Packing $DIR -> $OUT (a few hundred MB, takes a minute)…"

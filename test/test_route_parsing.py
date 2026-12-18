@@ -1,6 +1,7 @@
 """The route check (analysis.parse_mission) sees the same waypoints as the
 editor and Save (mission_io, an XML parser). Before 0.577 a waypoint inside a comment was
 checked as part of the route (and edits then failed), and 'single quotes' gave no waypoints."""
+import libpath  # noqa: F401  (lib/ on the path)
 import unittest
 
 try:

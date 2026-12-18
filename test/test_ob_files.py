@@ -1,6 +1,7 @@
 """Building outlines from Google's files (ob_files.py, outlines.py): the right files, every piece once, the same
 buildings as from Earth Engine, and what happens when the connection, the file or the person stops. A small
 server here plays Google: no internet."""
+import libpath  # noqa: F401  (lib/ on the path)
 import contextlib
 import gzip
 import http.server

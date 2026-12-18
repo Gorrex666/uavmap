@@ -1,4 +1,5 @@
 """config.ini [map]: the page's "Map shows" menu and "Downloaded areas on the map" switch."""
+import libpath  # noqa: F401  (lib/ on the path)
 import tempfile
 import unittest
 from pathlib import Path

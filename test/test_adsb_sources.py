@@ -1,4 +1,5 @@
 """Two ADS-B networks in parallel: merge by aircraft address, newest position wins."""
+import libpath  # noqa: F401  (lib/ on the path)
 import unittest
 
 import adsb_feed

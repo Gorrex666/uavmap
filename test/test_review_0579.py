@@ -1,4 +1,5 @@
 """0.579: fly-by-home waypoints, loops inside loops, the recording clock, saved checks and memory."""
+import libpath  # noqa: F401  (lib/ on the path)
 import contextlib
 import io
 import json

@@ -1,4 +1,5 @@
 """config.ini [debug] trace: off by default, and a file still on the old default (yes) is turned off once."""
+import libpath  # noqa: F401  (lib/ on the path)
 import configparser
 import sys
 import unittest

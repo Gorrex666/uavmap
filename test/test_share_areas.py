@@ -1,4 +1,5 @@
 """share_areas.py: areas with their outlines from one uavmap to another, and files that are damaged or not ours."""
+import libpath  # noqa: F401  (lib/ on the path)
 import ast
 import contextlib
 import io
@@ -297,7 +298,7 @@ class Share(test_outlines.OutlineTest):
         (local / "uavmap" / "areas").mkdir(parents=True)
         with patch.dict(share_areas.os.environ, {"LOCALAPPDATA": str(local)}), patch.object(share_areas.Path, "home", lambda: home):
             share_areas.os.environ.pop("UAVMAP_DATA", None)
-            self.assertEqual(share_areas.data_folder(), Path(share_areas.__file__).resolve().parent)     # next to the app
+            self.assertEqual(share_areas.data_folder(), Path(share_areas.__file__).resolve().parents[1])     # the app (it is in lib/)
             with patch.object(share_areas, "__file__", str(self.out / "share_areas.py")):
                 self.assertEqual(share_areas.data_folder(), (local if share_areas.os.name == "nt" else home) / "uavmap")
                 with patch.object(sys, "frozen", True, create=True):

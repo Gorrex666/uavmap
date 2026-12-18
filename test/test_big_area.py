@@ -1,5 +1,6 @@
 """Large downloaded areas (0.592): heights read from the disk, a download that goes on after a stop, mountains in
 2 bytes, damaged files, and the largest area in a program with the 2 GB of addresses of 32-bit Windows."""
+import libpath  # noqa: F401  (lib/ on the path)
 import gc
 import json
 import math

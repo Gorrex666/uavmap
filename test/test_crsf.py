@@ -1,4 +1,5 @@
 """CRSF frames from the radio: framing, CRC, and frames too short for their type."""
+import libpath  # noqa: F401  (lib/ on the path)
 import itertools
 import json
 import os

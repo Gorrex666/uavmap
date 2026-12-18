@@ -29,7 +29,7 @@ missions/
 recordings/
 logs/
 
-# The fast library (fast.py build): only the one for 64-bit Linux is kept here
+# The fast library (lib/fast.py build): only the one for 64-bit Linux is kept here
 native/fast-*
 !native/fast-linux-x86_64-64bit.so
 

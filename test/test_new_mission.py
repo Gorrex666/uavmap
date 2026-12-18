@@ -1,4 +1,5 @@
 """A mission started on the map: op "new" of /api/mission_edit, and the ground height under a point."""
+import libpath  # noqa: F401  (lib/ on the path)
 import sys
 import unittest
 from pathlib import Path

@@ -1,5 +1,6 @@
 """Saved route checks: re-checks while editing are drafts, only the newest are kept; the list
 reads small files, not every saved check."""
+import libpath  # noqa: F401  (lib/ on the path)
 import json
 import os
 import re

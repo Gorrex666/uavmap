@@ -1,5 +1,6 @@
 """Building outlines of downloaded areas (outlines.py): each building once, its height from the pixels
 inside it, the same roof on the map and at the mouse, and nothing changed in the checks."""
+import libpath  # noqa: F401  (lib/ on the path)
 import io
 import json
 import math

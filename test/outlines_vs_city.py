@@ -6,6 +6,7 @@ the 4 m squares, and the building outlines (outlines.py) if the area has them.
 
 Run by hand. It reads some pieces of 1 km², every 2 m, and writes nothing. Heights in metres,
 against the city data (its own heights on its own ground file)."""
+import libpath  # noqa: F401  (lib/ on the path)
 import argparse
 import math
 import sys

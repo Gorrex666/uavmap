@@ -6,6 +6,7 @@ Close mwp and uavmap first (they would hold the port). Ctrl+C stops early.
 Writes two files here: radio_report_<time>.txt (the summary) and
 radio_capture_<time>.jsonl (every packet, for checking later).
 """
+import libpath  # noqa: F401  (lib/ on the path)
 import argparse
 import collections
 import json

@@ -1,6 +1,7 @@
 """Where uavmap keeps its files.
 
-APP  the program: code and static/ (the page).
+APP  the program: app.py, static/ (the page), native/, demo/.
+LIB  lib/: the Python files (except app.py) and their data (airports.csv, icao_aircraft.json).
 DATA what it writes: config.ini, city data, map tiles, missions, recordings, logs.
 
 Run from source (Linux, or Windows with Python), both are this folder, as always.
@@ -13,7 +14,8 @@ from pathlib import Path
 
 FROZEN = getattr(sys, "frozen", False)          # running from the installed .exe
 WINDOWS = os.name == "nt"
-APP = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
+APP = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))
+LIB = APP / "lib"
 
 
 def _data():
@@ -23,7 +25,7 @@ def _data():
     if FROZEN:
         base = os.environ.get("LOCALAPPDATA") or str(Path.home() / ".local" / "share")
         return Path(base) / "uavmap"
-    return Path(__file__).resolve().parent
+    return APP
 
 
 DATA = _data()

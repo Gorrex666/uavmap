@@ -1,4 +1,5 @@
 """A newer line-of-sight request from the same page stops the older one."""
+import libpath  # noqa: F401  (lib/ on the path)
 import threading
 import time
 import unittest

@@ -1,5 +1,6 @@
 """A line of sight as bytes (los_profiles.py, "v": 4): written and read back, sent from memory while its
 file is written, then from the file; the text of checks saved up to 0.579 still opens."""
+import libpath  # noqa: F401  (lib/ on the path)
 import gzip
 import io
 import json

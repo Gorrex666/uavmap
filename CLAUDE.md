@@ -19,18 +19,22 @@ take them again when the screen changes.
 - Real data: `./run_auto.sh` (also run_custom). The Earth Engine project ID comes from
   `--project`, `UAVMAP_PROJECT`, `config.ini [earthengine] project` or the old `project_id.txt`
   (all git-ignored; never commit an ID). `ee_setup.py` resolves it, explains Earth Engine errors
-  and checks every dataset (`python3 ee_setup.py`).
+  and checks every dataset (`python3 lib/ee_setup.py`).
 - Fake radio over WiFi: start the app with source "Radio over WiFi (UDP)", load
   `test/dummy_mission.mission`, then `python3 test/fake_flight.py`.
-- Line of sight engine: `python3 fast.py build` after every change of `native/fast.c` (and commit
+- Line of sight engine: `python3 lib/fast.py build` after every change of `native/fast.c` (and commit
   `native/fast-linux-x86_64-64bit.so`: the library carries a hash of its source, an old one is not used);
   `test/test_fast.py` compares it with numpy and shapely; `UAVMAP_NO_FAST=1` runs anything without it. The
   self-test in `packaging/windows/uavmap_win.py` compares rays.py with shapely (run `selftest()` directly to check).
-- Checks: `python3 -m py_compile *.py test/*.py`, `sh -n *.sh`, `node --check static/app.js`,
+- Checks: `python3 -m py_compile *.py lib/*.py test/*.py`, `sh -n *.sh`, `node --check static/app.js`,
   the tests (`python3 -m unittest discover -s test`, `node --test test/test_*.js`),
   then start the app in demo mode.
 
 ## Layout
+
+All Python files except `app.py` (which starts the program and puts `lib/` on the path) are in `lib/`, with
+`airports.csv` and `icao_aircraft.json` (`paths.LIB`; the user's choice, 0.599: a clean top folder). Run their tools as
+`python3 lib/NAME.py`. Tests and the tools in test/ import `test/libpath.py` first.
 
 - `app.py`: HTTP server and `/api/*` routes, start-up, Earth Engine init (through `ee_setup.py`)
 - `ee_setup.py`: Earth Engine project ID (config.ini), plain error messages, dataset check; used by
@@ -119,7 +123,7 @@ take them again when the screen changes.
   `estimate()` send only what no area holds to Earth Engine; an area is used only with the ground model it was
   downloaded with. `/api/areas` (estimate, download job, cancel, remove); page: Building data box, switch
   `[map] show_areas` (overlay; labels take the mouse, the boxes do not). test/test_areas.py checks every pixel
-  Earth Engine would count is read and nothing farther than one pixel; `python3 areas.py compare MISSION`.
+  Earth Engine would count is read and nothing farther than one pixel; `python3 lib/areas.py compare MISSION`.
 - `outlines.py` (0.585, 0.591): building outlines of a downloaded area: Open Buildings v3 polygons (no heights), each with one
   roof height from the area's 4 m pixels inside it (`make()`, `PART`; every outline looks at its own pixels only). `download()`:
   Google's files (`from_files()`, `ob_files.py`) or Earth Engine (`from_earth_engine()`: `getInfo()` per 1.2 km square, `fetch()`: a

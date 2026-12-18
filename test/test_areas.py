@@ -1,4 +1,5 @@
 """Downloaded areas (areas.py): the same maxima as Earth Engine, no Earth Engine for what they cover."""
+import libpath  # noqa: F401  (lib/ on the path)
 import contextlib
 import gc
 import json

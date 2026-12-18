@@ -5,6 +5,7 @@ config.ini [video]: program = /full/path/to/test/fake_video.py (and enabled = ye
 the same options and KP_ settings as to kp_live; this uses KP_FRAME_W, KP_FRAME_H and KP_GREY only.
 Standalone: python3 test/fake_video.py | ffplay -f rawvideo -pixel_format rgb0 -video_size 720x576 -i -
 """
+import libpath  # noqa: F401  (lib/ on the path)
 import os
 import sys
 import time
