@@ -11,8 +11,8 @@ take them again when the screen changes.
 
 ## Run and test
 
-- Install from nothing (users): `wget -qO- https://raw.githubusercontent.com/Gorrex666/uavmap/main/1install.sh | sh`
-  (clones or updates ~/uavmap, then runs it; keep 1install.sh working both piped and inside a folder).
+- Install from nothing (users): `wget -qO- https://raw.githubusercontent.com/Gorrex666/uavmap/main/packaging/linux/1install.sh | sh`
+  (clones or updates ~/uavmap, then runs it; `packaging/linux/1install.sh`: keep it working both piped and inside a folder; it finds the app two folders up. `1pack.sh`, `install_launcher.sh` and the CI's `check-install.sh` are there too).
   The Earth Engine project ID lives in `config.ini [earthengine] project`, picked up without restart.
 - Setup: `python3 -m venv .venv && .venv/bin/pip install earthengine-api shapely pyshp pillow numpy`
 - No accounts, no radio: `.venv/bin/python app.py --fake-obstacles --demo`, then open http://127.0.0.1:8766
@@ -26,7 +26,7 @@ take them again when the screen changes.
   `native/fast-linux-x86_64-64bit.so`: the library carries a hash of its source, an old one is not used);
   `test/test_fast.py` compares it with numpy and shapely; `UAVMAP_NO_FAST=1` runs anything without it. The
   self-test in `packaging/windows/uavmap_win.py` compares rays.py with shapely (run `selftest()` directly to check).
-- Checks: `python3 -m py_compile *.py lib/*.py test/*.py`, `sh -n *.sh`, `node --check static/app.js`,
+- Checks: `python3 -m py_compile *.py lib/*.py test/*.py`, `sh -n *.sh packaging/linux/*.sh`, `node --check static/app.js`,
   the tests (`python3 -m unittest discover -s test`, `node --test test/test_*.js`),
   then start the app in demo mode.
 
@@ -38,7 +38,7 @@ All Python files except `app.py` (which starts the program and puts `lib/` on th
 
 - `app.py`: HTTP server and `/api/*` routes, start-up, Earth Engine init (through `ee_setup.py`)
 - `ee_setup.py`: Earth Engine project ID (config.ini), plain error messages, dataset check; used by
-  app.py, 1install.sh and the Windows launcher. Add new Earth Engine datasets to its DATASETS list.
+  app.py, packaging/linux/1install.sh and the Windows launcher. Add new Earth Engine datasets to its DATASETS list.
 - `native/fast.c` + `fast.py` (0.580): the heavy loops in C, loaded with ctypes (no Python headers, so one file
   per system works with every Python): `uf_rays` (buildings along the rays, ground, the three tables),
   `uf_reach` / `uf_select` (adaptive rays), `uf_full_city`, `uf_strips` / `uf_near` (route check), `uf_area_rays`
@@ -49,7 +49,7 @@ All Python files except `app.py` (which starts the program and puts `lib/` on th
   reference: change both, the results must be equal to the last digit. Called in batches on threads (ctypes frees
   Python's lock). Only SSE2, no `-ffast-math`, no FMA (processors of 2006). The struct sizes are checked at load.
   64-bit Linux: in the repository; Windows: built in the workflows (`uavmap.spec` refuses to pack without it); other
-  systems: 1install.sh compiles it when there is a compiler.
+  systems: packaging/linux/1install.sh compiles it when there is a compiler.
 - `los_profiles.py` (0.580): a line of sight result. One height per `bin_m` step, whole decimetres in 2 bytes (4 over
   3,276.7 m), `GAP` = no terrain; tables city / ob / max, the last two only for rays where they differ (`own`).
   `Block` = some rays worked out together, `Profiles` = the result, `pack()` = the bytes of the file and of the

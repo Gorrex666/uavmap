@@ -2,16 +2,16 @@
 # Installs everything uavmap needs on Linux Mint / Ubuntu, then adds the desktop and
 # menu icon. From nothing, with internet, paste this in a terminal:
 #
-#   wget -qO- https://raw.githubusercontent.com/Gorrex666/uavmap/main/1install.sh | sh
+#   wget -qO- https://raw.githubusercontent.com/Gorrex666/uavmap/main/packaging/linux/1install.sh | sh
 #
 # It downloads the app into ~/uavmap (UAVMAP_DIR=... for another folder) and installs it.
 # The same line again updates it. Inside an app folder (release .tar.gz, field notebook):
-#   sh 1install.sh                   (offers to download the Buenos Aires building data)
-#   sh 1install.sh buildings.zip     (building data from a file: .zip, .shp, .geojson)
+#   sh packaging/linux/1install.sh               (offers to download the Buenos Aires building data)
+#   sh packaging/linux/1install.sh buildings.zip (building data from a file: .zip, .shp, .geojson)
 # Building data can also be changed later in the page: Building data > Import file.
 set -e
 step() { echo; echo "== $*"; }
-DIR="$(cd "$(dirname "$0")" 2>/dev/null && pwd)"
+DIR="$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)"   # the app folder (this file is in packaging/linux)
 
 # ---- run from the internet (wget ... | sh): get the app first, then install it
 if [ ! -f "$0" ] || [ ! -f "$DIR/app.py" ]; then   # piped: $0 is just "sh"
@@ -43,9 +43,9 @@ if [ ! -f "$0" ] || [ ! -f "$DIR/app.py" ]; then   # piped: $0 is just "sh"
     fi
     export SKIP_APT=1   # done above: one password question, not two
     if (exec </dev/tty) 2>/dev/null; then   # piped: let the questions read the keyboard
-        exec sh "$DEST/1install.sh" "$@" </dev/tty
+        exec sh "$DEST/packaging/linux/1install.sh" "$@" </dev/tty
     fi
-    exec sh "$DEST/1install.sh" "$@"
+    exec sh "$DEST/packaging/linux/1install.sh" "$@"
 fi
 
 cd "$DIR"
@@ -86,7 +86,7 @@ elif [ -z "$SKIP_CITY" ] && [ -t 0 ]; then
     case "$answer" in
         n|N) echo "Skipped: Open Buildings is used."
              echo "Later: download tejido.zip (manuals/BUILDING_DATA.md), then Building data > Import file in the page." ;;
-        *) .venv/bin/python lib/build_city.py --download-ba || { echo "Not downloaded. Try again: sh 1install.sh"
+        *) .venv/bin/python lib/build_city.py --download-ba || { echo "Not downloaded. Try again: sh packaging/linux/1install.sh"
              echo "Later: download tejido.zip (manuals/BUILDING_DATA.md), then Building data > Import file in the page."; } ;;
     esac
 else
@@ -105,7 +105,7 @@ else echo "For telemetry from the radio over USB run once: sudo usermod -aG dial
 [ -d missions ] && echo "Saved missions: $(ls missions | grep '\.json$' | grep -v -e los -e meta | wc -l) (usable offline)" || echo "Saved missions: none yet"
 
 step "5/6 Shortcuts"
-sh install_launcher.sh
+sh packaging/linux/install_launcher.sh
 
 step "6/6 Earth Engine (needed only to analyze NEW missions)"
 # config.ini now, not at the first start: the project ID goes there, also when skipped below

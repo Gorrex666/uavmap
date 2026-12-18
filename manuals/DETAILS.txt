@@ -25,13 +25,13 @@ imported). "Open Buildings" = Google's estimate, used everywhere else.
 
 Linux
   - Install or update, from anywhere:
-      wget -qO- https://raw.githubusercontent.com/Gorrex666/uavmap/main/1install.sh | sh
+      wget -qO- https://raw.githubusercontent.com/Gorrex666/uavmap/main/packaging/linux/1install.sh | sh
     It goes to ~/uavmap. Another folder: put UAVMAP_DIR=~/other before sh.
     If you changed program files, the update puts your changes aside (git stash)
     and tells you how to get them back.
-  - From a folder you already have: sh 1install.sh, or with your own building
-    file: sh 1install.sh buildings.zip
-  - Only the desktop and menu icons again: sh install_launcher.sh
+  - From a folder you already have: sh packaging/linux/1install.sh, or with your
+    own building file: sh packaging/linux/1install.sh buildings.zip
+  - Only the desktop and menu icons again: sh packaging/linux/install_launcher.sh
   - Start: the icon, or ./run.sh. Stop: Ctrl+C in the terminal.
 
 Windows

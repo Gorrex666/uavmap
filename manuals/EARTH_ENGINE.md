@@ -41,7 +41,7 @@ your PC. Older installs kept it in `project_id.txt`: the app moves it to `config
 
 **3. Sign in and check**
 
-`1install.sh` signs you in (a browser opens) and checks everything. To do it by hand:
+The Linux installer (`packaging/linux/1install.sh`) signs you in (a browser opens) and checks everything. To do it by hand:
 
 ```sh
 .venv/bin/earthengine authenticate     # once; saved in ~/.config/earthengine, not in the app folder

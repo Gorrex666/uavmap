@@ -1,9 +1,9 @@
 #!/bin/sh
 # Creates a "uavmap" icon on the desktop and in the menu.
 # Clicking it opens a terminal running ./run.sh in this folder.
-# Run once:  sh install_launcher.sh
+# Run once, in the app folder:  sh packaging/linux/install_launcher.sh
 set -e
-DIR="$(cd "$(dirname "$0")" && pwd)"
+DIR="$(cd "$(dirname "$0")/../.." && pwd)"   # the app folder (this file is in packaging/linux)
 
 # what the icon runs: same as typing the commands, then waits so you can read any error
 cat > "$DIR/start_standalone.sh" <<'EOS'
