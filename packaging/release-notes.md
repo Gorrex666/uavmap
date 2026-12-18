@@ -12,8 +12,13 @@ The 32-bit version can use at most 2 GB of memory on 32-bit Windows (4 GB on 64-
 
 ### New in VERSION
 
+- **The flight panel can go over the graph:** make it bigger or move it down, to the bottom of the window.
+- Windows video: a kp_live left running is closed first, and "permission denied" now says what to do (another program has the card, or give it the WinUSB driver with Zadig).
+- Windows uses the kp_live that comes with uavmap, or the one in your settings (no more Downloads\kepyur).
+
+### New in 0.595
+
 - **The Windows installer brings kp_live** for the FPV video: no video settings needed. Once, install the card's WinUSB driver with Zadig (see kepyur\README.txt in the program folder).
-- Windows also finds kp_live in the Kepyur folder and in Downloads\kepyur.
 - The flight panel keeps its size when the video starts.
 - Cleaner video: speed and altitude are white numbers with a thin black outline, and the vertical speed bar keeps only its middle line.
 

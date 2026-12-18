@@ -1,6 +1,6 @@
 # uavmap version history
 
-Every version, newest first, and what it changed. Current version: **0.595** (17 Dec 2026).
+Every version, newest first, and what it changed. Current version: **0.596** (17 Dec 2026).
 
 Made on 16 Dec 2026 from the git tags, commits and release notes of this repository, and the author's development notes. Dates are Buenos Aires time. "PR" is the pull request on GitHub. For a new version: add a line to the table and a section above the last one.
 
@@ -8,7 +8,8 @@ Made on 16 Dec 2026 from the git tags, commits and release notes of this reposit
 
 | Version | Date | Main change |
 |---|---|---|
-| **0.595** | 17 Dec | kp_live comes with the Windows installer, cleaner video display |
+| **0.596** | 17 Dec | Panel over the graph, clearer Windows video errors |
+| 0.595 | 17 Dec | kp_live comes with the Windows installer, cleaner video display |
 | 0.594 | 17 Dec | FPV video on Windows, video settings window |
 | 0.593 | 17 Dec | FPV video in the flight panel |
 | 0.592 | 17 Dec | Downloaded areas up to 5,000 km², a stopped download goes on |
@@ -56,6 +57,12 @@ Made on 16 Dec 2026 from the git tags, commits and release notes of this reposit
 ---
 
 ## December 14 to 17: speed, fixes, mission making
+
+### 0.596 (17 Dec 2026, PRs #104 to #106)
+
+- The flight panel can be made bigger and moved down over the graph, to the bottom of the window (it was cut at the map's edge).
+- Windows video: a kp_live still running from before is closed first; "permission denied" now says what to do (another program has the card, or it needs WinUSB with Zadig).
+- Windows looks for kp_live only where the settings say and in uavmap's own folder (no more Downloads\kepyur).
 
 ### 0.595 (17 Dec 2026, PRs #99 to #102)
 
