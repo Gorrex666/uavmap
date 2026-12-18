@@ -9,8 +9,8 @@
   const FIELDS = [
     ['h', 'Receiver'],
     ['channel_mhz', 'Channel (MHz)', 'num', [4900, 6100, 1], 'The frequency of the drone\'s video transmitter: 5865 = band A channel 1'],
-    ['quality', 'Quality', 'choice', [['full', 'high'], ['low', 'medium (half the CPU)'], ['lowest', 'low (black and white only)']],
-      'How finely the card samples the signal: 20, 10 or 5 million samples a second (MS/s). high: sharpest, the most CPU. medium: half the CPU, a bit softer. low: black and white only, may not lock'],
+    ['quality', 'Quality', 'choice', [['max', '40 MS/s (sharpest, USB 3)'], ['full', '20 MS/s'], ['low', '10 MS/s (half the CPU)'], ['lowest', '5 MS/s (may not lock)']],
+      'MS/s = million samples a second: how finely the card samples the signal. More = a sharper picture and more CPU. 40: only on USB 3, kp_live goes back to 20 if it cannot keep up. 5: black and white only, may give a black screen'],
     ['colour', 'Colour', 'yesno', null, 'Off = black and white: less CPU, a quarter of the data to the page'],
     ['comb_filter', 'Colour stripe filter', 'yesno', null, 'Removes colour stripes and crawling dots on edges (comb filter); some CPU'],
     ['light_decoder', 'Fast decoder', 'yesno', null, 'Less CPU, but the picture breaks up sooner when the signal is weak (KP_LITE)'],

@@ -472,7 +472,8 @@ with kp_live.exe):
   - The button shows when kp_live is found: [video] kepyur_folder (~/kepyur) and
     program (build/desktop/kp_live). The app switches the card to USB 3 first if it
     came up on USB 2 (switch_usb3). kp_live's messages: logs/kp_live.log.
-  - Channel, quality (full, low, lowest = 20, 10, 5 million samples a second),
+  - Channel, quality (max, full, low, lowest = 40, 20, 10, 5 million samples a second;
+    40 only on USB 3, kp_live goes back to 20 if it cannot keep up),
     colour or black and white, comb filter, light decoder, every Nth picture and
     the most pictures a second for the page: [video] in config.ini, used at the
     next start. Black and white sends a quarter of the data to the page, and

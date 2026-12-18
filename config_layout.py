@@ -268,7 +268,8 @@ SECTIONS = [
         ("picture_size", "720x576", "Size of the pictures, width x height: 720x576 for PAL, 720x484 for NTSC (look "
          "at the 'pictures' line kp_live writes when it stops). Pictures of another size are left out."),
     ], [
-        ("quality", "low", "full = 20 million samples a second (the sharpest, the most work for the processor). "
+        ("quality", "low", "max = 40 million samples a second (MS/s; the sharpest, only on USB 3; kp_live goes back to 20 "
+         "if it cannot keep up). full = 20 (sharp, much work for the processor). "
          "low = 10 (about half the work; a softer picture, colour may show stripes: comb_filter). "
          "lowest = 5 (black and white only; may not lock). Needs the KP_RATE change in kp_live."),
         ("colour", "no", "no = black and white: less work for kp_live, and a quarter of the data to the page."),

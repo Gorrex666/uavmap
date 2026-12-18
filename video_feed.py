@@ -30,7 +30,7 @@ import numpy as np
 
 HEADER = struct.Struct("<4sHHBBHI")   # 16 bytes: b"UMV1", width, height, bytes a pixel, 0, 0, picture number
 MAGIC = b"UMV1"
-RATES = {"full": None, "low": "3", "lowest": "4"}   # quality -> KP_RATE (2 = 20 MS/s, 3 = 10, 4 = 5)
+RATES = {"max": "1", "full": None, "low": "3", "lowest": "4"}   # quality -> KP_RATE (1 = 40 MS/s, 2 = 20, 3 = 10, 4 = 5)
 LOG = DATA / "logs" / "kp_live.log"
 
 

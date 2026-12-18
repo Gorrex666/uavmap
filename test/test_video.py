@@ -53,6 +53,7 @@ class VideoSettingsTest(unittest.TestCase):
                          ("1", "3", "1", "1", "484"))
         self.assertNotIn("KP_EVERY", env)
         self.assertEqual(video_feed.command(values(quality="lowest"))[1]["KP_RATE"], "4")
+        self.assertEqual(video_feed.command(values(quality="max"))[1]["KP_RATE"], "1")
 
     def test_kp_settings_of_the_app_terminal_are_not_passed_on(self):
         with patch.dict(os.environ, {"KP_LITE": "1"}):
