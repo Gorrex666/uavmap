@@ -184,7 +184,7 @@ take them again when the screen changes.
   stays and the classic style keeps the horizon's height (`fit()`): the panel does not change size). `[video]` settings in config_layout.py, read
   with los_settings.py; they become kp_live options and the `KP_*` variables of the user's patched kp_live (`command()`).
   Settings popup beside the left panel (Telemetry box > "Video receiver…", `static/video_settings.js`): `POST /api/video`
-  `{"settings": {...}}` -> `save_settings()` checks every value, then `los_settings.set_option()`. Windows: `program()` / `windows_program()` find
+  `{"settings": {...}}` -> `save_settings()` checks every value (hover: `#vptip` explainer beside the popup, `tipShow()`; Receiver FPS = `picture_every` shown as rates of a 50/60 a second camera, Panel FPS limit = `max_fps`), then `los_settings.set_option()`. Windows: `program()` / `windows_program()` find
   kp_live-avx2.exe / kp_live.exe (bundled: `packaging/windows/kepyur`, built from Kepyur GPL-2.0 with the patches there; `BUNDLED`),
   kp_live.exe does the USB 3 switch, no console window.
   test/test_video.py with `test/fake_video.py` (made-up pictures, also for trying it by hand).

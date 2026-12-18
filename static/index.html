@@ -39,6 +39,13 @@
  #vidpop .vpstate{padding:3px 6px;border-radius:3px;background:#37474f;white-space:pre-line;overflow-wrap:anywhere} #vidpop .vpstate.on{background:#1b5e20} #vidpop .vpstate.bad{background:#8d4b00}
  #vidpop .vpmsg{min-height:1em;margin-top:6px;white-space:pre-line} #vidpop .vpmsg.bad{color:#ffab91}
  #vidpop .vpbtns{display:flex;gap:6px;margin-top:6px} #vidpop .vpnote{color:#90a4ae;font-size:12px;margin-top:4px}
+ #vidpop .vpgrid [data-tip]{cursor:help}
+ #vptip{position:fixed;z-index:3200;width:250px;box-sizing:border-box;background:#102027;color:#eceff1;border:1px solid #80cbc4;border-radius:6px;padding:7px 9px;box-shadow:0 4px 14px rgba(0,0,0,.6);font:12.5px/1.35 system-ui,sans-serif;pointer-events:none}
+ #vptip[hidden]{display:none} #vptip>b{display:block;color:#80cbc4;margin-bottom:3px;font-size:13px}
+ #vptip::before{content:'';position:absolute;left:-6px;top:12px;border:6px solid transparent;border-left:0;border-right-color:#80cbc4} #vptip.left::before{left:auto;right:-6px;border:6px solid transparent;border-right:0;border-left-color:#80cbc4}
+ #vptip .vtflow{display:flex;align-items:center;gap:4px;margin-top:7px;text-align:center;color:#90a4ae} #vptip .vtflow span{flex:1;background:#263238;border-radius:4px;padding:3px 2px;font-size:11px} #vptip .vtflow b{display:block;color:#fff;font-size:15px}
+ #vptip .vtnote{color:#90a4ae;font-size:11px;margin-top:3px;text-align:center}
+ body.light #vptip{background:#fff;color:#212121;border-color:#00897b} body.light #vptip>b{color:#00695c} body.light #vptip .vtflow span{background:#eceff1} body.light #vptip .vtflow b{color:#000}
  body.light #vidpop{background:#eceff1;color:#212121;border-color:#90a4ae} body.light #vidpop .vpgrid label{color:#455a64} body.light #vidpop .vpstate{background:#cfd8dc} body.light #vidpop .vpstate.on{background:#a5d6a7} body.light #vidpop .vpstate.bad{background:#ffcc80} body.light #vidpop .vpmsg.bad{color:#bf360c}
  #map.leaflet-grab,#map .leaflet-grab,#map .leaflet-interactive{cursor:crosshair}
  #map.leaflet-dragging .leaflet-grab{cursor:move}
