@@ -3,10 +3,13 @@ UAVMAP: FIELD NOTEBOOK INSTALLATION (Linux Mint)
 ON THIS PC (where the app already works), with internet
   1. Start the app once (icon or ./run_auto.sh), wait for "City map tiles ready"
      in the terminal, and load the missions you will fly
-     (each one is checked as soon as you choose the file). Stop it (Ctrl+C).
+     (each one is checked as soon as you choose the file).
+     Flying outside the city data? Download the area too: Building data >
+     This mission's area > Download. Then stop the app (Ctrl+C).
   2. Pack everything:
        sh 1pack.sh
-     -> creates ~/uavmap_field.tar.gz (about 150 MB). Copy it to a USB stick.
+     -> creates ~/uavmap_field.tar.gz (a few hundred MB, more with large
+        downloaded areas). Copy it to a USB stick.
 
 ON THE NOTEBOOK, with internet (once)
   3. Copy uavmap_field.tar.gz to the home folder, then in a terminal:
@@ -26,3 +29,8 @@ IN THE FIELD (no internet needed)
   the black background and city buildings do not.
   Clicking the icon again while it runs just opens the page.
   To stop: Ctrl+C in the terminal window.
+
+A WINDOWS NOTEBOOK
+  Run the setup file there. Copy your downloaded areas with Share areas
+  (MANUAL.md, "Copy downloaded areas to another computer"), and open each
+  mission once with internet before you go.

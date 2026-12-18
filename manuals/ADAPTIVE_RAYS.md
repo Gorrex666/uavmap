@@ -1,8 +1,10 @@
-# uavmap 0.5: adaptive ray spacing (plan item 4b, tested)
+# Adaptive rays: how uavmap places its line of sight rays
 
-How uavmap places its rays (technical). The 0.5 plan and prototypes it came from were removed in 0.599
-(they are in the git history, docs/v0.5). Built in 0.5: `make_rays()`, `roof_grid()` and
-`danger_reach()` in `analysis.py`; tested again there (same results).
+Technical. For using the app you need none of this: the precision menu's **Automatic** does it for you.
+
+Made in 0.5 (item 4b of [the 0.5 plan](v0.5/PLAN.md); prototypes in [v0.5/prototypes](v0.5/prototypes),
+how to run them in [v0.5/README.md](v0.5/README.md)). In the app: `make_rays()`, `roof_grid()` and
+`danger_reach()` in `lib/analysis.py`, `uf_reach` / `uf_select` in `native/fast.c`; tested there again (same results).
 
 ## Idea
 
@@ -83,7 +85,7 @@ link is better than the truth.
 | | 500 m | 1401 → 339 (24%) | 0.0 dB |
 
 No sample was more than 1 dB optimistic in any case above. The same numbers came out when
-re-run from the prototypes (git history, docs/v0.5/prototypes/).
+re-run from [v0.5/prototypes](v0.5/prototypes).
 
 The synthetic city is harsh: one lot in five is 40-120 m tall, everywhere. Real Buenos
 Aires has lower roofs in most areas, so the danger reach is shorter and the savings at
@@ -98,7 +100,7 @@ aircraft change with every metre even when the view from home does not.
 
 The page tests lower altitudes than planned with the same rays (`linkFloor()` searches from
 the ground up). Rays chosen for the planned altitude were tested lower down
-(prototype adaptive_low.py, in the git history):
+([v0.5/prototypes/adaptive_low.py](v0.5/prototypes/adaptive_low.py)):
 
 | Planned | Rays chosen for | Tested at | Rays | Worst optimistic |
 |---|---|---|---|---|
@@ -111,25 +113,17 @@ So: choose rays for `planned altitude - adaptive_alt_margin_m` (default 50 m), s
 lines stay right down to that height. Below it, the page draws the lines dashed/grey with
 "approximate below N m". With a low plan, that margin brings back every ray, which is right.
 
-## Where it goes in 0.5
+## How the app uses it now (0.599)
 
-- Replaces "rays every 5 m along the route" for the line of sight. The precision aim
-  becomes: **5 m sideways and 1 m up/down wherever buildings can reach the ray**; the
-  route check samples stay every 5 m.
-- Presets: the caps count adaptive rays, so each preset covers longer high flights at the
-  same precision. Low / Mid / High / Extreme keep their full-detail lengths for the worst
-  case (low flight); the timer line shows the real count: "Mid: 1440 rays at 5 m → 410
-  adaptive rays".
-- Altitude per point comes from the mission (`p.plan`, metres above sea level), home
-  height from the ground file + `HOME_AGL` (2 m), as the page does.
-- Roof grid: built once per home from the building boxes (or stored at import with the
-  grid index of item 3). Ground from the local ground file (item 1); outside the city,
-  Open Buildings pack (item 7) or a fixed assumed roof height (setting) for rays that go to
-  Earth Engine.
-- Cheap: the choice is one pass along the route with a short grid walk per sample; it
-  runs before any ray is cast. In the test it took well under a second.
-- Changing the planned altitude or home changes the ray set, so the cache key must include
-  the altitudes (the mission text already does) and home (already in the key).
+- **Automatic** (the normal precision): a ray every 2 m of route and a height every 5 m along each
+  ray, on any route up to 100 km. Adaptive rays leave out the ones no building can reach, so the
+  precision stays the same with less work. Only a very large check spreads its rays a little
+  (the page says so: "rays every N m").
+- **Custom**: your own numbers in `config.ini [custom_preset]`, with its own adaptive settings.
+- The line under the precision menu shows the real number of rays and the time it should take.
+- Altitude per point comes from the mission (metres above sea level), home height from the ground
+  plus 2 m. Changing the planned altitude or home gives another set of rays.
+- Choosing the rays is one pass along the route, in the fast library: well under a second.
 
 ### Settings (`config_layout.py`, section `[performance]`)
 
@@ -143,7 +137,7 @@ adaptive_alt_margin_m = 50
 > adaptive_rays: yes = more rays where the view from home changes fast and buildings can
 > reach the line (low, close, sideways flight), fewer where they cannot (high, far,
 > straight away). Same precision, often 2-4x fewer rays on high flights. no = a ray every
-> step along the whole route, as in Low / Mid / High.
+> step along the whole route.
 >
 > adaptive_vertical_m: largest change of the line's height between two rays, where
 > buildings can reach it. 0.5-5.
@@ -153,15 +147,12 @@ adaptive_alt_margin_m = 50
 > adaptive_alt_margin_m: rays are chosen for this many metres below the planned
 > altitude, so "lost below" and "full signal from" stay right down to there. 0-200.
 
-Custom gets the same four keys in `[custom_preset]` (so it can differ from the fixed
-presets); `ray_step_m` is the sideways limit `G_lat`.
+Custom gets the same four keys in `[custom_preset]` (so it can differ from Automatic); `ray_step_m` is the sideways limit `G_lat`.
 
-### Checks before release
+### Tested
 
-- Same comparison as above on Tejido Urbano: worst optimistic error under 1 dB at the
-  planned altitude and down to the margin, for low, medium and high flights; routes
-  straight away, sideways, circles, lawnmower, close to tall towers.
-- Changing the planned altitude or home re-checks (no cached result reused).
+- The comparison above, worst optimistic error under 1 dB at the planned altitude and down to
+  the margin; routes straight away, sideways, circles, lawnmower, close to tall towers.
+- Changing the planned altitude or home checks again (no old result reused).
 - The page's lines below the margin are shown as approximate.
-- Timer and caps count adaptive rays.
-- `adaptive_rays = no` gives the plain 5 m result.
+- `adaptive_rays = no` gives the plain result, a ray at every step.
