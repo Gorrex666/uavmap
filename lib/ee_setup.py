@@ -17,7 +17,7 @@ moved to config.ini by itself.
   python3 ee_setup.py --set ID         save the project ID in config.ini
   python3 ee_setup.py --ask            ask for the project ID if none is set, then save it
 
-Exit codes (used by 1install.sh): 0 OK, 2 no project ID, 3 not signed in,
+Exit codes (used by packaging/linux/1install.sh): 0 OK, 2 no project ID, 3 not signed in,
 4 project not usable (permission, registration, API), 5 some dataset failed,
 6 no internet.
 """

@@ -22,7 +22,7 @@ live on the map. Made for Buenos Aires; works in other places that have building
 **Linux (Mint / Ubuntu, 64-bit):** paste this in a terminal. The same line updates it.
 
 ```sh
-wget -qO- https://raw.githubusercontent.com/Gorrex666/uavmap/main/1install.sh | sh
+wget -qO- https://raw.githubusercontent.com/Gorrex666/uavmap/main/packaging/linux/1install.sh | sh
 ```
 
 **Windows 10 / 11:** download the setup file from

@@ -5,7 +5,7 @@
 #   ~/uavmap_field.tar.gz
 # Copy that file to the field notebook (USB stick) and follow manuals/FIELD_INSTALL.txt.
 set -e
-DIR="$(cd "$(dirname "$0")" && pwd)"
+DIR="$(cd "$(dirname "$0")/../.." && pwd)"   # the app folder (this file is in packaging/linux)
 NAME="$(basename "$DIR")"
 OUT="$HOME/uavmap_field.tar.gz"
 [ -f "$DIR/city_buildings.sqlite" ] || echo "Note: no building data here: the notebook uses Open Buildings (or Import file in the page)."
@@ -25,4 +25,4 @@ tar -czf "$OUT" -C "$(dirname "$DIR")" \
     --exclude="$NAME/start_standalone.sh" --exclude="$NAME/standalone_icon.png" \
     "$NAME"
 ls -lh "$OUT"
-echo "Done. On the notebook: tar -xzf uavmap_field.tar.gz -C ~   then   sh ~/$NAME/1install.sh"
+echo "Done. On the notebook: tar -xzf uavmap_field.tar.gz -C ~   then   sh ~/$NAME/packaging/linux/1install.sh"

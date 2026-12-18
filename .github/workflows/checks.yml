@@ -36,7 +36,7 @@ jobs:
       - name: Compile and syntax
         run: |
           .venv/bin/python -m py_compile *.py lib/*.py test/*.py packaging/windows/*.py
-          for f in *.sh; do sh -n "$f"; done
+          for f in *.sh packaging/linux/*.sh; do sh -n "$f"; done
           for f in static/*.js; do case "$f" in *leaflet*) ;; *) node --check "$f";; esac; done
       - name: Python tests (with the fast library of the repository)
         run: |
@@ -53,7 +53,7 @@ jobs:
       - name: Check clean Linux install and legacy CPU upgrade
         run: |
           git archive --prefix=uavmap/ HEAD | tar -xf - -C "$RUNNER_TEMP"
-          sh packaging/check-linux-install.sh "$RUNNER_TEMP/uavmap"
+          sh packaging/linux/check-install.sh "$RUNNER_TEMP/uavmap"
       - name: Self-test (libraries, city data, drawing, line of sight engine vs shapely)
         run: |
           cd packaging/windows

@@ -7,7 +7,7 @@ ON THIS PC (where the app already works), with internet
      Flying outside the city data? Download the area too: Building data >
      This mission's area > Download. Then stop the app (Ctrl+C).
   2. Pack everything:
-       sh 1pack.sh
+       sh packaging/linux/1pack.sh     (in the app folder)
      -> creates ~/uavmap_field.tar.gz (a few hundred MB, more with large
         downloaded areas). Copy it to a USB stick.
 
@@ -15,7 +15,8 @@ ON THE NOTEBOOK, with internet (once)
   3. Copy uavmap_field.tar.gz to the home folder, then in a terminal:
        cd ~
        tar -xzf uavmap_field.tar.gz
-       sh ~/uavmap/1install.sh     (use the folder name that 1pack.sh printed)
+       sh ~/uavmap/packaging/linux/1install.sh
+                         (use the folder name that 1pack.sh printed)
      It asks for your password (system packages), installs the Python
      libraries, adds the desktop and menu icons, and sets up Earth Engine
      (only needed to analyze NEW missions on the notebook). The project ID

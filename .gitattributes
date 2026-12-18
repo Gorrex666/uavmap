@@ -1,3 +1,6 @@
 # Not part of the Linux release package (git archive)
 .github export-ignore
-packaging export-ignore
+packaging/windows export-ignore
+packaging/*.md export-ignore
+packaging/*.txt export-ignore
+packaging/linux/check-install.sh export-ignore
