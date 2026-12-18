@@ -236,7 +236,7 @@ All Python files except `app.py` (which starts the program and puts `lib/` on th
   A re-check of the same mission after an edit keeps the progress (`_sameWps`, `syncProgress()`). Waypoint markers
   sit above the home marker (zIndexOffset 850 > 800). Re-check box = `[waypoints] recheck_delay_s` (`/api/recheck_delay`).
 - `test/`: hand-run tools (fake flight, GPS rate test, radio probe), not unit tests
-- `paths.py`: `APP` (code, static) and `DATA` (everything the app writes). Never use `__file__` for data:
+- `paths.py`: `APP` (the app folder: app.py, static, native, demo), `LIB` (lib/: the Python files and their data) and `DATA` (everything the app writes). Never use `__file__` for data:
   the Windows build keeps data in `%LOCALAPPDATA%\uavmap`. `version.py`: the version number.
 - `packaging/windows/`: `uavmap_win.py` (entry of uavmap.exe: browser, project ID, `--sign-in`,
   `--selftest`, building file drop), PyInstaller spec, Inno Setup script, icon. Uninstalling removes everything
