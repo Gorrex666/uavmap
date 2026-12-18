@@ -504,8 +504,11 @@ with kp_live.exe):
     window), with only the speed and altitude numbers (a thin black outline, no
     box) and the vertical speed bar over it. The panel keeps its size.
   - The camera button with the arrow (beside it) opens the video alone in its own
-    window (/video): the picture as big as the window, nothing over it, its own
-    camera button in the corner. It does not start the receiver by itself.
+    window: the picture as big as the window, nothing over it, its own camera
+    button in the corner. In Chrome and Edge it stays on top of every other window,
+    also when you click uavmap (Picture-in-Picture); other browsers open an ordinary
+    window (/video). It does not start the receiver by itself; closing it does not
+    stop it.
   - The button shows when kp_live is found: [video] kepyur_folder (~/kepyur) and
     program (build/desktop/kp_live). The app switches the card to USB 3 first if it
     came up on USB 2 (switch_usb3). kp_live's messages: logs/kp_live.log.
