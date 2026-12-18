@@ -1,6 +1,6 @@
 # uavmap version history
 
-Every version, newest first, and what it changed. Current version: **0.594** (17 Dec 2026).
+Every version, newest first, and what it changed. Current version: **0.595** (17 Dec 2026).
 
 Made on 16 Dec 2026 from the git tags, commits and release notes of this repository, and the author's development notes. Dates are Buenos Aires time. "PR" is the pull request on GitHub. For a new version: add a line to the table and a section above the last one.
 
@@ -8,7 +8,8 @@ Made on 16 Dec 2026 from the git tags, commits and release notes of this reposit
 
 | Version | Date | Main change |
 |---|---|---|
-| **0.594** | 17 Dec | FPV video on Windows, video settings window |
+| **0.595** | 17 Dec | kp_live comes with the Windows installer, cleaner video display |
+| 0.594 | 17 Dec | FPV video on Windows, video settings window |
 | 0.593 | 17 Dec | FPV video in the flight panel |
 | 0.592 | 17 Dec | Downloaded areas up to 5,000 km², a stopped download goes on |
 | 0.591 | 16 Dec | Building outlines many times faster, areas can be copied to another computer |
@@ -55,6 +56,13 @@ Made on 16 Dec 2026 from the git tags, commits and release notes of this reposit
 ---
 
 ## December 14 to 17: speed, fixes, mission making
+
+### 0.595 (17 Dec 2026, PRs #99 to #102)
+
+- The Windows installer brings kp_live (kp_live-avx2.exe and kp_live.exe, with Kepyur's source link, patches and licences): no video settings needed, only the card's WinUSB driver once (Zadig).
+- Windows also finds kp_live in the Kepyur folder and in Downloads\kepyur (0.594 looked for the Linux path and said "kp_live not found").
+- The flight panel keeps its size when the video starts.
+- Over the video: speed and altitude as white numbers with a thin black outline (no boxes), the vertical speed bar with only its middle line.
 
 ### 0.594 (17 Dec 2026, PR #97)
 

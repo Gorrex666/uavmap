@@ -12,6 +12,13 @@ The 32-bit version can use at most 2 GB of memory on 32-bit Windows (4 GB on 64-
 
 ### New in VERSION
 
+- **The Windows installer brings kp_live** for the FPV video: no video settings needed. Once, install the card's WinUSB driver with Zadig (see kepyur\README.txt in the program folder).
+- Windows also finds kp_live in the Kepyur folder and in Downloads\kepyur.
+- The flight panel keeps its size when the video starts.
+- Cleaner video: speed and altitude are white numbers with a thin black outline, and the vertical speed bar keeps only its middle line.
+
+### New in 0.594
+
 - **FPV video on Windows too.** Put kp_live-avx2.exe and kp_live.exe in one folder; the app uses kp_live-avx2.exe, or kp_live.exe on processors without AVX2. kp_live.exe switches the card to USB 3 itself.
 - **Video settings window:** Telemetry box > "Video receiver…", beside the left panel. Folder, program, channel, quality, colour and the rest; Save, Save and restart, Start/Stop. It refuses wrong values and says why.
 - New `raw_io` setting (Windows only, off): faster USB reading in kp_live, still being tried.
