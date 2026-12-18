@@ -475,8 +475,9 @@ STALE = no new position for 10 s. Under 4 satellites the app says there is no fi
 13. FLIGHT PANEL
 
 Drag it by the top, fold it with the minus. Resize it by pulling its right edge,
-its bottom edge or the corner: it keeps its shape, only bigger or smaller. It
-does not grow past the bottom of the window. The arrow (or "Flight panel window"
+its bottom edge or the corner: it keeps its shape, only bigger or smaller. Its
+top bar (flight mode, camera, arrow, minus) keeps its normal size. It does not
+grow past the bottom of the window. The arrow (or "Flight panel window"
 in the Telemetry section) opens it in its own window, for a second screen; that
 window can be resized the same way.
 

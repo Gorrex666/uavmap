@@ -18,7 +18,7 @@ For version 0.600. Short, with pictures. Every detail is in [DETAILS.txt](DETAIL
 | **3** | Your route on the map |
 | **4** | Your route from the side |
 | **5** | Next waypoint and distance |
-| **6** | Flight panel: drag it by its top. Pull it at a side, the bottom or the corner: it keeps its shape |
+| **6** | Flight panel: drag it by its top. Pull it at a side, the bottom or the corner: it keeps its shape. Its top bar and buttons keep their size |
 | **7** | **Telemetry**: where the telemetry comes from (your radio) |
 | **8** | Save the mission |
 

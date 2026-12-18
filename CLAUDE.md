@@ -205,7 +205,8 @@ All Python files except `app.py` (which starts the program and puts `lib/` on th
   graph, Building data, All settings (config.ini)), one `.row` a setting; `SECTIONS` in app.js keeps open / folded in
   localStorage `uavmap-sections`, a folded one shows its main value (`hint-*`). The margin also covers the GPS height
   error (no separate GPS error box since 0.600, the user's choice). Flight panel (HUD): pulled at the right edge, the
-  bottom or the corner it scales as a whole, same shape (`setScale()`, `opts.room()`; panel.html the same). It and the
+  bottom or the corner it scales, same shape (`setScale()`, `opts.room()`; panel.html the same); its top bar (mode,
+  camera, ↗, –) keeps its normal size (zoom 1 / scale, the user's choice): heights through `heightAt()` / `scaleFor()`. It and the
   graph draw only what changed (`drawn`, `parts`): keep that when adding to them.
   Next-waypoint card (app.js `showNext()`): `nextIdx` from route matching. The A button is always shown: `autoNext`
   on (orange) = on to the next waypoint once the one shown is reached (`goOn()`); off = manual, the card and scope stay

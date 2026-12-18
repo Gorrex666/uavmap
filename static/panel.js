@@ -269,26 +269,33 @@ window.TelemetryPanel = (() => {
     let maxCells = 1;
     const pack = { series: 6, parallel: 2, mohm: 16 };   // config.ini [battery]
     q('pop').style.display = opts.onPopout ? '' : 'none';
-    // size: the whole panel scales (zoom), so everything keeps its place and its proportions, whichever way
-    // it is pulled. opts.room() (optional): the height (px) there is for it.
+    // size: the panel scales (zoom), so everything keeps its place and its proportions, whichever way it is
+    // pulled; only its top bar (mode, camera, ↗, –) keeps its normal size (the user's choice, after 0.600).
+    // opts.room() (optional): the height (px) there is for it.
     let scale = 1;
+    const head = q('head');
     function setScale(s) {
       scale = Math.max(SCALE_MIN, Math.min(SCALE_MAX, s || 1));
       root.style.zoom = scale;
+      head.style.zoom = 1 / scale;   // zoom multiplies: the bar at 1 again, as wide as the panel
       return scale;
     }
-    // its height (px) at scale 1; the outer box is not scaled, so its own measures are screen pixels in every browser
-    const height1 = () => (outer.scrollHeight || 1) / scale;
+    // its height (screen px) at scale s, and the scale for a height: the top bar's height stays, the rest scales.
+    // The outer box is not scaled, so its own measures are screen pixels in every browser.
+    const barH = () => head.getBoundingClientRect().height;
+    const rest1 = () => Math.max(1, (outer.scrollHeight || 1) - barH()) / scale;
+    const heightAt = s => barH() + rest1() * s;
+    const scaleFor = h => (h - barH()) / rest1();
     for (const grip of root.querySelectorAll('.rsz')) {
       if (!opts.resizable) { grip.style.display = 'none'; continue; }
       grip.addEventListener('pointerdown', e => {
         if (e.button) return;
         e.preventDefault(); e.stopPropagation();
-        const axis = grip.dataset.axis, x0 = e.clientX, y0 = e.clientY, s0 = scale, h1 = height1();
-        const most = opts.room ? Math.max(s0, opts.room() / h1) : SCALE_MAX;   // stops growing where it would be cut
+        const axis = grip.dataset.axis, x0 = e.clientX, y0 = e.clientY, s0 = scale, r0 = rest1() * s0;
+        const most = opts.room ? Math.max(s0, scaleFor(opts.room())) : SCALE_MAX;   // stops growing where it would be cut
         const move = ev => {
           setScale(Math.min(most, s0 * (1 + pulled(axis.includes('x') ? (ev.clientX - x0) / (WIDTH * s0) : 0,
-                                                    axis.includes('y') ? (ev.clientY - y0) / (h1 * s0) : 0))));
+                                                    axis.includes('y') ? (ev.clientY - y0) / r0 : 0))));
           if (opts.onScaling) opts.onScaling(scale);
         };
         const up = () => {
@@ -433,7 +440,7 @@ window.TelemetryPanel = (() => {
       if (st !== style) { style = st; root.classList.toggle('pfdmode', st === 'pfd'); video.refit(); again(); }
     }
     const video = Video(root, q, again);
-    return { update, setFolded, setInvert, setScale, setTarget, height1, head: q('head') };
+    return { update, setFolded, setInvert, setScale, setTarget, heightAt, scaleFor, head };
   }
   // FPV video (video_feed.py): the video button starts and stops the receiver (kp_live) in the app, by hand.
   // While it runs, every panel shows the video under its flight display; a folded panel shows none.

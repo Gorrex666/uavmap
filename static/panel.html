@@ -28,17 +28,16 @@ setInterval(() => panel.update(u), 1000);
 const box = document.getElementById('p'), EDGE = 8;
 let size = null, scale = 1, mine = 0, timer = null;   // size: the window's, as the panel last shaped it; mine: until when a change of size is our own
 function fit() {
-  const h = panel.height1();
-  scale = panel.setScale(Math.min((innerWidth - EDGE) / TelemetryPanel.WIDTH, (innerHeight - EDGE) / h));
+  scale = panel.setScale(Math.min((innerWidth - EDGE) / TelemetryPanel.WIDTH, panel.scaleFor(innerHeight - EDGE)));
 }
 function shape() {
-  const w1 = TelemetryPanel.WIDTH, h1 = panel.height1(), barW = outerWidth - innerWidth, barH = outerHeight - innerHeight;
+  const w1 = TelemetryPanel.WIDTH, barW = outerWidth - innerWidth, barH = outerHeight - innerHeight;
   const { availWidth: sw, availHeight: sh } = screen, top = screen.availTop || 0;
   if (document.fullscreenElement || (outerWidth >= sw && outerHeight >= sh) || barW < 0 || barH < 0) return fit();   // the whole screen: stays so
   let s = scale;
   if (size) s = size.scale * (1 + TelemetryPanel.pulled(innerWidth / size.w - 1, innerHeight / size.h - 1));
-  s = panel.setScale(Math.min(s, (sw - barW - EDGE) / w1, (sh - barH - EDGE) / h1));
-  const w = Math.round(w1 * s + EDGE), h = Math.round(h1 * s + EDGE);
+  s = panel.setScale(Math.min(s, (sw - barW - EDGE) / w1, panel.scaleFor(sh - barH - EDGE)));
+  const w = Math.round(w1 * s + EDGE), h = Math.round(panel.heightAt(s) + EDGE);
   scale = s; size = { w, h, scale: s };
   if (Math.abs(w - innerWidth) > 1 || Math.abs(h - innerHeight) > 1) {
     mine = performance.now() + 400;
