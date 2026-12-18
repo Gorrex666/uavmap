@@ -2,7 +2,7 @@
 
 All downloads below contain the same version.
 
-- **Linux Mint or Ubuntu:** extract `uavmap-VERSION-linux.tar.gz`, enter the extracted `uavmap` folder, and run `sh 1install.sh`.
+- **Linux Mint or Ubuntu:** extract `uavmap-VERSION-linux.tar.gz`, enter the extracted `uavmap` folder, and run `sh packaging/linux/1install.sh`.
 - **Windows 10 or 11, 64-bit (most computers):** run `uavmap-VERSION-windows-64bit-setup.exe`.
 - **Windows 10 or 11, 32-bit:** run `uavmap-VERSION-windows-32bit-setup.exe`. Not sure which one? Settings > System > About > System type.
 
@@ -11,6 +11,14 @@ Installing over an existing copy keeps your settings and saved missions. You can
 The 32-bit version can use at most 2 GB of memory on 32-bit Windows (4 GB on 64-bit Windows). Use the 64-bit version when the computer can run it.
 
 ### New in VERSION
+
+- **Tidier program folder:** Python files in `lib/`, manuals in `manuals/`, Linux scripts in `packaging/linux/`. Unused files deleted.
+- **One launcher:** `run.sh` starts in Auto; pick Custom in the page and it is remembered.
+- **Graphics card option removed** (it was not faster).
+- **Manuals rewritten** for this version, with the left panel explained.
+- **Linux update:** the install address is now `.../main/packaging/linux/1install.sh`. After `git pull`, run `sh packaging/linux/install_launcher.sh` once.
+
+### New in 0.598
 
 - **Clearer video settings:** Resolution, Receiver FPS, Panel FPS limit, Size, Fast decoder, Level fix... Hover over a setting: an explainer opens beside the window (for the two FPS settings it shows camera → kp_live → panel rates).
 - **Quality in MS/s** (million samples a second): 40 (new, the sharpest, USB 3 only), 20, 10 (half the CPU), 5 (may not lock).
