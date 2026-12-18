@@ -1,6 +1,6 @@
 # uavmap version history
 
-Every version, newest first, and what it changed. Current version: **0.597** (17 Dec 2026).
+Every version, newest first, and what it changed. Current version: **0.598** (17 Dec 2026).
 
 Made on 16 Dec 2026 from the git tags, commits and release notes of this repository, and the author's development notes. Dates are Buenos Aires time. "PR" is the pull request on GitHub. For a new version: add a line to the table and a section above the last one.
 
@@ -8,7 +8,8 @@ Made on 16 Dec 2026 from the git tags, commits and release notes of this reposit
 
 | Version | Date | Main change |
 |---|---|---|
-| **0.597** | 17 Dec | kp_live always stops, FPV video in the manual |
+| **0.598** | 17 Dec | Clearer video settings, 40 MS/s quality |
+| 0.597 | 17 Dec | kp_live always stops, FPV video in the manual |
 | 0.596 | 17 Dec | Panel over the graph, clearer Windows video errors |
 | 0.595 | 17 Dec | kp_live comes with the Windows installer, cleaner video display |
 | 0.594 | 17 Dec | FPV video on Windows, video settings window |
@@ -58,6 +59,11 @@ Made on 16 Dec 2026 from the git tags, commits and release notes of this reposit
 ---
 
 ## December 14 to 17: speed, fixes, mission making
+
+### 0.598 (17 Dec 2026, PR #111)
+
+- Video receiver window: clearer names (Resolution, Frame skip, Max FPS, Size, Fast decoder, Level fix...) and a hover tip on every row.
+- Quality shown in MS/s (million samples a second): 40 (new, sharpest, USB 3), 20, 10, 5 (may not lock).
 
 ### 0.597 (17 Dec 2026, PRs #108 to #110)
 
