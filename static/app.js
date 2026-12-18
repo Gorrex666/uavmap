@@ -3257,12 +3257,15 @@ const tpanel = TelemetryPanel.create(tpEl, { foldable: true, onPopout: tpPopout,
 tpanel.setScale(tpState.scale || 1);
 L.DomEvent.disableClickPropagation(tpEl);
 L.DomEvent.disableScrollPropagation(tpEl);
-function tpPlace() {   // keep it inside the map area
-  const box = $('mapbox'), W = box.clientWidth, H = box.clientHeight;
-  const w = tpEl.offsetWidth, h = Math.min(tpEl.offsetHeight, H - 20);
+function tpPlace() {   // keep it inside the map area; it may go down over the graph, to the bottom of the window
+  const box = $('mapbox'), W = box.clientWidth, top = box.getBoundingClientRect().top;
+  const chart = $('chart').getBoundingClientRect();
+  const H = Math.max(box.clientHeight, (chart.height ? chart.bottom : window.innerHeight) - top);
+  const w = tpEl.offsetWidth;
   if (tpState.x === null) tpState.x = W - w - 60;   // first time: right side, clear of the layers button
   tpState.x = Math.max(0, Math.min(tpState.x, W - w));
-  tpState.y = Math.max(0, Math.min(tpState.y, H - Math.min(h, 40)));
+  tpState.y = Math.max(0, Math.min(tpState.y, H - 40));
+  tpEl.style.maxHeight = Math.max(40, H - 10 - tpState.y) + 'px';
   tpEl.style.left = tpState.x + 'px'; tpEl.style.top = tpState.y + 'px';
 }
 tpanel.head.addEventListener('pointerdown', e => {
