@@ -30,7 +30,7 @@ test("city buildings and outlines are on the map at every zoom, and nothing is c
             assert.equal(masksFor("openbuildings", Math.round(zoom)).length, 1);
         }
     }
-    assert.equal(shapes, Number(/^MIN_ZOOM = (\d+)/m.exec(file("city.py"))[1]));   // real shapes from here on
+    assert.equal(shapes, Number(/^MIN_ZOOM = (\d+)/m.exec(file("lib/city.py"))[1]));   // real shapes from here on
 });
 
 test("building outlines are cut out where the city data is, and never cut the squares under them", () => {

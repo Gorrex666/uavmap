@@ -167,9 +167,9 @@ Linux and Windows, in any direction. The building outlines come along.
 
 | | Linux (in the app folder) | Windows |
 |---|---|---|
-| **1. Here** | `python3 share_areas.py export` | Start menu > *uavmap - Share areas*, then **E** |
+| **1. Here** | `python3 lib/share_areas.py export` | Start menu > *uavmap - Share areas*, then **E** |
 | **2.** | Copy the file from Downloads to the other computer | The same |
-| **3. There** | `python3 share_areas.py import FILE` | Drop the file on the uavmap icon |
+| **3. There** | `python3 lib/share_areas.py import FILE` | Drop the file on the uavmap icon |
 
 ## Which home is used
 

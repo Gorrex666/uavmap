@@ -1,3 +1,4 @@
+import libpath  # noqa: F401  (lib/ on the path)
 import configparser
 import csv
 import tempfile

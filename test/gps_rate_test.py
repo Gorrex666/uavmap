@@ -17,6 +17,7 @@ Measures:
               keep the UAV moving or walk with it, standing still repeats coordinates)
   all frames  how many telemetry frames of each kind per second
 """
+import libpath  # noqa: F401  (lib/ on the path)
 import argparse
 import collections
 import csv

@@ -89,10 +89,10 @@ City tiles, edges and timing can be deleted by hand: the app makes them again
 Needed for a new check where there is no city data and no downloaded area, and
 once for the ground heights of the city. Saved missions never need it.
 
-  Set the project ID:   .venv/bin/python ee_setup.py --set my-project-123456
+  Set the project ID:   .venv/bin/python lib/ee_setup.py --set my-project-123456
                         or config.ini [earthengine] project (no restart)
   Sign in, once:        .venv/bin/earthengine authenticate
-  Check it works:       .venv/bin/python ee_setup.py --at LAT LON
+  Check it works:       .venv/bin/python lib/ee_setup.py --at LAT LON
                         (OK or FAILED for each dataset, and what to do)
 
 Use the project ID, not its name. Every user needs their own.
@@ -148,10 +148,10 @@ Copy downloaded areas to another computer, with their outlines (Linux, Windows,
 any direction):
 
   Linux, in the app folder:
-    python3 share_areas.py export                 all areas, one file in Downloads
-    python3 share_areas.py export FILE --area "Buenos Aires"       only this one
-    python3 share_areas.py import FILE            add them here
-    python3 share_areas.py list FILE              what is in the file
+    python3 lib/share_areas.py export                 all areas, one file in Downloads
+    python3 lib/share_areas.py export FILE --area "Buenos Aires"       only this one
+    python3 lib/share_areas.py import FILE            add them here
+    python3 lib/share_areas.py list FILE              what is in the file
   Windows: Start menu > uavmap - Share areas, or drop the file on the uavmap
     icon. In a terminal: uavmap.exe --share-areas export
 

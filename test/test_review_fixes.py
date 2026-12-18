@@ -1,4 +1,5 @@
 """End-to-end checks for mission interpretation and the offline data used by the page."""
+import libpath  # noqa: F401  (lib/ on the path)
 import json
 import os
 from pathlib import Path

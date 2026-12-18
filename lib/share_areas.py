@@ -57,8 +57,8 @@ def data_folder(given=None):
     installed = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local") / "uavmap"
     if getattr(sys, "frozen", False):              # inside uavmap.exe
         return installed
-    if (here / "areas.py").is_file():              # next to the app
-        return here
+    if (here / "areas.py").is_file():              # in the app's lib/ (or next to the app, before 0.599)
+        return here.parent if here.name == "lib" and (here.parent / "app.py").is_file() else here
     for folder in ([installed] if os.name == "nt" else []) + [Path.home() / "uavmap", Path.home() / "Downloads" / "uavmap"]:
         if (folder / "config.ini").is_file() or (folder / "areas").is_dir():
             return folder

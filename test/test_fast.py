@@ -1,6 +1,7 @@
 """native/fast.c gives the same numbers as numpy (fast.py): every height of the line of sight, the
 choice of rays, the route check, downloaded areas. Skipped where there is no library for this
 computer, except on 64-bit Linux, where it is part of the app."""
+import libpath  # noqa: F401  (lib/ on the path)
 import io
 import json
 import math

@@ -5,10 +5,10 @@ import glob
 from PyInstaller.utils.hooks import collect_submodules, collect_data_files
 
 ROOT = SPECPATH + "/../.."
-# The line of sight in C (fast.py build, before this): without it the app would only be slower,
+# The line of sight in C (lib/fast.py build, before this): without it the app would only be slower,
 # so a missing one is an error here
 FAST = glob.glob(ROOT + "/native/fast-windows-*bit.dll")
-assert len(FAST) == 1, f"python fast.py build first: {FAST}"
+assert len(FAST) == 1, f"python lib/fast.py build first: {FAST}"
 # kp_live for the FPV video (Kepyur, GPL-2.0: its source link, patches and licences go with it)
 KP = SPECPATH + "/kepyur"
 for f in ("kp_live-avx2.exe", "kp_live.exe", "README.txt", "COPYING.kepyur.txt", "COPYING.libusb.txt",
@@ -17,15 +17,15 @@ for f in ("kp_live-avx2.exe", "kp_live.exe", "README.txt", "COPYING.kepyur.txt",
 
 a = Analysis(
     [SPECPATH + "/uavmap_win.py"],
-    pathex=[ROOT],
+    pathex=[ROOT, ROOT + "/lib"],
     binaries=[(FAST[0], "native")],
     datas=[
         (ROOT + "/static", "static"),
-        (ROOT + "/airports.csv", "."),
-        (ROOT + "/icao_aircraft.json", "."),
+        (ROOT + "/lib/airports.csv", "lib"),
+        (ROOT + "/lib/icao_aircraft.json", "lib"),
         (ROOT + "/demo", "demo"),
         (KP, "kepyur"),   # video_feed.BUNDLED
-        (ROOT + "/native/fast.c", "native"),   # fast.py checks that the library was made from it
+        (ROOT + "/native/fast.c", "native"),   # lib/fast.py checks that the library was made from it
     ] + collect_data_files("ee"),
     hiddenimports=collect_submodules("ee") + ["serial", "serial.tools.list_ports"],
     excludes=["tkinter", "matplotlib", "IPython", "pytest"],

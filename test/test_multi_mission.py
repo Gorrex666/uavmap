@@ -1,4 +1,5 @@
 """Files with several missions (each ends with flag 165): one is checked and edited at a time."""
+import libpath  # noqa: F401  (lib/ on the path)
 import unittest
 from pathlib import Path
 

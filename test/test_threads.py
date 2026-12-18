@@ -1,4 +1,5 @@
 """Line of sight in batches on threads: the same numbers as one ray at a time."""
+import libpath  # noqa: F401  (lib/ on the path)
 import math
 import random
 import threading

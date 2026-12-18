@@ -9,7 +9,7 @@
  *
  * Plain C, no libraries. Only SSE2, which every 64-bit processor has (the app runs on
  * computers from 2006 on). No fused multiply-add and no -ffast-math: they change the results.
- * Build: python3 fast.py build
+ * Build: python3 lib/fast.py build
  */
 #include <stdint.h>
 #include <stdlib.h>

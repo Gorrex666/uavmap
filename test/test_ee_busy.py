@@ -1,4 +1,5 @@
 """Earth Engine "Too many concurrent aggregations" / HTTP 429: shared limit, retries, split chunks."""
+import libpath  # noqa: F401  (lib/ on the path)
 import os
 import sys
 import threading

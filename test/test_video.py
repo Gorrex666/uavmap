@@ -1,5 +1,6 @@
 """FPV video for the telemetry panel (video_feed.py): config.ini [video] -> kp_live's options, and the
 pictures from a made-up kp_live (test/fake_video.py) to the page."""
+import libpath  # noqa: F401  (lib/ on the path)
 import os
 import struct
 import sys

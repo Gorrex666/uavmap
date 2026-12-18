@@ -1,3 +1,4 @@
+import libpath  # noqa: F401  (lib/ on the path)
 import io
 import json
 import unittest

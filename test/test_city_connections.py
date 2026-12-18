@@ -1,4 +1,5 @@
 """The building database: one connection per thread, closed when the thread ends."""
+import libpath  # noqa: F401  (lib/ on the path)
 import gc
 import sqlite3
 import tempfile

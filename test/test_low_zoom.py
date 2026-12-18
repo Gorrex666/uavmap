@@ -1,5 +1,6 @@
 """The map squares when zoomed far out (below city.MIN_ZOOM): made from the ones of the next zoom, for the
 city data and for the outlines of downloaded areas. Until 0.585 there were none: the map went black."""
+import libpath  # noqa: F401  (lib/ on the path)
 import io
 import json
 import sqlite3

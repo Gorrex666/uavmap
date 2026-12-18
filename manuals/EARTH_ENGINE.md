@@ -42,8 +42,8 @@ your PC. Older installs kept it in `project_id.txt`: the app moves it to `config
 
 ```sh
 .venv/bin/earthengine authenticate     # once; saved in ~/.config/earthengine, not in the app folder
-.venv/bin/python ee_setup.py           # checks the project and every dataset the app uses
-.venv/bin/python ee_setup.py --at -32.95 -60.66   # ...also at your flying area (lat lon)
+.venv/bin/python lib/ee_setup.py           # checks the project and every dataset the app uses
+.venv/bin/python lib/ee_setup.py --at -32.95 -60.66   # ...also at your flying area (lat lon)
 ```
 
 On Windows, use the Start menu item **uavmap - Earth Engine sign-in**: it signs you in,

@@ -1,5 +1,6 @@
 """The packed building outlines (rays.Edges, DATA/city_edges-*.bin) are the same buildings as the database: in the
 outlines for shapely, on the map squares and along a route line, with and without the fast library."""
+import libpath  # noqa: F401  (lib/ on the path)
 import io
 import os
 import random

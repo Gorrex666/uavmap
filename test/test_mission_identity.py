@@ -1,6 +1,7 @@
 """Edits hit the waypoint asked for, also when another waypoint is exactly alike
 (a loop that ends where it started). Before 0.577 delete / insert used list.index() /
 list.remove(), which compare contents, so the first alike waypoint was changed instead."""
+import libpath  # noqa: F401  (lib/ on the path)
 import unittest
 
 import mission_io

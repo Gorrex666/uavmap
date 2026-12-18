@@ -1,6 +1,7 @@
 """Re-checks after a waypoint edit reuse the unchanged part of the route (analysis.ROUTE_MEMO,
 LOS_MEMO): the same result as a fresh check, and only the samples and rays next to the edit
 are worked out again."""
+import libpath  # noqa: F401  (lib/ on the path)
 import hashlib
 import re
 import unittest

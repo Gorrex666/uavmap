@@ -1,4 +1,5 @@
 """Aircraft icons: grouped by size like FlightRadar24, every type gets a real icon."""
+import libpath  # noqa: F401  (lib/ on the path)
 import re
 import unittest
 from pathlib import Path

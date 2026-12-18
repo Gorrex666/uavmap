@@ -1,4 +1,5 @@
 """The roof height at the mouse (/api/city_at) is the one the map shows there: same roof, same ground."""
+import libpath  # noqa: F401  (lib/ on the path)
 import io
 import math
 import random

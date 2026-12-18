@@ -77,7 +77,7 @@ esac
 
 step "3/6 Building data"
 if [ -n "$1" ] && [ -f "$1" ]; then
-    .venv/bin/python build_city.py "$1"
+    .venv/bin/python lib/build_city.py "$1"
 elif [ -f city_buildings.sqlite ]; then
     echo "Already here."
 elif [ -z "$SKIP_CITY" ] && [ -t 0 ]; then
@@ -86,7 +86,7 @@ elif [ -z "$SKIP_CITY" ] && [ -t 0 ]; then
     case "$answer" in
         n|N) echo "Skipped: Open Buildings is used."
              echo "Later: download tejido.zip (manuals/BUILDING_DATA.md), then Building data > Import file in the page." ;;
-        *) .venv/bin/python build_city.py --download-ba || { echo "Not downloaded. Try again: sh 1install.sh"
+        *) .venv/bin/python lib/build_city.py --download-ba || { echo "Not downloaded. Try again: sh 1install.sh"
              echo "Later: download tejido.zip (manuals/BUILDING_DATA.md), then Building data > Import file in the page."; } ;;
     esac
 else
@@ -97,7 +97,7 @@ fi
 step "4/6 Checks"
 .venv/bin/python -c "import ee, shapely, shapefile, PIL, numpy; print('Python libraries: OK')"
 # the line of sight in C: ready for 64-bit PCs; on others it is compiled here if there is a compiler
-.venv/bin/python fast.py || { command -v cc >/dev/null && .venv/bin/python fast.py build; } || echo "That is fine, only slower."
+.venv/bin/python lib/fast.py || { command -v cc >/dev/null && .venv/bin/python lib/fast.py build; } || echo "That is fine, only slower."
 if [ -n "$NEW_DIALOUT" ]; then echo "Radio over USB: allowed now. Log out and in once (or restart the PC) before using it."
 elif id -nG "$USER" | grep -qw dialout; then echo "Radio over USB (serial port access): OK"
 else echo "For telemetry from the radio over USB run once: sudo usermod -aG dialout $USER   (then log out and in)"; fi
@@ -115,26 +115,26 @@ step "6/6 Earth Engine (needed only to analyze NEW missions)"
 if [ -n "$SKIP_EE" ]; then echo "Skipped."
 else
     set +e   # a failed check must not stop the install
-    .venv/bin/python ee_setup.py --ask --no-check
+    .venv/bin/python lib/ee_setup.py --ask --no-check
     if .venv/bin/python -c "import ee_setup, sys; sys.exit(0 if ee_setup.project()[0] else 1)"; then
-        .venv/bin/python ee_setup.py; rc=$?
+        .venv/bin/python lib/ee_setup.py; rc=$?
         if [ $rc -eq 3 ]; then
             printf "Sign in to Earth Engine now in the browser? [Y/n] "
             read answer
             case "$answer" in
                 n|N) ;;
-                *) .venv/bin/earthengine authenticate && { .venv/bin/python ee_setup.py; rc=$?; } ;;
+                *) .venv/bin/earthengine authenticate && { .venv/bin/python lib/ee_setup.py; rc=$?; } ;;
             esac
         elif [ $rc -eq 4 ]; then
             printf "Sign in again, maybe with another Google account? [y/N] "
             read answer
             case "$answer" in
-                y|Y|s|S) .venv/bin/earthengine authenticate --force && { .venv/bin/python ee_setup.py; rc=$?; } ;;
+                y|Y|s|S) .venv/bin/earthengine authenticate --force && { .venv/bin/python lib/ee_setup.py; rc=$?; } ;;
             esac
         fi
         if [ $rc -ne 0 ]; then
             echo "Earth Engine is not ready yet (see above). Saved missions still work."
-            echo "Fix it, then check again: cd $DIR && .venv/bin/python ee_setup.py"
+            echo "Fix it, then check again: cd $DIR && .venv/bin/python lib/ee_setup.py"
         fi
     else
         echo "No project ID: new missions can't be analyzed until you set one."

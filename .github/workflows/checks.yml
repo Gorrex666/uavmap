@@ -35,17 +35,17 @@ jobs:
           .venv/bin/pip install -q -c packaging/build-constraints.txt earthengine-api shapely pyshp pillow numpy pyserial
       - name: Compile and syntax
         run: |
-          .venv/bin/python -m py_compile *.py test/*.py packaging/windows/*.py
+          .venv/bin/python -m py_compile *.py lib/*.py test/*.py packaging/windows/*.py
           for f in *.sh; do sh -n "$f"; done
           for f in static/*.js; do case "$f" in *leaflet*) ;; *) node --check "$f";; esac; done
       - name: Python tests (with the fast library of the repository)
         run: |
-          .venv/bin/python fast.py
+          .venv/bin/python lib/fast.py
           .venv/bin/python -m unittest discover -s test
       - name: Python tests without the fast library, and with one built here
         run: |
           UAVMAP_NO_FAST=1 .venv/bin/python -m unittest discover -s test
-          .venv/bin/python fast.py build
+          .venv/bin/python lib/fast.py build
           .venv/bin/python -m unittest discover -s test -p "test_fast.py"
           git checkout -- native
       - name: Page tests
@@ -57,7 +57,7 @@ jobs:
       - name: Self-test (libraries, city data, drawing, line of sight engine vs shapely)
         run: |
           cd packaging/windows
-          ../../.venv/bin/python -c "import sys; sys.path[:0] = ['../..', '.']; import uavmap_win; uavmap_win.selftest()"
+          ../../.venv/bin/python -c "import sys; sys.path[:0] = ['../..', '../../lib', '.']; import uavmap_win; uavmap_win.selftest()"
       - name: App in demo mode
         run: |
           export UAVMAP_DATA="$RUNNER_TEMP/uavmap-data"
@@ -95,9 +95,9 @@ jobs:
       - name: Fast library (native/fast.c)
         run: |
           pip install -q setuptools
-          python fast.py build
+          python lib/fast.py build
           if ($LASTEXITCODE -ne 0) { throw "fast.c not built" }
-          python fast.py
+          python lib/fast.py
           if ($LASTEXITCODE -ne 0) { throw "the fast library is not used" }
       - name: Python tests
         run: |
