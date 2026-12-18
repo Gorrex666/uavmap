@@ -247,7 +247,7 @@ class Video:
                 print("video:", self.error)
                 self.lock.notify_all()
 
-    def _stop(self):
+    def _stop(self, wait=False):
         proc, self.proc = self.proc, None
         self.frame = None
         self.lock.notify_all()
@@ -257,12 +257,18 @@ class Video:
                 os.killpg(proc.pid, signal.SIGTERM)
             except (OSError, AttributeError):
                 proc.terminate()
+            if wait:
+                return proc
             threading.Thread(target=_reap, args=(proc,), daemon=True).start()
 
-    def stop(self):
+    def stop(self, wait=False):
+        """Stop kp_live: asked to end, killed if it has not after a moment. wait = return only when it is gone
+        (at app exit: a thread left to finish it would end with the app)."""
         with self.lock:
             self.error = None
-            self._stop()
+            proc = self._stop(wait)
+        if proc:
+            _reap(proc)
 
     def start(self):
         with self.lock:
@@ -353,8 +359,8 @@ def save_settings(new):
 
 def _reap(proc):
     try:
-        proc.wait(3)
-    except subprocess.TimeoutExpired:
+        proc.wait(2)
+    except subprocess.TimeoutExpired:   # kp_live did not take the hint
         try:
             os.killpg(proc.pid, signal.SIGKILL)
         except (OSError, AttributeError):

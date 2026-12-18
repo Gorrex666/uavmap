@@ -1735,7 +1735,7 @@ def main():
         pass
     finally:   # stop the tile workers with the app
         server.shutdown()
-        video_feed.VIDEO.stop()   # frees the Wi-Fi card
+        video_feed.VIDEO.stop(wait=True)   # frees the Wi-Fi card
         adsb_stop.set()
         if adsb_worker:
             adsb_worker.join()
