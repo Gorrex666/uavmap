@@ -442,17 +442,41 @@ window.TelemetryPanel = (() => {
     const video = Video(root, q, again);
     return { update, setFolded, setInvert, setScale, setTarget, heightAt, scaleFor, head };
   }
+  // One picture at a time (the user's choice): while a video window is open (any page, any window), the flight
+  // panels show no video, as when it is off; when it closes they show it again. Each video window says it is
+  // there every second (BroadcastChannel to the other pages, the same mark for this page) and when it goes.
+  const VideoWindows = (() => {
+    const ch = 'BroadcastChannel' in window ? new BroadcastChannel('uavmap-video') : null;
+    const panels = new Set(), wins = new Set();   // sync() of this page's flight panels, close() of its video windows
+    let seen = -1e9;            // when a video window last said it is there (this page's clock)
+    const open = () => performance.now() - seen < 3500;
+    const tell = () => panels.forEach(f => f());
+    function mark(on) { const was = open(); seen = on ? performance.now() : -1e9; if (was !== open()) tell(); }
+    if (ch) ch.onmessage = e => {
+      if (e.data && 'videoWindow' in e.data) mark(!!e.data.videoWindow);
+      if (e.data && e.data.closeVideo) wins.forEach(f => f());
+    };
+    // a video window: here(true) every second while open, here(false) when it closes
+    const here = on => { mark(on); if (ch) ch.postMessage({ videoWindow: on }); };
+    // a video button pressed while one is open, here or in another page: every video window closes
+    const closeAll = () => { wins.forEach(f => f()); if (ch) ch.postMessage({ closeVideo: true }); mark(false); };
+    return { open, here, closeAll, watch: f => panels.add(f), closer: f => wins.add(f) };
+  })();
+  let videoWin = null;   // the video window this page opened (the button opens it, or closes it when open)
+
   // FPV video (video_feed.py): the video button starts and stops the receiver (kp_live) in the app, by hand.
-  // While it runs, every panel shows the video under its flight display; a folded panel shows none.
-  // The video window (videoWindow()) uses it too, with only the button, the picture and the message. Timers and
-  // screen frames are those of the window the panel is in (the video window may be another one, always on top).
-  function Video(root, q, redraw) {
+  // While it runs, every panel shows the video under its flight display; a folded panel shows none, and no panel
+  // shows it while a video window is open. The video window (videoWindow(), alone = true) uses it too, with only
+  // the button, the picture and the message. Timers and screen frames are those of the window the panel is in
+  // (the video window may be another one, always on top).
+  function Video(root, q, redraw, alone = false) {
     const btn = q('vid'), cv = q('vidc'), msg = q('vmsg'), pop = q('vpop');
     const doc = root.ownerDocument, win = doc.defaultView || window;
-    if (pop) pop.onclick = openVideo;
+    if (pop) pop.onclick = toggleVideo;
+    if (!alone) VideoWindows.watch(() => sync());
     let avail = false, running = false, error = null, ctrl = null, fitted = false, retry = null, img = null, d32 = null, ready = null, drawn = true;
     // nothing is fetched or drawn while the page is hidden (another tab, minimised) or the panel folded
-    const showing = () => avail && running && !doc.hidden && !root.classList.contains('collapsed');
+    const showing = () => avail && running && !doc.hidden && !root.classList.contains('collapsed') && (alone || !VideoWindows.open());
     let said = null;
     function say(t) { t = t || ''; if (t === said) return; said = t; msg.textContent = t; msg.style.display = t ? 'block' : 'none'; }
     function draw() {
@@ -539,7 +563,12 @@ window.TelemetryPanel = (() => {
     }
     function sync() {
       btn.style.display = avail ? '' : 'none';
-      if (pop) pop.style.display = avail ? '' : 'none';
+      if (pop) {
+        pop.style.display = avail ? '' : 'none';
+        pop.classList.toggle('on', VideoWindows.open());
+        pop.title = VideoWindows.open() ? 'Close the video window (the video comes back here)'
+          : 'The FPV video in its own window, always on top (Chrome or Edge); the video leaves this panel';
+      }
       root.classList.toggle('vidavail', avail);
       btn.classList.toggle('on', avail && running);
       // it failed: why is in the app's terminal and its log; here only under the mouse on the button (the user's choice)
@@ -564,7 +593,16 @@ window.TelemetryPanel = (() => {
     return { showing: () => showing() && !!ctrl, sync, refit: () => { unfit(); fit(); }, close };
   }
   // The video window: always on top of the other windows where the browser can do it (Chrome, Edge: Document
-  // Picture-in-Picture; the user's choice), else an ordinary window (/video).
+  // Picture-in-Picture; the user's choice), else an ordinary window (/video). Pressed again: closed.
+  function toggleVideo() {
+    if (VideoWindows.open() || (videoWin && !videoWin.closed)) {
+      if (videoWin && !videoWin.closed) videoWin.close();
+      videoWin = null;
+      VideoWindows.closeAll();
+      return;
+    }
+    openVideo();
+  }
   async function openVideo() {
     if (window.documentPictureInPicture) {
       try {
@@ -572,12 +610,12 @@ window.TelemetryPanel = (() => {
         const d = pip.document, css = d.createElement('link');
         css.rel = 'stylesheet'; css.href = new URL('/panel.css', location.href).href;
         d.head.append(css); d.title = 'UAV video'; d.body.style.cssText = 'margin:0;background:#000';
-        const v = videoWindow(d.body);
-        pip.addEventListener('pagehide', () => v.close());
+        videoWindow(d.body);
+        videoWin = pip;
         return;
       } catch (e) { console.warn('video window on top:', e); }
     }
-    window.open('/video', 'uavvideo', 'width=736,height=600');
+    videoWin = window.open('/video', 'uavvideo', 'width=736,height=600');
   }
 
   // The FPV video alone, in its own window (/video, video.html): the picture as big as the window, the same
@@ -589,7 +627,15 @@ window.TelemetryPanel = (() => {
 <button class="vid" title="FPV video (config.ini [video])" style="display:none">${HTML.match(/<svg[^]*?<\/svg>/)[0]}</button>`;
     outer.replaceChildren(root);
     const q = c => root.querySelector('.' + c);
-    return Video(root, q, () => {});
+    const v = Video(root, q, () => {}, true), win = outer.ownerDocument.defaultView;
+    // minimised (hidden), it shows nothing: then the panels have the video
+    const say = () => VideoWindows.here(!win.document.hidden);
+    say();
+    const beat = win.setInterval(say, 1000);
+    win.document.addEventListener('visibilitychange', say);
+    VideoWindows.closer(() => win.close());
+    win.addEventListener('pagehide', () => { win.clearInterval(beat); v.close(); VideoWindows.here(false); });
+    return v;
   }
 
   return { create, videoWindow, stamp, age, pulled, WIDTH };
