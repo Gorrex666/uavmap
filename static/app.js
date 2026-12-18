@@ -634,6 +634,7 @@ class Link {
   constructor(j, A, R) {
     const tg = M.pts[j];
     this.ray = j; this.A = A; this.R = R; this.plan = tg.plan;   // ray: the one that decides (radio obstacle list)
+    this.lat = tg.lat; this.lon = tg.lon; this.ground = tg.ground;   // for takeOver()
     this.D = Math.max(rayGeom(M.homePt, tg).D, 1);
     this.P = profOf(j);
     this.m = this.st = this.edge = this.H = this.v = this.lost = this.full = null;
@@ -677,15 +678,42 @@ class Link {
 // The radio numbers of one ray only change with the building source, the radio, the home and
 // the planned altitude there: kept per line of sight result, so a redraw for anything else (margin,
 // theme, a waypoint popup) does not work out thousands of rays again.
+// After a waypoint edit most rays come back the same (the server reuses them): a ray of the line of sight
+// before with the same end, plan, ground and heights gives the same numbers, so its Link is taken over.
+let lastLinks = null;   // {key, LOS}: the links made last
+const rayPlace = p => p.lat * 1.6180339887 + p.lon;   // a number: much faster than text (equal for another place only by chance)
+function sameSteps(a, b) {
+  if (!a.h || !b.h || a.n !== b.n || a.step !== b.step || a.end !== b.end) return false;
+  for (let i = a.at, k = b.at, e = a.at + a.n, x = a.h, y = b.h; i < e; i++, k++) if (x[i] !== y[k]) return false;
+  return true;
+}
+function oldLinks(key) {   // the Links of the line of sight before, by rayPlace() of the ray's end (several: a list), or null
+  const o = lastLinks;
+  if (!o || o.LOS === LOS || o.key !== key || !o.LOS._links || o.LOS._links.key !== key) return null;
+  const by = new Map();
+  o.LOS._links.at.forEach(a => { if (a) { const k = rayPlace(a), was = by.get(k); by.set(k, was ? [].concat(was, a) : a); } });
+  return by;
+}
+function takeOver(by, j, P) {   // the old Link of the same ray as a copy for ray j, on this line of sight's heights (the old ones are let go)
+  const tg = M.pts[j], x = by.get(rayPlace(tg)), same = a => a.lat === tg.lat && a.lon === tg.lon;
+  const a = Array.isArray(x) ? x.find(o => same(o) && o.plan === tg.plan) : x;   // a place flown twice: the one at this altitude
+  if (!a || !same(a) || a.plan !== tg.plan || a.ground !== tg.ground || !sameSteps(a.P, P)) return null;
+  if (!P.top && a.P.top) { P.top = a.P.top; P.topG = a.P.topG; P.incomplete = a.P.incomplete; }
+  return Object.assign(Object.create(Link.prototype), a, { ray: j, P });
+}
 // The link of every route sample: between two rays the worse one.
 function linkMargins(homeEle) {
   const R = RADIOS[$('radio').selectedIndex], rays = LOS.rays, h = M.homePt, pts = M.pts;
   const key = `${source()}|${R.name}|${homeEle}|${h.lat}|${h.lon}`;
-  if (!LOS._links || LOS._links.key !== key) LOS._links = { key, at: new Array(rays.length).fill(null) };
+  let before = null;
+  if (!LOS._links || LOS._links.key !== key) { LOS._links = { key, at: new Array(rays.length).fill(null) }; before = oldLinks(key); }
   const at = LOS._links.at, out = new Array(pts.length);
   for (let k = 0; k < rays.length; k++) {
-    if (!at[k] || at[k].plan !== pts[rays[k]].plan) at[k] = new Link(rays[k], homeEle + HOME_AGL, R);
+    const j = rays[k], tg = pts[j];
+    if (!at[k] || at[k].plan !== tg.plan)
+      at[k] = (before && takeOver(before, j, profOf(j))) || new Link(j, homeEle + HOME_AGL, R);
   }
+  lastLinks = { key, LOS };
   for (let j = 0, k = 0; j < pts.length; j++) {
     while (k < rays.length - 1 && rays[k + 1] <= j) k++;
     const a = at[k], b = rays[k] === j || k === rays.length - 1 ? a : at[k + 1];
@@ -714,19 +742,26 @@ let shapesAsked = false, shapesOf, shapesVer = 0;   // shapesOf: the building da
 const markKey = e => `${e.lat.toFixed(6)},${e.lon.toFixed(6)},${Math.round(e.H)}`;
 function askShapes(marks) {
   if (shapesAsked || !marks.length) return;
-  const part = marks.slice(0, SHAPE_MARKS);
   if (SHAPES.size > 50000) SHAPES.clear();
   shapesAsked = true;
-  request('/api/building_shapes', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ points: part.map(e => [+e.lat.toFixed(6), +e.lon.toFixed(6), Math.round(e.H)]) }) })
-    .catch(() => ({ points: [], shapes: [] }))   // the marks stay as they are: joined by distance
-    .then(r => {
-      shapesAsked = false;
-      r.shapes.forEach(x => { x.has = new Set(x.parts); });
-      part.forEach((e, k) => { const a = r.points[k]; SHAPES.set(e.key, a ? { seed: a[0], shape: r.shapes[a[1]] } : null); });
-      shapesVer++;
-      if (M && LOS) render();   // the list waits for it
-    });
+  const forLos = LOS;
+  // SHAPE_MARKS at a time, all of them before the one redraw (a long route has thousands, and its redraw takes long)
+  const ask = from => {
+    const part = marks.slice(from, from + SHAPE_MARKS);
+    return request('/api/building_shapes', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ points: part.map(e => [+e.lat.toFixed(6), +e.lon.toFixed(6), Math.round(e.H)]) }) })
+      .catch(() => ({ points: [], shapes: [] }))   // the marks stay as they are: joined by distance
+      .then(r => {
+        r.shapes.forEach(x => { x.has = new Set(x.parts); });
+        part.forEach((e, k) => { const a = r.points[k]; SHAPES.set(e.key, a ? { seed: a[0], shape: r.shapes[a[1]] } : null); });
+        if (from + SHAPE_MARKS < marks.length && LOS === forLos) return ask(from + SHAPE_MARKS);
+      });
+  };
+  ask(0).then(() => {
+    shapesAsked = false;
+    shapesVer++;
+    if (M && LOS) render();   // the list waits for it
+  }, () => { shapesAsked = false; });   // a bad answer: asked again at the next redraw, as before
 }
 // Every part of the route is blocked by one building of the list (0.586). Two towers behind each other block
 // the same part: only the one that blocks more of the route is listed. For that, what each building does
@@ -1981,6 +2016,7 @@ function reset(text) {
 // Invalidate old popup timers, requests and responses before changing the document.
 function beginDocument() {
   documentId++;
+  lastLinks = null;   // the line of sight before is not kept for another document
   selectionId++;
   clearTimeout(editTimer);
   clearTimeout(losEstTimer);
@@ -3025,7 +3061,7 @@ $('bldrm').onclick = async () => {
 $('maplayers').onchange = () => bldPost('/api/map_layers', { building_layers: $('maplayers').value }, false);
 bldRefresh();
 
-// ---- Downloaded areas (Building data box): Open Buildings + ground for a box, kept on this computer ----
+// ---- Downloaded areas (Building data section): Open Buildings + ground for a box, kept on this computer ----
 // The areas are drawn on the map when the switch "Downloaded areas on the map" is on (config.ini [map]
 // show_areas), and always while a new box is being chosen. The boxes do not take the mouse (they would
 // cover the route's hover and clicks); each area's name label does: details, and its row in the list.
@@ -3325,6 +3361,8 @@ tpanel.head.addEventListener('pointerdown', e => {
 });
 tpanel.setFolded(tpState.folded);
 window.addEventListener('resize', tpPlace);
+// the map gets narrower when the left panel is shown again: the flight panel stays inside it
+if ('ResizeObserver' in window) new ResizeObserver(() => tpPlace()).observe($('mapbox'));
 tpPlace();
 if ('ResizeObserver' in window) new ResizeObserver(barPlace).observe(tpEl);   // a line more at its top (REPLAY, STALE)
 tpanel.update(null);

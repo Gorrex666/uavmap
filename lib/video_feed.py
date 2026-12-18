@@ -97,7 +97,10 @@ def command(s=None):
         argv += ["--antennas", str(int(s["antennas"]))]
     if not s["dc_repair"]:
         argv.append("--no-undc")
-    argv += shlex.split(s["extra_options"])
+    try:
+        argv += shlex.split(s["extra_options"])
+    except ValueError as e:   # typed in config.ini with a quote left open (the page refuses it)
+        raise ValueError(f"[video] extra_options: {e}") from None
     argv.append("--frames")
     if prog.suffix == ".py":   # a test picture source (test/fake_video.py)
         argv.insert(0, sys.executable)
@@ -223,10 +226,10 @@ class Video:
                 proc = self._open(mark, s)
             if proc:
                 self._read(mark, proc, size, not s["colour"], s["page_size"] == "half", int(s["channel_mhz"]))
-        except OSError as e:
+        except (OSError, ValueError) as e:   # ValueError: command()
             with self.lock:
                 if self.on is mark:
-                    self._failed(f"{e.strerror or e}")
+                    self._failed(f"{getattr(e, 'strerror', None) or e}")
 
     def _open(self, mark, s):
         argv, env, folder = command(s)

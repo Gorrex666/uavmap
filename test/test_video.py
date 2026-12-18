@@ -337,6 +337,15 @@ class VideoMessagesTest(unittest.TestCase):
                                         "Video receiver on, 5865 MHz", "Video receiver stopped: the card was unplugged",
                                         "Video receiver on, 5865 MHz", "Video receiver stopped: the card was unplugged"])
 
+    def test_options_typed_in_config_ini_with_a_quote_left_open(self):
+        """The page refuses them, config.ini cannot: it must not stay 'Starting…' for ever."""
+        v = self.receiver("import time\ntime.sleep(30)\n")
+        s = video_feed.settings()
+        s["extra_options"] = '--gain "15'
+        self.fail(v)
+        self.assertIn("extra_options", v.status()["error"])
+        self.assertEqual(len(self.lines()), 1)
+
     def test_pages_are_answered_while_the_card_is_made_ready(self):
         v = self.receiver("import time\ntime.sleep(30)\n")
         with patch.object(video_feed, "leftovers", lambda log: time.sleep(1.5)):

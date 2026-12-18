@@ -18,7 +18,7 @@
  /* left panel: foldable sections; in them one row a setting, its name at the left, always at the same place */
  #ptop{display:flex;align-items:center;gap:8px;margin-bottom:6px} #ptop b{font-size:15px;color:#fff} #ptop small{color:#9e9e9e;flex:1}
  .sec{contain:layout style;background:#202528;border:1px solid #2f373b;border-radius:6px;margin:6px 0}
- .sec>summary{display:flex;align-items:center;gap:7px;padding:6px 8px;cursor:pointer;font-weight:bold;color:#fff;user-select:none;list-style:none;border-radius:6px} .sec>summary:hover{background:#2a3135}
+ .sec>summary{display:flex;align-items:center;gap:7px;padding:6px 8px;cursor:pointer;font-weight:bold;color:#fff;user-select:none;list-style:none;border-radius:6px;white-space:nowrap} .sec>summary:hover{background:#2a3135}
  .sec>summary::-webkit-details-marker{display:none} .sec>summary::before{content:'';flex:none;border:4px solid transparent;border-left:6px solid #90a4ae;border-right:0;transition:transform .12s} .sec[open]>summary::before{transform:rotate(90deg)}
  .sec .hint{margin-left:auto;flex:0 1000 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:normal;font-size:12px;color:#9e9e9e} .sec[open]>summary .hint:not(.always){display:none}
  .sec>div{display:flex;flex-direction:column;gap:6px;padding:2px 8px 9px}

@@ -70,8 +70,8 @@ Made on 16 Dec 2026 from the git tags, commits and release notes of this reposit
 - Video receiver errors: one short line in the terminal, the same one not again for 5 minutes, nothing in the HUD.
 - Session log `logs/uavmap.log`, new at each start, with the page's errors too.
 - Linux: `sh packaging/linux/2video_setup.sh` sets up a TP-Link card for video (also `check`, `undo`); the installer offers it.
-- Faster: the HUD and the graph draw only what changed; a waypoint edit on a 57 km route 490 -> 215 ms, same results.
-- Fixes: page 1 px too high, replay bar over the HUD, "Target 10.81 km" on two lines, all three TP-Link cards found for USB 3, a second uavmap is refused, aircraft asked less often while off.
+- Faster: the HUD and the graph draw only what changed; a waypoint edit on a 57 km route 490 -> 215 ms, same results. After an edit the page reuses the radio numbers of the rays that did not change: about 30% less on a long route.
+- Fixes: page 1 px too high, replay bar over the HUD, "Target 10.81 km" on two lines, all three TP-Link cards found for USB 3, a second uavmap is refused, aircraft asked less often while off, the Video receiver window off screen in a narrow window, folded section titles on two lines, the installer's count of saved missions, the flight panel outside the map after showing the left panel again.
 
 ### 0.599 (18 Dec 2026, PRs #114 to #121)
 

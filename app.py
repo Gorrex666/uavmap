@@ -472,7 +472,7 @@ class Handler(mwp_feed.Handler):
                 return self.reply(radio_feed.save_config_text(body.get("text"), body.get("mtime")))
             except (ValueError, TypeError, OSError) as e:
                 return self.reply({"error": str(e)[:300]}, 400)
-        if self.path == "/api/los_switch":   # the page's Line of sight box: [performance] line_of_sight
+        if self.path == "/api/los_switch":   # the page's Line of sight switch (Route check): [performance] line_of_sight
             try:
                 size = int(self.headers.get("Content-Length", 0))
                 body = json.loads(self.rfile.read(min(size, 1000)))
@@ -483,7 +483,7 @@ class Handler(mwp_feed.Handler):
                 return self.reply({"los_on": los_on()})
             except (ValueError, TypeError, OSError) as e:
                 return self.reply({"error": str(e)[:200]}, 400)
-        if self.path == "/api/recheck_delay":   # the page's Re-check box: [waypoints] recheck_delay_s
+        if self.path == "/api/recheck_delay":   # the page's Re-check (Route check): [waypoints] recheck_delay_s
             try:
                 size = int(self.headers.get("Content-Length", 0))
                 body = json.loads(self.rfile.read(min(size, 1000)))
@@ -494,7 +494,7 @@ class Handler(mwp_feed.Handler):
                 return self.reply({"recheck_delay_s": v})
             except (ValueError, TypeError, OSError) as e:
                 return self.reply({"error": str(e)[:200]}, 400)
-        if self.path == "/api/los_estimate":   # the line under Calculation precision
+        if self.path == "/api/los_estimate":   # the line under Precision (Route check)
             try:
                 size = int(self.headers.get("Content-Length", 0))
                 if size > 1_000_000:
@@ -1590,7 +1590,7 @@ EE = {"project": None, "problem": None}   # Earth Engine state, shown in the pag
 
 
 def areas_status():
-    """Downloaded areas (areas.py) for the Building data box."""
+    """Downloaded areas (areas.py) for the Building data section."""
     return {"areas": [dict(m, used=m.get("ground") == analysis.GROUND) for m in areas.metas()],
             "unfinished": areas.unfinished(), "job": areas.job(), "ground": analysis.GROUND, "max_km2": areas.MAX_KM2,
             "outlines": outlines.stamp(),

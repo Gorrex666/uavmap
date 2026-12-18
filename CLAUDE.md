@@ -226,7 +226,10 @@ All Python files except `app.py` (which starts the program and puts `lib/` on th
   must give the numbers of looking at every step (test/test_page_los.js).
   `Link` (0.587) = the radio numbers of one ray; `floor()` (lost below, full signal from) is worked out when asked for and stops
   when it cannot be above `bar` any more (`floorBins()` for the graph). `radioNow()` keeps links and obstacles until something
-  they depend on changes. `routeLine()`: the route on the map with few points. test/test_check_file.js.
+  they depend on changes. After a waypoint edit `linkMargins()` takes over the Link of a ray of the line of sight before
+  (`lastLinks`, `oldLinks()`, `takeOver()`, 0.600) when the key and the ray's end, plan, ground and step heights are the same: the
+  same numbers and floors (test/test_link_takeover.js); `beginDocument()` drops it. `askShapes()` asks all marks, `SHAPE_MARKS` at a
+  time, then redraws once. `routeLine()`: the route on the map with few points. test/test_check_file.js.
   Route line (0.588, the user's choice of four sketches): `SignalLine` draws itself on Leaflet's canvas; `signalMarks()`: whole = full
   signal, dashes with growing gaps = weak, dots = lost, all in screen pixels, each mark the worst of what it covers; the colour is only
   ever the buildings'. Legs flown twice are one line (`signalLegs()`), or their dashes would fill each other's gaps. Dashes mean the

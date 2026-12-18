@@ -249,7 +249,7 @@ SECTIONS = [
         ("enabled", "auto", "auto = the telemetry panel gets a video button when kp_live is found (kepyur_folder "
          "and program below). yes = always (a message says what is wrong). no = no button. The button starts "
          "kp_live, and the video shows in every telemetry panel; the button again stops it (so does closing "
-         "the app). Changes here are used at the next start."),
+         "the app). A change here shows or hides the button within a few seconds, no restart."),
         ("kepyur_folder", "~/kepyur", "The Kepyur folder (kp_live runs there). Linux: "
          "sh packaging/linux/2video_setup.sh builds kp_live there and sets up the card."),
         ("program", "build/desktop/kp_live", "kp_live, inside kepyur_folder (or a full path). Its messages go to "
