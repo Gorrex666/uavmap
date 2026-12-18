@@ -484,8 +484,7 @@ with kp_live.exe):
   - Windows: when the program is not where the settings say, the app looks for
     kp_live-avx2.exe (faster, used when it is there) or kp_live.exe (any 64-bit
     PC) next to it, in kepyur_folder, then the ones the installer brings (the
-    kepyur folder in the program folder), then in Downloads\kepyur and kepyur of the
-    user's folder. So the installed app needs no video settings: only the card's
+    kepyur folder in uavmap's program folder). So the installed app needs no video settings: only the card's
     WinUSB driver, once, with Zadig (kepyur\README.txt). Kepyur is GPL-2.0: its
     source link, patches and licences are in that folder too. Without AVX2 in the
     processor the app changes to kp_live.exe by itself. kp_live.exe switches the

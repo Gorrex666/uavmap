@@ -132,23 +132,24 @@ class VideoSettingsSaveTest(unittest.TestCase):
 
     def test_windows_looks_in_the_usual_places(self):
         with tempfile.TemporaryDirectory() as home, patch.object(video_feed, "WINDOWS", True), \
-                patch.dict(os.environ, {"HOME": home, "USERPROFILE": home}):
+                patch.dict(os.environ, {"HOME": home, "USERPROFILE": home}), \
+                patch.object(video_feed, "BUNDLED", Path(home) / "app" / "kepyur"):
             got = lambda **v: video_feed.program(values(**v))
-            dl = Path(home) / "Downloads" / "kepyur"
+            app = Path(home) / "app" / "kepyur"
             self.assertEqual(got(), Path(home) / "kepyur" / "build" / "desktop" / "kp_live.exe")   # nothing anywhere
+            dl = Path(home) / "Downloads" / "kepyur"   # not looked at (the user's choice)
             dl.mkdir(parents=True)
             (dl / "kp_live.exe").write_bytes(b"")
-            self.assertEqual(got(), dl / "kp_live.exe")   # the defaults find Downloads\kepyur
-            (dl / "kp_live-avx2.exe").write_bytes(b"")
-            self.assertEqual(got(), dl / "kp_live-avx2.exe")
+            self.assertEqual(got(), Path(home) / "kepyur" / "build" / "desktop" / "kp_live.exe")
+            app.mkdir(parents=True)
+            (app / "kp_live.exe").write_bytes(b"")
+            self.assertEqual(got(), app / "kp_live.exe")   # the installer's, with the default settings
+            (app / "kp_live-avx2.exe").write_bytes(b"")
+            self.assertEqual(got(), app / "kp_live-avx2.exe")
             with patch.object(video_feed, "NO_AVX2", True):
-                self.assertEqual(got(), dl / "kp_live.exe")
+                self.assertEqual(got(), app / "kp_live.exe")
                 self.assertEqual(got(program=str(dl / "kp_live-avx2.exe")), dl / "kp_live.exe")   # chosen by hand
-            self.assertEqual(got(program=str(dl / "kp_live-avx2.exe")), dl / "kp_live-avx2.exe")
-            with patch.object(video_feed, "BUNDLED", Path(home) / "app" / "kepyur"):   # the installer's
-                (Path(home) / "app" / "kepyur").mkdir(parents=True)
-                (Path(home) / "app" / "kepyur" / "kp_live.exe").write_bytes(b"")
-                self.assertEqual(got(), Path(home) / "app" / "kepyur" / "kp_live.exe")   # before Downloads
+            self.assertEqual(got(program=str(dl / "kp_live.exe")), dl / "kp_live.exe")
             own = Path(home) / "mine"
             own.mkdir()
             (own / "kp_live.exe").write_bytes(b"")
