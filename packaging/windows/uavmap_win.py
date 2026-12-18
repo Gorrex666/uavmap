@@ -120,7 +120,7 @@ def selftest():
     drawn = int((np.asarray(Image.open(io.BytesIO(png)).getchannel("A")) > 0).sum())
     assert h > 0 and drawn > 1000, (h, drawn)
     print(f"city data OK: tallest {h} m, tile with {drawn} building pixels")
-    # line of sight (0.5): the new ray engine gives the same buildings as shapely, numpy and OpenCL
+    # line of sight (0.5): the new ray engine gives the same buildings as shapely and numpy
     import fast
     import rays
     print("fast line of sight:", fast.note())
@@ -131,7 +131,7 @@ def selftest():
     ref = [c.ray_profile(home, {"lon": x, "lat": y}, 15)[0] for x, y in targets]
     for choice, threads in (("cpu", 1), ("cpu", 4), ("auto", 1)):
         st = {}
-        got = rays.profiles(c, home, targets, 15, choice, "", "double", st, threads=threads)
+        got = rays.profiles(c, home, targets, 15, choice, st, threads=threads)
         for (a, _), b in zip(got, ref):
             assert sorted(np.round(a[2], 2)) == sorted(np.round(b[2], 2)), (choice, "different buildings")
         print(f"rays OK on {st['device']}" + (f" ({st['note']})" if st.get("note") else ""))

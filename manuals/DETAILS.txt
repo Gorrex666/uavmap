@@ -276,7 +276,7 @@ The two grey lines on the graph (link lost, full signal) are exact down to 50 m
 below your planned altitude, and approximate below that
 ([performance] adaptive_alt_margin_m).
 
-It all runs on the processor. A graphics card: manuals/GRAPHICS_CARD.md
+It all runs on the processor.
 How the rays are placed: manuals/ADAPTIVE_RAYS.md
 
 

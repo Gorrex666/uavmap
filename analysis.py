@@ -13,7 +13,7 @@ rays on any route length (only a route too big for the work limit gets rays furt
 Custom stays. The old names (Low, Mid, High, Extreme) open Automatic. Inside the city data the ground comes
 from the local ground file (config.ini [earthengine] inside_city = local), so city flights
 need no Earth Engine. Rays are placed where the view from home changes (adaptive rays,
-manuals/ADAPTIVE_RAYS.md) and worked out by rays.py (numpy or OpenCL).
+manuals/ADAPTIVE_RAYS.md) and worked out by fast.c, else rays.py (numpy).
 """
 import collections
 import hashlib
@@ -1391,7 +1391,7 @@ def line_of_sight(text, fake=False, home=None, progress=None, alt_mode="auto", h
     parts, keys, reused = [], {}, {}
     if not fake:
         data_at_start = dataset_stamp()
-        ns = (data_at_start, bm, half_w, P["los_scale"], LOS_IGNORE_M, device, v["performance", "gpu_precision"],
+        ns = (data_at_start, bm, half_w, P["los_scale"], LOS_IGNORE_M, device, "double",
               point_key(h0))
         keys = {i: ns + (struct.pack("<2d", y, x),) for i, (x, y) in enumerate(zip(q.lon.tolist(), q.lat.tolist()))}
         reused = LOS_MEMO.get_many(keys)
@@ -1423,7 +1423,7 @@ def line_of_sight(text, fake=False, home=None, progress=None, alt_mode="auto", h
     t2 = time.time()
     workers = threads()
     stats, city_profs, outlines = {}, {}, None
-    L = fast.lib() if device in ("auto", "cpu") else None   # gpu, shapely: asked for in config.ini
+    L = fast.lib() if device in ("auto", "cpu") else None   # cpu (numpy), shapely: asked for in config.ini
     kx = 111320 * math.cos(math.radians(h0["lat"]))
     if CITY and len(todo):
         note("rays", 0, len(todo))
@@ -1439,7 +1439,7 @@ def line_of_sight(text, fake=False, home=None, progress=None, alt_mode="auto", h
             stats["device"] = "processor (shapely, as 0.45)"
         else:
             got = rays.profiles(CITY, h0, np.column_stack((q.lon[todo], q.lat[todo])), half_w,
-                                device, v["performance", "gpu_name"], v["performance", "gpu_precision"], stats,
+                                device, stats,
                                 threads=workers, tick=lambda: note("rays", 0, len(todo)))
             city_profs = dict(zip(todo.tolist(), got))
     elif L and len(todo):

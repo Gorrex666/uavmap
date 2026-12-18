@@ -10,7 +10,7 @@ import textwrap
 
 import adsb_feed
 
-MARK = "# uavmap settings (layout 15)."
+MARK = "# uavmap settings (layout 16)."
 
 # (section, one-line summary for the map of the file, [group of (key, default, note), ...])
 # A blank line separates the groups of a section.
@@ -31,17 +31,9 @@ SECTIONS = [
          "check (rays). no = route check only (buildings and ground along the route): faster; the page "
          "shows 'Line of sight: off' with a Calculate now button. The Line of sight box next to "
          "Calculation precision changes this. The next check uses it, no restart."),
-        ("ray_device", "auto", "Where the rays are worked out. auto = the processor with the fast library (since 0.580 the "
-         "fastest; every installer has it); without it an OpenCL graphics card if one works, else plain "
-         "processor maths (numpy). gpu = the graphics card (else the processor; the terminal says why). "
-         "cpu = the processor, no OpenCL. shapely = the method of 0.45 (slow; for comparison). "
-         "manuals/GRAPHICS_CARD.md."),
-        ("gpu_name", "", "With several OpenCL devices: part of the name of the one to use (like RTX or "
-         "Radeon). Empty = the first graphics card found."),
-        ("gpu_precision", "double", "Number size on the OpenCL device. double = 64-bit, the same results as "
-         "the processor. single = 32-bit, faster on gaming cards; can differ by a few metres for walls "
-         "running almost along the edge of the checked strip. A device without 64-bit uses single (the "
-         "terminal says so)."),
+        ("ray_device", "auto", "Where the rays are worked out. auto = the processor with the fast library (every "
+         "installer has it; without it plain processor maths, numpy). cpu = numpy only. shapely = the method of "
+         "0.45 (slow; for comparison)."),
         ("threads", "0", "Processor threads for the line of sight (finding the buildings along the rays and "
          "the height profiles). 0 = one per processor core, up to 8. 1 = one at a time, as before. 0-32."),
         ("ee_parallel", "4", "Earth Engine requests sent at the same time (line of sight outside the city "
@@ -307,7 +299,9 @@ RENAMED = {("adsb", "animation_fps"): ("map", "aircraft_icon_rate")}
 UPGRADED = {("adsb", "sources"): (("adsb.fi, airplanes.live", "adsb.fi, airplanes.live, adsb.lol",
                                    "adsb.fi, adsb.lol"),
                                   "adsb.fi, adsb.lol, opensky"),
-            ("debug", "trace"): ("yes", "no")}
+            ("debug", "trace"): ("yes", "no"),
+            ("performance", "ray_device"): ("gpu", "auto")}   # the graphics card option went in 0.599
+REMOVED = {("performance", "gpu_name"), ("performance", "gpu_precision")}   # 0.599: no graphics card
 
 
 def defaults():
@@ -389,7 +383,8 @@ def migrate(text):
             known = KNOWN[name.lower()]
             values.setdefault(name.lower(), {}).update((k.lower(), v) for k, v in items if k.lower() in known)
             extras.setdefault(name.lower(), []).extend(
-                (k, v) for k, v in items if k.lower() not in known and (name.lower(), k.lower()) not in RENAMED)
+                (k, v) for k, v in items if k.lower() not in known and (name.lower(), k.lower()) not in RENAMED
+                and (name.lower(), k.lower()) not in REMOVED)
         else:
             extra_sections.append((name, items))
     for (sec, key), (old, new) in UPGRADED.items():

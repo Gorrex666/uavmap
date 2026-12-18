@@ -65,7 +65,7 @@ step "2/6 Python environment in $DIR/.venv"
 python3 -m venv .venv
 .venv/bin/python -m pip install --upgrade pip
 # NumPy 2.4 and newer need SSE4.2 and POPCNT (processors from about 2009 on). Older ones
-# (Core 2, Athlon 64 X2...) get NumPy 2.3, also for PyOpenCL below.
+# (Core 2, Athlon 64 X2...) get NumPy 2.3,.
 case "$(uname -m)" in x86_64|amd64|i?86)
     if [ "$UAVMAP_LEGACY_CPU" = 1 ] || { [ -r /proc/cpuinfo ] && ! { grep -qw sse4_2 /proc/cpuinfo && grep -qw popcnt /proc/cpuinfo; }; }; then
         echo "numpy<2.4" > .venv/old-cpu-constraints.txt
@@ -74,8 +74,6 @@ case "$(uname -m)" in x86_64|amd64|i?86)
     fi ;;
 esac
 .venv/bin/python -m pip install earthengine-api shapely pyshp pillow numpy
-# optional: line of sight on a graphics card (NVIDIA, AMD, Intel) through OpenCL (manuals/GRAPHICS_CARD.md)
-.venv/bin/python -m pip install pyopencl || echo "PyOpenCL not installed: the line of sight uses the processor (fine)."
 
 step "3/6 Building data"
 if [ -n "$1" ] && [ -f "$1" ]; then
