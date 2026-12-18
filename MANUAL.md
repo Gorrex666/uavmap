@@ -22,6 +22,36 @@ Short, with pictures. Every detail is in [docs/DETAILS.txt](docs/DETAILS.txt).
 | **7** | Choose your radio |
 | **8** | Save the mission |
 
+## The left panel
+
+| | |
+|---|---|
+| <img src="docs/img/panel-1.png" width="320" alt="Left panel, top half, numbered"> | <img src="docs/img/panel-2.png" width="320" alt="Left panel, bottom half, numbered"> |
+
+Hover over a setting in the app: it says what it does.
+
+| Number | What it is |
+|---|---|
+| **1** | How fine the check is (Automatic is fine). **Line of sight**: the radio check, off = faster. **Re-check**: seconds to wait after a waypoint edit |
+| **2** | Open a `.mission` file. **Saved missions**: ones checked before, they open offline. **Clear all** removes them |
+| **3** | How the mission's heights are read: Auto (the file says), above home, or above the sea |
+| **4** | **Home m ASL**: home height above the sea. **Margin m**: how high above everything counts as clear |
+| **5** | Where home is: set it on the map, back to the file's (**Reset**), or the place the drone armed (**Follow UAV home**). **Approach scope**: the zoomed view near a waypoint |
+| **6** | How wrong the drone's GPS height can be. In flight the clearance turns orange this much sooner |
+| **7** | Which building data the check uses. GPS coordinates on the map. Open Buildings on the graph, to compare |
+| **8** | Your radio (for the line of sight) |
+| **9** | Where the telemetry comes from: radio on USB, over WiFi, or a recording. Also: send it on to mwp, and which arm sets home |
+| **10** | **Telemetry in its own window**, and the **Video receiver** settings (see FPV video) |
+| **11** | Building data of your city: import a file, or remove it |
+| **12** | Download an area for flying without internet (see Fly without internet) |
+| **13** | Which buildings the map shows, and the downloaded areas on the map |
+| **14** | All the settings (config.ini): change, **Save** |
+| **15** | A recorded demo flight, to try the app |
+| **16** | Save the mission (with your edits) as a `.mission` file |
+| **17** | Hide the panel |
+
+Under the telemetry box: the summary of the check (waypoints, length, the radio result).
+
 ## Check a mission
 
 Press **Choose File** and pick your mission. It is checked by itself.
