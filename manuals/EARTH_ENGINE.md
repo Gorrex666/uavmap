@@ -3,7 +3,7 @@
 The app uses Google Earth Engine to download building and ground heights for **new**
 missions. Missions already analyzed work without it (also offline).
 
-Since 0.5, inside the city building data Earth Engine is needed only **once**, to download the
+Inside the city building data Earth Engine is needed only **once**, to download the
 city's ground heights (`city_ground_fabdem.npz`). After that, missions inside the city are
 checked on your computer, also offline (`config.ini [earthengine] inside_city = local`). Earth
 Engine is still used for the parts of a route or line of sight outside the city data (sent in
@@ -11,6 +11,9 @@ parts of 200 rays, shown as "waiting for Earth Engine (part 3 / 12)"), and for e
 `inside_city = earthengine` (as before 0.5: Open Buildings is then also checked inside the city). Earth Engine needs a
 **Google Cloud project of your own**: the app doesn't come with one, and you can't use
 someone else's project unless its owner gives your Google account access.
+
+Inside a **downloaded area** (Building data > This mission's area > Download) Earth Engine is
+needed only for the download itself: checks there run on your computer, also offline.
 
 **1. Register a Cloud project for Earth Engine**
 
@@ -42,7 +45,7 @@ your PC. Older installs kept it in `project_id.txt`: the app moves it to `config
 
 ```sh
 .venv/bin/earthengine authenticate     # once; saved in ~/.config/earthengine, not in the app folder
-.venv/bin/python lib/ee_setup.py           # checks the project and every dataset the app uses
+.venv/bin/python lib/ee_setup.py       # checks the project and every dataset the app uses
 .venv/bin/python lib/ee_setup.py --at -32.95 -60.66   # ...also at your flying area (lat lon)
 ```
 

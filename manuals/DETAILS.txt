@@ -1,7 +1,7 @@
-UAVMAP: THE DETAILS
+UAVMAP: THE DETAILS (version 0.599)
 
-You do not need this to use the app. The manual is manuals/MANUAL.md (short, with
-pictures). Look here when you want to know exactly how something works.
+You do not need this to use the app. The manual is MANUAL.md, in this folder
+(short, with pictures). Look here when you want to know exactly how something works.
 
 Planning aid only, not collision avoidance. See 19, LIMITS.
 
@@ -59,7 +59,14 @@ Start options (./run_auto.sh OPTION, or uavmap.exe OPTION):
 
 2. WHERE THINGS ARE KEPT
 
-Linux: the app folder (~/uavmap). Windows: Start menu > uavmap data folder.
+The program (Linux: the app folder. Windows: uavmap.exe and its program folder):
+  app.py, run_auto.sh   start it (the icon runs run_auto.sh)
+  lib/                  the rest of the program, and the airport list
+  static/               the page        native/   the fast line of sight library
+  manuals/              this file, the manual and the others
+  demo/                 the demo flight
+
+Your data. Linux: the app folder (~/uavmap). Windows: Start menu > uavmap data folder.
 
   config.ini                your settings
   missions/                 checked missions, they open without internet
@@ -468,20 +475,32 @@ with kp_live.exe):
   - The camera button next to the arrow at the top of the panel starts the receiver;
     pressed again, it stops it. Closing the app stops it too. While it runs, the
     picture fills the flight display of every panel (the map's and the pop-out
-    window), with only the speed and altitude boxes and the vertical speed over it.
+    window), with only the speed and altitude numbers (a thin black outline, no
+    box) and the vertical speed bar over it. The panel keeps its size.
   - The button shows when kp_live is found: [video] kepyur_folder (~/kepyur) and
     program (build/desktop/kp_live). The app switches the card to USB 3 first if it
     came up on USB 2 (switch_usb3). kp_live's messages: logs/kp_live.log.
-  - Channel, quality (max, full, low, lowest = 40, 20, 10, 5 million samples a second;
-    40 only on USB 3, kp_live goes back to 20 if it cannot keep up),
-    colour or black and white, comb filter, light decoder, every Nth picture and
-    the most pictures a second for the page: [video] in config.ini, used at the
-    next start. Black and white sends a quarter of the data to the page, and
-    page_size = half (the default) another quarter. A hidden page or a folded
-    panel gets no pictures.
-  - Telemetry box > "Video receiver…" opens these settings beside the left panel:
-    Save writes them to config.ini, "Save and restart" uses them at once, Start /
-    Stop works like the camera button. A wrong value is refused, nothing is saved.
+  - Telemetry box > "Video receiver…" opens the settings beside the left panel.
+    Hover over one: a box beside the window says what it does. Save writes them to
+    config.ini [video], "Save and restart" uses them at once, Start / Stop works like
+    the camera button. A wrong value is refused, nothing is saved.
+      Channel (MHz)          your VTX's channel (A1 = 5865)
+      Quality                40, 20, 10 or 5 MS/s (million samples a second): more
+                             is sharper and uses more CPU. 40 only on USB 3 (kp_live
+                             goes back to 20 if it cannot keep up); 5 may not lock
+      Colour                 off = black and white, a quarter of the data
+      Colour stripe filter   removes colour stripes on edges (comb filter)
+      Fast decoder           less CPU, breaks up sooner with a weak signal
+      Level fix              steady brightness (DC repair); off = less CPU
+      Antennas               2 = both antennas of the card combined
+      Resolution             PAL 720x576, NTSC 720x484
+      Receiver FPS           pictures a second kp_live sends to uavmap (PAL 50, 25,
+                             16.7...). kp_live still decodes all of them; fewer =
+                             less work for uavmap and the browser
+      Panel FPS limit        the most pictures a second the panel draws
+      Size                   half (the default) = a quarter of the data, enough for
+                             the panel; full = sharper in a big window
+    A hidden page or a folded panel gets no pictures.
   - Windows: when the program is not where the settings say, the app looks for
     kp_live-avx2.exe (faster, used when it is there) or kp_live.exe (any 64-bit
     PC) next to it, in kepyur_folder, then the ones the installer brings (the
@@ -547,7 +566,7 @@ Most settings work at once, without a restart. An update never replaces it.
 
 The end of the file has a note on every setting, with its limits. The sections:
   [earthengine]    project ID, what is asked inside the city
-  [performance]    line of sight, threads, graphics card, adaptive rays
+  [performance]    line of sight, threads, adaptive rays
   [custom_preset]  the Custom precision
   [map]            what the map draws
   [waypoints]      heights in saved files, wait before a new check
@@ -556,6 +575,7 @@ The end of the file has a note on every setting, with its limits. The sections:
   [battery]        your battery
   [recording]      record flights or not
   [adsb]           aircraft
+  [video]          FPV video receiver (see 13)
   [debug]          trace = yes writes what the app does to logs/, to find a problem
 
 Save is refused if the text has a mistake, or if the file changed meanwhile: press

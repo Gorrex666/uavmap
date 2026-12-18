@@ -8,13 +8,13 @@ live on the map. Made for Buenos Aires; works in other places that have building
 
 ## What it does
 
-- **Checks the route** of an INAV / mwp `.mission` file: each leg is UNSAFE, CAUTION or OK.
+- **Checks the route** of an INAV / mwp `.mission` file: CLEAR, CAUTION, UNSAFE or INCOMPLETE, with the worst point of each leg.
 - **Radio link:** line of sight and estimated signal from home, along the whole route.
 - **Live telemetry** straight from an EdgeTX / ELRS radio, by USB or WiFi. It only listens.
-- **FPV video** in the telemetry panel: analog 5.8 GHz, with a Wi-Fi card as the receiver (Kepyur's kp_live).
+- **FPV video** in the telemetry panel: analog 5.8 GHz, with a Wi-Fi card as the receiver (Kepyur's kp_live, included in the Windows installer).
 - **Mission editor:** double-click the map to start a mission, drag the waypoints, save the file.
 - **Records your flights** and replays them.
-- **Works offline** for missions already checked.
+- **Works offline** for missions already checked, and for new ones inside the city data or a downloaded area.
 - **Shows aircraft nearby** (ADS-B). Information only, not for avoiding traffic.
 
 ## Install
@@ -53,6 +53,8 @@ No radio? Press **Load demo flight**, at the bottom of the left panel.
 - [All the details](manuals/DETAILS.txt)
 - [Building data for other cities](manuals/BUILDING_DATA.md)
 - [Field notebook](manuals/FIELD_INSTALL.txt)
+- [Earth Engine help](manuals/EARTH_ENGINE.md)
+- Everything is in the [manuals](manuals) folder
 
 ## Data and credits
 
