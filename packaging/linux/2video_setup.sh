@@ -100,6 +100,7 @@ build() {
     git checkout -q -f FETCH_HEAD
     git submodule --quiet update --init --force --depth 1 third_party/wifi-sdr
     git -C third_party/wifi-sdr submodule --quiet update --init --force --depth 1 external/devourer
+    git clean -fdq -- native   # files an older patch added (checkout leaves them, and the patch adds them again)
     git apply "$PATCH"
     # one job per processor thread, and no more than the memory allows (about 700 MB each)
     jobs=$(nproc 2>/dev/null || echo 1)

@@ -1,3 +1,280 @@
+diff --git a/native/dsp/demod.cpp b/native/dsp/demod.cpp
+index 7279646..7c2df65 100644
+--- a/native/dsp/demod.cpp
++++ b/native/dsp/demod.cpp
+@@ -145,6 +145,7 @@ void FrontEnd::demod(const cf *xs, size_t n, std::vector<float> &out) {
+         d[j] = atan2_bf(im, re) * k;
+       }
+       _prev = cf(yr[ny - 1], yi[ny - 1]);
++      if (_unwrap) _unwrap->run(d, yr, yi, ny, static_cast<float>(-_shift / 1e6));  // (5 MS/s; no channel filter there)
+       if (centre != 0)
+         for (int j = 0; j < ny; j++) d[j] += centre;
+     }
+diff --git a/native/dsp/picture_filters.cpp b/native/dsp/picture_filters.cpp
+index 8542d3e..c9561bb 100644
+--- a/native/dsp/picture_filters.cpp
++++ b/native/dsp/picture_filters.cpp
+@@ -9,8 +9,11 @@ namespace kp {
+ PictureFilters::PictureFilters(double fs, bool colour) : _fs(fs), _colour(colour) {
+   for (Biquad *b : {&_cl_r1, &_cl_i1}) b->design(1.2e6, fs, 0.54);
+   for (Biquad *b : {&_cl_r2, &_cl_i2}) b->design(1.2e6, fs, 1.31);
+-  _lp_luma.design(3.0e6, fs, 0.54);
+-  _lp_luma2.design(3.0e6, fs, 1.31);
++  // (below 7.5 MS/s, 3 MHz is past the half of the rate, where the design gives a filter that blows up: there the
++  // picture is cut at 0.4 of the rate instead)
++  const double luma = std::min(3.0e6, 0.4 * fs);
++  _lp_luma.design(luma, fs, 0.54);
++  _lp_luma2.design(luma, fs, 1.31);
+   _lp_sync.design(1.0e6, fs);
+   _sync_four.design(_lp_sync);
+ }
+@@ -18,7 +21,10 @@ PictureFilters::PictureFilters(double fs, bool colour) : _fs(fs), _colour(colour
+ void PictureFilters::set_std(const VideoStd &s) {
+   const double a = 2 * M_PI * s.fsc / _fs;
+   _lo_step = cf(static_cast<float>(std::cos(a)), static_cast<float>(std::sin(a)));
+-  _luma_notch.notch(s.fsc, _fs, 1.5);  // the subcarrier out of the picture (also the B/W herringbone)
++  // the subcarrier out of the picture (also the B/W herringbone); at a rate that cannot hold it (5 MS/s) there is
++  // none to take out, and the design would put the notch on the picture at fs - fsc: no notch
++  if (s.fsc < 0.45 * _fs) _luma_notch.notch(s.fsc, _fs, 1.5);
++  else _luma_notch = Biquad{};
+ }
+ 
+ std::optional<Burst> PictureFilters::burst(const SampleRings &R, double ls) const {
+diff --git a/native/dsp/unwrap.h b/native/dsp/unwrap.h
+new file mode 100644
+index 0000000..7a01818
+--- /dev/null
++++ b/native/dsp/unwrap.h
+@@ -0,0 +1,175 @@
++// uavmap: the discriminator's output unfolded at 5 MS/s (Unwrap).
++//
++// An FM discriminator reads the phase step from one sample to the next, so only within +-fs/2: at 5 MS/s +-2.5 MHz.
++// An analog VTX swings 4.3 to 6.7 MHz from sync tip to white (3.33 sync depths of 1.3 to 2.0 MHz), its sync tip 2.7 to
++// 4.3 MHz under its carrier. At 5 MS/s its tips come out 5 MHz too high, in the picture, and its whites 5 MHz too low,
++// at the sync: the decoder finds no sync where it is and sync where there is none, and never holds a lock. At 10 MS/s
++// and more the whole swing fits and nothing here runs.
++//
++// Each reading v (-2.5 .. 2.5 MHz from the stream's centre) stands for v, v - 5 or v + 5. Two things tell which:
++// - the adapter's own filter. At 5 MS/s the 8812BU streams a 5 MHz channel (wifi-sdr RxSettings::narrow), flat to
++//   +-2.4 MHz around the stream's centre and 17 to 20 dB down outside (wifi-sdr FINDINGS.md, "Narrowband widths").
++//   An FM carrier is as strong at every frequency, so a weak sample is outside the channel and a strong one inside.
++//   Near the edges it cannot tell: a reading just inside one edge is as weak as the one just outside the other,
++//   which folds onto it. (Only strong, -3 dB, against weak, -10 dB, is used: the filter's slopes and how far down it
++//   goes are not known well.)
++// - the picture: it moves less from one sample to the next than a fold (5 MHz) does.
++// - the transmitter: its swing keeps near its carrier.
++// All as costs, and the cheapest path through each chunk (Viterbi, three states): the strength's distance from
++// what the filter would give at that frequency, plus the size of each step. A lone reading far off both neighbours
++// (a sample crossing the channel's edge reads anything: the filter's own step; or an FM click) is then taken out by
++// the median of three, one sample (200 ns) late.
++#pragma once
++#include <algorithm>
++#include <cmath>
++#include <cstddef>
++#include <cstdint>
++#include <vector>
++
++namespace kp {
++
++class Unwrap {
++public:
++  explicit Unwrap(double fs) : _p(static_cast<float>(fs / 1e6)) {}
++  // Rates where a VTX's swing does not fit (below 7.5 MS/s).
++  static bool needed(double fs) { return fs < 7.5e6; }
++  // n readings d (MHz, from the mixer's 0) of the samples (r, q), in place. middle: the stream's centre (the middle
++  // of the adapter's channel) in the same MHz.
++  void run(float *d, const float *r, const float *q, size_t n, float middle) {
++    if (n == 0) return;
++    const float p = _p, inv_p = 1 / p;
++    _back.resize(n);
++    _y.resize(n);
++    _a.resize(n);
++    float *str = _a.data(), *y = _y.data();
++    for (size_t j = 0; j < n; j++) {
++      float v = d[j] - middle;
++      v -= p * static_cast<float>(static_cast<int>(v * inv_p + 8.5f) - 8);  // inside the channel: -p/2 .. p/2
++      y[j] = v;
++      str[j] = r[j] * r[j] + q[j] * q[j];
++    }
++    // (the strength inside the channel as it was at the start of the chunk: a chunk is 0.8 ms at most)
++    const float inv_ref = _ref > 0 ? 1 / _ref : 0.f;
++    for (size_t j0 = 0; j0 < n; j0 += kPiece) {  // (in pieces whose costs stay in the processor's nearest cache)
++      const size_t m = std::min(n - j0, static_cast<size_t>(kPiece));
++      const float *yp = y + j0, *sp = str + j0;
++      // First, sample by sample on their own (the compiler makes vectors of this): what each fold k of the reading
++      // costs by the strength and by its distance from the carrier (_e[k]), and what a step costs from fold i of the
++      // sample before to fold k of this one (_s[k - i + 2]).
++      _pv[0] = j0 ? y[j0 - 1] : _v;
++      std::copy(yp, yp + m - 1, _pv + 1);
++      for (int k = 0; k < kStates; k++) {
++        int32_t *e = _e[k];
++        for (size_t j = 0; j < m; j++) {
++          // how weak the sample is against the channel's strength: 0 at half of it (-3 dB) or more, 1 at a
++          // tenth (-10 dB) or less
++          const float weak = std::min(1.f, std::max(0.f, (0.5f - sp[j] * inv_ref) * 2.5f));
++          const float f = yp[j] + (k - 1) * p, t = outside(std::fabs(f), p);
++          const float beyond = std::max(0.f, std::fabs(f + middle) - kReach);  // (the carrier is the mixer's 0)
++          e[j] = static_cast<int32_t>(kQ * (kStrength * (weak + t * (1 - 2 * weak)) + kFar * beyond));
++        }
++      }
++      for (int s = 0; s < 5; s++) {
++        int32_t *st = _s[s];
++        const float off = (s - 2) * p;
++        for (size_t j = 0; j < m; j++) st[j] = static_cast<int32_t>(kQ * kStep * std::fabs(yp[j] - _pv[j] + off));
++      }
++      // Then the cheapest way to each fold of each sample, and where from (three folds, written out). No branches:
++      // which way is cheapest changes from sample to sample in noise. In whole numbers, which add and compare in
++      // one step each: the chain each sample waits on is that long. The costs are brought back down now and then.
++      int32_t c0 = _cost[0], c1 = _cost[1], c2 = _cost[2];
++      uint8_t *back = _back.data() + j0;
++      const int32_t *e0 = _e[0], *e1 = _e[1], *e2 = _e[2];
++      const int32_t *sm2 = _s[0], *sm1 = _s[1], *s0 = _s[2], *sp1 = _s[3], *sp2 = _s[4];
++      for (size_t j = 0; j < m; j++) {
++        // to fold k from fold i: c_i + e_k + s[k - i]
++        const int32_t a00 = c0 + (e0[j] + s0[j]), a01 = c1 + (e0[j] + sm1[j]), a02 = c2 + (e0[j] + sm2[j]);
++        const int32_t a10 = c0 + (e1[j] + sp1[j]), a11 = c1 + (e1[j] + s0[j]), a12 = c2 + (e1[j] + sm1[j]);
++        const int32_t a20 = c0 + (e2[j] + sp2[j]), a21 = c1 + (e2[j] + sp1[j]), a22 = c2 + (e2[j] + s0[j]);
++        const int32_t m0 = std::min(a00, a01), m1 = std::min(a10, a11), m2 = std::min(a20, a21);
++        const int b0 = a02 < m0 ? 2 : a01 < a00, b1 = a12 < m1 ? 2 : a11 < a10, b2 = a22 < m2 ? 2 : a21 < a20;
++        back[j] = static_cast<uint8_t>(b0 | b1 << 2 | b2 << 4);  // where each fold came from, two bits each
++        c0 = std::min(m0, a02), c1 = std::min(m1, a12), c2 = std::min(m2, a22);
++      }
++      const int32_t lo = std::min(c0, std::min(c1, c2));
++      _cost[0] = c0 - lo, _cost[1] = c1 - lo, _cost[2] = c2 - lo;
++    }
++    _v = y[n - 1];
++    // the strength inside the channel: per block, the mean of its samples over a quarter of the strongest of the
++    // block before (those inside: outside they are 10 to 20 dB weaker), whatever share of the block that is
++    for (size_t j = 0; j < n;) {
++      const size_t e = std::min(n, j + static_cast<size_t>(kBlock - _seen));
++      const float thr = 0.25f * _top;
++      float mx = _bmax, sum = 0, cnt = 0;
++      for (size_t i = j; i < e; i++) {
++        const float a = str[i];
++        mx = std::max(mx, a);
++        const float in = a > thr ? 1.f : 0.f;
++        sum += in * a;
++        cnt += in;
++      }
++      _bmax = mx, _sum += sum, _cnt += static_cast<int>(cnt);
++      _seen += static_cast<int>(e - j);
++      j = e;
++      if (_seen == kBlock) {
++        // (down slowly: a vertical interval, or a dark picture, may have all of a block outside the channel)
++        const float mean = _cnt > 0 ? _sum / _cnt : 0.f;
++        _ref += (mean - _ref) * (_ref <= 0 ? 1.f : mean > _ref ? kUp : kDown);
++        _top = _bmax;
++        _sum = 0, _cnt = 0, _seen = 0, _bmax = 0;
++      }
++    }
++    // back through the chunk from its cheapest end (a step back reads one byte whatever the fold: the chain it
++    // waits on is a shift)
++    int k = static_cast<int>(std::min_element(_cost, _cost + kStates) - _cost);
++    float *fold = str;  // (the strengths are done with)
++    for (size_t j = n; j-- > 0;) {
++      fold[j] = static_cast<float>(k - 1);
++      k = (_back[j] >> (2 * k)) & 3;
++    }
++    for (size_t j = 0; j < n; j++) y[j] += fold[j] * p + middle;
++    // the median of three, one sample late
++    if (n >= 2) {
++      d[0] = med3(_y2, _y1, y[0]);
++      d[1] = med3(_y1, y[0], y[1]);
++      for (size_t j = 2; j < n; j++) d[j] = med3(y[j - 2], y[j - 1], y[j]);
++      _y2 = y[n - 2], _y1 = y[n - 1];
++    } else {
++      d[0] = med3(_y2, _y1, y[0]);
++      _y2 = _y1, _y1 = y[0];
++    }
++  }
++
++private:
++  // How surely f MHz from the middle is outside the channel: 0 well inside (to kFlat of the half rate), 1 well
++  // outside (from kStop), in between on the filter's slopes, whose shape is not known well (and where a reading
++  // just inside and the one just outside the other edge are as weak): there the strength says little.
++  static float outside(float f, float p) {
++    const float h = 0.5f * p, a = kFlat * h, b = kStop * h;
++    return std::clamp((f - a) / (b - a), 0.f, 1.f);
++  }
++  static float med3(float a, float b, float c) { return std::max(std::min(a, b), std::min(std::max(a, b), c)); }
++  static constexpr float kFlat = 0.72f, kStop = 1.28f;  // 1.8 and 3.2 MHz at 5 MS/s
++  static constexpr float kStrength = 1.0f;   // cost of a sample as weak as outside where it should be inside ...
++  static constexpr float kStep = 0.4f;       // ... against a step of 1 MHz
++  static constexpr float kQ = 256;           // the costs' unit: 1 / kQ
++  // A VTX's swing keeps within kReach MHz of its carrier (its tip 2.7 to 4.3 under it; the picture's mean is the
++  // carrier): beyond, kFar a MHz. (Where the signal is all outside the channel, a vertical interval with the carrier
++  // under the channel's middle, the strength cannot tell above from below, and the steps are alike either way.)
++  static constexpr float kReach = 5.0f, kFar = 1.0f;
++  static constexpr int kBlock = 512;         // samples a step of the reference (102 us at 5 MS/s)
++  static constexpr float kUp = 0.1f, kDown = 0.01f;  // a block's share in the reference: up (1 ms), down (10 ms)
++  float _p, _v = 0, _y1 = 0, _y2 = 0, _ref = 0, _sum = 0, _top = 0, _bmax = 0;
++  // The folds a reading may stand for: v - p, v, v + p (the carrier is up to 4 MHz above the channel's middle,
++  // rules.h analog_centre, and its whites up to 3.5 MHz above it)
++  static constexpr int kStates = 3;
++  int32_t _cost[kStates] = {};
++  int _cnt = 0, _seen = 0;
++  std::vector<uint8_t> _back;
++  static constexpr int kPiece = 512;
++  std::vector<float> _y, _a;
++  float _pv[kPiece];
++  int32_t _e[3][kPiece], _s[5][kPiece];  // (in 1 / kQ)
++};
++
++}  // namespace kp
+diff --git a/native/dsp/video.cpp b/native/dsp/video.cpp
+index e367366..c682bf3 100644
+--- a/native/dsp/video.cpp
++++ b/native/dsp/video.cpp
+@@ -818,11 +818,14 @@ FrontEnd::FrontEnd(double fs_in, double shift_hz, FrameSink sink, const DecoderO
+   for (auto *v : {&_er, &_ei, &_cr, &_ci, &_yr, &_yi}) v->assign(kTab / 2 + 2 * kHb + 8, 0.f);
+   _dec = new Decoder(_fs_out, std::move(sink), o, _picture);
+   // (the filter goes by the hold's measure of the sync's noise: without the hold there is none)
+-  if (o.channel_filter && o.hold) _chan = new ChannelFilter(_fs_out, fs_in, shift_hz, o.channel_filter_in);
++  // (not at 5 MS/s, where the adapter's own channel is narrower than any it would make)
++  if (o.channel_filter && o.hold && !Unwrap::needed(_fs_out)) _chan = new ChannelFilter(_fs_out, fs_in, shift_hz, o.channel_filter_in);
++  if (Unwrap::needed(_fs_out)) _unwrap = new Unwrap(_fs_out);
+   set_shift(shift_hz);
+ }
+ 
+ FrontEnd::~FrontEnd() {
++  delete _unwrap;
+   delete _chan;
+   delete _dec;
+ }
+diff --git a/native/dsp/video.h b/native/dsp/video.h
+index a45087d..0857864 100644
+--- a/native/dsp/video.h
++++ b/native/dsp/video.h
+@@ -13,6 +13,7 @@
+ #include <functional>
+ #include <vector>
+ 
++#include "unwrap.h"
+ #include "video_std.h"
+ 
+ namespace kp {
+@@ -181,6 +182,7 @@ private:
+   void tune(double hz);
+   Decoder *_dec;
+   ChannelFilter *_chan = nullptr;  // the channel filter (channel_filter.h); null: none (DecoderOpts::channel_filter)
++  Unwrap *_unwrap = nullptr;       // 5 MS/s: the discriminator's folds undone (unwrap.h); null at 10 MS/s and more
+ };
+ 
+ }  // namespace kp
+diff --git a/native/radio/blind_spot_repair.cpp b/native/radio/blind_spot_repair.cpp
+index 2921267..3b7702d 100644
+--- a/native/radio/blind_spot_repair.cpp
++++ b/native/radio/blind_spot_repair.cpp
+@@ -8,7 +8,8 @@ namespace kp {
+ 
+ void BlindSpotRepair::bank(const Stream &s, int64_t t_ms, std::vector<cf> &a, std::vector<cf> *b) {
+   const bool on = _wanted.load(std::memory_order_relaxed) && _allowed.load(std::memory_order_relaxed) &&
+-                  std::fabs(s.shift_hz) < DcRestore::kNearHz;
++                  std::fabs(s.shift_hz) < DcRestore::kNearHz &&
++                  s.fs >= 7.5e6;  // (uavmap: not at 5 MS/s, where its steps are 4 times as long as made for: it lost the lock)
+   if (on != _on) {
+     _on = on;
+     for (auto &d : _path) d.reset(s.fs);
 diff --git a/native/radio/radio.cpp b/native/radio/radio.cpp
 index 0e86090..9fd867e 100644
 --- a/native/radio/radio.cpp
@@ -47,8 +324,34 @@ index 0e86090..9fd867e 100644
  
  namespace {
  constexpr double kStep = 20e6;  // analog scan: a hump up to ~13 MHz wide is fully inside some step's span
+diff --git a/native/radio/rules.cpp b/native/radio/rules.cpp
+index f96c5e1..2a5bcb9 100644
+--- a/native/radio/rules.cpp
++++ b/native/radio/rules.cpp
+@@ -39,6 +39,9 @@ bool drop_gone(std::vector<Pilot> &list, double resume_hz, int64_t scan_t0_ms) {
+ }
+ 
+ double analog_centre(double hz, double fs) {
++  // 5 MS/s (uavmap): the channel's centre at most 1 MHz above the carrier and less than 4 under it, so that the
++  // sync tip (2.7 to 4.3 MHz under the carrier) is never far outside the 5 MHz channel (dsp/unwrap.h)
++  if (fs < 7.5e6) return std::floor((hz + 1e6) / 5e6) * 5e6;
+   const double c0 = std::round(hz / 5e6) * 5e6;
+   if (fs < 40e6) return c0;
+   double best = c0, err = 1e18;
+diff --git a/native/radio/rules.h b/native/radio/rules.h
+index ab6156c..a2b1dd7 100644
+--- a/native/radio/rules.h
++++ b/native/radio/rules.h
+@@ -46,6 +46,7 @@ bool drop_gone(std::vector<Pilot> &list, double resume_hz, int64_t scan_t0_ms);
+ // the DC and inside the stream's flat band. At 20 MS/s: the nearest one. The stream ends 10 MHz from its centre and no
+ // place beside it serves every transmitter: one that clears a sync 1.2 MHz deep has the DC on the tip of one 2 MHz
+ // deep (recorded: channel_filter.cpp tip_reach).
++// At 5 MS/s (uavmap): the 5 MHz channel's centre 1 MHz above the carrier to 4 under it (the tip inside or near).
+ inline constexpr double kBeside40 = 6e6;
+ double analog_centre(double hz, double fs);
+ 
 diff --git a/native/radio/watch_analog.cpp b/native/radio/watch_analog.cpp
-index c70f7fa..a514758 100644
+index c70f7fa..034442c 100644
 --- a/native/radio/watch_analog.cpp
 +++ b/native/radio/watch_analog.cpp
 @@ -3,6 +3,7 @@
@@ -59,18 +362,37 @@ index c70f7fa..a514758 100644
  
  #include "log.h"
  #include "radio.h"
-@@ -175,7 +176,10 @@ void Radio::watch_analog(Bank &b) {
+@@ -175,7 +176,11 @@ void Radio::watch_analog(Bank &b) {
    if (std::fabs(b.centre_hz + b.shift_hz - req) > 1e3 || b.fs != wsdr::Receiver::rate_of(req_rate)) return;
    if (req_centre > 0 && b.centre_hz != req_centre) return;
    if (!_fe || b.fs != _fe_fs || b.shift_hz != _fe_shift) {
 -    _fe = std::make_shared<FrontEnd>(b.fs, b.shift_hz, [this](const Frame &f) { on_frame(f); }, DecoderOpts{},
 +    DecoderOpts dopts;
-+    dopts.colour = !std::getenv("KP_GREY");  // KP_GREY=1: black and white
++    // KP_GREY=1: black and white. (5 MS/s: always; the colour subcarrier is past half the rate)
++    dopts.colour = !std::getenv("KP_GREY") && b.fs >= 7.5e6;
 +    if (std::getenv("KP_LITE")) dopts.hold = false, dopts.channel_filter = false;  // KP_LITE=1: lighter decoder
 +    _fe = std::make_shared<FrontEnd>(b.fs, b.shift_hz, [this](const Frame &f) { on_frame(f); }, dopts,
                                       PictureOpts{.comb = _watch_comb.load(), .strips = _strips.load()});
      _fe_fs = b.fs;
      _fe_shift = b.shift_hz;
+diff --git a/native/tests/radio_unit.cpp b/native/tests/radio_unit.cpp
+index 5a2d7eb..6c45291 100644
+--- a/native/tests/radio_unit.cpp
++++ b/native/tests/radio_unit.cpp
+@@ -213,6 +213,13 @@ static void test_analog_gain() {
+ static void test_analog_centre() {
+   assert(analog_centre(5769e6, 40e6) == 5775e6);  // R4: 6 MHz under its centre
+   assert(analog_centre(5769e6, 20e6) == 5770e6);
++  assert(analog_centre(5865e6, 5e6) == 5865e6);  // 5 MS/s: 1 MHz above the carrier to 4 under it
++  assert(analog_centre(5658e6, 5e6) == 5655e6);  // R1: 3 under, not 2 above
++  assert(analog_centre(5769e6, 5e6) == 5770e6);
++  for (double hz = 5645e6; hz <= 5945e6; hz += 1e6) {
++    const double d = hz - analog_centre(hz, 5e6);
++    assert(d >= -1e6 && d < 4e6);
++  }
+   for (double hz = 5362e6; hz <= 5945e6; hz += 0.5e6) {
+     const double c = analog_centre(hz, 40e6), d = std::fabs(hz - c);
+     assert(std::fmod(c, 5e6) == 0 && d >= 4.5e6 && d <= 7.5e6);
 diff --git a/native/tools/kp_live.cpp b/native/tools/kp_live.cpp
 index 65ba99d..ecdea49 100644
 --- a/native/tools/kp_live.cpp
