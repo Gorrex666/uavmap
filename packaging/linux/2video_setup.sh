@@ -4,11 +4,12 @@
 #
 #   sh packaging/linux/2video_setup.sh          set it up (asks for your password once)
 #   sh packaging/linux/2video_setup.sh check    only look: what is ready and what is missing
+#   sh packaging/linux/2video_setup.sh update   build kp_live again if uavmap's changes to it are newer (no questions)
 #   sh packaging/linux/2video_setup.sh undo     the card is a normal Wi-Fi card again
 #
 # What it does:
 #   1. Builds Kepyur's kp_live (the receiver program) in ~/kepyur, for this computer's processor, with uavmap's
-#      changes (packaging/windows/kepyur/kepyur-windows.patch). Needs internet. Left alone if it is there already.
+#      changes (packaging/windows/kepyur/kepyur-windows.patch). Needs internet. Built again when that file changes.
 #   2. Gives you the card (a udev rule) and keeps Linux's own Wi-Fi driver off it: while that driver has the card,
 #      kp_live cannot. This is for every USB Wi-Fi card with this chip; other Wi-Fi is not touched.
 # The card then no longer works for Wi-Fi, until "undo". Other folder for Kepyur: KEPYUR_DIR=~/other sh ...
@@ -53,10 +54,12 @@ card_net() {   # the network name of the card while a Wi-Fi driver has it (wlx..
 card_node() { printf '/dev/bus/usb/%03d/%03d' "$(cat "$CARD/busnum")" "$(cat "$CARD/devnum")"; }
 kp_ready() { [ -x "$KP" ] && grep -aq KP_FRAME_H "$KP"; }   # it knows uavmap's settings
 built_from() { echo "$KEPYUR_COMMIT $(cksum < "$PATCH")"; }
+kp_current() { [ ! -f "$MARK" ] || [ "$(cat "$MARK")" = "$(built_from)" ]; }   # not made here: not ours to judge
 
 check() {   # what is ready; 0 = everything
     ok=0
-    if kp_ready; then echo "  OK       kp_live: $KP"
+    if kp_ready && ! kp_current; then echo "  OLD      kp_live was built for an older uavmap (at 5 MS/s: no picture). Build it again: sh $0"; ok=1
+    elif kp_ready; then echo "  OK       kp_live: $KP"
     elif [ -x "$KP" ]; then echo "  MISSING  $KP is there, but without uavmap's settings (quality, black and white...)"; ok=1
     else echo "  MISSING  kp_live ($KP)"; ok=1; fi
     if [ -f "$RULE" ] && [ -f "$NODRIVER" ]; then echo "  OK       the card is set up for video on this computer"
@@ -71,7 +74,7 @@ check() {   # what is ready; 0 = everything
 }
 
 build() {
-    if kp_ready && { [ ! -f "$MARK" ] || [ "$(cat "$MARK")" = "$(built_from)" ]; }; then echo "Already here: $KP"; return; fi
+    if kp_ready && kp_current; then echo "Already here: $KP"; return; fi
     if [ -e "$KEPYUR" ] && [ ! -f "$MARK" ] && [ -n "$(ls -A "$KEPYUR" 2>/dev/null)" ]; then
         echo "$KEPYUR is there already and this script did not make it, so it is left alone."
         echo "Its kp_live is missing, or does not know uavmap's settings. Rename that folder, or build in another one:"
@@ -164,7 +167,13 @@ check)
     check && echo "Ready: the camera button at the top of the flight panel starts the video."
     exit ;;
 ready)   # for 1install.sh: no output
-    kp_ready && [ -f "$RULE" ] && [ -f "$NODRIVER" ]
+    kp_ready && kp_current && [ -f "$RULE" ] && [ -f "$NODRIVER" ]
+    exit ;;
+update)   # for 1install.sh: a kp_live this script made, from an older patch, is built again; nothing else
+    if [ -f "$MARK" ] && ! kp_current; then
+        step "kp_live: uavmap's changes to it are newer, building it again"
+        build
+    fi
     exit ;;
 plugged)
     find_card

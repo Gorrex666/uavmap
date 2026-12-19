@@ -221,6 +221,7 @@ Most are in **All settings (config.ini)**, at the bottom of the left panel. Chan
 | No camera button | kp_live not found: **Video receiver…** > **Kepyur folder** and **Program**. Linux: `sh packaging/linux/2video_setup.sh check` |
 | Video: "permission denied" | Windows: give the card WinUSB with Zadig. Linux: `sh packaging/linux/2video_setup.sh`. Then unplug and plug it in |
 | Video: no picture, or snow | Channel in MHz must match the VTX; card in a blue USB 3 port |
+| Video black at 5 MS/s (Linux) | kp_live is from an older uavmap: `sh packaging/linux/2video_setup.sh` |
 | Video breaks up | Settings for a slow computer, above. Close other programs |
 
 Something else? Look in `logs/uavmap.log` (Windows: `%LOCALAPPDATA%\uavmap\logs`): written again at each start, it has everything the terminal shows and more (failed requests, page errors, what kp_live said). Video receiver errors show one short line in the terminal.

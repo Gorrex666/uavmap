@@ -130,7 +130,8 @@
     const st = $v('vpstate');
     st.textContent = s.starting ? 'Starting…' : s.running ? `Running: ${s.fps ?? 0} FPS` + (s.watchers ? '' : ' (no panel showing it)')
       : s.error ? s.error : s.found ? 'Stopped' : `kp_live not found: ${s.program}` + (s.setup ? `\nTo set it up, in the app folder: ${s.setup}` : '');
-    st.className = 'vpstate ' + (s.running ? 'on' : s.error || !s.found ? 'bad' : '');
+    if (s.old && s.found) st.textContent += '\n' + s.old;
+    st.className = 'vpstate ' + (s.running && !s.old ? 'on' : s.error || !s.found || s.old ? 'bad' : '');
     $v('vprun').textContent = s.running ? 'Stop' : 'Start';
     $v('vprestart').style.display = s.running ? '' : 'none';
     if (s.warnings && s.warnings.length) say(s.warnings.join('\n'), true);
