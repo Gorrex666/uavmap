@@ -51,7 +51,10 @@ FPV video on Linux, once, with the card plugged in (see 13):
   sh packaging/linux/2video_setup.sh          set it up (asks for your password)
   sh packaging/linux/2video_setup.sh check    what is ready and what is missing
   sh packaging/linux/2video_setup.sh undo     the card is a normal Wi-Fi card again
-The installer offers it too (step 6/7).
+  sh packaging/linux/2video_setup.sh update   build kp_live again if this uavmap has newer changes to it
+The installer offers it too (step 6/7), and after an update it builds kp_live again
+by itself. A kp_live from an older uavmap gives no picture at 5 MS/s: the terminal
+and Video receiver… say so.
 
 Start options (./run.sh OPTION, or uavmap.exe OPTION):
   --source usb | udp | replay   where telemetry comes from

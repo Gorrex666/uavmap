@@ -19,6 +19,7 @@ Settings: config.ini [video] (config_layout.py; read through los_settings.py). T
 KP_GREY, KP_RATE, KP_EVERY, KP_FRAME_H, KP_LITE and KP_COMB are environment variables of the user's
 patched kp_live; an unpatched one ignores them. Listen only: nothing is sent to the aircraft.
 """
+import functools
 import json
 import os
 import re
@@ -43,6 +44,9 @@ MAGIC_STATUS = b"UMS1"
 RATES = {"max": "1", "full": None, "low": "3", "lowest": "4"}   # quality -> KP_RATE (1 = 40 MS/s, 2 = 20, 3 = 10, 4 = 5)
 LOG = DATA / "logs" / "kp_live.log"
 SETUP = "sh packaging/linux/2video_setup.sh"   # Linux: makes kp_live and gives this user the card
+PATCH = APP / "packaging" / "windows" / "kepyur" / "kepyur-windows.patch"   # what SETUP builds kp_live with
+OLD = f"kp_live was built for an older uavmap (at 5 MS/s: no picture). Build it again, in the app folder: {SETUP}"
+MADE = ".made-by-uavmap"   # in the Kepyur folder SETUP made: "<Kepyur commit> <cksum of PATCH>"
 CARDS = {("2357", "0115"), ("2357", "012d"), ("2357", "0138"), ("0bda", "b812")}   # USB IDs kp_live knows (RTL8812BU)
 SAME_S = 300   # the same failure again within this time: only in the log
 
@@ -129,6 +133,48 @@ def command(s=None):
     return argv, env, Path(os.path.expanduser(s["kepyur_folder"]))
 
 
+def _crc_table():
+    t = []
+    for i in range(256):
+        c = i << 24
+        for _ in range(8):
+            c = ((c << 1) ^ 0x04C11DB7 if c & 0x80000000 else c << 1) & 0xFFFFFFFF
+        t.append(c)
+    return t
+
+
+CRC = _crc_table()
+
+
+def cksum(data):
+    """What the POSIX cksum command prints for these bytes, without the file name: "CRC SIZE"."""
+    crc = 0
+    for b in bytes(data) + len(data).to_bytes(8, "little").rstrip(b"\0"):
+        crc = ((crc << 8) & 0xFFFFFFFF) ^ CRC[(crc >> 24) ^ b]
+    return f"{crc ^ 0xFFFFFFFF} {len(data)}"
+
+
+@functools.lru_cache(maxsize=4)
+def _patch_sum(stamp):
+    return cksum(PATCH.read_bytes()).split()
+
+
+def outdated(s=None):
+    """Linux: kp_live was built by SETUP from an older PATCH (or the build did not finish), so it lacks uavmap's
+    newer changes (before 0.600: no picture at 5 MS/s). SETUP builds it again. False when it is not SETUP's."""
+    if WINDOWS:
+        return False
+    s = s or settings()
+    folder = Path(os.path.expanduser(s["kepyur_folder"]))
+    try:
+        program(s).relative_to(folder)
+        made = (folder / MADE).read_text().split()
+        st = PATCH.stat()
+        return made[1:] != _patch_sum((st.st_mtime_ns, st.st_size))
+    except (OSError, ValueError):
+        return False
+
+
 def available(s=None):
     """Whether the panel shows its video button: [video] enabled, auto = when kp_live is there."""
     s = s or settings()
@@ -194,6 +240,7 @@ class Video:
         self.error = None
         self.fps = None
         self.said = None, 0.0  # the last failure in the terminal, and when it came last
+        self.told_old = False  # outdated() said in the terminal (once a run)
         self._times = []
         self.radio = None      # (number, packet for the page) of kp_live's last status, None before the first
         self.radio_n = 0       # grows with every status, never goes back (the pages compare it)
@@ -209,6 +256,9 @@ class Video:
         if not program(s).is_file():
             return self._failed(f"kp_live not found ({program(s)})" + ("" if WINDOWS else f". To set it up: {SETUP}"))
         self.error = None
+        if outdated(s) and not self.told_old:
+            self.told_old = True
+            print(f"Video receiver: {OLD}")
         self.on = mark = object()
         threading.Thread(target=self._run, args=(mark, s, size), daemon=True, name="kp_live").start()
 
@@ -402,7 +452,7 @@ class Video:
                     "fps": self.fps if running else None, "pictures": self.number if running else 0,
                     "size": s["picture_size"], "colour": s["colour"], "quality": s["quality"],
                     "max_fps": s["max_fps"], "error": None if running else self.error,
-                    "program": str(prog), "found": prog.is_file(), "windows": WINDOWS, "setup": None if WINDOWS else SETUP,
+                    "program": str(prog), "found": prog.is_file(), "old": OLD if outdated(s) else None, "windows": WINDOWS, "setup": None if WINDOWS else SETUP,
                     "settings": s, "warnings": [w for w in los_settings.get()[1] if w.startswith("[video]")]}
 
 

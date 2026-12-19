@@ -111,6 +111,7 @@ sh packaging/linux/install_launcher.sh
 step "6/7 FPV video (optional)"
 # a Realtek USB Wi-Fi card as the receiver of the drone's analog video: 2video_setup.sh, also on its own
 VIDEO=packaging/linux/2video_setup.sh
+sh $VIDEO update || echo "kp_live could not be built again (the video at 5 MS/s needs it). Try: sh $VIDEO"
 if sh $VIDEO ready; then echo "Ready. (Check it: sh $VIDEO check)"
 elif [ -z "$SKIP_VIDEO" ] && [ -t 0 ]; then
     echo "A TP-Link Archer T4U v3, T3U or T3U Plus (or another card with the RTL8812BU chip) can receive the"

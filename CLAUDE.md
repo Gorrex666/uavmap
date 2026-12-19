@@ -13,7 +13,9 @@ new details go here), FIELD_INSTALL.txt, EARTH_ENGINE.md, BUILDING_DATA.md, ADAP
 
 - Install from nothing (users): `wget -qO- https://raw.githubusercontent.com/Gorrex666/uavmap/main/packaging/linux/1install.sh | sh`
   (clones or updates ~/uavmap, then runs it; `packaging/linux/1install.sh`: keep it working both piped and inside a folder; it finds the app two folders up. `1pack.sh`, `install_launcher.sh` and the CI's `check-install.sh` are there too; `2video_setup.sh` (0.600: setup, `check`,
-  `undo`; builds kp_live in ~/kepyur and gives the user the RTL8812BU card; offered by 1install.sh step 6/7; test/test_video_setup.py).
+  `undo`, `update`; builds kp_live in ~/kepyur and gives the user the RTL8812BU card; offered by 1install.sh step 6/7, which first runs
+  `update`: a kp_live it made from an older patch (`.made-by-uavmap` = commit + cksum of the patch) is built again; the app says so too,
+  `video_feed.outdated()`; test/test_video_setup.py).
   The Earth Engine project ID lives in `config.ini [earthengine] project`, picked up without restart.
 - Setup: `python3 -m venv .venv && .venv/bin/pip install earthengine-api shapely pyshp pillow numpy`
 - No accounts, no radio: `.venv/bin/python app.py --fake-obstacles --demo`, then open http://127.0.0.1:8766
@@ -219,7 +221,8 @@ All Python files except `app.py` (which starts the program and puts `lib/` on th
   unfolds the readings (the card's 5 MHz channel makes samples outside it weak; Viterbi over three folds); at 5 MS/s
   the chip's centre is 1 MHz above the carrier to 4 under it (`rules.cpp analog_centre`), no DC repair, no colour.
   `test/fake_vtx.py` makes a VTX as the card streams it, for Kepyur's kp_replay. After a patch change: rebuild both .exe
-  (MinGW-w64 GCC 13, packaging/windows/kepyur/README.txt) and run 2video_setup.sh again on Linux.
+  (MinGW-w64 GCC 13, packaging/windows/kepyur/README.txt) and run 2video_setup.sh again on Linux
+  (1install.sh does it by itself after an update).
 - `trace_log.py`: optional freeze/bug tracing to `logs/` (`config.ini [debug] trace`)
 - `session_log.py` (0.600): `logs/uavmap.log`, written again at each start (`start()` only after the port is taken: a
   second uavmap is refused before it touches any file). Everything printed (stderr marked ERROR), failed requests,

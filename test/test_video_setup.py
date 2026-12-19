@@ -101,6 +101,40 @@ class VideoSetupTest(unittest.TestCase):
         self.assertEqual([p.name for p in mine.parent.iterdir()], ["notes.txt"])
         self.assertFalse(self.rule.exists())
 
+    def made(self, text):
+        mark = self.dir / "home/kepyur/.made-by-uavmap"
+        mark.parent.mkdir(parents=True, exist_ok=True)
+        mark.write_text(text + "\n")
+
+    def test_an_older_kp_live_is_built_again(self):
+        """An update brings a newer patch: kp_live made from the older one is not "ready" (1install.sh rebuilds it),
+        and the app says so. The script and the app agree on the patch's checksum."""
+        self.kp_live()
+        self.made("aa1d4ef9c52c40589cb1e29ce98d954dcafedbb0 123 456")
+        for f in (self.rule, self.nodriver):
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_text("")
+        self.assertEqual(self.run_it("ready")[0], 1)
+        code, out = self.run_it("check")
+        self.assertEqual(code, 1)
+        self.assertIn("OLD      kp_live was built for an older uavmap", out)
+        s = {"program": "build/desktop/kp_live", "kepyur_folder": str(self.dir / "home/kepyur")}
+        self.assertTrue(video_feed.outdated(s))
+        now = subprocess.run(["cksum"], stdin=open(video_feed.PATCH, "rb"), capture_output=True, text=True).stdout.split()
+        self.assertEqual(video_feed.cksum(video_feed.PATCH.read_bytes()).split(), now)
+        self.made("aa1d4ef9c52c40589cb1e29ce98d954dcafedbb0 " + " ".join(now))
+        self.assertEqual(self.run_it("ready")[0], 0)
+        self.assertIn("OK       kp_live", self.run_it("check")[1])
+        self.assertFalse(video_feed.outdated(s))
+        code, out = self.run_it("update")
+        self.assertEqual((code, out), (0, ""))
+        self.made("not finished")   # a stopped build
+        self.assertTrue(video_feed.outdated(s))
+        self.assertFalse(video_feed.outdated({**s, "program": "/elsewhere/kp_live"}))   # not the script's kp_live
+        (self.dir / "home/kepyur/.made-by-uavmap").unlink()   # a Kepyur folder of yours: not judged
+        self.assertFalse(video_feed.outdated(s))
+        self.assertEqual(self.run_it("ready")[0], 0)
+
     def test_wrong_option_shows_the_help(self):
         code, out = self.run_it("--what")
         self.assertEqual(code, 2)
