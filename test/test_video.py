@@ -279,6 +279,68 @@ class VideoStreamTest(unittest.TestCase):
             self.assertIn("kp_live not found", v.status()["error"])
 
 
+class VideoSignalTest(unittest.TestCase):
+    """kp_live's status (a line of JSON once a second on its standard error) to the page: the signal bar and stats."""
+    LINE = ('{"open":true,"dsp_load":0.43,"dropped":0,"decode_dropped":211,"gain_db":15,"ant_active":0,'
+            '"watch":{"mhz":5865,"name":"A1","locked":true,"fps":46.9,"latency_ms":17,"picture":"ok"},'
+            '"ant_snr_db":[14.2,nan],"snr_db":17,"pilots":[]}')
+
+    def test_what_the_page_gets(self):
+        st = video_feed.radio_status(video_feed.parse_status(self.LINE.encode()))   # nan: C++ writes it as it is
+        self.assertEqual(st, {"locked": True, "poor": False, "snr": [14.2, None], "active": 0, "fps": 46.9,
+                              "lat": 17, "cpu": 0.43, "drop": [0, 211]})
+
+    def test_one_antenna_and_no_lock(self):
+        st = video_feed.radio_status({"snr_db": 3, "watch": {"locked": False, "fps": 0, "picture": "ok"}})
+        self.assertEqual((st["locked"], st["snr"], st["fps"]), (False, [3], 0))
+        self.assertEqual(video_feed.radio_status({})["snr"], [])   # not watching: no numbers, no error
+
+    def test_a_cut_line_is_not_a_status(self):
+        with self.assertRaises(ValueError):
+            video_feed.parse_status(b'{"open":true,"wat')
+
+    def test_the_stream_carries_the_signal_also_without_pictures(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        s = values(program=str(FAKE), kepyur_folder=tmp.name, picture_size="64x48", switch_usb3=False)
+        log = Path(tmp.name) / "kp_live.log"
+        for p in (patch.object(video_feed, "settings", lambda: s), patch.object(video_feed, "LOG", log)):
+            p.start()
+            self.addCleanup(p.stop)
+        v = video_feed.Video()
+        self.addCleanup(v.stop)
+        with patch.object(video_feed, "VIDEO", v):
+            v.start()
+            out = io.BytesIO()
+            handler = type("H", (), {"wfile": out, "send_response": lambda *a: None, "send_header": lambda *a: None,
+                                     "end_headers": lambda *a: None})()
+            import threading
+            t = threading.Thread(target=video_feed.serve, args=(handler,), daemon=True)
+            t.start()
+            time.sleep(2.6)   # the fake says its status once a second
+            v.stop()
+            t.join(5)
+        data, i, statuses, pictures = out.getvalue(), 0, [], 0
+        while i < len(data):
+            magic, w, h, bpp, _, _, n = video_feed.HEADER.unpack_from(data, i)
+            if magic == video_feed.MAGIC_STATUS:
+                statuses.append(__import__("json").loads(data[i + 16:i + 16 + n]))
+                i += 16 + n
+            else:
+                self.assertEqual(magic, video_feed.MAGIC)
+                pictures += 1
+                i += 16 + w * h * bpp
+        self.assertGreaterEqual(len(statuses), 2)
+        self.assertGreater(pictures, 10)
+        self.assertEqual(statuses[0]["snr"], [34])
+        self.assertTrue(statuses[0]["locked"])
+        self.assertIn('"watch"', log.read_text())   # the log still has what kp_live said
+
+    def test_no_status_before_kp_live_says_one(self):
+        v = video_feed.Video()
+        self.assertEqual(v.radio_now(), (0, None))
+
+
 class VideoMessagesTest(unittest.TestCase):
     """The terminal: one short line per failure, the same one again only in the log; the page gets no long text."""
     def setUp(self):

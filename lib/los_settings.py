@@ -56,6 +56,7 @@ RANGES = {
     ("video", "extra_options"): ("text", None, None),
     ("video", "switch_usb3"): ("yesno", None, None),
     ("video", "raw_io"): ("yesno", None, None),
+    ("video", "stats"): ("yesno", None, None),
 }
 YES = {"yes": True, "on": True, "true": True, "1": True, "no": False, "off": False, "false": False, "0": False}
 

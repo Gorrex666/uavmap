@@ -7,7 +7,10 @@ go to the page as they are, without packing: on this computer that costs less th
   GET /api/video          settings the page needs, and what kp_live is doing
   POST /api/video         {"on": true} starts kp_live, {"on": false} stops it
   GET /video/stream       the pictures: per picture a 16-byte header (HEADER) then the pixels,
-                          1 byte a pixel (black and white) or 4 (r, g, b, 0); at most max_fps a second
+                          1 byte a pixel (black and white) or 4 (r, g, b, 0); at most max_fps a second.
+                          Between them kp_live's signal (radio_status()), when a new one comes (once a second, also
+                          without a lock, when no pictures come): a header with MAGIC_STATUS and the length of the
+                          JSON in place of the picture number, then the JSON
 
 When it fails, the terminal gets one short line (cause(); the same one again only after SAME_S), the page only
 the state (the flight panel shows no error text, the user's choice); what kp_live said goes to the session log.
@@ -16,7 +19,9 @@ Settings: config.ini [video] (config_layout.py; read through los_settings.py). T
 KP_GREY, KP_RATE, KP_EVERY, KP_FRAME_H, KP_LITE and KP_COMB are environment variables of the user's
 patched kp_live; an unpatched one ignores them. Listen only: nothing is sent to the aircraft.
 """
+import json
 import os
+import re
 import shlex
 import signal
 import struct
@@ -34,6 +39,7 @@ import numpy as np
 
 HEADER = struct.Struct("<4sHHBBHI")   # 16 bytes: b"UMV1", width, height, bytes a pixel, 0, 0, picture number
 MAGIC = b"UMV1"
+MAGIC_STATUS = b"UMS1"
 RATES = {"max": "1", "full": None, "low": "3", "lowest": "4"}   # quality -> KP_RATE (1 = 40 MS/s, 2 = 20, 3 = 10, 4 = 5)
 LOG = DATA / "logs" / "kp_live.log"
 SETUP = "sh packaging/linux/2video_setup.sh"   # Linux: makes kp_live and gives this user the card
@@ -189,13 +195,15 @@ class Video:
         self.fps = None
         self.said = None, 0.0  # the last failure in the terminal, and when it came last
         self._times = []
+        self.radio = None      # (number, packet for the page) of kp_live's last status, None before the first
+        self.radio_n = 0       # grows with every status, never goes back (the pages compare it)
 
     # ---- the kp_live process -----------------------------------------------------------------
     def _start(self):
         """Under the lock. Only what takes no time: the rest is done by _run(), so pages are answered meanwhile."""
         s = settings()
         size = size_of(s["picture_size"])
-        self.number, self.frame, self.fps, self._times = 0, None, None, []
+        self.number, self.frame, self.fps, self._times, self.radio = 0, None, None, [], None
         if not size:
             return self._failed(f"picture size {s['picture_size']}: use width x height, like 720x576")
         if not program(s).is_file():
@@ -207,7 +215,7 @@ class Video:
     def _failed(self, why, log=""):
         """Under the lock: kp_live is not running any more, and nobody asked it to stop."""
         what = "stopped" if self.number else "did not start"
-        self.on = self.proc = self.frame = None
+        self.on = self.proc = self.frame = self.radio = None
         self.error = why
         if log:
             session_log.error("kp_live said:\n" + log)
@@ -225,7 +233,9 @@ class Video:
             with self.launch:
                 proc = self._open(mark, s)
             if proc:
-                self._read(mark, proc, size, not s["colour"], s["page_size"] == "half", int(s["channel_mhz"]))
+                errs = threading.Thread(target=self._errors, args=(mark, proc), daemon=True, name="kp_live errors")
+                errs.start()
+                self._read(mark, proc, size, not s["colour"], s["page_size"] == "half", int(s["channel_mhz"]), errs)
         except (OSError, ValueError) as e:   # ValueError: command()
             with self.lock:
                 if self.on is mark:
@@ -252,10 +262,11 @@ class Video:
                     return None
                 proc = self.proc = subprocess.Popen(
                     argv, cwd=folder if folder.is_dir() else None, env=env,
-                    stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=log,
+                    stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                     bufsize=0, start_new_session=not WINDOWS,
                     creationflags=subprocess.CREATE_NO_WINDOW if WINDOWS else 0)
-                # if the app is killed, kp_live's next picture finds the pipe closed and it ends (SIGPIPE)
+                # if the app is killed, kp_live's next picture finds the pipe closed and it ends (SIGPIPE);
+                # its standard error: _errors()
         try:   # Linux: a 1 MB pipe, so kp_live waits less for this side to take its picture
             import fcntl
             fcntl.fcntl(proc.stdout.fileno(), 1031, 1 << 20)   # F_SETPIPE_SZ
@@ -263,7 +274,26 @@ class Video:
             pass
         return proc
 
-    def _read(self, mark, proc, size, grey, half, mhz):
+    def _errors(self, mark, proc):
+        """kp_live's standard error: into its log, as it says it; its status (a line of JSON once a second) also
+        kept for the pages (radio_status())."""
+        with open(LOG, "ab") as log:
+            for line in iter(proc.stderr.readline, b""):
+                log.write(line)
+                log.flush()   # read at once when it fails (last_lines())
+                if not line.startswith(b"{"):
+                    continue
+                try:
+                    body = json.dumps(radio_status(parse_status(line)), separators=(",", ":")).encode()
+                except (ValueError, TypeError, AttributeError):
+                    continue   # cut, or another program's: not a status
+                with self.lock:
+                    if self.on is mark:
+                        self.radio_n += 1
+                        self.radio = self.radio_n, HEADER.pack(MAGIC_STATUS, 0, 0, 0, 0, 0, len(body)) + body
+        proc.stderr.close()
+
+    def _read(self, mark, proc, size, grey, half, mhz, errs):
         w, h = size
         n = w * h * 4
         buf = bytearray(n)
@@ -296,6 +326,7 @@ class Video:
                 self.lock.notify_all()
         code = proc.wait()
         proc.stdout.close()
+        errs.join(5)   # its last words in the log
         global NO_AVX2
         with self.lock:
             if self.on is not mark:
@@ -310,7 +341,7 @@ class Video:
 
     def _stop(self, wait=False):
         was, proc = self.on and self.number, self.proc
-        self.on = self.proc = self.frame = None
+        self.on = self.proc = self.frame = self.radio = None
         self.lock.notify_all()
         if was:
             print("Video receiver off")
@@ -358,6 +389,10 @@ class Video:
                 return None
             return (self.number,) + self.frame
 
+    def radio_now(self):
+        """(number, packet) of kp_live's last status, or (0, None)."""
+        return self.radio or (0, None)
+
     def status(self):
         s = settings()
         prog = program(s)
@@ -369,6 +404,33 @@ class Video:
                     "max_fps": s["max_fps"], "error": None if running else self.error,
                     "program": str(prog), "found": prog.is_file(), "windows": WINDOWS, "setup": None if WINDOWS else SETUP,
                     "settings": s, "warnings": [w for w in los_settings.get()[1] if w.startswith("[video]")]}
+
+
+def parse_status(line):
+    """One status line of kp_live. Its numbers are written by C++, which writes nan and inf as they are (not JSON):
+    those become null."""
+    text = line.decode("utf-8", "replace") if isinstance(line, bytes) else line
+    return json.loads(re.sub(r"(?<=[:,\[])\s*-?(?:nan|inf)\b", "null", text, flags=re.I))
+
+
+def number(x):
+    return x if isinstance(x, (int, float)) and not isinstance(x, bool) else None
+
+
+def radio_status(st):
+    """What the pages show of a kp_live status: the signal bar and the video window's stats box.
+
+    snr = signal over noise of the video carrier, dB, per antenna (one with one antenna; None = not known), active =
+    the antenna receiving now ("best"), fps and lat (ms) of the picture, cpu = how busy the demodulator was
+    (0 to 1), drop = data thrown away since the start (USB, decoder). Kepyur's own app shows the same (readout.js)."""
+    w = st.get("watch") if isinstance(st.get("watch"), dict) else {}
+    snr = st.get("ant_snr_db")
+    if not isinstance(snr, list) or not snr:
+        snr = [st["snr_db"]] if "snr_db" in st else []
+    return {"locked": w.get("locked") is True, "poor": w.get("picture") == "poor",
+            "snr": [round(x, 1) if number(x) is not None else None for x in snr],
+            "active": number(st.get("ant_active")), "fps": number(w.get("fps")), "lat": number(w.get("latency_ms")),
+            "cpu": number(st.get("dsp_load")), "drop": [number(st.get("dropped")), number(st.get("decode_dropped"))]}
 
 
 def shrink(buf, w, h, grey, half):
@@ -489,14 +551,19 @@ def serve(handler):
     handler.send_header("Cache-Control", "no-store")
     handler.end_headers()
     VIDEO.watch()
-    seen, sent = 0, 0.0
+    seen, sent, told = 0, 0.0, 0
     gap = 1 / max(1, settings()["max_fps"])
     try:
         while True:
             wait = sent + gap - time.monotonic()
             if wait > 0:
                 time.sleep(wait)   # then the newest picture: older ones are skipped
-            f = VIDEO.next_frame(seen)
+            f = VIDEO.next_frame(seen, timeout=0.5)
+            n, radio = VIDEO.radio_now()
+            if radio and n != told:   # the signal: also while no pictures come (no lock)
+                told = n
+                handler.wfile.write(radio)
+                handler.wfile.flush()
             if f is None:
                 if VIDEO.on is None:
                     return   # kp_live stopped: the page reads /api/video, and asks again

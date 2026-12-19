@@ -22,6 +22,7 @@
       'Pictures a second kp_live sends to uavmap. kp_live still decodes them all; the ones left out are never copied, sent or drawn, so fewer = less CPU for uavmap and the browser. Shown for the camera (PAL 50, NTSC 60 a second)'],
     ['max_fps', 'Panel FPS limit', 'num', [1, 60, 1], 'The most pictures a second uavmap passes on to the panel (a newer one replaces one not yet shown). Less work for the browser only. Above the Receiver FPS it changes nothing'],
     ['page_size', 'Size', 'choice', [['half', 'half (less CPU)'], ['full', 'full (sharper)']], 'Size of the picture in the panel. half: a quarter of the data and of the browser\'s work, enough for the panel. full: sharper in a big window'],
+    ['stats', 'Stats box', 'yesno', null, 'In the video window, top left: FPS (pictures a second), LAT (delay in the receiver), CPU (how busy the demodulator is) and DROP (data thrown away since the start: USB / decoder)'],
     ['h', 'Program'],
     ['enabled', 'Camera button', 'choice', [['auto', 'when kp_live is found'], ['yes', 'always'], ['no', 'never']], 'The camera button at the top of the flight panel'],
     ['kepyur_folder', 'Kepyur folder', 'text', null, 'kp_live runs in this folder'],

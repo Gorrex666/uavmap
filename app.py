@@ -33,6 +33,7 @@ from urllib.parse import parse_qs, urlsplit
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 
 import analysis
+import app_window
 import areas
 import ee_setup
 import fast
@@ -67,6 +68,8 @@ FILES = {"/": ("index.html", "text/html; charset=utf-8"),
          "/uav.png": ("uav.png", "image/png"),
          "/favicon.ico": ("favicon.ico", "image/x-icon"),
          "/icon.svg": ("icons/uavmap-small.svg", "image/svg+xml"),
+         "/icon-256.png": ("icons/uavmap-256.png", "image/png"),
+         "/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json"),   # installs as an app
          "/panel": ("panel.html", "text/html; charset=utf-8"),
          "/video": ("video.html", "text/html; charset=utf-8"),   # the FPV video in its own window
          "/panel.js": ("panel.js", "text/javascript"),
@@ -380,7 +383,8 @@ class Handler(mwp_feed.Handler):
                               "/api/mission_edit", "/api/mission_export", "/api/trace",
                               "/api/buildings/download", "/api/buildings/remove", "/api/buildings/restore",
                               "/api/buildings/build", "/api/buildings/cancel", "/api/buildings/order", "/api/map_layers", "/api/adsb", "/api/config",
-                              "/api/areas", "/api/building_shapes", "/api/missions/clear", "/api/video", "/api/page_error")
+                              "/api/areas", "/api/building_shapes", "/api/missions/clear", "/api/video", "/api/page_error",
+                              "/api/app_installed")
                 or self.headers.get("Content-Type") != "application/json"):
             return self.send_error(404)
         if self.path == "/api/buildings/download":
@@ -515,6 +519,17 @@ class Handler(mwp_feed.Handler):
                     return self.reply(radio_feed.set_show_areas(body["show_areas"]))
                 return self.reply(radio_feed.set_building_layers(body.get("building_layers")))
             except (ValueError, TypeError, AttributeError) as e:
+                return self.reply({"error": str(e)[:200]}, 400)
+        if self.path == "/api/app_installed":   # uavmap installed as an app, or not (app_window.py)
+            try:
+                size = int(self.headers.get("Content-Length", 0))
+                body = json.loads(self.rfile.read(min(size, 2000)) or b"{}")
+                origin = "http://" + (self.headers.get("Host") or "127.0.0.1")
+                info = app_window.save(bool(body.get("installed")), app_window.browser_of(body.get("browser")), origin)
+                if info:
+                    threading.Thread(target=app_window.fix_shortcuts, args=(origin,), daemon=True).start()
+                return self.reply({"ok": True, "app": bool(info)})
+            except (ValueError, TypeError, AttributeError, OSError) as e:
                 return self.reply({"error": str(e)[:200]}, 400)
         if self.path == "/api/page_error":   # a bug in the page (panel.js): into the session log
             try:

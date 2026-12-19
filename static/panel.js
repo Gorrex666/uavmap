@@ -442,6 +442,54 @@ window.TelemetryPanel = (() => {
     const video = Video(root, q, again);
     return { update, setFolded, setInvert, setScale, setTarget, heightAt, scaleFor, head };
   }
+  // The video receiver's signal: kp_live's status (video_feed.radio_status()), once a second in the video stream, also
+  // without a lock. The bar of the video window (only there, the user's choice): in the window's frame when uavmap
+  // is installed as an app (the title bar beside the window's buttons, Window Controls Overlay), else a thin line
+  // right under the frame. Kepyur's own app: full at 40 dB, weak under 15 (its 2-bar line). No dB number on the bar.
+  const SIG_FULL_DB = 40, SIG_WEAK_DB = 15;
+  const SIG_TONES = { good: '#4caf50', weak: '#ffc107', lost: '#f44336' };
+  const SIG_CH = '\u25ac';   // ▬, the middle thickness (the user's choice)
+  // {level 0-1, tone}: lost = no lock (an empty bar), weak = under SIG_WEAK_DB or a picture kp_live calls poor
+  function signalLevel(st) {
+    if (!st.locked) return { level: 0, tone: 'lost' };
+    const dbs = (st.snr || []).filter(x => typeof x === 'number' && isFinite(x));
+    if (!dbs.length) return { level: 0, tone: 'weak' };
+    const best = Math.max(...dbs);   // the better antenna
+    return { level: Math.max(0, Math.min(1, best / SIG_FULL_DB)), tone: best < SIG_WEAK_DB || st.poor ? 'weak' : 'good' };
+  }
+  // the bar in n characters: [▬▬▬▬   ] (empty = blank, the user's choice)
+  function signalText(level, n) {
+    const k = Math.max(0, n - 2), f = Math.round(k * level);
+    return '[' + SIG_CH.repeat(f) + ' '.repeat(k - f) + ']';
+  }
+  // The stats box of the video window ([video] stats): [label, value, muted]. As in Kepyur's app: FPS and LAT
+  // only with a lock; CPU = how busy the demodulator is; DROP = data thrown away since the start, USB / decoder.
+  function statsLines(st) {
+    const ok = v => typeof v === 'number' && isFinite(v), on = !!st.locked;
+    return [['FPS', on && ok(st.fps) ? st.fps.toFixed(1) : '—', !on],
+      ['LAT', on && ok(st.lat) && st.lat > 0 ? Math.round(st.lat) + ' ms' : '—', !on],
+      ['CPU', ok(st.cpu) ? Math.round(st.cpu * 100) + ' %' : '—', false],
+      ['DROP', (st.drop || []).length ? st.drop.map(v => (ok(v) ? v : '—')).join(' / ') : '—', false]];
+  }
+  // No lock: kp_live sends no picture, so the picture shows made-up static, as Kepyur's app does: one grey noise
+  // tile, moved to one of 8 places 20 times a second (its StaticView: 240 x 180, the same grain every time).
+  const NOISE = { w: 240, h: 180, at: [] };
+  function noiseTile(doc) {
+    let seed = 1;
+    const rnd = n => ((seed = (Math.imul(seed, 1103515245) + 12345) >>> 0) >>> 8) % n;
+    const c = doc.createElement('canvas');
+    c.width = NOISE.w; c.height = NOISE.h;
+    const g = c.getContext('2d'), img = g.createImageData(NOISE.w, NOISE.h);
+    for (let i = 0; i < NOISE.w * NOISE.h; i++) {
+      const v = 20 + rnd(180);
+      img.data[i * 4] = img.data[i * 4 + 1] = img.data[i * 4 + 2] = v; img.data[i * 4 + 3] = 255;
+    }
+    g.putImageData(img, 0, 0);
+    if (!NOISE.at.length) for (let i = 0; i < 8; i++) NOISE.at.push([rnd(NOISE.w), rnd(NOISE.h)]);
+    return c;
+  }
+  const STATIC_AFTER_MS = 300;   // no picture for this long and no lock: static
+
   // One picture at a time (the user's choice): while a video window is open (any page, any window), the flight
   // panels show no video, as when it is off; when it closes they show it again. Each video window says it is
   // there every second (BroadcastChannel to the other pages, the same mark for this page) and when it goes.
@@ -475,6 +523,7 @@ window.TelemetryPanel = (() => {
     if (pop) pop.onclick = toggleVideo;
     if (!alone) VideoWindows.watch(() => sync());
     let avail = false, running = false, error = null, ctrl = null, fitted = false, retry = null, img = null, d32 = null, ready = null, drawn = true;
+    let sig = null, lastPic = -1e9, noise = null, noiseTimer = null, noiseN = 0, stats = false;   // the signal: see signalLevel()
     // nothing is fetched or drawn while the page is hidden (another tab, minimised) or the panel folded
     const showing = () => avail && running && !doc.hidden && !root.classList.contains('collapsed') && (alone || !VideoWindows.open());
     let said = null;
@@ -498,7 +547,7 @@ window.TelemetryPanel = (() => {
       const r = await fetch('/video/stream', { signal: c.signal, cache: 'no-store' });
       const rd = r.body.getReader();
       const head = new Uint8Array(16);
-      let hn = 0, need = 0, have = 0, cur = null, spare = null, w = 0, h = 0, bpp = 0;
+      let hn = 0, need = 0, have = 0, cur = null, spare = null, w = 0, h = 0, bpp = 0, kind = null, sbuf = null;
       for (;;) {
         const { value, done } = await rd.read();
         if (done) return;
@@ -508,15 +557,25 @@ window.TelemetryPanel = (() => {
             const k = Math.min(16 - hn, value.length - i);
             head.set(value.subarray(i, i + k), hn); hn += k; i += k;
             if (hn < 16) break;
-            const dv = new DataView(head.buffer);
-            if (String.fromCharCode(...head.subarray(0, 4)) !== 'UMV1') throw new Error('not a video stream');
-            w = dv.getUint16(4, true); h = dv.getUint16(6, true); bpp = dv.getUint8(8);
-            need = w * h * bpp; have = 0;
-            if (!cur || cur.length !== need) { cur = new Uint8Array(need); spare = new Uint8Array(need); }
+            const dv = new DataView(head.buffer), magic = String.fromCharCode(...head.subarray(0, 4));
+            have = 0;
+            if (magic === 'UMS1') {   // the receiver's signal: JSON, its length in place of the picture number
+              kind = 's'; need = dv.getUint32(12, true); sbuf = new Uint8Array(need);
+            } else if (magic === 'UMV1') {
+              kind = 'v'; w = dv.getUint16(4, true); h = dv.getUint16(6, true); bpp = dv.getUint8(8);
+              need = w * h * bpp;
+              if (!cur || cur.length !== need) { cur = new Uint8Array(need); spare = new Uint8Array(need); }
+            } else throw new Error('not a video stream');
           }
           const k = Math.min(need - have, value.length - i);
-          cur.set(value.subarray(i, i + k), have); have += k; i += k;
-          if (have === need) {   // a whole picture: drawn at the next screen frame, older ones skipped
+          (kind === 's' ? sbuf : cur).set(value.subarray(i, i + k), have); have += k; i += k;
+          if (have === need && kind === 's') {
+            hn = 0;
+            let st = null;
+            try { st = JSON.parse(new TextDecoder().decode(sbuf)); } catch (e) { /* cut: the next one comes in a second */ }
+            if (st) signal(st);
+          } else if (have === need) {   // a whole picture: drawn at the next screen frame, older ones skipped
+            lastPic = performance.now();
             ready = { w, h, bpp, pix: cur };
             [cur, spare] = [spare, cur];
             hn = 0;
@@ -557,9 +616,87 @@ window.TelemetryPanel = (() => {
       win.clearTimeout(retry);
       if (ctrl) { const c = ctrl; ctrl = null; c.abort(); }
       ready = null;
+      sig = null;
+      noiseStop();
       root.classList.remove('vidmode');
       unfit();
+      paintSignal();
       redraw();
+    }
+    // ---- the signal (signalLevel()): static without a lock, and in the video window the bar and the stats box
+    function signal(st) {
+      sig = st;
+      if (!st.locked) noiseStart();
+      paintSignal();
+    }
+    const noiseWanted = () => !!(ctrl && sig && !sig.locked && performance.now() - lastPic > STATIC_AFTER_MS);
+    function noiseStart() {
+      if (noiseTimer || !noiseWanted()) return;
+      noiseTimer = win.setInterval(noiseFrame, 50);
+      noiseFrame();
+    }
+    function noiseStop() { if (noiseTimer) win.clearInterval(noiseTimer); noiseTimer = null; }
+    function noiseFrame() {
+      if (!noiseWanted()) return noiseStop();   // pictures again (they draw themselves), or off
+      const g = cv.getContext('2d');
+      if (!noise || noise.g !== g) noise = { g, pat: g.createPattern(noiseTile(doc), 'repeat') };
+      const s = Math.max(cv.height / NOISE.h, 1), [x, y] = NOISE.at[noiseN = (noiseN + 1) & 7];
+      noise.pat.setTransform(new win.DOMMatrix().translate(x * s, y * s).scale(s));
+      g.imageSmoothingEnabled = false;   // the grain stays hard
+      g.fillStyle = noise.pat;
+      g.fillRect(0, 0, cv.width, cv.height);
+      say('');
+      fit();
+    }
+    // The bar: in the frame when the window has one to give (uavmap installed as an app), else the thin line
+    const wco = alone && win.navigator ? win.navigator.windowControlsOverlay : null;
+    const bar = alone ? q('vsig') : null, tbar = alone ? q('vtbar') : null;
+    const tname = alone ? q('vtname') : null, box = alone ? q('vst') : null;   // (the title strip: panel.css .vw.wco)
+    const widths = new Map();   // font -> width of one ▬
+    function charWidth(el) {
+      const font = win.getComputedStyle(el).font;
+      if (!widths.has(font)) {
+        const p = doc.createElement('span');
+        p.style.cssText = 'position:absolute;visibility:hidden;white-space:pre';
+        p.textContent = SIG_CH.repeat(20);
+        el.appendChild(p);
+        widths.set(font, p.getBoundingClientRect().width / 20 || 0);
+        p.remove();
+      }
+      return widths.get(font);
+    }
+    function paintSignal() {
+      if (!alone) return;
+      const inFrame = !!(wco && wco.visible), on = !!(sig && ctrl && root.classList.contains('vidmode'));
+      root.classList.toggle('wco', inFrame);
+      root.classList.toggle('sig', on && !inFrame);
+      tname.style.display = on && inFrame ? 'none' : '';
+      const el = inFrame ? tbar : bar;
+      (inFrame ? bar : tbar).textContent = '';
+      let key = '';
+      if (on) {
+        const { level, tone } = signalLevel(sig), cw = charWidth(el);
+        const n = cw ? Math.max(3, Math.floor(el.clientWidth / cw)) : 3;
+        el.textContent = signalText(level, n);
+        el.style.color = SIG_TONES[tone];
+        key = tone;
+      }
+      // the stats box ([video] stats): only in the video window, on the picture's top left
+      box.hidden = !(on && stats);
+      if (!box.hidden) {
+        box.style.borderLeftColor = SIG_TONES[key];
+        box.replaceChildren(...statsLines(sig).map(([l, v, muted]) => {
+          const d = doc.createElement('div');
+          d.textContent = l.padEnd(5) + v;
+          if (muted) d.className = 'mut';
+          return d;
+        }));
+      }
+    }
+    if (alone) {
+      win.addEventListener('resize', paintSignal);
+      if (wco) wco.addEventListener('geometrychange', paintSignal);
+      paintSignal();   // the title strip at once: the window is dragged by it
     }
     function sync() {
       btn.style.display = avail ? '' : 'none';
@@ -577,7 +714,13 @@ window.TelemetryPanel = (() => {
       if (!ctrl) say('');
     }
     let closed = false;
-    function got(s) { if (closed) return; avail = !!s.available; running = !!s.running; error = s.error; sync(); }
+    function got(s) {
+      if (closed) return;
+      avail = !!s.available; running = !!s.running; error = s.error;
+      const st = !!(s.settings && s.settings.stats);
+      if (st !== stats) { stats = st; paintSignal(); }
+      sync();
+    }
     btn.onclick = () => {
       btn.disabled = true;
       fetch('/api/video', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ on: !running }) })
@@ -589,7 +732,7 @@ window.TelemetryPanel = (() => {
     check();
     const timer = win.setInterval(check, 2000);
     // close(): its window is closing: no more pictures or questions (the receiver goes on: only its button stops it)
-    const close = () => { closed = true; avail = false; win.clearInterval(timer); win.clearTimeout(retry); stop(); };
+    const close = () => { closed = true; avail = false; win.clearInterval(timer); win.clearTimeout(retry); stop(); noiseStop(); };
     return { showing: () => showing() && !!ctrl, sync, refit: () => { unfit(); fit(); }, close };
   }
   // The video window: always on top of the other windows where the browser can do it (Chrome, Edge: Document
@@ -603,8 +746,12 @@ window.TelemetryPanel = (() => {
     }
     openVideo();
   }
+  // uavmap installed as an app (Chrome, Edge): the video window is one of its windows, so the signal bar can be
+  // in its frame (the user's choice; such a window is not kept on top). In a browser tab: on top, as before.
+  const installed = () => !!(window.matchMedia
+    && window.matchMedia('(display-mode: window-controls-overlay), (display-mode: standalone)').matches);
   async function openVideo() {
-    if (window.documentPictureInPicture) {
+    if (window.documentPictureInPicture && !installed()) {
       try {
         const pip = await documentPictureInPicture.requestWindow({ width: 640, height: 512 });   // needs the click: first
         const d = pip.document, css = d.createElement('link');
@@ -623,7 +770,8 @@ window.TelemetryPanel = (() => {
   function videoWindow(outer) {
     const root = outer.ownerDocument.createElement('div');
     root.className = 'vw pfdmode';   // pfdmode: the picture is not fitted to a classic horizon
-    root.innerHTML = `<canvas class="vidc" width="720" height="576"></canvas><div class="off"></div><div class="vmsg"></div>
+    root.innerHTML = `<div class="vtitle"><span class="vtname">UAV video</span><span class="vtbar"></span></div><div class="vsig"></div>
+<canvas class="vidc" width="720" height="576"></canvas><div class="off"></div><div class="vmsg"></div><div class="vst" hidden></div>
 <button class="vid" title="FPV video (config.ini [video])" style="display:none">${HTML.match(/<svg[^]*?<\/svg>/)[0]}</button>`;
     outer.replaceChildren(root);
     const q = c => root.querySelector('.' + c);
@@ -638,5 +786,5 @@ window.TelemetryPanel = (() => {
     return v;
   }
 
-  return { create, videoWindow, stamp, age, pulled, WIDTH };
+  return { create, videoWindow, stamp, age, pulled, WIDTH, signalLevel, signalText, statsLines };
 })();
