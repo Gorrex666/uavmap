@@ -139,7 +139,7 @@ works as the 5.8 GHz receiver. Nothing is sent to the drone.
 
 | Install as app (Chrome, Edge) | |
 |---|---|
-| **Telemetry > Install as app**, then **Install** in the browser's box | Once. The uavmap icon then opens uavmap in its own window, and the browser's own uavmap icons start uavmap first |
+| The browser's menu > **Install uavmap** (or the install icon in the address bar) | Once. The uavmap icon then opens uavmap in its own window, and the browser's own uavmap icons start uavmap first |
 | The video window then opens as one of its windows | It is not kept on top |
 
 **Video receiver… > Stats box**: FPS, LAT (delay in the receiver), CPU (how busy it is) and DROP (data thrown away, USB / decoder) at the top left of the video window. On or off at once, no restart.

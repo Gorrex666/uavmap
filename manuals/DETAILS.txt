@@ -524,8 +524,8 @@ with kp_live.exe):
     (how busy the demodulator is) and DROP (data thrown away since the start: USB /
     decoder). FPS and LAT only with a lock. Ticking it in the popup saves it at
     once and shows or hides the box at once: the receiver needs no restart.
-  - Install as app (Telemetry section, Chrome and Edge; shown while the browser
-    offers it): uavmap becomes an app of the browser. Its windows have their own
+  - Install as app (Chrome and Edge: the browser's menu > Install uavmap; uavmap
+    has no button for it): uavmap becomes an app of the browser. Its windows have their own
     frame; the video window opens as one of them (not kept on top), its frame a
     plain "UAV video" strip. Windows: uavmap.exe (and the uavmap icon) then opens the
     app's window instead of a tab, and turns the browser's own shortcuts of the app

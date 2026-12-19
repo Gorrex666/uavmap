@@ -209,7 +209,7 @@ All Python files except `app.py` (which starts the program and puts `lib/` on th
   (`[video] stats`, `statsLines()`: FPS, LAT, CPU, DROP; ticked in the popup it is saved alone and the video windows told at
   once over `uavmap-video` (`{stats}`, `VideoWindows.stats()`): no restart). Installed as an app (Window Controls Overlay)
   the frame is a plain "UAV video" strip that drags the window (`.vw.wco .vtitle`).
-  test/test_video_signal.js. Install as app (`static/manifest.webmanifest`, button `appbtn` in app.js, `/api/app_installed`,
+  test/test_video_signal.js. Install as app (`static/manifest.webmanifest`, from the browser's menu, no button (the user's choice), `/api/app_installed`,
   `lib/app_window.py`): uavmap.exe opens the app's window (Chromium app id of the origin) and rewrites the browser's
   shortcuts of the app to uavmap.exe (`fix_shortcuts()`, PowerShell); installed, `openVideo()` opens an app window, not PiP.
   test/test_app_window.py.
