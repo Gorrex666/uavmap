@@ -12,16 +12,21 @@ The 32-bit version can use at most 2 GB of memory on 32-bit Windows (4 GB on 64-
 
 ### New in VERSION
 
+- **Linux: 5 MS/s video works:** updating uavmap builds kp_live again, so it gets the 5 MS/s fix (before, an update kept the old kp_live: black picture at 5 MS/s).
+- **Video window stays on top also when uavmap is installed as an app.**
+- **"Install as app" button removed:** install from the browser's menu (Install uavmap) if you want it.
+
+### New in 0.600
+
 - **Clearer left panel:** seven sections that fold (Mission, Home and heights, Route check, Telemetry, Map and graph, Building data, All settings). It remembers which are open; a folded one shows its main value.
 - **Flight panel resizes either way:** pull its right edge, its bottom or the corner. It keeps its shape. Same in its own window. Its top bar (flight mode, camera, arrow, minus) keeps its normal size.
 - **FPV video in its own window:** the camera button with the arrow, beside the flight panel's camera button. The picture as big as the window, with its own camera button. In Chrome and Edge it stays on top of uavmap, also when you click the map. While it is open the flight panel shows no video; press the button again to close it.
 - **Signal bar in the video window:** `[▬▬▬   ]`, green, yellow when weak, red and empty when lost. Static when no picture comes (no lock). Optional stats box (FPS, LAT, CPU, DROP): Video receiver… > Stats box, on or off at once.
-- **Install as app (Chrome, Edge):** the browser's menu > Install uavmap. The uavmap icon opens uavmap in its own window.
+- **Install as app (Chrome, Edge):** Telemetry > Install as app. The uavmap icon opens uavmap in its own window.
 - **"UAV GPS altitude error" removed:** the margin covers it. It is 10 m by default; the GPS was 15 m wrong in a real flight, so use more if you can.
 - **Video receiver errors:** one short line in the terminal, not repeated for 5 minutes. Nothing in the flight panel.
 - **Session log:** `logs/uavmap.log`, new at each start. Send it with a bug report.
 - **Linux with a TP-Link Archer T4U v3, T3U or T3U Plus card:** run `sh packaging/linux/2video_setup.sh` once in the uavmap folder for the FPV video (`check` to see what is missing, `undo` to get Wi-Fi back). The installer offers it too.
-- **Linux: updating builds kp_live again**, so the video gets the latest fixes (5 MS/s).
 - **Faster:** the flight panel and the graph draw only what changed. A waypoint edit on a 57 km route: 490 -> 215 ms, same results. After an edit the radio numbers of the rays that did not change are reused: about 30% less again on a long route.
 - **Fixes:** page 1 px too high, replay bar over the flight panel, "Target 10.81 km" on two lines, all three TP-Link cards switched to USB 3, a second uavmap at once is refused, aircraft asked less often while off, the Video receiver window off screen in a narrow window, the flight panel outside the map after showing the left panel again.
 

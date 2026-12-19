@@ -1,6 +1,6 @@
 # uavmap version history
 
-Every version, newest first, and what it changed. Current version: **0.600** (19 Dec 2026).
+Every version, newest first, and what it changed. Current version: **0.601** (19 Dec 2026).
 
 Made on 16 Dec 2026 from the git tags, commits and release notes of this repository, and the author's development notes. Dates are Buenos Aires time. "PR" is the pull request on GitHub. For a new version: add a line to the table and a section above the last one.
 
@@ -8,7 +8,8 @@ Made on 16 Dec 2026 from the git tags, commits and release notes of this reposit
 
 | Version | Date | Main change |
 |---|---|---|
-| **0.600** | 19 Dec | Clearer left panel, HUD resizes either way, session log, Linux video setup, video signal bar, install as app |
+| **0.601** | 19 Dec | 5 MS/s video on Linux, video window on top in the installed app |
+| 0.600 | 19 Dec | Clearer left panel, HUD resizes either way, session log, Linux video setup, video signal bar, install as app |
 | 0.599 | 18 Dec | Tidier program folder, one launcher, manuals rewritten |
 | 0.598 | 18 Dec | Clearer video settings, 40 MS/s quality |
 | 0.597 | 17 Dec | kp_live always stops, FPV video in the manual |
@@ -60,20 +61,26 @@ Made on 16 Dec 2026 from the git tags, commits and release notes of this reposit
 
 ---
 
-## December 14 to 18: speed, fixes, mission making
+## December 14 to 19: speed, fixes, mission making
 
-### 0.600 (19 Dec 2026, PRs #123 to #135)
+### 0.601 (19 Dec 2026, PRs #132 to #135)
+
+- Linux: updating builds kp_live again, so 5 MS/s gives a picture (an update kept the old kp_live: black at 5 MS/s).
+- The video window stays on top also when uavmap is installed as an app.
+- The "Install as app" button is gone: install from the browser's menu.
+- A video test that failed on a slow Windows start waits for the receiver now.
+
+### 0.600 (19 Dec 2026, PRs #123 to #131)
 
 - Left panel in seven sections that fold: Mission, Home and heights, Route check, Telemetry, Map and graph, Building data, All settings (config.ini). Open or folded is remembered; a folded one shows its main value.
 - Flight panel (HUD): resize it at the right edge, the bottom or the corner; it keeps its shape. Same in its own window. Its top bar (flight mode, camera, arrow, minus) keeps its normal size.
 - FPV video in its own window, on top of uavmap (Chrome, Edge): the camera button with the arrow, beside the panel's camera button. The picture as big as the window, its own camera button. While it is open the flight panel shows no video; the button again closes it.
 - Video window: the receiver's signal as a bar `[▬▬▬   ]` (green, yellow weak, red lost), over the top of the picture. Static when there is no picture (no lock). Optional stats box (FPS, LAT, CPU, DROP): Video receiver… > Stats box, on or off at once.
-- Install as app (Chrome, Edge): from the browser's menu; the video window stays on top there too. Windows: the uavmap icon then opens uavmap's own window, and the browser's uavmap icons start uavmap first.
+- Install as app (Chrome, Edge): a button in the Telemetry section. Windows: the uavmap icon then opens uavmap's own window, and the browser's uavmap icons start uavmap first.
 - "UAV GPS altitude error" removed: the margin covers it (10 m by default; the GPS was 15 m wrong in a real flight).
 - Video receiver errors: one short line in the terminal, the same one not again for 5 minutes, nothing in the HUD.
 - Session log `logs/uavmap.log`, new at each start, with the page's errors too.
 - Linux: `sh packaging/linux/2video_setup.sh` sets up a TP-Link card for video (also `check`, `undo`); the installer offers it.
-- Linux: updating builds kp_live again.
 - Faster: the HUD and the graph draw only what changed; a waypoint edit on a 57 km route 490 -> 215 ms, same results. After an edit the page reuses the radio numbers of the rays that did not change: about 30% less on a long route.
 - Fixes: page 1 px too high, replay bar over the HUD, "Target 10.81 km" on two lines, all three TP-Link cards found for USB 3, a second uavmap is refused, aircraft asked less often while off, the Video receiver window off screen in a narrow window, folded section titles on two lines, the installer's count of saved missions, the flight panel outside the map after showing the left panel again.
 
