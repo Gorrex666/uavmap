@@ -213,7 +213,7 @@ All Python files except `app.py` (which starts the program and puts `lib/` on th
   the frame is a plain "UAV video" strip that drags the window (`.vw.wco .vtitle`).
   test/test_video_signal.js. Install as app (`static/manifest.webmanifest`, from the browser's menu, no button (the user's choice), `/api/app_installed`,
   `lib/app_window.py`): uavmap.exe opens the app's window (Chromium app id of the origin) and rewrites the browser's
-  shortcuts of the app to uavmap.exe (`fix_shortcuts()`, PowerShell); installed, `openVideo()` opens an app window, not PiP.
+  shortcuts of the app to uavmap.exe (`fix_shortcuts()`, PowerShell); installed too, `openVideo()` uses PiP (on top, the user's choice).
   test/test_app_window.py.
   test/test_video.py with `test/fake_video.py` (made-up pictures, also for trying it by hand).
   5 MS/s (quality lowest): the patch makes it lock (Dec 2026). Kepyur's luma filter (3 MHz) blew up past half the rate;

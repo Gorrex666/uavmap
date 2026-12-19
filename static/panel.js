@@ -743,12 +743,9 @@ window.TelemetryPanel = (() => {
     }
     openVideo();
   }
-  // uavmap installed as an app (Chrome, Edge): the video window is one of its windows, with a plain title strip
-  // (the user's choice; such a window is not kept on top). In a browser tab: on top, as before.
-  const installed = () => !!(window.matchMedia
-    && window.matchMedia('(display-mode: window-controls-overlay), (display-mode: standalone)').matches);
+  // Always on top (the user's choice), also when uavmap is installed as an app: Document Picture-in-Picture
   async function openVideo() {
-    if (window.documentPictureInPicture && !installed()) {
+    if (window.documentPictureInPicture) {
       try {
         const pip = await documentPictureInPicture.requestWindow({ width: 640, height: 512 });   // needs the click: first
         const d = pip.document, css = d.createElement('link');
