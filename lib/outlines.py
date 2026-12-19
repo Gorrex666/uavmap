@@ -652,6 +652,9 @@ def forget(area_id):
     """Close an area's file (before it is replaced or removed)."""
     with _lock:
         c = _open.pop(area_id, None)
+    with _under_lock:
+        for k in [k for k in _under if k[0] == area_id]:
+            del _under[k]
     if c:
         c.close()
 
@@ -699,31 +702,147 @@ def stamp():
     return f"{zlib.crc32(' '.join(got).encode()):08x}" if got else None
 
 
-def _area_tile(m, z, x, y):
+# ---------------------------------------------------------------- under the city data
+# Where the page shows the city data above the outlines (config.ini [map] building_layers), the outlines it
+# stands for are left out, as build_city.merge() leaves out a lower dataset's buildings: in a coverage square
+# that the city covers with all 8 around it, all of them (the page cuts those squares out anyway); at the edge
+# of its coverage, those that overlap a city building. The others fill the gaps at the edge (until 0.600 the
+# page only cut out whole squares, so both were drawn there, one over the other).
+class Hidden:
+    """The outlines left out: database ids (sorted), for the city data `tag` names (its own map squares)."""
+    def __init__(self, ids, tag):
+        self.ids, self.tag = ids, tag
+
+    def has(self, ids):
+        return np.isin(np.asarray(ids, np.int64), self.ids)
+
+
+_under, _under_lock = {}, threading.Lock()
+EDGE_BLOCK = 0.02   # degrees (about 2 km): the city buildings at the edge are read a block at a time
+WIDE = 4            # outlines over more coverage squares than this, across or up, are looked at one by one
+
+
+def under_city(m, town):
+    """Hidden for area m under the city data town (city.City); None: nothing of it is left out. Worked out
+    once per area, outlines and city data (a few seconds for a large area along the city's edge)."""
+    key = (m["id"], m.get("outlines_t", 0), town.stamp)
+    with _under_lock:
+        if key not in _under:
+            ids = overlapping(_city(m["id"]), town)
+            for k in [k for k in _under if k[0] == m["id"]]:
+                del _under[k]
+            _under[key] = Hidden(ids, f"{zlib.crc32(town.stamp.encode()):08x}") if len(ids) else None
+        return _under[key]
+
+
+def overlapping(oc, town):
+    """The ids (sorted) of the outlines in oc (an area's, city.City) that the city data `town` stands for."""
+    none = np.zeros(0, np.int64)
+    w, s, e, n = town.bbox
+    if w is None:
+        return none
+    rows = oc.conn().execute("SELECT id, minx, maxx, miny, maxy FROM idx "
+                             "WHERE maxx >= ? AND minx <= ? AND maxy >= ? AND miny <= ?", (w, e, s, n)).fetchall()
+    grid, x0, y0, cell = town.cover_grid()
+    if not rows or not grid.size:
+        return none
+    a = np.array(rows, float)
+    ids = a[:, 0].astype(np.int64)
+    # the coverage squares each outline's box touches, as build_city._cells(): lowest and highest coverage
+    cx0, cx1 = (np.floor(a[:, 1:3] / cell).astype(np.int64) - x0).T
+    cy0, cy1 = (np.floor(a[:, 3:5] / cell).astype(np.int64) - y0).T
+    rows_, cols = grid.shape
+
+    def cover(x, y):
+        v = np.zeros(len(x), np.int8)
+        ok = (x >= 0) & (x < cols) & (y >= 0) & (y < rows_)
+        v[ok] = grid[y[ok], x[ok]]
+        return v
+
+    lo, hi = np.full(len(ids), 2, np.int8), np.zeros(len(ids), np.int8)
+    wide = (cx1 - cx0 >= WIDE) | (cy1 - cy0 >= WIDE)
+    for i in range(WIDE):
+        for j in range(WIDE):
+            on = ~wide & (cx0 + i <= cx1) & (cy0 + j <= cy1)
+            v = cover(cx0 + i, cy0 + j)
+            lo = np.where(on, np.minimum(lo, v), lo)
+            hi = np.where(on, np.maximum(hi, v), hi)
+    for k in np.flatnonzero(wide).tolist():
+        xs, ys = np.meshgrid(np.arange(cx0[k], cx1[k] + 1), np.arange(cy0[k], cy1[k] + 1))
+        v = cover(xs.ravel(), ys.ravel())
+        lo[k], hi[k] = v.min(), v.max()
+    hide = lo == 2
+    edge = np.flatnonzero((hi >= 1) & ~hide)
+    if len(edge):
+        hide[edge[_over_buildings(oc, town, ids[edge], a[edge, 1:])]] = True
+    return np.sort(ids[hide])
+
+
+def _over_buildings(oc, town, ids, box):
+    """Which of these outlines (ids, boxes minx, maxx, miny, maxy) overlap a building of town."""
+    import shapely
+    w, s, e, n = town.bbox
+    local = city.Local((s + n) / 2, (w + e) / 2)   # one flat frame: overlapping or not does not depend on it
+    out = np.zeros(len(ids), bool)
+    block = np.floor(box[:, [0, 2]] / EDGE_BLOCK).astype(np.int64)
+    order = np.lexsort((block[:, 1], block[:, 0]))
+    first = np.flatnonzero(np.r_[True, (np.diff(block[order], axis=0) != 0).any(axis=1)])
+    seen = {}
+    for g in np.split(order, first[1:]):
+        b = box[g]
+        near = town.buildings(b[:, 0].min(), b[:, 2].min(), b[:, 1].max(), b[:, 3].max(), local, seen)
+        if not near:
+            continue
+        mine = oc.decode(ids[g].tolist(), local)
+        at = np.array([k for k, i in enumerate(ids[g].tolist()) if i in mine], np.intp)
+        if not len(at):
+            continue
+        polys = np.array([mine[i][0] for i in ids[g][at].tolist()], object)
+        theirs = np.array([p for p, _ in near.values()], object)
+        i, j = shapely.STRtree(theirs).query(polys, predicate="intersects")
+        try:
+            over = shapely.area(shapely.intersection(polys[i], theirs[j])) > 0
+        except shapely.errors.GEOSException:   # an outline that crosses itself
+            over = shapely.area(shapely.intersection(shapely.make_valid(polys[i]), shapely.make_valid(theirs[j]))) > 0
+        out[g[at[i[over]]]] = True
+    return out
+
+
+def _area_tile(m, z, x, y, hide=None):
     """One area's map square. Below city.MIN_ZOOM: the four of the next zoom made smaller. Up to KEPT_ZOOM
-    they are kept in the area's file (table LOW): the first zoomed-out one takes many of them."""
+    they are kept in the area's file (table LOW; without what hide leaves out: LOW_<its tag>): the first
+    zoomed-out one takes many of them."""
     c = _city(m["id"])
     if z > KEPT_ZOOM:
-        return city.tile_png(c, z, x, y)
+        return city.tile_png(c, z, x, y, hide)
     with _low_lock:   # one at a time: the same squares are wanted by all of them
-        return _low(m, c, z, x, y)
+        return _low(m, c, z, x, y, hide)
 
 
-def _low(m, c, z, x, y):
+def _low_table(hide):
+    return LOW if hide is None else f"{LOW}_{hide.tag}"
+
+
+def _low(m, c, z, x, y, hide=None):
+    table = _low_table(hide)
     try:
-        got = c.conn().execute(f"SELECT png FROM {LOW} WHERE z = ? AND x = ? AND y = ?", (z, x, y)).fetchone()
+        got = c.conn().execute(f"SELECT png FROM {table} WHERE z = ? AND x = ? AND y = ?", (z, x, y)).fetchone()
         if got:
             return got[0]
     except sqlite3.OperationalError:   # none kept yet (a closed file: ProgrammingError, it ends here)
         pass
-    png = (city.tile_png(c, z, x, y) if z >= city.MIN_ZOOM
-           else city.low_tile(m["bbox"], z, x, y, lambda *at: _low(m, c, *at)))
+    png = (city.tile_png(c, z, x, y, hide) if z >= city.MIN_ZOOM
+           else city.low_tile(m["bbox"], z, x, y, lambda *at: _low(m, c, *at, hide)))
     try:
         db = sqlite3.connect(f"file:{path(m['id']).as_posix()}?mode=rw", uri=True, timeout=5)   # rw: never a new file
         try:
             with db:
-                db.execute(f"CREATE TABLE IF NOT EXISTS {LOW}(z INTEGER, x INTEGER, y INTEGER, png BLOB, PRIMARY KEY(z, x, y)) WITHOUT ROWID")
-                db.execute(f"INSERT OR REPLACE INTO {LOW} VALUES(?,?,?,?)", (z, x, y, png))
+                if hide is not None and not db.execute("SELECT 1 FROM sqlite_master WHERE name = ?", (table,)).fetchone():
+                    for old, in db.execute("SELECT name FROM sqlite_master WHERE type = 'table' AND name GLOB ?",
+                                           (f"{LOW}_*",)).fetchall():   # those of other city data
+                        db.execute(f"DROP TABLE {old}")
+                db.execute(f"CREATE TABLE IF NOT EXISTS {table}(z INTEGER, x INTEGER, y INTEGER, png BLOB, PRIMARY KEY(z, x, y)) WITHOUT ROWID")
+                db.execute(f"INSERT OR REPLACE INTO {table} VALUES(?,?,?,?)", (z, x, y, png))
         finally:
             db.close()
     except sqlite3.Error:   # read-only or full disk: drawn again next time
@@ -733,32 +852,37 @@ def _low(m, c, z, x, y):
 
 def warm():
     """In the background, at start and after a download: the zoomed-out squares, so that the first look
-    from far away does not wait for them (about a minute for a large area, once)."""
+    from far away does not wait for them (about a minute for a large area, once). With city data: first
+    those without what it stands for (what the page asks for), then the others."""
+    import analysis
+    town = analysis.CITY
     for m in areas.metas():
         if not m.get("outlines"):
             continue
         try:
             todo = list(city.tiles_covering(m["bbox"], (city.MIN_ZOOM, *city.LOW_ZOOMS, KEPT_ZOOM)))
-            have = set()
-            try:
-                have = set(_city(m["id"]).conn().execute(f"SELECT z, x, y FROM {LOW}"))
-            except sqlite3.OperationalError:
-                pass
-            for at in todo:
-                if at not in have:
-                    t0 = time.monotonic()
-                    _area_tile(m, *at)
-                    time.sleep(min(1.0, time.monotonic() - t0))   # half of the time for the rest of the app
+            for hide in ([under_city(m, town)] if town else []) + [None]:
+                have = set()
+                try:
+                    have = set(_city(m["id"]).conn().execute(f"SELECT z, x, y FROM {_low_table(hide)}"))
+                except sqlite3.OperationalError:
+                    pass
+                for at in todo:
+                    if at not in have:
+                        t0 = time.monotonic()
+                        _area_tile(m, *at, hide)
+                        time.sleep(min(1.0, time.monotonic() - t0))   # half of the time for the rest of the app
         except (OSError, sqlite3.Error, ValueError):   # the area is being removed or replaced
             continue
 
 
-def tile(z, x, y):
-    """One map square (PNG): the outlines of every area there, the newest area on top."""
+def tile(z, x, y, under=None):
+    """One map square (PNG): the outlines of every area there, the newest area on top. under: the city data
+    (city.City) the page shows above them: what it stands for is left out (under_city())."""
     from PIL import Image
     png = None
     for m in reversed(having(*city.tile_bounds(z, x, y))):
-        one = _area_tile(m, z, x, y)
+        one = _area_tile(m, z, x, y, under_city(m, under) if under is not None else None)
         if png is None:
             png = one
         else:
@@ -777,11 +901,12 @@ def _empty():
     return buf.getvalue()
 
 
-def roof_at(lon, lat, near=0.0):
-    """The roof (m above sea level) of the outline the map shows at this point, or None."""
+def roof_at(lon, lat, near=0.0, under=None):
+    """The roof (m above sea level) of the outline the map shows at this point, or None. under: as in tile()."""
     for m in having(lon, lat, lon, lat):
         try:
-            h = city.building_at(_city(m["id"]), lon, lat, near)["h"]
+            hide = under_city(m, under) if under is not None else None
+            h = city.building_at(_city(m["id"]), lon, lat, near, hide)["h"]
         except sqlite3.Error:   # being replaced or removed just now
             continue
         if h is not None:

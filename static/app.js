@@ -2450,7 +2450,8 @@ async function obText(ll) {
   const key = ll.lat.toFixed(5) + ',' + ll.lng.toFixed(5), shapes = inArea(ll) && outlinesShown();
   let r = shapes ? null : obCache.get(key);
   if (!r) {
-    r = await request(`/api/ob_at?lat=${ll.lat}&lon=${ll.lng}` + (shapes ? `&outlines=${pixelM(ll)}` : ''));
+    const under = shapes && underCity(masksFor('outlines', Math.round(map.getZoom())));   // as the map draws them
+    r = await request(`/api/ob_at?lat=${ll.lat}&lon=${ll.lng}` + (shapes ? `&outlines=${pixelM(ll)}` : '') + (under ? '&city=1' : ''));
     if (obCache.size > 2000) obCache.delete(obCache.keys().next().value);
     if (!shapes) obCache.set(key, r);
   }
@@ -2691,6 +2692,7 @@ function buildingText(r) {
 // switched on has data are cut out, so overlapping data is never drawn twice.
 let buildingOrder = ['city', 'openbuildings'];   // config.ini [map] building_layers ('all' = no cutting)
 let cityCells = null, cityCell = 0, cityBox = null;   // squares fully inside the city data (/api/city_cover)
+let cityKey = '';   // the city data and its drawing (/api/info tiles)
 const buildingLayers = {};   // name -> map layer, once it exists
 function coverOf(name) {     // where a layer has data: 'all', or a Set of "cx,cy" squares
   return name === 'openbuildings' ? 'all' : name === 'city' ? cityCells : null;
@@ -2705,6 +2707,9 @@ function masksFor(name, z) {   // data of the switched-on layers that win over t
                            && z >= (buildingLayers[n].options.minZoom || 0))   // not where that layer has no squares
     .map(coverOf).filter(Boolean);
 }
+// The building outlines (downloaded areas) under the city data: the app leaves out those it stands for, also
+// at the edge of its squares, where whole squares cannot be cut out (outlines.under_city()).
+function underCity(masks) { return !!cityCells && masks.includes(cityCells); }
 function hiddenTile(coords, size, masks) {   // true: every part of the tile is cut out, so don't load it
   if (!masks.length) return false;
   if (masks.includes('all')) return true;
@@ -2812,7 +2817,8 @@ const BuildingTiles = L.GridLayer.extend({
       cutOut(g, coords, size, masks);
       done(null, tile);
     };
-    const url = L.Util.template(this._url, { x: coords.x, y: coords.y, z: coords.z });
+    let url = L.Util.template(this._url, { x: coords.x, y: coords.y, z: coords.z });
+    if (this._name === 'outlines' && underCity(masks)) url += (url.includes('?') ? '&' : '?') + 'city=' + encodeURIComponent(cityKey);
     const job = tile._load = { cancelled: false };
     if (url.startsWith('/')) {   // this app: queued, see APP_TILES_AT_ONCE
       Object.assign(job, { url, ok: show, fail: e => done(e, tile) });
@@ -2911,6 +2917,7 @@ function applyCityInfo(i) {   // at start, and after building data is installed 
   if (hasCity) {
     cityLayer.options.attribution = String(i.city).replace(/[<>&]/g, '');
     if (i.tiles !== shapesOf) { SHAPES.clear(); shapesOf = i.tiles; shapesVer++; }
+    cityKey = i.tiles || '';
     cityLayer._url = '/city/{z}/{x}/{y}.png?v=' + encodeURIComponent(i.tiles || '');   // new data or drawing: new address
     if (!buildingLayers.city) {
       buildingLayers.city = cityLayer;

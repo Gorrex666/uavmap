@@ -264,7 +264,9 @@ class Handler(mwp_feed.Handler):
                 z, x, y = (int(v) for v in self.path.split("?")[0][10:-4].split("/"))
                 if not 0 <= z <= 22:
                     raise ValueError
-                body = outlines.tile(z, x, y)
+                q = parse_qs(self.path.split("?", 1)[1], keep_blank_values=True) if "?" in self.path else {}
+                # ?city=<its squares' key>: the page shows the city data above them (outlines.under_city())
+                body = outlines.tile(z, x, y, analysis.CITY if "city" in q else None)
             except (ValueError, OSError, sqlite3.Error):   # or the area was removed just now
                 return self.send_error(404)
             self.send_response(200)
@@ -302,7 +304,8 @@ class Handler(mwp_feed.Handler):
             if args.fake_obstacles:
                 return self.reply({"asl": None, "ground": None, "src": None})
             try:
-                self.reply(analysis.ob_at(lon, lat, ee_ok=not EE["problem"], near=near))
+                self.reply(analysis.ob_at(lon, lat, ee_ok=not EE["problem"], near=near,
+                                          under=analysis.CITY if "city" in q else None))
             except Exception as e:
                 self.reply({"error": str(e)[:200]}, 400)
         elif self.path.startswith("/api/ground_at?"):   # a mission started on the map: ground under WP1 / home
