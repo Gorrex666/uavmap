@@ -603,10 +603,11 @@ window.TelemetryPanel = (() => {
     }
     openVideo();
   }
+  const BAR = 26;   // the video window's bar (panel.css .vw .vbar)
   async function openVideo() {
     if (window.documentPictureInPicture) {
       try {
-        const pip = await documentPictureInPicture.requestWindow({ width: 640, height: 512 });   // needs the click: first
+        const pip = await documentPictureInPicture.requestWindow({ width: 640, height: 512 + BAR });   // needs the click: first
         const d = pip.document, css = d.createElement('link');
         css.rel = 'stylesheet'; css.href = new URL('/panel.css', location.href).href;
         d.head.append(css); d.title = 'UAV video'; d.body.style.cssText = 'margin:0;background:#000';
@@ -615,16 +616,17 @@ window.TelemetryPanel = (() => {
         return;
       } catch (e) { console.warn('video window on top:', e); }
     }
-    videoWin = window.open('/video', 'uavvideo', 'width=736,height=600');
+    videoWin = window.open('/video', 'uavvideo', `width=736,height=${588 + BAR}`);
   }
 
-  // The FPV video alone, in its own window (/video, video.html): the picture as big as the window, the same
-  // camera button (starts and stops the receiver for every panel), nothing over the picture.
+  // The FPV video alone, in its own window (/video, video.html): a thin bar on top with the same camera button
+  // (starts and stops the receiver for every panel) at its right end, the picture below it, nothing over it.
   function videoWindow(outer) {
     const root = outer.ownerDocument.createElement('div');
     root.className = 'vw pfdmode';   // pfdmode: the picture is not fitted to a classic horizon
-    root.innerHTML = `<canvas class="vidc" width="720" height="576"></canvas><div class="off"></div><div class="vmsg"></div>
-<button class="vid" title="FPV video (config.ini [video])" style="display:none">${HTML.match(/<svg[^]*?<\/svg>/)[0]}</button>`;
+    root.innerHTML = `<div class="vbar"><button class="vid" title="FPV video (config.ini [video])" style="display:none">${
+      HTML.match(/<svg[^]*?<\/svg>/)[0]}</button></div>
+<div class="vbody"><canvas class="vidc" width="720" height="576"></canvas><div class="off"></div><div class="vmsg"></div></div>`;
     outer.replaceChildren(root);
     const q = c => root.querySelector('.' + c);
     const v = Video(root, q, () => {}, true), win = outer.ownerDocument.defaultView;

@@ -14,7 +14,7 @@ The 32-bit version can use at most 2 GB of memory on 32-bit Windows (4 GB on 64-
 
 - **Clearer left panel:** seven sections that fold (Mission, Home and heights, Route check, Telemetry, Map and graph, Building data, All settings). It remembers which are open; a folded one shows its main value.
 - **Flight panel resizes either way:** pull its right edge, its bottom or the corner. It keeps its shape. Same in its own window. Its top bar (flight mode, camera, arrow, minus) keeps its normal size.
-- **FPV video in its own window:** the camera button with the arrow, beside the flight panel's camera button. The picture as big as the window, with its own camera button. In Chrome and Edge it stays on top of uavmap, also when you click the map. While it is open the flight panel shows no video; press the button again to close it.
+- **FPV video in its own window:** the camera button with the arrow, beside the flight panel's camera button. The picture as big as the window, with its own camera button in a thin bar on top (nothing over the picture). In Chrome and Edge it stays on top of uavmap, also when you click the map. While it is open the flight panel shows no video; press the button again to close it.
 - **"UAV GPS altitude error" removed:** the margin covers it. It is 10 m by default; the GPS was 15 m wrong in a real flight, so use more if you can.
 - **Video receiver errors:** one short line in the terminal, not repeated for 5 minutes. Nothing in the flight panel.
 - **Session log:** `logs/uavmap.log`, new at each start. Send it with a bug report.

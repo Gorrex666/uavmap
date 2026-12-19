@@ -76,8 +76,11 @@ body.light .tp .lq .snr{color:#424242}
 .tp.vidmode .pfdc{position:relative}
 .tp.vidmode.vidfix .pfdc{position:absolute;left:3px;top:3px;width:calc(100% - 6px);height:calc(100% - 6px);object-fit:contain}   /* classic style: the horizon's height */
 .tp.stale.vidmode .pfd{opacity:1} .tp.stale.vidmode .pfdc{opacity:.4}   /* the video is not old when the telemetry is */
-/* the video window (/video): the picture as big as the window, the camera button in its corner */
+/* the video window (/video): a thin bar on top in the colour of the browser's title bar (pages cannot put buttons
+   in that one) with the camera button at its right end, under the X; the picture below it, nothing over it */
 .vw{position:fixed;inset:0;background:#000;color:#ddd;font:14px system-ui,sans-serif}
+.vw .vbar{position:absolute;left:0;right:0;top:0;height:26px;background:#202124;display:flex;align-items:center;justify-content:flex-end;padding:0 6px}
+.vw .vbody{position:absolute;left:0;right:0;top:26px;bottom:0}
 .vw .vidc{display:none;width:100%;height:100%;object-fit:contain}
 .vw.vidmode .vidc{display:block}
 .vw .off{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;padding:20px}
@@ -85,6 +88,6 @@ body.light .tp .lq .snr{color:#424242}
 .vw .off::before{content:'No video receiver here (config.ini [video], see the manual: FPV video)'}
 .vw.vidavail .off::before{content:'Video off. Press the camera button (top right) to start the receiver.'}
 .vw .vmsg{display:none;position:absolute;left:10px;bottom:10px;font-size:12px;color:#fff;background:rgba(0,0,0,.7);padding:3px 8px;border-radius:4px}
-.vw .vid{position:absolute;top:8px;right:8px;display:inline-flex;align-items:center;justify-content:center;width:32px;height:28px;padding:0;
- background:rgba(58,58,58,.8);color:#fff;border:1px solid #555;border-radius:5px;cursor:pointer}
+.vw .vid{display:inline-flex;align-items:center;justify-content:center;width:28px;height:20px;padding:0;
+ background:#3a3a3a;color:#fff;border:1px solid #555;border-radius:4px;cursor:pointer}
 .vw .vid.on{background:#e67e00;border-color:#ffa000}

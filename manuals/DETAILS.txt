@@ -505,7 +505,8 @@ with kp_live.exe):
     box) and the vertical speed bar over it. The panel keeps its size.
   - The camera button with the arrow (beside it) opens the video alone in its own
     window: the picture as big as the window, nothing over it, its own camera
-    button in the corner. In Chrome and Edge it stays on top of every other window,
+    button in a thin bar on top, under the X (the browser's own bar cannot hold
+    buttons). In Chrome and Edge it stays on top of every other window,
     also when you click uavmap (Picture-in-Picture); other browsers open an ordinary
     window (/video). It does not start the receiver by itself; closing it does not
     stop it. One picture at a time: while it is open (and not minimised), the
