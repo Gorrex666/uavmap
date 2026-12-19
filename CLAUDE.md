@@ -194,7 +194,8 @@ All Python files except `app.py` (which starts the program and puts `lib/` on th
   kp_live.exe does the USB 3 switch, no console window. A failure: one short line in the terminal (`cause()`), the same
   one again only after `SAME_S` (5 min), the rest in the session log; no error text in the HUD (the user's choice).
   Linux: `card()` finds the three TP-Link cards and Realtek's own ID (`CARDS`, also in 2video_setup.sh).
-  Video window (`videoWindow()` in panel.js: the same `Video()` with only the button, picture and message; the user's choice:
+  Video window (`videoWindow()` in panel.js: the same `Video()` with only the button, picture and message; the button in a bar on top (`.vbar`, the colour of
+  Chrome's title bar, which pages cannot add to; `BAR` px added to the window), nothing over the picture; the user's choice:
   no overlay), opened by the panel's `vpop` button (shown when the receiver is available), `openVideo()`: always on top
   (the user's choice) through Document Picture-in-Picture (Chrome, Edge), else `/video` (static/video.html). `Video()` uses the
   timers and screen frames of its own window (`win`, `doc`); `close()` when that window goes. One picture at a time (the
