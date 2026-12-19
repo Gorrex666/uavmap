@@ -134,15 +134,15 @@ works as the 5.8 GHz receiver. Nothing is sent to the drone.
 1. **Telemetry > Video receiver…**: **Channel** = your VTX's MHz. NTSC: **Resolution** 720x484.
 2. Press the camera button at the top of the panel. Press it again to stop.
 3. The camera button with the arrow opens the video alone in its own window, as big as you make it. It stays on top of uavmap (Chrome or Edge; other browsers: an ordinary window). It has its own camera button. While it is open, the flight panel shows no video. Press the button again (or close the window): the video is back in the panel.
-4. The video window shows the signal as a bar: `[▬▬▬▬▬▬   ]`, green = good, yellow = weak, red and empty = no picture. Installed as an app, the bar is in the window's frame, beside its buttons; otherwise a thin line at the top.
+4. The video window shows the signal as a bar: `[▬▬▬▬▬▬   ]`, green = good, yellow = weak, red and empty = no picture. It sits over the top of the picture.
 5. No picture coming (no lock): static, as in goggles.
 
 | Install as app (Chrome, Edge) | |
 |---|---|
 | **Telemetry > Install as app**, then **Install** in the browser's box | Once. The uavmap icon then opens uavmap in its own window, and the browser's own uavmap icons start uavmap first |
-| The video window then opens as one of its windows | The bar goes in its frame. It is not kept on top |
+| The video window then opens as one of its windows | It is not kept on top |
 
-**Video receiver… > Stats box**: FPS, LAT (delay in the receiver), CPU (how busy it is) and DROP (data thrown away, USB / decoder) at the top left of the video window.
+**Video receiver… > Stats box**: FPS, LAT (delay in the receiver), CPU (how busy it is) and DROP (data thrown away, USB / decoder) at the top left of the video window. On or off at once, no restart.
 
 | Video on | Video receiver… |
 |---|---|

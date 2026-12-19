@@ -443,9 +443,9 @@ window.TelemetryPanel = (() => {
     return { update, setFolded, setInvert, setScale, setTarget, heightAt, scaleFor, head };
   }
   // The video receiver's signal: kp_live's status (video_feed.radio_status()), once a second in the video stream, also
-  // without a lock. The bar of the video window (only there, the user's choice): in the window's frame when uavmap
-  // is installed as an app (the title bar beside the window's buttons, Window Controls Overlay), else a thin line
-  // right under the frame. Kepyur's own app: full at 40 dB, weak under 15 (its 2-bar line). No dB number on the bar.
+  // without a lock. The bar of the video window (only there, the user's choice): over the top of the picture, no
+  // background, ending before the camera button. Kepyur's own app: full at 40 dB, weak under 15 (its 2-bar line).
+  // No dB number on the bar.
   const SIG_FULL_DB = 40, SIG_WEAK_DB = 15;
   const SIG_TONES = { good: '#4caf50', weak: '#ffc107', lost: '#f44336' };
   const SIG_CH = '\u25ac';   // ▬, the middle thickness (the user's choice)
@@ -496,6 +496,7 @@ window.TelemetryPanel = (() => {
   const VideoWindows = (() => {
     const ch = 'BroadcastChannel' in window ? new BroadcastChannel('uavmap-video') : null;
     const panels = new Set(), wins = new Set();   // sync() of this page's flight panels, close() of its video windows
+    const boxes = new Set();    // the stats box of this page's video windows: on or off at once (video_settings.js)
     let seen = -1e9;            // when a video window last said it is there (this page's clock)
     const open = () => performance.now() - seen < 3500;
     const tell = () => panels.forEach(f => f());
@@ -503,12 +504,13 @@ window.TelemetryPanel = (() => {
     if (ch) ch.onmessage = e => {
       if (e.data && 'videoWindow' in e.data) mark(!!e.data.videoWindow);
       if (e.data && e.data.closeVideo) wins.forEach(f => f());
+      if (e.data && 'stats' in e.data) boxes.forEach(f => f(!!e.data.stats));
     };
     // a video window: here(true) every second while open, here(false) when it closes
     const here = on => { mark(on); if (ch) ch.postMessage({ videoWindow: on }); };
     // a video button pressed while one is open, here or in another page: every video window closes
     const closeAll = () => { wins.forEach(f => f()); if (ch) ch.postMessage({ closeVideo: true }); mark(false); };
-    return { open, here, closeAll, watch: f => panels.add(f), closer: f => wins.add(f) };
+    return { open, here, closeAll, watch: f => panels.add(f), closer: f => wins.add(f), stats: f => boxes.add(f), unstats: f => boxes.delete(f) };
   })();
   let videoWin = null;   // the video window this page opened (the button opens it, or closes it when open)
 
@@ -648,10 +650,9 @@ window.TelemetryPanel = (() => {
       say('');
       fit();
     }
-    // The bar: in the frame when the window has one to give (uavmap installed as an app), else the thin line
+    // The bar: over the top of the picture, no background; the title strip of an installed app is only for dragging
     const wco = alone && win.navigator ? win.navigator.windowControlsOverlay : null;
-    const bar = alone ? q('vsig') : null, tbar = alone ? q('vtbar') : null;
-    const tname = alone ? q('vtname') : null, box = alone ? q('vst') : null;   // (the title strip: panel.css .vw.wco)
+    const bar = alone ? q('vsig') : null, box = alone ? q('vst') : null;   // (the title strip: panel.css .vw.wco)
     const widths = new Map();   // font -> width of one ▬
     function charWidth(el) {
       const font = win.getComputedStyle(el).font;
@@ -667,24 +668,19 @@ window.TelemetryPanel = (() => {
     }
     function paintSignal() {
       if (!alone) return;
-      const inFrame = !!(wco && wco.visible), on = !!(sig && ctrl && root.classList.contains('vidmode'));
-      root.classList.toggle('wco', inFrame);
-      root.classList.toggle('sig', on && !inFrame);
-      tname.style.display = on && inFrame ? 'none' : '';
-      const el = inFrame ? tbar : bar;
-      (inFrame ? bar : tbar).textContent = '';
-      let key = '';
+      const on = !!(sig && ctrl && root.classList.contains('vidmode'));
+      root.classList.toggle('wco', !!(wco && wco.visible));
+      root.classList.toggle('sig', on);
+      bar.textContent = '';
       if (on) {
-        const { level, tone } = signalLevel(sig), cw = charWidth(el);
-        const n = cw ? Math.max(3, Math.floor(el.clientWidth / cw)) : 3;
-        el.textContent = signalText(level, n);
-        el.style.color = SIG_TONES[tone];
-        key = tone;
+        const { level, tone } = signalLevel(sig), cw = charWidth(bar);
+        const n = cw ? Math.max(3, Math.floor(bar.clientWidth / cw)) : 3;
+        bar.textContent = signalText(level, n);
+        bar.style.color = SIG_TONES[tone];
       }
       // the stats box ([video] stats): only in the video window, on the picture's top left
       box.hidden = !(on && stats);
       if (!box.hidden) {
-        box.style.borderLeftColor = SIG_TONES[key];
         box.replaceChildren(...statsLines(sig).map(([l, v, muted]) => {
           const d = doc.createElement('div');
           d.textContent = l.padEnd(5) + v;
@@ -714,11 +710,12 @@ window.TelemetryPanel = (() => {
       if (!ctrl) say('');
     }
     let closed = false;
+    function showStats(st) { if (st !== stats) { stats = st; paintSignal(); } }
+    if (alone) VideoWindows.stats(showStats);   // switched in the settings popup: at once, no restart, no wait
     function got(s) {
       if (closed) return;
       avail = !!s.available; running = !!s.running; error = s.error;
-      const st = !!(s.settings && s.settings.stats);
-      if (st !== stats) { stats = st; paintSignal(); }
+      showStats(!!(s.settings && s.settings.stats));
       sync();
     }
     btn.onclick = () => {
@@ -732,7 +729,7 @@ window.TelemetryPanel = (() => {
     check();
     const timer = win.setInterval(check, 2000);
     // close(): its window is closing: no more pictures or questions (the receiver goes on: only its button stops it)
-    const close = () => { closed = true; avail = false; win.clearInterval(timer); win.clearTimeout(retry); stop(); noiseStop(); };
+    const close = () => { closed = true; avail = false; win.clearInterval(timer); win.clearTimeout(retry); stop(); noiseStop(); VideoWindows.unstats(showStats); };
     return { showing: () => showing() && !!ctrl, sync, refit: () => { unfit(); fit(); }, close };
   }
   // The video window: always on top of the other windows where the browser can do it (Chrome, Edge: Document
@@ -746,8 +743,8 @@ window.TelemetryPanel = (() => {
     }
     openVideo();
   }
-  // uavmap installed as an app (Chrome, Edge): the video window is one of its windows, so the signal bar can be
-  // in its frame (the user's choice; such a window is not kept on top). In a browser tab: on top, as before.
+  // uavmap installed as an app (Chrome, Edge): the video window is one of its windows, with a plain title strip
+  // (the user's choice; such a window is not kept on top). In a browser tab: on top, as before.
   const installed = () => !!(window.matchMedia
     && window.matchMedia('(display-mode: window-controls-overlay), (display-mode: standalone)').matches);
   async function openVideo() {
@@ -770,7 +767,7 @@ window.TelemetryPanel = (() => {
   function videoWindow(outer) {
     const root = outer.ownerDocument.createElement('div');
     root.className = 'vw pfdmode';   // pfdmode: the picture is not fitted to a classic horizon
-    root.innerHTML = `<div class="vtitle"><span class="vtname">UAV video</span><span class="vtbar"></span></div><div class="vsig"></div>
+    root.innerHTML = `<div class="vtitle">UAV video</div><div class="vsig"></div>
 <canvas class="vidc" width="720" height="576"></canvas><div class="off"></div><div class="vmsg"></div><div class="vst" hidden></div>
 <button class="vid" title="FPV video (config.ini [video])" style="display:none">${HTML.match(/<svg[^]*?<\/svg>/)[0]}</button>`;
     outer.replaceChildren(root);

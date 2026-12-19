@@ -205,8 +205,10 @@ All Python files except `app.py` (which starts the program and puts `lib/` on th
   `radio_status()`) goes in the same stream as `MAGIC_STATUS` packets, also when no pictures come (no lock). The page
   (`signal()` in `Video()`): static without a lock (`noiseTile()`, as Kepyur's StaticView), and only in the video window
   (the user's choice: not in the HUD) the bar (`signalLevel()`, `signalText()`: `[▬▬▬   ]` as wide as it has room, no
-  dB number) in the window's frame when uavmap is installed as an app (Window Controls Overlay, `.vw.wco .vtitle`), else a
-  thin line under the frame (`.vsig`), and the stats box (`[video] stats`, `statsLines()`: FPS, LAT, CPU, DROP).
+  dB number) over the top of the picture, transparent, ending before the camera button (`.vsig`), and the stats box
+  (`[video] stats`, `statsLines()`: FPS, LAT, CPU, DROP; ticked in the popup it is saved alone and the video windows told at
+  once over `uavmap-video` (`{stats}`, `VideoWindows.stats()`): no restart). Installed as an app (Window Controls Overlay)
+  the frame is a plain "UAV video" strip that drags the window (`.vw.wco .vtitle`).
   test/test_video_signal.js. Install as app (`static/manifest.webmanifest`, button `appbtn` in app.js, `/api/app_installed`,
   `lib/app_window.py`): uavmap.exe opens the app's window (Chromium app id of the origin) and rewrites the browser's
   shortcuts of the app to uavmap.exe (`fix_shortcuts()`, PowerShell); installed, `openVideo()` opens an app window, not PiP.
