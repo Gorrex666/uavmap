@@ -68,7 +68,7 @@ Made on 16 Dec 2026 from the git tags, commits and release notes of this reposit
 - Flight panel (HUD): resize it at the right edge, the bottom or the corner; it keeps its shape. Same in its own window. Its top bar (flight mode, camera, arrow, minus) keeps its normal size.
 - FPV video in its own window, on top of uavmap (Chrome, Edge): the camera button with the arrow, beside the panel's camera button. The picture as big as the window, its own camera button. While it is open the flight panel shows no video; the button again closes it.
 - Video window: the receiver's signal as a bar `[▬▬▬   ]` (green, yellow weak, red lost), over the top of the picture. Static when there is no picture (no lock). Optional stats box (FPS, LAT, CPU, DROP): Video receiver… > Stats box, on or off at once.
-- Install as app (Chrome, Edge): a button in the Telemetry section. Windows: the uavmap icon then opens uavmap's own window, and the browser's uavmap icons start uavmap first.
+- Install as app (Chrome, Edge): from the browser's menu. Windows: the uavmap icon then opens uavmap's own window, and the browser's uavmap icons start uavmap first.
 - "UAV GPS altitude error" removed: the margin covers it (10 m by default; the GPS was 15 m wrong in a real flight).
 - Video receiver errors: one short line in the terminal, the same one not again for 5 minutes, nothing in the HUD.
 - Session log `logs/uavmap.log`, new at each start, with the page's errors too.
