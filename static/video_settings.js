@@ -1,6 +1,6 @@
 // FPV video receiver settings (config.ini [video], video_feed.py): a popup beside the left panel, opened with
-// "Video receiver…" in the Telemetry section. Saved at once; the receiver uses them at its next start
-// ("Save and restart" when it runs). Start / Stop here does what the panel's camera button does.
+// "Video receiver…" in the Telemetry section. Saved with Save; the receiver uses them at its next start
+// ("Save and restart" when it runs). The Stats box is saved and shown or hidden as soon as it is ticked (stats()). Start / Stop here does what the panel's camera button does.
 (() => {
   const btn = document.getElementById('vidbtn'), pop = document.getElementById('vidpop');
   if (!btn || !pop) return;
@@ -48,7 +48,7 @@
     }
     h += '</div><div id="vpmsg" class="vpmsg"></div><div class="vpbtns"><button type="button" id="vpsave">Save</button>'
       + '<button type="button" id="vprestart">Save and restart</button><button type="button" id="vprun"></button></div>'
-      + '<div class="vpnote">Saved in config.ini [video]. The receiver uses them at its next start.</div>';
+      + '<div class="vpnote">Saved in config.ini [video]. The receiver uses them at its next start; the Stats box changes at once.</div>';
     pop.innerHTML = h;
     for (const el of pop.querySelectorAll('[data-tip]')) {
       el.addEventListener('mouseenter', () => tipShow(el.dataset.tip, el));
@@ -59,6 +59,7 @@
     $v('vp_picture_size').addEventListener('input', () => { rates(); tipFlow(); });
     $v('vp_picture_every').addEventListener('change', tipFlow);
     $v('vp_max_fps').addEventListener('input', tipFlow);
+    $v('vp_stats').addEventListener('change', stats);
     rates();
     $v('vpx').onclick = close;
     $v('vpsave').onclick = () => save(false);
@@ -147,6 +148,17 @@
       if (restart && s.running) { await post({ on: false }); s = await post({ on: true }); }
       show(s);
       say(restart ? 'Saved, receiver started again' : s.running ? 'Saved: used at the next start' : 'Saved');
+    } catch (e) { say(e.message, true); }
+  }
+  // the Stats box needs no restart: saved alone, and the video windows told at once (panel.js VideoWindows)
+  const videoCh = 'BroadcastChannel' in window ? new BroadcastChannel('uavmap-video') : null;
+  async function stats() {
+    const on = $v('vp_stats').checked;
+    say('');
+    try {
+      show(await post({ settings: { stats: on } }));
+      if (videoCh) videoCh.postMessage({ stats: on });
+      say(on ? 'Stats box on' : 'Stats box off');
     } catch (e) { say(e.message, true); }
   }
   const poll = () => fetch('/api/video').then(r => r.json()).then(show).catch(() => {});

@@ -88,22 +88,18 @@ body.light .tp .lq .snr{color:#424242}
 .vw .vid{position:absolute;top:8px;right:8px;display:inline-flex;align-items:center;justify-content:center;width:32px;height:28px;padding:0;
  background:rgba(58,58,58,.8);color:#fff;border:1px solid #555;border-radius:5px;cursor:pointer}
 .vw .vid.on{background:#e67e00;border-color:#ffa000}
-/* the receiver's signal bar (panel.js signalLevel()): in the window's frame when uavmap is installed as an app
-   (Window Controls Overlay: the title bar beside the window's buttons), else a thin line right under the frame */
+/* the receiver's signal bar (panel.js signalLevel()): over the top of the picture, no background, a thin dark edge,
+   ending before the camera button. An installed app (Window Controls Overlay) gets a plain title strip to drag the window by */
 .vw .vtitle{display:none}
 .vw.wco{top:env(titlebar-area-height,0px)}
 .vw.wco .vtitle{display:flex;position:fixed;left:env(titlebar-area-x,0);top:env(titlebar-area-y,0);width:env(titlebar-area-width,100%);
- height:env(titlebar-area-height,32px);align-items:center;gap:8px;padding:0 6px;box-sizing:border-box;background:#111;color:#ddd;
+ height:env(titlebar-area-height,32px);align-items:center;padding:0 8px;box-sizing:border-box;background:#111;color:#ddd;
  font:12px system-ui,sans-serif;-webkit-app-region:drag;app-region:drag;user-select:none;overflow:hidden}
-.vw .vtbar{flex:1;min-width:0;font:bold 12px/1 monospace;white-space:pre;overflow:hidden}
-.vw .vtbar:empty{display:none}
 .vw .vsig{display:none}
-.vw.sig .vsig{display:block;position:absolute;left:0;right:0;top:0;height:10px;font:bold 10px/10px monospace;white-space:pre;
- overflow:hidden;text-align:center;background:#000}
-.vw.sig .vidc{position:absolute;top:10px;height:calc(100% - 10px)}
-.vw.sig .vid{top:16px}
+.vw.sig .vsig{display:block;position:absolute;left:8px;right:48px;top:4px;height:10px;font:bold 10px/10px monospace;white-space:pre;
+ overflow:hidden;text-align:center;background:transparent;text-shadow:0 0 1px #000,0 0 1px #000,0 0 2px #000;z-index:2;pointer-events:none}
 /* the stats box ([video] stats): FPS, LAT, CPU, DROP on the picture's top left */
-.vw .vst{position:absolute;left:8px;top:8px;background:rgba(0,0,0,.62);color:#eee;font:13px/1.45 monospace;padding:6px 10px;
- border-radius:5px;white-space:pre;border-left:3px solid #888}
-.vw.sig .vst{top:16px}
+.vw .vst{position:absolute;left:5px;top:5px;background:rgba(0,0,0,.31);color:#eee;font:8.6px/1.45 monospace;padding:4px 7px;
+ border-radius:3px;white-space:pre;z-index:2}
+.vw.sig .vst{top:18px}
 .vw .vst .mut{color:#999}
