@@ -550,7 +550,8 @@ with kp_live.exe):
       Channel (MHz)          your VTX's channel (A1 = 5865)
       Quality                40, 20, 10 or 5 MS/s (million samples a second): more
                              is sharper and uses more CPU. 40 only on USB 3 (kp_live
-                             goes back to 20 if it cannot keep up); 5 may not lock
+                             goes back to 20 if it cannot keep up); 5 is black and
+                             white only, softer, the least CPU
       Colour                 off = black and white, a quarter of the data
       Colour stripe filter   removes colour stripes on edges (comb filter)
       Fast decoder           less CPU, breaks up sooner with a weak signal

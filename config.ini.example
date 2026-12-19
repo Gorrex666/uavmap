@@ -535,7 +535,8 @@ trace = no
 #     max = 40 million samples a second (MS/s; the sharpest, only on USB 3; kp_live goes
 #     back to 20 if it cannot keep up). full = 20 (sharp, much work for the processor). low
 #     = 10 (about half the work; a softer picture, colour may show stripes: comb_filter).
-#     lowest = 5 (black and white only; may not lock). Needs the KP_RATE change in kp_live.
+#     lowest = 5 (black and white only, the softest picture, about a third less work than
+#     10). Needs the KP_RATE change in kp_live.
 # colour = no
 #     no = black and white: less work for kp_live, and a quarter of the data to the page.
 # comb_filter = no

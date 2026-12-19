@@ -212,6 +212,12 @@ All Python files except `app.py` (which starts the program and puts `lib/` on th
   shortcuts of the app to uavmap.exe (`fix_shortcuts()`, PowerShell); installed, `openVideo()` opens an app window, not PiP.
   test/test_app_window.py.
   test/test_video.py with `test/fake_video.py` (made-up pictures, also for trying it by hand).
+  5 MS/s (quality lowest): the patch makes it lock (Dec 2026). Kepyur's luma filter (3 MHz) blew up past half the rate;
+  a VTX swings 4.3 to 6.7 MHz, wider than the 5 MHz stream, so its whites fold onto the sync: `native/dsp/unwrap.h`
+  unfolds the readings (the card's 5 MHz channel makes samples outside it weak; Viterbi over three folds); at 5 MS/s
+  the chip's centre is 1 MHz above the carrier to 4 under it (`rules.cpp analog_centre`), no DC repair, no colour.
+  `test/fake_vtx.py` makes a VTX as the card streams it, for Kepyur's kp_replay. After a patch change: rebuild both .exe
+  (MinGW-w64 GCC 13, packaging/windows/kepyur/README.txt) and run 2video_setup.sh again on Linux.
 - `trace_log.py`: optional freeze/bug tracing to `logs/` (`config.ini [debug] trace`)
 - `session_log.py` (0.600): `logs/uavmap.log`, written again at each start (`start()` only after the port is taken: a
   second uavmap is refused before it touches any file). Everything printed (stderr marked ERROR), failed requests,
@@ -269,7 +275,7 @@ All Python files except `app.py` (which starts the program and puts `lib/` on th
   fixed number (the user's choice). The list is made when the buildings under all marks are known (0.587). Only for showing. test/test_radio_obstacles.js, test/test_building_shapes.py.
   A re-check of the same mission after an edit keeps the progress (`_sameWps`, `syncProgress()`). Waypoint markers
   sit above the home marker (zIndexOffset 850 > 800). Re-check box = `[waypoints] recheck_delay_s` (`/api/recheck_delay`).
-- `test/`: the unit tests (`test_*.py`, `test_*.js`), and hand-run tools that are not tests (fake flight, fake video,
+- `test/`: the unit tests (`test_*.py`, `test_*.js`), and hand-run tools that are not tests (fake flight, fake video, fake VTX,
   GPS rate test, radio probe, `outlines_vs_city.py`, `manual_pictures/`)
 - `paths.py`: `APP` (the app folder: app.py, static, native, demo), `LIB` (lib/: the Python files and their data) and `DATA` (everything the app writes). Never use `__file__` for data:
   the Windows build keeps data in `%LOCALAPPDATA%\uavmap`. `version.py`: the version number.
