@@ -137,7 +137,10 @@ All Python files except `app.py` (which starts the program and puts `lib/` on th
   inside an outline follows Pillow's polygon() (`covered()`). `fill_index()` writes the R-tree's own tables (rtreecheck() in the tests). Kept in
   `DATA/areas/<id>.outlines.sqlite`, same tables as the city data, so `city.tile_png()` / `building_at()` draw and read it, but
   heights are above SEA LEVEL and it has no ground grid. Map and mouse label only (`/outlines/z/x/y.png`, `/api/ob_at?outlines=`
-  one map pixel in m, page layer `outlines`: same place in the order as Open Buildings, cuts nothing): never use it to lower or drop
+  one map pixel in m, page layer `outlines`: same place in the order as Open Buildings, cuts nothing). Where the page shows the city
+  layer above them (`underCity()`, `?city=` on both), `under_city()` leaves out what the city data stands for, as `build_city.merge()`
+  does: all in its full squares, and at its edge those that overlap a city building (`Hidden`, per area + city stamp; its zoomed-out
+  squares in table `LOW_<tag>`), so the two never overlap (the user's choice); test_outlines.py. Never use it to lower or drop
   an obstacle in a check (missing outlines; measured in manuals/BUILDING_DATA.md). `areas.JOB.what` = area, then outlines; an error
   or Stop there keeps the area. test/test_outlines.py builds the requests with Google's own library, offline;
   `test/outlines_vs_city.py` compares a real area with the city data. `Store` (0.586) = what has come so far (`<id>.outlines.tmp`,

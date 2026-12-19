@@ -4,6 +4,7 @@ import libpath  # noqa: F401  (lib/ on the path)
 import io
 import json
 import math
+import sqlite3
 import sys
 import threading
 import time
@@ -29,6 +30,7 @@ import route_file  # noqa: E402
 
 BOX = (-58.46, -34.60, -58.43, -34.58)   # 2.7 x 2.2 km
 KX = areas.KX * math.cos(math.radians(-34.59))
+LON0, LAT0 = -58.455 + 10 / KX, -34.595 + 10 / areas.KY   # the first building of the made-up city data
 
 
 def square(lon, lat, side_m, kind="Polygon"):
@@ -244,6 +246,97 @@ class OutlineTest(test_areas.AreaTest):   # its setUp(): a data folder of its ow
         self.assertFalse(outlines.path(new).exists())
         self.assertEqual(outlines.roof_at(*at), 30)
         self.assertNotEqual(outlines.stamp(), before)
+
+    # ------------------------------------------------------------ under the city data
+    def town(self, name="city.sqlite", spots=None):
+        """City data: 10 m buildings every 50 m over 6 x 4 coverage squares (the 2 x 2 in the middle are full
+        ones, the ring around them its edge), or at `spots` [(lon, lat)]."""
+        import build_city
+        if spots is None:
+            spots = [(LON0 + i * 50 / KX, LAT0 + j * 50 / areas.KY) for i in range(29) for j in range(22)]
+        f = Path(self.tmp.name) / name
+        db = sqlite3.connect(f)
+        db.executescript("""
+            CREATE VIRTUAL TABLE idx USING rtree(id, minx, maxx, miny, maxy);
+            CREATE TABLE b(id INTEGER PRIMARY KEY, h REAL, geom BLOB);
+            CREATE TABLE cover(cx INTEGER, cy INTEGER, PRIMARY KEY(cx, cy)) WITHOUT ROWID;
+            CREATE TABLE meta(k TEXT PRIMARY KEY, v TEXT);""")
+        cells = set()
+        for n, (lon, lat) in enumerate(spots, 1):
+            ring = square(lon, lat, 10)["geometry"]["coordinates"][0]
+            xs, ys = [p[0] for p in ring], [p[1] for p in ring]
+            db.execute("INSERT INTO idx VALUES (?,?,?,?,?)", (n, min(xs), max(xs), min(ys), max(ys)))
+            db.execute("INSERT INTO b VALUES (?,?,?)", (n, 50.0, build_city.pack([[tuple(p) for p in ring]])))
+            cells.update(build_city._cells(min(xs), max(xs), min(ys), max(ys)))
+        db.executemany("INSERT INTO cover VALUES (?,?)", sorted(cells))
+        db.executemany("INSERT INTO meta VALUES (?,?)", [("source", "test"), ("cell_deg", str(build_city.CELL_DEG)),
+                                                        ("built", name), ("count", str(len(spots)))])
+        db.commit()
+        db.close()
+        c = city.City(f)
+        self.addCleanup(c.close)
+        return c
+
+    def shown(self, lon, lat, under):
+        """Is an outline drawn at this point (zoom 18, and zoom 13: kept in the area's file)?"""
+        out = []
+        for z in (18, 13):
+            n, s = 2 ** z, math.sin(math.radians(lat))
+            px, py = (lon + 180) / 360 * n * 256, (0.5 - math.log((1 + s) / (1 - s)) / (4 * math.pi)) * n * 256
+            img = Image.open(io.BytesIO(outlines.tile(z, int(px // 256), int(py // 256), under))).convert("RGBA")
+            out.append(img.getpixel((int(px % 256), int(py % 256)))[3] > 0)
+        return out
+
+    def test_outlines_and_city_data_never_overlap_also_at_its_edge(self):
+        town = self.town()
+        cells = town.cover_grid()
+        on_city = (LON0 + 2 / KX, LAT0 + 50 / areas.KY)              # edge square, 2 m beside a city building
+        gap = (LON0 + 25 / KX, LAT0 + 125 / areas.KY)                 # edge square, between them
+        middle = (LON0 + 275 / KX, LAT0 + 525 / areas.KY)             # a full square, between them
+        outside = (LON0 - 300 / KX, LAT0 + 100 / areas.KY)            # no city data
+        across = (LON0 - 5 / KX, LAT0 + 150 / areas.KY)               # half over the last city building
+        grid, x0, y0, cell = cells
+        def cover(lon, lat):
+            return grid[math.floor(lat / cell) - y0, math.floor(lon / cell) - x0]
+        self.assertEqual([cover(*p) for p in (on_city, gap, middle, outside)], [1, 1, 2, 0])
+        spots = [on_city, gap, middle, outside, across]
+        aid = self.area([(*p, 16, 20.0) for p in spots])
+        self.assertEqual(self.put(aid, [square(*p, 8) for p in spots]), 5)
+        expect = {on_city: False, gap: True, middle: False, outside: True, across: False}
+        for p, seen in expect.items():
+            at = p if p is not across else (p[0] - 3 / KX, p[1])   # its part outside the city building
+            self.assertEqual(self.shown(*at, town), [seen, seen], p)
+            self.assertEqual(self.shown(*at, None), [True, True], p)       # the city layer switched off: all of them
+            self.assertEqual(outlines.roof_at(*at, 0.5, town) is not None, seen, p)
+            self.assertEqual(outlines.roof_at(*at, 0.5), 20, p)
+            got = analysis.ob_at(*at, ee_ok=False, near=0.5, under=town)
+            self.assertEqual("roof" in got, seen, p)
+        m = areas.metas()[0]
+        self.assertEqual(len(outlines.under_city(m, town).ids), 3)
+        # no city building under any outline left in (and in a full square none is left in): as build_city.merge()
+        local = city.Local(-34.59, -58.45)
+        keep = outlines._city(aid).buildings(*BOX[:2], *BOX[2:], local)
+        hidden = set(outlines.under_city(m, town).ids.tolist())
+        theirs = [p for p, _ in town.buildings(*BOX[:2], *BOX[2:], local).values()]
+        for i, (poly, _) in keep.items():
+            if any(poly.intersection(t).area > 0 for t in theirs):
+                self.assertIn(i, hidden)
+
+    def test_other_city_data_other_kept_squares(self):
+        at = (LON0 + 2 / KX, LAT0 + 50 / areas.KY)
+        aid = self.area([(*at, 16, 20.0)])
+        self.put(aid, [square(*at, 8)])
+        first = self.town()
+        self.assertEqual(self.shown(*at, first), [False, False])
+        self.assertEqual(self.shown(*at, None), [True, True])
+        moved = self.town("other.sqlite", [(at[0] + 200 / KX, at[1])])   # the building is not here any more
+        self.assertIsNone(outlines.under_city(areas.metas()[0], moved))
+        self.assertEqual(self.shown(*at, moved), [True, True])
+        again = self.town("again.sqlite")   # new data: its own kept squares, those of the first go
+        self.assertEqual(self.shown(*at, again), [False, False])
+        tables = {t for t, in outlines._city(aid).conn().execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+        self.assertEqual({t for t in tables if t.startswith(outlines.LOW)},
+                         {outlines.LOW, outlines._low_table(outlines.under_city(areas.metas()[0], again))})
 
     # ------------------------------------------------------------ the checks stay as they are
     def test_route_and_rays_do_not_change(self):

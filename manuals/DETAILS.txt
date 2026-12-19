@@ -169,6 +169,9 @@ The section "Building data" in the left panel:
                         A large area: from Google's files, also without Earth
                         Engine. A small one: from Earth Engine
                         On / off: the layers button, top right of the map
+                        Where the city data is shown, its buildings win: an
+                        outline that overlaps one is left out, also at the
+                        edge of the city data. Outlines fill the gaps there.
 "Map shows" (Map and graph section) is only what the map draws, not what is
 checked.
 

@@ -37,8 +37,8 @@ test("building outlines are cut out where the city data is, and never cut the sq
     const on = new Set();
     const ctx = vm.createContext({ Set, Math, map: { hasLayer: l => on.has(l) } });
     vm.runInContext(part("let buildingOrder", "function hiddenTile(") + part("function wouldMask(", "map.on('layeradd")
-        + "this.out = { masksFor, wouldMask, buildingLayers, order: o => { buildingOrder = o; }, cells: cityCells = new Set(['0,0']) };", ctx);
-    const { masksFor, wouldMask, buildingLayers, order, cells } = ctx.out;
+        + "this.out = { masksFor, wouldMask, underCity, buildingLayers, order: o => { buildingOrder = o; }, cells: cityCells = new Set(['0,0']) };", ctx);
+    const { masksFor, wouldMask, underCity, buildingLayers, order, cells } = ctx.out;
     for (const name of ["city", "openbuildings", "outlines"]) on.add(buildingLayers[name] = { options: { minZoom: 12 } });
     const masks = name => [...masksFor(name, 16)];
     order(["city", "openbuildings"]);
@@ -47,7 +47,15 @@ test("building outlines are cut out where the city data is, and never cut the sq
     assert.deepEqual(masks("city"), []);
     assert.equal(wouldMask(buildingLayers.city, "outlines"), true);
     assert.equal(wouldMask(buildingLayers.outlines, "openbuildings"), false);
-    for (const o of [["openbuildings"], ["all"]]) { order(o); assert.deepEqual(masks("outlines"), []); assert.deepEqual(masks("openbuildings"), []); }
+    // the app then also leaves out the outlines that overlap a city building at the edge of its squares (?city=)
+    assert.equal(underCity(masksFor("outlines", 16)), true);
+    on.delete(buildingLayers.city);
+    assert.equal(underCity(masksFor("outlines", 16)), false);   // city layer off: every outline
+    on.add(buildingLayers.city);
+    for (const o of [["openbuildings"], ["all"]]) {
+        order(o); assert.deepEqual(masks("outlines"), []); assert.deepEqual(masks("openbuildings"), []);
+        assert.equal(underCity(masksFor("outlines", 16)), false);
+    }
 });
 
 test("a layer drawn again asks for squares of whole zoom levels, and for none below its minZoom", () => {

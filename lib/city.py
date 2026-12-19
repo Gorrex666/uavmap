@@ -535,9 +535,10 @@ def flat_ok():
 
 
 @lru_cache(maxsize=1024)
-def tile_png(city, z, x, y):
+def tile_png(city, z, x, y, hide=None):
     """256 px transparent PNG with city buildings coloured by roof height, drawn with their
-    real outlines at every zoom (bounding boxes made diagonal blocks look like one big block)."""
+    real outlines at every zoom (bounding boxes made diagonal blocks look like one big block).
+    hide: the buildings left out (outlines.Hidden: building outlines under the city data)."""
     from PIL import Image, ImageDraw
 
     img = Image.new("RGBA", (256, 256), (0, 0, 0, 0))
@@ -561,6 +562,8 @@ def tile_png(city, z, x, y):
             tops = here.h + ground_many(city, clon, clat)
             rgba = colour_lut()[np.clip((tops / H_MAX * (LUT_N - 1)).round().astype(int), 0, LUT_N - 1)]
             order = np.lexsort((here.ids, tops))                         # low roofs first, high on top
+            if hide is not None:
+                order = order[~hide.has(here.ids[order])]
             canvas = np.zeros((256, 256, 4), np.uint8)
             t = order[~here.big[order]]
             cx, cy = pixels(clon[t], clat[t])
@@ -613,13 +616,14 @@ def roof(city, h, lon, lat):
 NEAR_MAX_M = 3.0
 
 
-def building_at(city, lon, lat, near=0.0):
+def building_at(city, lon, lat, near=0.0, hide=None):
     """The roof the map shows at this point: {"h": building height above ground, "ground" (at the
     point), "asl": roof above sea level}. h and asl None = no building.
     As tile_png() draws it: a building stands on the ground at its centre, the highest roof is on top.
     near (m, at most NEAR_MAX_M): a building this close counts too. One pixel of the map: thin
     structures (masts as slices of a few cm) are drawn a pixel wide. Never more than what is seen: a
-    wider circle gave the edge of a roof the height of the higher part next to it (0.583)."""
+    wider circle gave the edge of a roof the height of the higher part next to it (0.583).
+    hide: buildings the map leaves out (as in tile_png())."""
     from shapely.geometry import Point
     near = max(0.0, min(NEAR_MAX_M, near))
     local = Local(lat, lon)
@@ -627,6 +631,9 @@ def building_at(city, lon, lat, near=0.0):
     centre = {i: ((x0 + x1) / 2, (y0 + y1) / 2) for i, x0, x1, y0, y1 in city.conn().execute(
         "SELECT id, minx, maxx, miny, maxy FROM idx WHERE maxx >= ? AND minx <= ? AND maxy >= ? AND miny <= ?",
         (lon - pad_lon, lon + pad_lon, lat - pad_lat, lat + pad_lat))}
+    if hide is not None and centre:
+        ids = list(centre)
+        centre = {i: centre[i] for i, out in zip(ids, hide.has(ids).tolist()) if not out}
     here, best = Point(0, 0), None
     for bid, (poly, h) in city.decode(list(centre), local).items():
         if poly.distance(here) <= near:
