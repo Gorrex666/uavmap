@@ -317,7 +317,10 @@ class VideoSignalTest(unittest.TestCase):
             import threading
             t = threading.Thread(target=video_feed.serve, args=(handler,), daemon=True)
             t.start()
-            time.sleep(2.6)   # the fake says its status once a second
+            # the fake says its status once a second; a slow start (Windows CI) must not fail it: wait for two
+            end = time.monotonic() + 15
+            while out.getvalue().count(video_feed.MAGIC_STATUS) < 2 and time.monotonic() < end:
+                time.sleep(0.1)
             v.stop()
             t.join(5)
         data, i, statuses, pictures = out.getvalue(), 0, [], 0
