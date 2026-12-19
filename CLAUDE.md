@@ -201,6 +201,16 @@ All Python files except `app.py` (which starts the program and puts `lib/` on th
   user's choice): while a video window is open and not hidden, the flight panels show no video (`VideoWindows`: the window says
   it is there every second over BroadcastChannel `uavmap-video`, `open()` = heard in the last 3.5 s; `alone` = the video window);
   `vpop` again closes every video window (`closeAll()`).
+  Signal: kp_live's status (JSON on its stderr once a second: `_errors()` copies stderr to kp_live.log and keeps
+  `radio_status()`) goes in the same stream as `MAGIC_STATUS` packets, also when no pictures come (no lock). The page
+  (`signal()` in `Video()`): static without a lock (`noiseTile()`, as Kepyur's StaticView), and only in the video window
+  (the user's choice: not in the HUD) the bar (`signalLevel()`, `signalText()`: `[▬▬▬   ]` as wide as it has room, no
+  dB number) in the window's frame when uavmap is installed as an app (Window Controls Overlay, `.vw.wco .vtitle`), else a
+  thin line under the frame (`.vsig`), and the stats box (`[video] stats`, `statsLines()`: FPS, LAT, CPU, DROP).
+  test/test_video_signal.js. Install as app (`static/manifest.webmanifest`, button `appbtn` in app.js, `/api/app_installed`,
+  `lib/app_window.py`): uavmap.exe opens the app's window (Chromium app id of the origin) and rewrites the browser's
+  shortcuts of the app to uavmap.exe (`fix_shortcuts()`, PowerShell); installed, `openVideo()` opens an app window, not PiP.
+  test/test_app_window.py.
   test/test_video.py with `test/fake_video.py` (made-up pictures, also for trying it by hand).
 - `trace_log.py`: optional freeze/bug tracing to `logs/` (`config.ini [debug] trace`)
 - `session_log.py` (0.600): `logs/uavmap.log`, written again at each start (`start()` only after the port is taken: a

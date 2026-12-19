@@ -10,7 +10,7 @@ import textwrap
 
 import adsb_feed
 
-MARK = "# uavmap settings (layout 16)."
+MARK = "# uavmap settings (layout 17)."
 
 # (section, one-line summary for the map of the file, [group of (key, default, note), ...])
 # A blank line separates the groups of a section.
@@ -279,6 +279,8 @@ SECTIONS = [
         ("page_size", "half", "half = the page gets every other pixel of every other line: a quarter of the data "
          "and of the browser's work, enough for the panel (about 300 px wide). full = sharper in a large panel."),
         ("extra_options", "", "More kp_live options, as typed in a terminal (like --gain 15)."),
+        ("stats", "no", "yes = the video window shows kp_live's FPS, LAT (delay in the receiver), CPU and DROP "
+         "(data thrown away: USB / decoder) at its top left."),
     ], [
         ("switch_usb3", "yes", "yes = before starting kp_live, switch the card to USB 3 if it came up as USB 2 "
          "(with wsdr_usbmode from kepyur_folder; Linux. On Windows kp_live.exe does it itself)."),

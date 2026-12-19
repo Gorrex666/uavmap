@@ -4,10 +4,19 @@
 <title>uavmap</title>
 <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="manifest" href="/manifest.webmanifest">
 <link rel="stylesheet" href="/leaflet.css">
 <link rel="stylesheet" href="/panel.css">
 <style>
  html,body{margin:0;height:100%;font:13px system-ui,sans-serif;background:#121212;color:#e0e0e0;color-scheme:dark}
+/* installed as an app with its title bar (Window Controls Overlay): a strip there to drag the window by */
+#apptitle{display:none}
+@media (display-mode: window-controls-overlay){
+ body{padding-top:env(titlebar-area-height,0px);box-sizing:border-box}
+ #apptitle{display:flex;position:fixed;z-index:5000;left:env(titlebar-area-x,0);top:env(titlebar-area-y,0);width:env(titlebar-area-width,100%);
+  height:env(titlebar-area-height,32px);align-items:center;padding:0 10px;box-sizing:border-box;background:#111;color:#bbb;font:12px system-ui,sans-serif;
+  -webkit-app-region:drag;app-region:drag;user-select:none}
+}
  a{color:#64b5f6}
  input,select,textarea,button{background:#1e1e1e;color:#e0e0e0;border:1px solid #555;border-radius:3px}
  button{background:#2c2c2c;cursor:pointer;padding:2px 8px} button:hover{background:#3a3a3a}
@@ -262,6 +271,7 @@ body.light .arealegend{background:rgba(255,255,255,.92);border-color:#ccc;color:
 </style>
 <link rel="stylesheet" href="/adsb.css">
 </head><body>
+<div id="apptitle">uavmap</div>
 <aside>
  <div id="ptop"><b>uavmap</b><small id="ver"></small><button class="panelbtn" id="hide" title="Hide panel">◀</button></div>
  <div class="box" id="fake">FAKE OBSTACLE HEIGHTS: testing only</div>
@@ -309,7 +319,7 @@ body.light .arealegend{background:rgba(255,255,255,.92);border-color:#ccc;color:
   <div id="telfwd"><label class="chk"><input type="checkbox" id="tomwp">Also send to mwp, UDP port <input type="number" id="mwpport" value="3000"></label>
    <div class="note">start mwp with: mwp -d udp://:<span id="mwpportx">3000</span> -a --no-poll</div></div>
   <div id="telstat" class="note"></div>
-  <div class="btns"><button id="panelbtn" title="The flight panel in its own window, for a second screen">Flight panel window ↗</button><button id="vidbtn" aria-haspopup="dialog" aria-expanded="false" title="FPV video: channel, quality, colour and the other receiver settings (config.ini [video])">Video receiver…</button>
+  <div class="btns"><button id="panelbtn" title="The flight panel in its own window, for a second screen">Flight panel window ↗</button><button id="vidbtn" aria-haspopup="dialog" aria-expanded="false" title="FPV video: channel, quality, colour and the other receiver settings (config.ini [video])">Video receiver…</button><button id="appbtn" hidden title="uavmap as an app of this browser (Chrome, Edge): the video window shows the receiver's signal in its frame, and the uavmap icon opens the app's window">Install as app</button>
   <button id="demoflight" title="Replays a recorded flight of a demo mission over Palermo (Buenos Aires) through the telemetry panel. Telemetry switches to Replay; choose your radio again when done.">Load demo flight</button></div>
  </div></details>
 

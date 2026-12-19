@@ -1,6 +1,7 @@
 """uavmap.exe: the Windows program the installer puts in the Start menu.
 
-  uavmap.exe                     start the app, open http://127.0.0.1:8766 in the browser
+  uavmap.exe                     start the app, open http://127.0.0.1:8766 in the browser (in uavmap's own
+                                 window when it is installed as an app: app_window.py)
   uavmap.exe --sign-in           sign in to Earth Engine (once)
   uavmap.exe buildings.zip       install building data from a file (or drop it on the icon);
                                  the page does the same: Building data > Import file
@@ -19,7 +20,6 @@ import sys
 import tempfile
 import threading
 import time
-import webbrowser
 
 PORT = 8766
 
@@ -189,15 +189,19 @@ def main():
     if up(port):   # already running (second click): just show the page
         print("uavmap is already running: opening", url)
         if browser:
-            webbrowser.open(url)
+            import app_window
+            app_window.show(url)
         time.sleep(2)
         return
     project_id(args)
     if browser:
+        import app_window   # uavmap installed as an app (the page's button): its window, else the browser
+
         def open_when_up():
             for _ in range(600):
                 if up(port):
-                    webbrowser.open(url)
+                    app_window.fix_shortcuts(url)   # the browser's shortcuts of the app start uavmap.exe
+                    app_window.show(url)   # the installed app, else the browser
                     return
                 time.sleep(0.5)
         threading.Thread(target=open_when_up, daemon=True).start()

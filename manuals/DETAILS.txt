@@ -511,6 +511,28 @@ with kp_live.exe):
     stop it. One picture at a time: while it is open (and not minimised), the
     flight panels (also the one in its own window) show no video. The same button,
     orange while the window is open, closes it; the video goes back to the panels.
+  - The receiver's signal (kp_live says it once a second, also without a picture):
+    only in the video window, a bar of ▬ as wide as the window (the user's choice:
+    not in the flight panel). Full at 40 dB of signal over noise of the video
+    carrier (the better antenna), green; yellow under 15 dB or when kp_live calls
+    the picture poor; red and empty without a lock. No dB number on it. In the
+    window's frame, beside its buttons, when uavmap is installed as an app (see
+    below); otherwise a thin line at the top of the window.
+  - No lock: kp_live sends no picture, so the picture shows made-up static (as
+    Kepyur's own app does), in every panel.
+  - [video] stats = yes ("Stats box" in Video receiver…): the video window shows at
+    its top left FPS (pictures a second), LAT (delay inside the receiver, ms), CPU
+    (how busy the demodulator is) and DROP (data thrown away since the start: USB /
+    decoder). FPS and LAT only with a lock.
+  - Install as app (Telemetry section, Chrome and Edge; shown while the browser
+    offers it): uavmap becomes an app of the browser. Its windows have their own
+    frame; the video window opens as one of them (not kept on top) with the signal
+    bar in the frame. Windows: uavmap.exe (and the uavmap icon) then opens the
+    app's window instead of a tab, and turns the browser's own shortcuts of the app
+    (desktop, Start menu) into shortcuts to uavmap.exe, which starts the program
+    first (alone, they would open the app with nothing behind it). Kept in
+    installed_app.json; when the browser offers to install it again (the app was
+    removed), uavmap opens the browser again.
   - The button shows when kp_live is found: [video] kepyur_folder (~/kepyur) and
     program (build/desktop/kp_live). The app switches the card to USB 3 first if it
     came up on USB 2 (switch_usb3). kp_live's messages: logs/kp_live.log.

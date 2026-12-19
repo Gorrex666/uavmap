@@ -1,4 +1,4 @@
-# uavmap settings (layout 16). Notes on every setting: README at the end of this file.
+# uavmap settings (layout 17). Notes on every setting: README at the end of this file.
 # Edit a value and save (here, or in 'All settings (config.ini)' at the bottom of the page's
 # left panel): the app uses most settings at once, no restart. Updates never replace this file.
 
@@ -147,6 +147,7 @@ picture_every = 2
 max_fps = 25
 page_size = half
 extra_options =
+stats = no
 
 switch_usb3 = yes
 raw_io = no
@@ -558,6 +559,9 @@ trace = no
 #     large panel.
 # extra_options =
 #     More kp_live options, as typed in a terminal (like --gain 15).
+# stats = no
+#     yes = the video window shows kp_live's FPS, LAT (delay in the receiver), CPU and DROP
+#     (data thrown away: USB / decoder) at its top left.
 # switch_usb3 = yes
 #     yes = before starting kp_live, switch the card to USB 3 if it came up as USB 2 (with
 #     wsdr_usbmode from kepyur_folder; Linux. On Windows kp_live.exe does it itself).

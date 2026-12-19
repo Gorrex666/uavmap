@@ -52,17 +52,17 @@ def status(t, pictures):
 
 
 n = 0
-t0 = time.monotonic()
+start = t0 = time.monotonic()   # t0: when picture 0 would have come (moved on while there are none)
 said, shown = t0, 0
 try:
     while True:
         now = time.monotonic()
         if now - said >= 1:
-            print(status(now - t0, n - shown), file=sys.stderr, flush=True)
+            print(status(now - start, n - shown), file=sys.stderr, flush=True)
             said, shown = now, n
-        if signal(now - t0) is None:   # no lock: no pictures
+        if signal(now - start) is None:   # no lock: no pictures
             time.sleep(1 / FPS)
-            t0 += 0   # (the clock goes on)
+            t0 += time.monotonic() - now
             continue
         horizon = H // 2 + int((n % 100 - 50) * H / 400)   # the horizon goes up and down
         mark = (n * 4) % (H - 2)                            # and a white line runs down the picture

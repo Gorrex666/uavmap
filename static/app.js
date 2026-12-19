@@ -3544,6 +3544,22 @@ $('demoflight').onclick = async () => {
 setInterval(telLoad, 2000);
 telLoad();
 $('panelbtn').onclick = tpPopout;
+// Install as app (Chrome, Edge; the user's choice): the video window then has the receiver's signal in its frame,
+// and uavmap.exe opens the app's window (lib/app_window.py). The browser offers it only while it is not installed.
+(() => {
+  const btn = $('appbtn');
+  let offer = null;
+  const tell = installed => fetch('/api/app_installed', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ installed, browser: navigator.userAgent }) }).catch(() => {});
+  addEventListener('beforeinstallprompt', e => { e.preventDefault(); offer = e; btn.hidden = false; tell(false); });
+  addEventListener('appinstalled', () => { btn.hidden = true; offer = null; tell(true); });
+  if (matchMedia('(display-mode: window-controls-overlay), (display-mode: standalone)').matches) tell(true);
+  btn.onclick = async () => {
+    if (!offer) return;
+    offer.prompt();   // the browser's own dialog
+    if ((await offer.userChoice).outcome === 'accepted') { btn.hidden = true; offer = null; }
+  };
+})();
 function applyTheme() {
   document.body.classList.toggle('light', LIGHT);
   $('themebtn').textContent = LIGHT ? '☾' : '☀';
