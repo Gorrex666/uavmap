@@ -10,7 +10,7 @@ the page, in the **Building data** section of the left panel.
 ## Buenos Aires
 
 The installer offers to download the city's Tejido Urbano data (BA Data, CC BY 2.5 AR).
-Later, download [tejido.zip](https://cdn.buenosaires.gob.ar/datosabiertos/datasets/secretaria-de-desarrollo-urbano/tejido-urbano/tejido.zip) yourself and use **Import file…** (below): the app picks
+If that fails, download [tejido.zip](https://cdn.buenosaires.gob.ar/datosabiertos/datasets/secretaria-de-desarrollo-urbano/tejido-urbano/tejido.zip) yourself and use **Import file…** (below): the app picks
 the `altura` field by itself. Or in a terminal: `.venv/bin/python lib/build_city.py --download-ba`.
 
 ## Another city or source
