@@ -1720,6 +1720,7 @@ def main():
     p.add_argument("--ground", choices=["fabdem", "copernicus"], default="fabdem",
                    help="ground height under city buildings (fabdem = bare earth, non-commercial licence)")
     args = p.parse_args()
+    ee_setup.prefer_ipv4()   # before any network use: a broken IPv6 route must not hang anything
     if args.adsb_demo and not args.demo:
         p.error("--adsb-demo requires --demo")
     if args.adsb_live:
@@ -1758,7 +1759,7 @@ def main():
         project, where = ee_setup.project(args.project)
         EE["project"] = project
         try:
-            ee_setup.init(project, test=False)   # quick, works offline; tested below
+            ee_setup.init(project, test=False)   # quick, works offline; tested below; gives up after INIT_TIMEOUT_S
             EE_OK = True   # ground heights for the building data may be downloaded
             print(f"Earth Engine project {project} (from {where})" if project
                   else "Earth Engine: no project ID set (config.ini [earthengine] project)")
@@ -1766,7 +1767,7 @@ def main():
         except ee_setup.Problem as e:
             # Saved missions still work, e.g. in the field with no internet.
             EE["problem"] = str(e)
-            print("Earth Engine unavailable, saved missions only:", e)
+            print("Earth Engine unavailable:", e)
     start_city()
     threading.Thread(target=tidy_up, daemon=True).start()
 
