@@ -24,7 +24,9 @@ Exit codes (used by packaging/linux/1install.sh): 0 OK, 2 no project ID, 3 not s
 import argparse
 import os
 import re
+import socket
 import sys
+import threading
 
 import config_file
 from paths import DATA
@@ -204,18 +206,63 @@ def code_of(e):
     return 4
 
 
-def init(p, test=True):
+def prefer_ipv4():
+    """Addresses: IPv4 first, then IPv6, in this program only (like 'precedence ::ffff:0:0/96 100'
+    in /etc/gai.conf). Google's libraries try the first address and wait, with no time limit: with a
+    broken IPv6 route Earth Engine never answered and uavmap hung at start (Dec 2026). A name with
+    IPv6 only still works. Called more than once: patches once."""
+    if getattr(socket.getaddrinfo, "ipv4_first", False):
+        return
+    plain = socket.getaddrinfo
+
+    def getaddrinfo(*a, **k):
+        found = plain(*a, **k)
+        return sorted(found, key=lambda r: r[0] == socket.AF_INET6)   # stable: keeps the order inside each
+
+    getaddrinfo.ipv4_first = True
+    socket.getaddrinfo = getaddrinfo
+
+
+INIT_TIMEOUT_S = 20   # longer than a normal start of Earth Engine (1-5 s), short enough to wait for
+NO_ANSWER = ("Earth Engine did not answer in {s} s (no internet, or a network problem). "
+             "uavmap starts anyway: saved missions and downloaded areas work. "
+             "The next new check tries again.")
+_waiting = None   # an Initialize that did not answer in time and may still be running
+
+
+def init(p, test=True, timeout=INIT_TIMEOUT_S):
     """Start Earth Engine with project p (None: let Earth Engine pick its default).
     test: also make one small request (Initialize alone may not reach the server).
-    Raises Problem with a plain message."""
+    Gives up after timeout seconds: Google's libraries can wait forever for a network that does not
+    answer. Raises Problem with a plain message."""
+    global _waiting
     if p:
         check_id(p)
-    try:
-        import ee
-        ee.Initialize(project=p)
-        if test:
-            ee.Number(1).getInfo()
-    except Exception as e:
+    prefer_ipv4()
+    if _waiting is not None:   # the last one still hangs: wait for it, never start a second
+        _waiting.join(timeout)
+        if _waiting.is_alive():
+            raise Problem(NO_ANSWER.format(s=timeout), 6)
+        _waiting = None
+    out = {}
+
+    def run():
+        try:
+            import ee
+            ee.Initialize(project=p)
+            if test:
+                ee.Number(1).getInfo()
+        except Exception as e:
+            out["error"] = e
+
+    t = threading.Thread(target=run, name="Earth Engine start", daemon=True)
+    t.start()
+    t.join(timeout)
+    if t.is_alive():
+        _waiting = t
+        raise Problem(NO_ANSWER.format(s=timeout), 6)
+    if "error" in out:
+        e = out["error"]
         raise Problem(explain(e, p), code_of(e)) from e
 
 

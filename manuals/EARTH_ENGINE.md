@@ -69,3 +69,4 @@ The app, the installer and `ee_setup.py` say what's wrong in plain words. The us
 | ... is not registered for Earth Engine | Register the project (step 1). |
 | The Earth Engine API is off | Cloud console > APIs & Services > Library > *Google Earth Engine API* > Enable. |
 | Not signed in to Earth Engine | `.venv/bin/earthengine authenticate` |
+| Earth Engine did not answer in 20 s | No internet, or a network problem. uavmap starts anyway: saved missions and downloaded areas work, the next new check tries again. Test the internet: `curl -4 -sI https://oauth2.googleapis.com/` (IPv4) and the same with `-6` (IPv6). Since 0.600 uavmap uses IPv4 first, so a broken IPv6 alone no longer stops it. |

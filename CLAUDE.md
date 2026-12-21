@@ -22,7 +22,10 @@ new details go here), FIELD_INSTALL.txt, EARTH_ENGINE.md, BUILDING_DATA.md, ADAP
 - Real data: `./run.sh` (one launcher, 0.599; Custom precision is chosen in the page and kept in localStorage `uavmap-preset`). The Earth Engine project ID comes from
   `--project`, `UAVMAP_PROJECT`, `config.ini [earthengine] project` or the old `project_id.txt`
   (all git-ignored; never commit an ID). `ee_setup.py` resolves it, explains Earth Engine errors
-  and checks every dataset (`python3 lib/ee_setup.py`).
+  and checks every dataset (`python3 lib/ee_setup.py`). `init()` runs Earth Engine's start in a thread and gives up
+  after `INIT_TIMEOUT_S` (a network that did not answer hung the app at start, Dec 2026), never two at once;
+  `prefer_ipv4()` (app.py, first thing) puts IPv4 addresses first in this process (a broken IPv6 route).
+  test/test_ee_start.py.
 - Fake radio over WiFi: start the app with source "Radio over WiFi (UDP)", load
   `test/dummy_mission.mission`, then `python3 test/fake_flight.py`.
 - Line of sight engine: `python3 lib/fast.py build` after every change of `native/fast.c` (and commit
