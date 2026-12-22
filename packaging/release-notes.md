@@ -24,6 +24,7 @@ The 32-bit version can use at most 2 GB of memory on 32-bit Windows (4 GB on 64-
 - **Linux: updating builds kp_live again**, so the video gets the latest fixes (5 MS/s).
 - **Faster:** the flight panel and the graph draw only what changed. A waypoint edit on a 57 km route: 490 -> 215 ms, same results. After an edit the radio numbers of the rays that did not change are reused: about 30% less again on a long route.
 - **Starts without Earth Engine:** if Earth Engine does not answer (no internet, a network problem), uavmap starts after 20 s and says so in the terminal, instead of hanging. Saved missions and downloaded areas work; the next new check tries again. It also uses IPv4 first, so a broken IPv6 connection no longer stops it.
+- **More fixes (22 Dec):** a full disk no longer stops the telemetry when the UAV arms, building outlines where three downloaded areas overlap, and config.ini is read however your editor saves it (`name: value`, Notepad's mark, accents).
 - **Fixes:** page 1 px too high, replay bar over the flight panel, "Target 10.81 km" on two lines, all three TP-Link cards switched to USB 3, a second uavmap at once is refused, aircraft asked less often while off, the Video receiver window off screen in a narrow window, the flight panel outside the map after showing the left panel again, building outlines drawn over the city data at its edge.
 
 ### New in 0.599

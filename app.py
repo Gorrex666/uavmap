@@ -1408,13 +1408,14 @@ def _run_job(kind, arg):
     q = ctx.Queue()
     proc = ctx.Process(target=build_city.job, args=(kind, arg, q), daemon=True)
     proc.start()
-    result = None
+    result, ended = None, False
     while result is None:
         try:
             what, value = q.get(timeout=1)
         except Exception:   # nothing yet
-            if not proc.is_alive():
+            if ended:
                 result = ("error", "the import stopped unexpectedly")
+            ended = not proc.is_alive()   # one more look: its last words may have come just now
             continue
         if what == "line":
             print("Building data:", value)

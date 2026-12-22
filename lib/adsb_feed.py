@@ -232,8 +232,9 @@ def _read_config():
 
     settings = DEFAULTS.copy()
     try:
-        parser.read(CONFIG_FILE, encoding="utf-8")
-    except (configparser.Error, UnicodeError):
+        if CONFIG_FILE.exists():
+            parser.read_string(config_file.read_text(CONFIG_FILE, "replace"))
+    except (configparser.Error, OSError):
         settings["enabled"] = "off"
         return settings
 
@@ -301,26 +302,11 @@ def set_option(key, on):
     """Write key = yes/no in config.ini [adsb] only (comments and other settings stay as
     they are). The map's buttons: enabled (aircraft) and animate_aircraft (A)."""
     try:
-        text = CONFIG_FILE.read_text(encoding="utf-8") if CONFIG_FILE.exists() else ""
+        text = config_file.read_text(CONFIG_FILE) if CONFIG_FILE.exists() else ""
         configparser.ConfigParser(interpolation=None).read_string(text)
-    except (configparser.Error, UnicodeError, OSError) as error:
+    except (configparser.Error, OSError) as error:
         raise ValueError(f"config.ini has an error, fix it first: {error}") from None
-    line = f"{key} = {'yes' if on else 'no'}"
-    lines = text.splitlines()
-    header = next((i for i, l in enumerate(lines) if l.strip().lower() == "[adsb]"), None)
-    if header is None:
-        lines += ["", "[adsb]", line]
-    else:
-        end = next((i for i in range(header + 1, len(lines)) if lines[i].lstrip().startswith("[")), len(lines))
-        found = next((i for i in range(header + 1, end)
-                      if re.match(rf"\s*{re.escape(key)}\s*[=:]", lines[i])), None)
-        if found is None:
-            lines.insert(header + 1, line)
-        else:
-            lines[found] = line
-    tmp = CONFIG_FILE.with_name(CONFIG_FILE.name + ".tmp")
-    tmp.write_text("\n".join(lines).lstrip("\n") + "\n", encoding="utf-8")
-    tmp.replace(CONFIG_FILE)
+    config_file.write_text(CONFIG_FILE, config_file.with_option(text, "adsb", key, "yes" if on else "no"))
 
 
 def freshness_thresholds(settings):

@@ -308,7 +308,7 @@ All Python files except `app.py` (which starts the program and puts `lib/` on th
 - `mission_io` must keep every part of a mission file it doesn't understand (load + save = same mission).
   Find nodes by identity (`_node_index()`, `is`), never `list.index()` / `remove()`: alike waypoints exist
   (test/test_mission_identity.py). The route check and the editor read a file with the same parser
-  (`mission_io.parse()`, `geographic()`; test/test_route_parsing.py). Read and write config.ini as UTF-8 (surrogateescape when rewriting it);
+  (`mission_io.parse()`, `geographic()`; test/test_route_parsing.py). Read and write config.ini only with `config_file.read_text()`, `write_text()`, `with_option()` (one option): UTF-8 with or without a mark in front, other bytes kept (surrogateescape), `key: value` too;
   the Windows build runs in UTF-8 mode (uavmap.spec, checked by --selftest).
 - INAV reports pitch with the opposite sign: `config.ini [horizon] invert_pitch = yes` is correct.
 - Never commit generated or personal data: see `.gitignore` (sqlite, ground npz, edges bin, city_tiles,

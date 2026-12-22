@@ -338,6 +338,13 @@ class OutlineTest(test_areas.AreaTest):   # its setUp(): a data folder of its ow
         self.assertEqual({t for t in tables if t.startswith(outlines.LOW)},
                          {outlines.LOW, outlines._low_table(outlines.under_city(areas.metas()[0], again))})
 
+    def test_three_areas_on_one_map_square_under_the_city_data(self):
+        at = (LON0 + 25 / KX, LAT0 + 125 / areas.KY)   # between two city buildings: stays
+        for top in (20.0, 40.0, 60.0):
+            self.put(self.area([(*at, 16, top)]), [square(*at, 8)])
+            time.sleep(0.01)
+        self.assertEqual(self.shown(*at, self.town()), [True, True])
+
     # ------------------------------------------------------------ the checks stay as they are
     def test_route_and_rays_do_not_change(self):
         at = (-58.45, -34.59)

@@ -240,6 +240,7 @@ def build(path, source=None, progress=print, finish=True, height=None, floors=No
     t0 = time.time()
     path = Path(path)
     tmp = tempfile.mkdtemp(prefix="uavmap-import-")
+    part, db, done = OUT.with_name(OUT.name + ".part"), None, False
     try:
         if height is None and floors is None:
             guessed = inspect(path, tmp)
@@ -252,7 +253,6 @@ def build(path, source=None, progress=print, finish=True, height=None, floors=No
             else f"height = '{floors}' x {per_floor:g} m"
         progress(f"Reading {path.name}: {how}")
         source = source or f"{path.stem} (imported {time.strftime('%Y-%m-%d')})"
-        part = OUT.with_name(OUT.name + ".part")
         part.unlink(missing_ok=True)
         db = sqlite3.connect(part)
         db.executescript("""
@@ -284,8 +284,6 @@ def build(path, source=None, progress=print, finish=True, height=None, floors=No
             if n % 100000 == 0:
                 progress(f"{n:,} buildings read ({time.time() - t0:.0f} s)")
         if not n:
-            db.close()
-            part.unlink(missing_ok=True)
             raise ImportError_(f"{path.name}: no building has a height (left out {no_height:,})")
         progress(f"Saving {n:,} buildings")
         db.executemany("INSERT INTO cover VALUES (?,?)", sorted(cells))
@@ -313,8 +311,16 @@ def build(path, source=None, progress=print, finish=True, height=None, floors=No
             progress("Warning: many buildings have no height. Where this data covers the map, Open Buildings "
                      "is not used, so those buildings are not checked. Consider Map shows: Both, "
                      "or Buildings: highest of both.")
+        done = True
         return summary
     finally:
+        if db is not None:
+            db.close()   # Windows cannot remove an open file
+        if not done:   # hundreds of MB that nobody would use
+            try:
+                part.unlink(missing_ok=True)
+            except OSError:
+                pass
         shutil.rmtree(tmp, ignore_errors=True)
 
 

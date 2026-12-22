@@ -117,7 +117,7 @@ def get():
             text = ""
             if mtime != -1:
                 try:
-                    text = CONFIG_FILE.read_text(encoding="utf-8", errors="replace")
+                    text = config_file.read_text(CONFIG_FILE, "replace")
                 except OSError:
                     pass
             values, warnings = parse(text)
@@ -135,32 +135,7 @@ def value(section, key):
 @config_file.synchronized
 def set_option(section, key, val):
     """Write one setting into config.ini, in its section (other lines stay as they are)."""
-    import re
     with _lock:
-        text = CONFIG_FILE.read_text(encoding="utf-8", errors="surrogateescape") if CONFIG_FILE.exists() \
-            else config_layout.render()
-        lines = text.splitlines()
-        sec, start, end = None, None, len(lines)
-        for i, line in enumerate(lines):
-            m = re.match(r"\s*\[([^\]]+)\]\s*$", line)
-            if m:
-                if sec == section:
-                    end = i
-                    break
-                sec = m.group(1).strip().lower()
-                if sec == section:
-                    start = i
-        new = f"{key} = {val}"
-        if start is None:
-            lines += ["", f"[{section}]", new]
-        else:
-            for i in range(start + 1, end):
-                if re.match(rf"\s*{re.escape(key)}\s*=", lines[i]):
-                    lines[i] = new
-                    break
-            else:
-                lines.insert(start + 1, new)
-        tmp = CONFIG_FILE.with_name(CONFIG_FILE.name + ".tmp")
-        tmp.write_text("\n".join(lines) + "\n", encoding="utf-8", errors="surrogateescape")
-        tmp.replace(CONFIG_FILE)
+        text = config_file.read_text(CONFIG_FILE) if CONFIG_FILE.exists() else config_layout.render()
+        config_file.write_text(CONFIG_FILE, config_file.with_option(text, section, key, val))
         _cache["mtime"] = None
