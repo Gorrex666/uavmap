@@ -35,6 +35,7 @@ from itertools import islice
 import numpy as np
 import shapely
 
+from box_index import read_index
 from paths import DATA
 
 CELL_M = 40.0          # grid cell; buildings are registered with their box grown by CELL_M / 2
@@ -111,7 +112,13 @@ class Edges:
         i0, i1 = (min(max(math.floor(v / self.cx) - g.i_min, 0), g.ni - 1) for v in (x0 - m, x1 + m))
         j0, j1 = (min(max(math.floor(v / self.cy) - g.j_min, 0), g.nj - 1) for v in (y0 - m, y1 + m))
         rows = [g.b[g.start[j * g.ni + i0]:g.start[j * g.ni + i1 + 1]] for j in range(j0, j1 + 1)]
-        b = np.unique(np.concatenate(rows))
+        b = np.concatenate(rows)
+        if len(b) > self.n // 100:   # a large part of the city: quicker than sorting them
+            here = np.zeros(self.n, bool)
+            here[b] = True
+            b = np.flatnonzero(here).astype(np.int32)
+        else:
+            b = np.unique(b)
         s = self.seen[b].astype(float)
         return b[(s[:, 1] >= x0) & (s[:, 0] <= x1) & (s[:, 3] >= y0) & (s[:, 2] <= y1)]
 
@@ -236,12 +243,8 @@ def pack(city):
         return Edges(z.reshape(0, 2), z.astype(np.uint8), np.zeros(1, np.int32), np.zeros(0), z.reshape(0, 4),
                      z.astype(np.int64), np.zeros((0, 4), np.float32), z.astype(np.uint8), -34.6)
     xy, last, ids = np.concatenate(xy), np.concatenate(last), np.concatenate(ids)
-    rows, index, boxes = iter(city.conn().execute("SELECT id, minx, maxx, miny, maxy FROM idx ORDER BY id")), [], []
-    while chunk := list(islice(rows, 50_000)):
-        chunk = np.array(chunk, float)
-        index.append(chunk[:, 0].astype(np.int64))
-        boxes.append(chunk[:, 1:].astype(np.float32))
-    seen = np.concatenate(boxes)[np.searchsorted(np.concatenate(index), ids)]
+    index, boxes = read_index(city.conn())
+    seen = boxes[np.searchsorted(index, ids)]
     bstart = np.concatenate(([0], np.cumsum(np.concatenate(count)))).astype(np.intp)   # reduceat takes nothing larger (32-bit: int32)
     lo, hi = np.minimum.reduceat(xy, bstart[:-1]), np.maximum.reduceat(xy, bstart[:-1])
     box = np.column_stack((lo[:, 0], hi[:, 0], lo[:, 1], hi[:, 1]))

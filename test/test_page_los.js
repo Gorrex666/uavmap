@@ -133,14 +133,15 @@ test("a plateau crossing both ignored endpoints is visible and invariant to comp
 });
 
 // ---- the bytes of los_profiles.py
-function bytes({ ids, steps, ends, own, tables, wide = false, bin_m = 5 }, head = {}) {
-    let text = JSON.stringify({ v: 4, rays: ids, ...head, steps: { bin_m, wide, rays: ids.length, total: tables.map(t => t.length) } });
+function bytes({ ids, steps, ends, own, tables, highs = [], wide = false, bin_m = 5 }, head = {}) {
+    const high = highs.length ? { high: highs.map(t => t.length) } : {};
+    let text = JSON.stringify({ v: 4, rays: ids, ...head, steps: { bin_m, wide, rays: ids.length, total: tables.map(t => t.length), ...high } });
     text = Buffer.from(text);
     text = Buffer.concat([text, Buffer.alloc((8 - (4 + text.length) % 8) % 8, " ")]);
     const start = Buffer.alloc(4); start.writeUInt32LE(text.length);
     const raw = a => Buffer.from(a.buffer, a.byteOffset, a.byteLength);
     const all = Buffer.concat([start, text, ...[ids, steps, ends].map(a => raw(Int32Array.from(a))), Buffer.from(own),
-        Buffer.alloc((4 - own.length % 4) % 4), ...tables.map(t => raw((wide ? Int32Array : Int16Array).from(t)))]);
+        Buffer.alloc((4 - own.length % 4) % 4), ...[...tables, ...highs].map(t => raw((wide ? Int32Array : Int16Array).from(t)))]);
     return all.buffer.slice(all.byteOffset, all.byteOffset + all.length);
 }
 
@@ -167,6 +168,34 @@ test("the same ray from the binary format and from the text of 0.579", () => {
         const Q = unpackLos(bytes({ ids: [0], steps: [P.n], ends: [Math.round(D * 10)], own: [0], tables: [all, [], []] })).prof.city[0];
         for (const B of [30, 80]) assert.deepEqual({ ...linkProf(Q, D, 20, R, B) }, { ...linkProf(P, D, 20, R, B) });
     }
+});
+
+test("the highest of every 16 steps, sent along since 0.601, changes no number", () => {
+    const rnd = random(11), ids = [], steps = [], ends = [], own = [], plain = [], tables = [[], [], []], highs = [[], [], []];
+    for (let n = 0; n < 90; n++) {
+        const { D, b, h } = madeUp(rnd, n), P = v3(b, h), city = Array.from(P.h);
+        let bits = n % 4;   // whether it has its own heights in the other two tables
+        ids.push(n); steps.push(P.n); ends.push(Math.round(D * 10)); plain.push(bits);
+        for (const [t, v] of [city, city.map(x => x + 40), city.map(x => x + 90)].entries()) {
+            if (t && !(bits & t)) continue;
+            if (rnd() < 0.3) v[Math.floor(rnd() * v.length)] = GAP;
+            tables[t].push(...v);
+            for (let k = 0; k < v.length; k += 16) highs[t].push(Math.max(...v.slice(Math.max(k - 1, 0), k + 16)));
+            if (v.includes(GAP)) bits |= 16 << t;
+        }
+        own.push(bits);
+    }
+    const a = unpackLos(bytes({ ids, steps, ends, own, tables, highs })), b = unpackLos(bytes({ ids, steps, ends, own: plain, tables }));
+    let gaps = 0;
+    for (const src of ["city", "ob", "max"]) {
+        for (const j of ids) {
+            const [P, Q] = [a.prof[src][j], b.prof[src][j]];
+            for (const B of [30, 80]) assert.deepEqual({ ...linkProf(P, ends[j] / 10, 20, R, B) }, { ...linkProf(Q, ends[j] / 10, 20, R, B) }, `${src} ${j}`);
+            assert.deepEqual([P.incomplete, [...P.top], [...P.topG]], [Q.incomplete, [...Q.top], [...Q.topG]]);
+            if (P.incomplete) gaps++;
+        }
+    }
+    assert.ok(gaps > 20 && gaps < 200, String(gaps));
 });
 
 test("every saved line-of-sight format loads", () => {

@@ -18,7 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 try:
     import numpy as np
     import shapely
-    from PIL import Image
+    from PIL import Image, ImageDraw
 except ImportError:
     raise unittest.SkipTest("numpy, shapely and pillow needed")
 
@@ -135,6 +135,27 @@ class PackedTest(unittest.TestCase):
                 with patch.object(city, "flat_ok", lambda: False):   # another Pillow
                     self.assertEqual(city.tile_png.__wrapped__(self.c, *t), a, t)
         self.assertTrue(np.asarray(Image.open(io.BytesIO(a))).any() or len(squares) > 1)
+
+    def test_shapes_filled_in_c_and_by_pillow(self):
+        L = fast.lib()
+        if not L:
+            self.skipTest(f"no library for this computer ({fast.note()})")
+        rnd = np.random.default_rng(4)
+        for n in range(600):
+            shapes = []
+            for _ in range(1 if n % 6 else 40):
+                size = rnd.choice([2, 3, 5, 12, 60, 400, 3000])
+                p = np.trunc(rnd.uniform(-60, 316, 2) + rnd.uniform(-size / 2, size / 2, (rnd.integers(3, 14), 2)))
+                shapes.append(np.vstack((p, p[:1])) if rnd.random() < 0.6 else p)   # closed or not, also across itself
+            end = np.cumsum([len(p) for p in shapes])
+            colours = rnd.integers(1, 2 ** 32, len(shapes), dtype=np.uint32)
+            mine = np.zeros((256, 256, 4), np.uint8)
+            fast.fill(L, mine, np.vstack(shapes), end - [len(p) for p in shapes], end, colours)
+            img = Image.new("RGBA", (256, 256), (0, 0, 0, 0))
+            d = ImageDraw.Draw(img)
+            for p, colour in zip(shapes, colours.tolist()):
+                d.polygon(p.ravel().tolist(), fill=tuple(colour.to_bytes(4, "little")))
+            self.assertTrue(np.array_equal(mine, np.asarray(img)), [p.tolist() for p in shapes])
 
     def test_the_same_route_lines(self):
         if not fast.lib():

@@ -114,7 +114,7 @@ lines stay right down to that height. Below it they are approximate, and the che
 say so ("exact down to N m below the planned altitude"). With a low plan, that margin brings
 back every ray, which is right.
 
-## How the app uses it now (0.600)
+## How the app uses it now (0.601)
 
 - **Automatic** (the normal precision): a ray every 2 m of route and a height every 5 m along each
   ray, on any route up to 100 km. Adaptive rays leave out the ones no building can reach, so the

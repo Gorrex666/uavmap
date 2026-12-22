@@ -21,7 +21,6 @@ import io
 import math
 import mmap
 import sqlite3
-import struct
 import threading
 import time
 import zlib
@@ -35,6 +34,7 @@ import numpy as np
 import areas
 import city
 import fast
+from box_index import by_place, fill_index
 
 ASSET = "GOOGLE/Research/open-buildings/v3/polygons"   # Africa, Latin America, South and Southeast Asia
 CREDIT = "Open Buildings outlines (Google, CC BY 4.0)"
@@ -598,55 +598,6 @@ def shapes_in(f, size):
         yield m
 
 
-def by_place(x, y):
-    """An order in which neighbours are near each other (a Z curve)."""
-    def spread(v):
-        v = ((v - v.min()) / max(v.max() - v.min(), 1) * 65535).astype(np.uint64)
-        for shift, mask in ((16, 0x0000FFFF0000FFFF), (8, 0x00FF00FF00FF00FF), (4, 0x0F0F0F0F0F0F0F0F), (2, 0x3333333333333333),
-                            (1, 0x5555555555555555)):
-            v = (v | v << np.uint64(shift)) & np.uint64(mask)
-        return v
-    return np.argsort(spread(x) | spread(y) << np.uint64(1), kind="stable")
-
-
-def fill_index(db, box):
-    """Fill the empty R-tree idx with the boxes (min and max lon, min and max lat in 1e-7 degrees) of the ids 1, 2, ...,
-    neighbours next to each other. Written as SQLite keeps it (sqlite.org/rtree.html, "shadow tables"; its own
-    rtreecheck() is in the tests): full nodes, bottom to top, 5 times faster than one INSERT per building."""
-    width = db.execute("SELECT length(data) FROM idx_node WHERE nodeno = 1").fetchone()[0]
-    room = (width - 4) // 24
-    cells = np.zeros(len(box), [("id", ">i8"), ("box", ">f4", 4)])
-    cells["id"] = np.arange(1, len(box) + 1)
-    for k in range(4):                      # 4-byte numbers: rounded outwards, so that the box holds the building
-        deg = box[:, k] / 1e7
-        near = deg.astype(np.float32)
-        cells["box"][:, k] = np.where(near < deg, np.nextafter(near, np.float32(np.inf)), near) if k % 2 else \
-            np.where(near > deg, np.nextafter(near, np.float32(-np.inf)), near)
-    depth, number = 0, 2                    # node 1 is the root
-    while True:
-        first = np.arange(0, len(cells), room)
-        count = np.diff(np.append(first, len(cells))).astype(np.intp)
-        top = len(first) == 1
-        ids = np.array([1]) if top else np.arange(number, number + len(first))
-        number += len(first)
-        data = memoryview(cells).cast("B")
-        db.executemany("INSERT OR REPLACE INTO idx_node VALUES(?,?)", (   # its depth (the root's counts), how many, they, zeros
-            (n, (struct.pack(">HH", depth if top else 0, c) + data[24 * a:24 * (a + c)]).ljust(width, b"\0"))
-            for n, a, c in zip(ids.tolist(), first.tolist(), count.tolist())))
-        above = np.repeat(ids, count)
-        for k in range(0, len(cells), SOME):
-            db.executemany(f"INSERT INTO {'idx_parent' if depth else 'idx_rowid'} VALUES(?,?)",
-                           zip(cells["id"][k:k + SOME].tolist(), above[k:k + SOME].tolist()))
-        if top:
-            return
-        b = cells["box"].astype(np.float32)
-        cells = np.zeros(len(first), cells.dtype)
-        cells["id"] = ids
-        for k in range(4):
-            cells["box"][:, k] = (np.maximum if k % 2 else np.minimum).reduceat(b[:, k], first)
-        depth += 1
-
-
 # ---------------------------------------------------------------- map and mouse
 def forget(area_id):
     """Close an area's file (before it is replaced or removed)."""
@@ -888,9 +839,7 @@ def tile(z, x, y, under=None):
         else:
             below = Image.open(io.BytesIO(png)).convert("RGBA")
             below.alpha_composite(Image.open(io.BytesIO(one)).convert("RGBA"))
-            buf = io.BytesIO()
-            below.save(buf, "PNG")
-            png = buf.getvalue()
+            png = city.png_of(below)
     return png or _empty()
 
 

@@ -12,6 +12,26 @@ The 32-bit version can use at most 2 GB of memory on 32-bit Windows (4 GB on 64-
 
 ### New in VERSION
 
+The same results as 0.600, faster. Measured on one computer, with a made-up city of 806,000 buildings:
+
+| | 0.600 | VERSION |
+|---|---|---|
+| A map square of the city, far away / near | 79 / 4.4 ms | 25 / 1.9 ms |
+| Import 806,000 buildings (GeoJSON) | 19.7 s | 3.1 s |
+| Import 103,000 buildings (shapefile) | 4.2 s | 0.5 s |
+| Join two datasets | 14 s | 5 s |
+| Move a waypoint, 155 km route (Re-check wait 0) | 1.4 s | 1.1 s |
+
+**Fixed:**
+
+- **Shapefiles with deleted rows:** every building after a deleted row got the height of the next one. If you deleted buildings from a shapefile yourself before importing it, import it again.
+- Building files with accents in another encoding, or with a mark in front, were refused.
+- A full disk no longer stops the telemetry when the UAV arms: only the recording stops, and it is tried again.
+- Building outlines were missing where three downloaded areas overlap.
+- config.ini is read however your editor saves it (`name: value`, Notepad's mark, accents).
+
+### New in 0.600
+
 - **Clearer left panel:** seven sections that fold (Mission, Home and heights, Route check, Telemetry, Map and graph, Building data, All settings). It remembers which are open; a folded one shows its main value.
 - **Flight panel resizes either way:** pull its right edge, its bottom or the corner. It keeps its shape. Same in its own window. Its top bar (flight mode, camera, arrow, minus) keeps its normal size.
 - **FPV video in its own window:** the camera button with the arrow, beside the flight panel's camera button. The picture as big as the window, with its own camera button. In Chrome and Edge it stays on top of uavmap, also when you click the map. While it is open the flight panel shows no video; press the button again to close it.
@@ -24,7 +44,6 @@ The 32-bit version can use at most 2 GB of memory on 32-bit Windows (4 GB on 64-
 - **Linux: updating builds kp_live again**, so the video gets the latest fixes (5 MS/s).
 - **Faster:** the flight panel and the graph draw only what changed. A waypoint edit on a 57 km route: 490 -> 215 ms, same results. After an edit the radio numbers of the rays that did not change are reused: about 30% less again on a long route.
 - **Starts without Earth Engine:** if Earth Engine does not answer (no internet, a network problem), uavmap starts after 20 s and says so in the terminal, instead of hanging. Saved missions and downloaded areas work; the next new check tries again. It also uses IPv4 first, so a broken IPv6 connection no longer stops it.
-- **More fixes (22 Dec):** a full disk no longer stops the telemetry when the UAV arms, building outlines where three downloaded areas overlap, and config.ini is read however your editor saves it (`name: value`, Notepad's mark, accents).
 - **Fixes:** page 1 px too high, replay bar over the flight panel, "Target 10.81 km" on two lines, all three TP-Link cards switched to USB 3, a second uavmap at once is refused, aircraft asked less often while off, the Video receiver window off screen in a narrow window, the flight panel outside the map after showing the left panel again, building outlines drawn over the city data at its edge.
 
 ### New in 0.599
