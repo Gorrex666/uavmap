@@ -84,6 +84,12 @@ def _open(path):
             ("uf_line_cuts", [D, D, D, D, D, D, D, POINTER(CityC), P, P, P], I),
             ("uf_outline_rows", [P, L, D, D, D, D, P, P, P, P], None),
             ("uf_outline_make", [POINTER(AreaC), D, D, D, D, D, I, P, P, P, P, P, P, P], L),
+            ("uf_rings", [POINTER(CityC), I, P, P, P, P], I),
+            ("uf_fill", [P, I, I, I, P, P, P, P], c_int),
+            ("uf_geojson", [P, L, I, I, c_char_p, I, c_char_p, I, D, I, P, P, P, P, P, P, P], I),
+            ("uf_shp", [P, L, I, P, I, P, L, P, P, P, P], I),
+            ("uf_column", [P, I, I, I, I, I, P, P], None),
+            ("uf_buildings", [I, P, P, P, D, P, P, P, P], L),
             ("uf_area_route", [POINTER(AreaC), I, P, P, D, D, D, I, P, P, I, P, P, P, P, P], c_int),
             ("uf_area_rays", [POINTER(AreaC), I, P, P, P, P, D, D, D, D, D, P, I, D, P, P], c_int)):
         f = getattr(lib, name)
@@ -281,6 +287,26 @@ def line_cuts(L, e, a, b, half_w):
     return out[:n].copy(), e.ids[ask[:asked.value]].tolist()
 
 
+def rings(L, e, b):
+    """The outlines of the buildings b of rays.Edges e, as city.Packed.outlines() gives them."""
+    b = np.ascontiguousarray(b, np.int32)
+    points = int((e.bstart[b + 1] - e.bstart[b]).sum())
+    most = points // 3 + len(b) + 1
+    xy, end, owner = np.empty((points + most, 2), np.int32), np.empty(most, np.int32), np.empty(most, np.int32)
+    n = L.uf_rings(ctypes.byref(city_c(e)), len(b), ptr(b), ptr(xy), ptr(end), ptr(owner))
+    end = end[:n]
+    return xy[:end[-1] if n else 0], np.concatenate(([0], end[:-1])).astype(np.int32)[:n], end, owner[:n]
+
+
+def fill(L, canvas, xy, start, end, colours):
+    """Fill rings in canvas (rows, columns, 4 bytes) as Pillow's polygon() does: ring k = the points start[k] to
+    end[k] of xy (whole pixels), colours[k] its 4 bytes as one number."""
+    xy, start, end = (np.ascontiguousarray(v, np.int32) for v in (xy, start, end))
+    colours = np.ascontiguousarray(colours, np.uint32)
+    if L.uf_fill(ptr(canvas), canvas.shape[1], canvas.shape[0], len(start), ptr(start), ptr(end), ptr(xy), ptr(colours)):
+        raise MemoryError("not enough memory for the map")
+
+
 def area_c(area, nodata):
     """The C view of an areas.Area (keep it alive)."""
     ob, g = np.ascontiguousarray(area.ob), np.ascontiguousarray(area.g, np.float32)
@@ -326,6 +352,66 @@ def outline_make(L, area, shapes, box, part, nodata):
     if used == -1:
         raise MemoryError("not enough memory for the building outlines")
     return None if used == -2 else (height, boxes, size, out[:used].tobytes())
+
+
+# --- building files (build_city.py)
+def geojson(L, text, listed, last, height, floors, per_floor, most):
+    """Features at the start of text (bytes), as many as are whole: see uf_geojson. None: not readable, else
+    {"used", "ended", "at", "kind", "h", "rings", "ring", "xy"}."""
+    data = np.frombuffer(text, np.uint8)
+    most = min(most, len(data) // 2 + 1)
+    count, at, kind = np.zeros(4, np.int64), np.empty((most, 2), np.int64), np.empty(most, np.uint8)
+    h, rings_, ring = np.empty(most), np.empty(most, np.int32), np.empty(len(data) // 16 + 1, np.int32)
+    xy = np.empty((len(data) // 5 + 1, 2))
+    names = [(k, len(k)) if k is not None else (None, -1) for k in (v and v.encode() for v in (height, floors))]
+    n = L.uf_geojson(ptr(data), len(data), listed, last, *names[0], *names[1], per_floor, most, *map(ptr, (count, at, kind, h, rings_, ring, xy)))
+    if n < 0:
+        return None
+    used, points, nr, ended = count.tolist()
+    return {"used": used, "ended": bool(ended), "at": at[:n], "kind": kind[:n], "h": h[:n], "rings": rings_[:n],
+            "ring": ring[:nr], "xy": xy[:points]}
+
+
+def shp(L, file, kind, at, most, use=None):
+    """The next records of a .shp file (an array of its bytes) from byte `at` on: (byte after them, rings per
+    record, points per ring, points); use: the records whose points are wanted (None: none). None: damaged."""
+    count, pos, rings_ = np.zeros(2, np.int64), np.array([at], np.int64), np.empty(most, np.int32)
+    ring = xy = keep = None
+    room = 0
+    if use is not None:   # no more than about 60 MB at a time
+        room = int(min(4_000_000, (len(file) - at) // 16 + 1))
+        keep = np.ascontiguousarray(use, np.uint8)
+        ring, xy = np.empty(room // 3 + 1, np.int32), np.empty((room, 2))
+    n = L.uf_shp(ptr(file), len(file), kind, ptr(pos), most, ptr(keep) if keep is not None else None, room, ptr(rings_),
+                 ptr(ring) if ring is not None else None, ptr(xy) if xy is not None else None, ptr(count))
+    if n < 0 or (n == 0 and at < len(file)):   # an outline of more points than there is room for: not in C
+        return None
+    points, nr = count.tolist()
+    return int(pos[0]), rings_[:n], ring[:nr] if ring is not None else None, xy[:points] if xy is not None else None
+
+
+def column(L, table, at, width, whole, words):
+    """A column of a .dbf file (table: records x bytes): (numbers, kind: 0 empty, 1 a number, 2 pyshp has to read it)."""
+    v, kind = np.empty(len(table)), np.empty(len(table), np.uint8)
+    L.uf_column(ptr(table) + at, len(table), table.shape[1], width, whole, words, ptr(v), ptr(kind))
+    return v, kind
+
+
+def buildings(L, rings_, ring, xy, square):
+    """Buildings (rings per building, points per ring, points in degrees) made ready for the database:
+    (boxes, coverage squares, what table b keeps of each). A number instead: that building is not in degrees."""
+    n = len(rings_)
+    rings_, ring = np.ascontiguousarray(rings_, np.int32), np.ascontiguousarray(ring, np.int32)
+    xy = np.ascontiguousarray(xy, float)
+    box, cell, size = np.empty((n, 4)), np.empty((n, 4), np.int32), np.empty(n, np.int32)
+    out = np.empty(32 * n + 4 * len(ring) + 9 * len(xy) + 1, np.uint8)
+    used = L.uf_buildings(n, ptr(rings_), ptr(ring), ptr(xy), square, ptr(box), ptr(cell), ptr(size), ptr(out))
+    if used == -1:
+        raise MemoryError("not enough memory for the buildings")
+    if used < 0:
+        return int(-2 - used)
+    data, end = out[:used].tobytes(), np.cumsum(size, dtype=np.int64).tolist()
+    return box, cell, [data[a:b] for a, b in zip([0] + end[:-1], end)]
 
 
 def area_rays(L, area, h0, kx, ky, lon, lat, D, steps, bm, offs, sample, nodata):

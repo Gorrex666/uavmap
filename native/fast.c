@@ -1214,6 +1214,39 @@ static uint32_t adler(const uint8_t *p, int64_t n)
     return b << 16 | a;
 }
 
+/* What table b keeps of an outline: rings, where each starts, points (pairs of 4 bytes), as a zlib stream of blocks that
+ * are not compressed (packing them saves a tenth and takes longer than all the rest). data: scratch.
+ * Returns its bytes, 0 = out of memory. Room: 32, 4 per ring, 9 per point. */
+static int32_t blob(uint8_t *out, int32_t nr, const int32_t *sizes, const int32_t *xy, int64_t points, uint8_t **data, int64_t *room)
+{
+    const int64_t body = 4 * (1 + (int64_t)nr) + 8 * points;
+    uint8_t *o = out;
+    int32_t start = 0, r;
+    int64_t left = body, done = 0;
+    uint32_t sum;
+    if (body > *room) {
+        free(*data);
+        *room = 2 * body;
+        *data = (uint8_t *)malloc((size_t)*room);
+        if (!*data) return 0;
+    }
+    memcpy(*data, &nr, 4);
+    for (r = 0; r < nr; start += sizes[r++]) memcpy(*data + 4 + 4 * r, &start, 4);
+    memcpy(*data + 4 + 4 * nr, xy, (size_t)(8 * points));
+    sum = adler(*data, body);
+    *o++ = 0x78; *o++ = 0x01;
+    do {
+        const uint32_t some = left > 65535 ? 65535 : (uint32_t)left;
+        left -= some;
+        *o++ = left == 0;
+        *o++ = (uint8_t)some; *o++ = (uint8_t)(some >> 8); *o++ = (uint8_t)~some; *o++ = (uint8_t)(~some >> 8);
+        memcpy(o, *data + done, some);
+        o += some; done += some;
+    } while (left);
+    *o++ = (uint8_t)(sum >> 24); *o++ = (uint8_t)(sum >> 16); *o++ = (uint8_t)(sum >> 8); *o++ = (uint8_t)sum;
+    return (int32_t)(o - out);
+}
+
 /* Outlines as uf_outline_rows() gives them, made ready for the area's file (outlines.make()): height: the roof of
  * each in decimetres above sea level, the value that `part` of the area's pixels inside it do not exceed; box:
  * min and max lon, min and max lat; size, out: what table b keeps (a zlib stream, not compressed). Size 0 = left
@@ -1299,35 +1332,9 @@ API int64_t uf_outline_make(const Area *a, double w, double s, double e, double 
             }
         else qsort(values, (size_t)m, sizeof(int32_t), by_int);
         height[i] = values[near_int(part * (m - 1))];
-        {   /* [rings, where each starts, points]: a zlib stream of blocks that are not compressed */
-            const int64_t body = 4 * (1 + (int64_t)nr) + 8 * points;
-            uint8_t *o = out + used;
-            int32_t start = 0;
-            int64_t left = body, done = 0;
-            uint32_t sum;
-            if (body > body_room) {
-                free(data);
-                body_room = 2 * body;
-                data = (uint8_t *)malloc((size_t)body_room);
-                if (!data) goto end;
-            }
-            memcpy(data, &nr, 4);
-            for (r = 0; r < nr; start += sizes[r++]) memcpy(data + 4 + 4 * r, &start, 4);
-            memcpy(data + 4 + 4 * nr, mine, (size_t)(8 * points));
-            sum = adler(data, body);
-            *o++ = 0x78; *o++ = 0x01;
-            do {
-                const uint32_t some = left > 65535 ? 65535 : (uint32_t)left;
-                left -= some;
-                *o++ = left == 0;
-                *o++ = (uint8_t)some; *o++ = (uint8_t)(some >> 8); *o++ = (uint8_t)~some; *o++ = (uint8_t)(~some >> 8);
-                memcpy(o, data + done, some);
-                o += some; done += some;
-            } while (left);
-            *o++ = (uint8_t)(sum >> 24); *o++ = (uint8_t)(sum >> 16); *o++ = (uint8_t)(sum >> 8); *o++ = (uint8_t)sum;
-            size[i] = (int32_t)(o - (out + used));
-            used += size[i];
-        }
+        size[i] = blob(out + used, nr, sizes, mine, points, &data, &body_room);
+        if (!size[i]) goto end;
+        used += size[i];
     }
     answer = used;
 end:
@@ -1428,6 +1435,571 @@ API int32_t uf_line_cuts(double alon, double alat, double blon, double blat, dou
     }
     free(seen); free(u);
     return n;
+}
+
+/* The outlines of the buildings b (n of them), each ring with its first point again at the end, for city.tile_png():
+ * xy: their points; end: per ring, where the next one starts; owner: its place in b.
+ * Returns the number of rings. Room: a third more points than the buildings have, and as many rings. */
+API int32_t uf_rings(const City *c, int32_t n, const int32_t *b, int32_t *xy, int32_t *end, int32_t *owner)
+{
+    int32_t i, k, rings = 0, used = 0;
+    for (i = 0; i < n; i++) {
+        int32_t first = c->bstart[b[i]];
+        for (k = first; k < c->bstart[b[i] + 1]; k++) {
+            if (!c->last[k]) continue;
+            memcpy(xy + 2 * (int64_t)used, c->xy + 2 * (int64_t)first, (size_t)(k + 1 - first) * 8);
+            used += k + 1 - first;
+            memcpy(xy + 2 * (int64_t)used, c->xy + 2 * (int64_t)first, 8);
+            end[rings] = ++used;
+            owner[rings++] = i;
+            first = k + 1;
+        }
+    }
+    return rings;
+}
+
+/* One side of an outline, in pixels: its box, where it starts, columns per row. */
+typedef struct { int32_t x0, x1, y0, y1; float x, dx; int32_t y; } Side;
+
+/* The nearest whole number, halves away from zero (C's roundf). */
+static float whole(float v)
+{
+    float t, rest;
+    if (v >= 8388608.0f || v <= -8388608.0f) return v;
+    t = (float)(int32_t)v; rest = v - t;
+    return rest >= 0.5f ? t + 1.0f : rest <= -0.5f ? t - 1.0f : t;
+}
+
+static float at_row(const Side *s, int32_t y) { return (float)(y - s->y) * s->dx + s->x; }
+
+static void paint(uint32_t *row, int32_t width, int32_t x0, int32_t x1, uint32_t colour)
+{
+    if (x0 < 0) x0 = 0;
+    if (x1 >= width) x1 = width - 1;
+    for (; x0 <= x1; x0++) row[x0] = colour;
+}
+
+/* Fill rings with their colours, one after the other, in a picture of width x height pixels of 4 bytes: ring k has the points
+ * start[k]..end[k] of xy (column, row; the last joined to the first). The same pixels as Pillow's
+ * ImageDraw.polygon(ring, fill), which city.tile_png() uses without this library: along each row from crossing to
+ * crossing, rounded inwards, in single precision, and a corner that would stand alone is joined to the row next to it.
+ * A map square of a whole town has 40,000 of them. Returns 1 = out of memory. */
+API int uf_fill(uint32_t *picture, int32_t width, int32_t height, int32_t rings, const int32_t *start, const int32_t *end,
+                const int32_t *xy, const uint32_t *colour)
+{
+    int32_t k, i, j, y, room = 256;
+    Side *side = (Side *)malloc((size_t)room * sizeof(Side));
+    float *cross = (float *)malloc((size_t)room * 2 * sizeof(float));
+    for (k = 0; k < rings && side && cross; k++) {
+        const int32_t *v = xy + 2 * (int64_t)start[k], n = end[k] - start[k];
+        int32_t sides = 0, top, low, left, right;
+        if (n < 1) continue;
+        top = low = v[1]; left = right = v[0];
+        for (i = 1; i < n; i++) {
+            const int32_t a = v[2 * i], b = v[2 * i + 1];
+            if (a < left) left = a;
+            if (a > right) right = a;
+            if (b < top) top = b;
+            if (b > low) low = b;
+        }
+        if (low < 0 || top >= height || right < 0 || left >= width) continue;
+        if (left == right && top == low) { picture[(int64_t)top * width + left] = colour[k]; continue; }
+        if (n > room) {
+            free(side); free(cross);
+            room = 2 * n;
+            side = (Side *)malloc((size_t)room * sizeof(Side)); cross = (float *)malloc((size_t)room * 2 * sizeof(float));
+            if (!side || !cross) break;
+        }
+        for (i = 0; i < n; i++) {
+            const int32_t *a = v + 2 * i, *b = i + 1 < n ? a + 2 : v;
+            Side *s = side + sides;
+            if (i + 1 == n && a[0] == b[0] && a[1] == b[1]) break;    /* the ring says its first point again */
+            if (a[1] == b[1]) {                                       /* level: drawn here, no crossings */
+                if (a[1] >= 0 && a[1] < height)
+                    paint(picture + (int64_t)a[1] * width, width, MIND(a[0], b[0]), MAXD(a[0], b[0]), colour[k]);
+                continue;
+            }
+            s->x0 = MIND(a[0], b[0]); s->x1 = MAXD(a[0], b[0]);
+            s->y0 = MIND(a[1], b[1]); s->y1 = MAXD(a[1], b[1]);
+            s->x = (float)a[0]; s->y = a[1];
+            s->dx = (float)(b[0] - a[0]) / (float)(b[1] - a[1]);
+            sides++;
+        }
+        for (y = top < 0 ? 0 : top; y <= low && y < height; y++) {
+            int32_t m = 0;
+            for (i = 0; i < sides; i++) {
+                const Side *s = side + i;
+                float x;
+                if (y < s->y0 || y > s->y1) continue;
+                x = at_row(s, y);
+                if (y == s->y1 && y < low) { cross[m++] = x; cross[m++] = x; continue; }   /* a side ends: the next begins, or a tip */
+                if ((y == s->y0 || y == s->y1) && s->dx != 0.0f)
+                    for (j = 0; j < i; j++) {                         /* the other side of this corner */
+                        const Side *o = side + j;
+                        const int32_t beside = y == s->y1 ? y - 1 : y + 1;
+                        float p, q;
+                        if ((y != o->y0 && y != o->y1) || o->dx == 0.0f || whole(x) != whole(at_row(o, y))) continue;
+                        if (beside < o->y0 || beside > o->y1) continue;
+                        p = at_row(s, beside); q = at_row(o, beside);
+                        if (x > p + 1.0f && x > q + 1.0f) x = whole(MAXD(p, q)) + 1.0f;
+                        else if (x < p - 1.0f && x < q - 1.0f) x = whole(MIND(p, q)) - 1.0f;
+                        break;
+                    }
+                cross[m++] = x;
+            }
+            for (i = 1; i < m; i++) {                                 /* in order; there are only a few */
+                const float x = cross[i];
+                for (j = i; j > 0 && cross[j - 1] > x; j--) cross[j] = cross[j - 1];
+                cross[j] = x;
+            }
+            for (i = 1; i < m; i += 2) {
+                const float a = cross[i - 1], b = cross[i];
+                paint(picture + (int64_t)y * width, width,
+                      a >= 0.0f ? floor_int((float)(a + 0.5f)) : -floor_int(0.5 - (double)a),
+                      b >= 0.0f ? -floor_int(-(double)(float)(b - 0.5f)) : floor_int(-(-(double)b - 0.5)), colour[k]);
+            }
+        }
+    }
+    k = !side || !cross;
+    free(side); free(cross);
+    return k;
+}
+
+/* ------------------------------------------------------------------ reading building files (build_city.py) */
+/* A decimal number from *at on, exactly as Python's float() reads it. 1 = read (then *at is behind it), 0 = none there,
+ * -1 = one this does not read exactly: Python has to. Digits, a point or (comma = 1) a comma, and an exponent if
+ * power = 1. */
+static int decimal(const char **at, const char *end, int comma, int power, double *out)
+{
+    static const double ten[] = {1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15, 1e16,
+                                 1e17, 1e18, 1e19, 1e20, 1e21, 1e22};
+    const char *p = *at;
+    uint64_t m = 0;
+    int32_t digits = 0, scale = 0, zeros = 0, point = 0, neg = 0;   /* zeros: at the end so far, not yet in m */
+    double v;
+    if (p < end && (*p == '-' || *p == '+')) neg = *p++ == '-';
+    if (p >= end || *p < '0' || *p > '9') return 0;
+    for (; p < end; p++) {
+        if (*p >= '0' && *p <= '9') {
+            scale += point;
+            if (*p == '0') { zeros += digits > 0; continue; }
+            for (; zeros; zeros--) { if (++digits > 19) return -1; m *= 10; }
+            if (++digits > 19) return -1;
+            m = m * 10 + (uint64_t)(*p - '0');
+        } else if (!point && (*p == '.' || (comma && *p == ',')) && p + 1 < end && p[1] >= '0' && p[1] <= '9') point = 1;
+        else break;
+    }
+    scale -= zeros;
+    if (power && p < end && (*p == 'e' || *p == 'E')) {
+        const char *q = p + 1;
+        int32_t x = 0, down = 0;
+        if (q < end && (*q == '-' || *q == '+')) down = *q++ == '-';
+        if (q >= end || *q < '0' || *q > '9') return -1;
+        for (; q < end && *q >= '0' && *q <= '9'; q++) if (x < 1000) x = x * 10 + (*q - '0');
+        scale += down ? x : -x;
+        p = q;
+    }
+    if (!m) v = 0.0;
+    else if (m <= (uint64_t)1 << 53 && scale >= -22 && scale <= 22)   /* both exact: one rounding */
+        v = scale < 0 ? (double)(int64_t)m * ten[-scale] : (double)(int64_t)m / ten[scale];
+    else if (scale > 0 && scale <= 18) {   /* 16 to 19 digits: divided bit by bit, 54 of them, and rounded to 53 */
+        uint64_t d = 1, n, r;
+        int32_t k;
+        double half = 1.0;
+        for (k = 0; k < scale; k++) d *= 10;
+        n = m / d; r = m % d;
+        if (n >> 53) return -1;
+        for (; !(n >> 53); half *= 0.5) { r <<= 1; n = n << 1 | (r >= d); if (r >= d) r -= d; }
+        if ((n & 1) && (r || (n & 2))) n++;
+        v = (double)(int64_t)(n >> 1) * half * 2.0;
+    } else return -1;
+    *out = neg ? -v : v;
+    *at = p;
+    return 1;
+}
+
+typedef struct { const char *p, *end; } Json;
+/* What the readers below answer: 1 = fine, SHORT = the text ends in the middle, WRONG = not JSON */
+#define SHORT -1
+#define WRONG -2
+
+static int space(Json *j)
+{
+    while (j->p < j->end && (*j->p == ' ' || *j->p == '\n' || *j->p == '\r' || *j->p == '\t')) j->p++;
+    return j->p < j->end;
+}
+
+/* A string, *at on its first quote. s, n: what is in it; plain: only ASCII, no backslash. */
+static int text(Json *j, const char **s, int32_t *n, int *plain)
+{
+    const char *p = j->p + 1;
+    *plain = 1;
+    for (*s = p; p < j->end; p++) {
+        const unsigned char c = (unsigned char)*p;
+        if (c == '"') { *n = (int32_t)(p - *s); j->p = p + 1; return 1; }
+        if (c == '\\') { *plain = 0; p++; }
+        else if (c < 0x20) return WRONG;
+        else if (c >= 0x80) *plain = 0;
+    }
+    return SHORT;
+}
+
+static int word(Json *j, const char *w)
+{
+    for (; *w; w++, j->p++) {
+        if (j->p >= j->end) return SHORT;
+        if (*j->p != *w) return WRONG;
+    }
+    return 1;
+}
+
+/* Over one JSON value, whatever it is. */
+static int skip(Json *j, int32_t depth)
+{
+    const char *s;
+    int32_t n;
+    int plain, got;
+    char c;
+    if (!space(j)) return SHORT;
+    c = *j->p;
+    if (c == '"') return text(j, &s, &n, &plain);
+    if (c == '{' || c == '[') {
+        const char close = c == '{' ? '}' : ']';
+        if (depth > 60) return WRONG;
+        j->p++;
+        if (!space(j)) return SHORT;
+        if (*j->p == close) { j->p++; return 1; }
+        for (;;) {
+            if (c == '{') {
+                if (!space(j)) return SHORT;
+                if (*j->p != '"') return WRONG;
+                if ((got = text(j, &s, &n, &plain)) != 1) return got;
+                if (!space(j)) return SHORT;
+                if (*j->p++ != ':') return WRONG;
+            }
+            if ((got = skip(j, depth + 1)) != 1) return got;
+            if (!space(j)) return SHORT;
+            if (*j->p == ',') { j->p++; continue; }
+            if (*j->p++ == close) return 1;
+            return WRONG;
+        }
+    }
+    if (c == 't') return word(j, "true");
+    if (c == 'f') return word(j, "false");
+    if (c == 'n') return word(j, "null");
+    if (c == 'N') return word(j, "NaN");               /* Python writes and reads these too */
+    if (c == '-') { if (++j->p >= j->end) return SHORT; c = *j->p; }
+    if (c == 'I') return word(j, "Infinity");
+    if (c < '0' || c > '9') return WRONG;
+    while (j->p < j->end && ((*j->p >= '0' && *j->p <= '9') || *j->p == '.' || *j->p == 'e' || *j->p == 'E' || *j->p == '+' || *j->p == '-')) j->p++;
+    return j->p < j->end ? 1 : SHORT;
+}
+
+/* The start of the next thing of a list or object: 1 = there is one, 0 = that was the last (behind it now). */
+static int next(Json *j, int *first, char close)
+{
+    if (!space(j)) return SHORT;
+    if (*j->p == close) { j->p++; return 0; }
+    if (!*first) { if (*j->p++ != ',') return WRONG; if (!space(j)) return SHORT; }
+    *first = 0;
+    return 1;
+}
+
+/* A number, exactly as Python reads it: 1 = in *v, 0 = none that decimal() reads (then *at is where it was). */
+static int plain_number(Json *j, double *v)
+{
+    const char *at = j->p;
+    if (decimal(&j->p, j->end, 0, 1, v) == 1 && j->p < j->end && !strchr(".eE+-0123456789", *j->p)) return 1;
+    j->p = at;     /* "12." or "1e" with the rest in the next piece of text: skip() finds out */
+    return 0;
+}
+
+typedef struct {
+    double *xy;
+    int32_t *ring;
+    int64_t points, rings;     /* so far */
+    int ask;                   /* something in this feature is for Python */
+} Shape;
+
+/* One ring, [[x, y], [x, y, z], ...]: kept if it has 3 points. */
+static int one_ring(Json *j, Shape *g, int keep)
+{
+    const int64_t before = g->points;
+    int first = 1, got;
+    if (*j->p != '[') { g->ask = 1; return skip(j, 3); }
+    j->p++;
+    while ((got = next(j, &first, ']')) == 1) {
+        int k = 0, inner = 1;
+        double v[2] = {0, 0};
+        if (*j->p != '[') { g->ask = 1; if ((got = skip(j, 4)) != 1) return got; continue; }
+        j->p++;
+        while ((got = next(j, &inner, ']')) == 1) {
+            if (k > 1 || !plain_number(j, v + k)) { if (k < 2) g->ask = 1; if ((got = skip(j, 5)) != 1) return got; }
+            k++;
+        }
+        if (got != 0) return got;
+        if (k < 2) g->ask = 1;
+        else if (keep) { g->xy[2 * g->points] = v[0]; g->xy[2 * g->points + 1] = v[1]; g->points++; }
+    }
+    if (got != 0) return got;
+    if (g->points - before >= 3) g->ring[g->rings++] = (int32_t)(g->points - before);
+    else g->points = before;
+    return 1;
+}
+
+/* The outer ring of each polygon: [ring, hole, ...], or a list of those (several). */
+static int coordinates(Json *j, Shape *g, int several)
+{
+    int first = 1, got, k = 0;
+    if (!space(j)) return SHORT;
+    if (*j->p != '[') { g->ask = 1; return skip(j, 1); }
+    j->p++;
+    while ((got = next(j, &first, ']')) == 1)
+        if ((got = several ? coordinates(j, g, 0) : one_ring(j, g, k++ == 0)) != 1) return got;
+    return got == 0 ? 1 : got;
+}
+
+static int geometry(Json *j, Shape *g)
+{
+    const char *s, *points = NULL;
+    int32_t n;
+    int first = 1, got, plain, kind = 0, done = 0;   /* kind: 1 Polygon, 2 MultiPolygon, 3 something else */
+    if (!space(j)) return SHORT;
+    if (*j->p == 'n') return skip(j, 1);
+    if (*j->p != '{') { g->ask = 1; return skip(j, 1); }
+    j->p++;
+    while ((got = next(j, &first, '}')) == 1) {
+        const char *key;
+        int32_t kn;
+        if (*j->p != '"') return WRONG;
+        if ((got = text(j, &key, &kn, &plain)) != 1) return got;
+        if (!plain) g->ask = 1;
+        if (!space(j)) return SHORT;
+        if (*j->p++ != ':') return WRONG;
+        if (!space(j)) return SHORT;
+        if (kn == 4 && !memcmp(key, "type", 4) && *j->p == '"') {
+            if (kind) g->ask = 1;
+            if ((got = text(j, &s, &n, &plain)) != 1) return got;
+            if (!plain) g->ask = 1;
+            kind = n == 7 && !memcmp(s, "Polygon", 7) ? 1 : n == 12 && !memcmp(s, "MultiPolygon", 12) ? 2 : 3;
+        } else if (kn == 11 && !memcmp(key, "coordinates", 11)) {
+            if (points || done) g->ask = 1;
+            points = j->p;
+            if (kind == 1 || kind == 2) { done = 1; got = coordinates(j, g, kind == 2); } else got = skip(j, 1);
+            if (got != 1) return got;
+        } else if ((got = skip(j, 1)) != 1) return got;
+    }
+    if (got != 0) return got;
+    if (points && !done && (kind == 1 || kind == 2)) {   /* its type came after its points */
+        Json again;
+        again.p = points; again.end = j->end;
+        return coordinates(&again, g, kind == 2);
+    }
+    return 1;
+}
+
+/* The number in a property (build_city.number()): *is = 0 none, 1 = *v. */
+static int property(Json *j, double *v, int *is, int *ask)
+{
+    const char *s;
+    int32_t n, k;
+    int got, plain;
+    *is = 0;
+    if ((*j->p >= '0' && *j->p <= '9') || *j->p == '-') {
+        if (plain_number(j, v)) { *is = 1; return 1; }
+        *ask = 1;
+        return skip(j, 1);
+    }
+    if (*j->p != '"') {
+        if (*j->p == '{' || *j->p == '[') *ask = 1;
+        return skip(j, 1);
+    }
+    if ((got = text(j, &s, &n, &plain)) != 1) return got;
+    if (!plain) { *ask = 1; return 1; }
+    for (k = 0; k < n; k++)
+        if (s[k] >= '0' && s[k] <= '9') {
+            const char *p = s + k - (k > 0 && (s[k - 1] == '-' || s[k - 1] == '+'));
+            if (decimal(&p, s + n, 1, 0, v) == 1) *is = 1; else *ask = 1;
+            break;
+        }
+    return 1;
+}
+
+/* GeoJSON features one after the other (in a list: commas between them, ] behind the last; else a line each), with
+ * their height out of the property hf, or floors times per_floor out of ff (hn, fn: their length; -1: not used).
+ * last: no more text comes. At most `most` features. kind: 0 = not a polygon, 1 = a building, 2 = no height,
+ * 3 = for Python (at: where it is). Buildings: h, rings per building, points per ring, points; room: a point per 5
+ * bytes, a ring per 16. count: text used, points, rings, 1 = the end of the list was there.
+ * Returns the features, or -1 = this is not readable. */
+API int32_t uf_geojson(const char *start, int64_t len, int32_t list, int32_t last, const char *hf, int32_t hn, const char *ff,
+                       int32_t fn, double per_floor, int32_t most, int64_t *count, int64_t *at, uint8_t *kind, double *h,
+                       int32_t *rings, int32_t *ring, double *xy)
+{
+    Json j;
+    Shape g;
+    int32_t n = 0;
+    j.p = start; j.end = start + len;
+    g.xy = xy; g.ring = ring; g.points = g.rings = 0;
+    count[3] = 0;
+    while (n < most) {
+        const char *from = j.p;
+        const int64_t points = g.points, before = g.rings;
+        int first = 1, got = 1, shape = 0, props = 0, has_h = 0, has_f = 0, plain;
+        double hv = 0, fv = 0;
+        while (j.p < j.end && (*j.p == ' ' || *j.p == '\n' || *j.p == '\r' || *j.p == '\t' || *j.p == (list ? ',' : '\x1e'))) j.p++;
+        if (j.p < j.end && list && *j.p == ']') { j.p++; count[3] = 1; break; }
+        if (j.p >= j.end) { if (last && list) return -1; break; }
+        from = j.p;
+        if (*j.p != '{') return -1;
+        g.ask = 0;
+        j.p++;
+        while ((got = next(&j, &first, '}')) == 1) {
+            const char *key;
+            int32_t kn;
+            if (*j.p != '"') { got = WRONG; break; }
+            if ((got = text(&j, &key, &kn, &plain)) != 1) break;
+            if (memchr(key, '\\', (size_t)kn)) g.ask = 1;
+            if (!space(&j)) { got = SHORT; break; }
+            if (*j.p++ != ':') { got = WRONG; break; }
+            if (!space(&j)) { got = SHORT; break; }
+            if (kn == 8 && !memcmp(key, "geometry", 8)) {
+                if (shape++) g.ask = 1;
+                got = geometry(&j, &g);
+            } else if (kn == 10 && !memcmp(key, "properties", 10)) {
+                int inner = 1;
+                if (props++) g.ask = 1;
+                if (*j.p != '{') { if (*j.p != 'n') g.ask = 1; got = skip(&j, 1); }
+                else {
+                    j.p++;
+                    while ((got = next(&j, &inner, '}')) == 1) {
+                        if (*j.p != '"') { got = WRONG; break; }
+                        if ((got = text(&j, &key, &kn, &plain)) != 1) break;
+                        if (memchr(key, '\\', (size_t)kn)) g.ask = 1;
+                        if (!space(&j)) { got = SHORT; break; }
+                        if (*j.p++ != ':') { got = WRONG; break; }
+                        if (!space(&j)) { got = SHORT; break; }
+                        if (kn == hn && !memcmp(key, hf, (size_t)kn)) got = property(&j, &hv, &has_h, &g.ask);
+                        else if (kn == fn && !memcmp(key, ff, (size_t)kn)) got = property(&j, &fv, &has_f, &g.ask);
+                        else got = skip(&j, 1);
+                        if (got != 1) break;
+                    }
+                    if (got == 0) got = 1;
+                }
+            } else got = skip(&j, 1);
+            if (got != 1) break;
+        }
+        if (got == SHORT && !last) { g.points = points; g.rings = before; j.p = from; break; }
+        if (got != 0) return -1;
+        at[2 * (int64_t)n] = from - start; at[2 * (int64_t)n + 1] = j.p - start;
+        h[n] = has_h && hv > 0 ? hv : has_f && fv > 0 ? fv * per_floor : 0;
+        kind[n] = g.ask ? 3 : g.rings == before ? 0 : h[n] > 0 ? 1 : 2;
+        if (kind[n] != 1) { g.points = points; g.rings = before; }
+        rings[n++] = (int32_t)(g.rings - before);
+    }
+    count[0] = j.p - start; count[1] = g.points; count[2] = g.rings;
+    return n;
+}
+
+static int32_t le32(const uint8_t *p) { return (int32_t)((uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24); }
+
+/* Records of a .shp file (all of it in memory, or mapped), the next `most` from *at on. type: the file's.
+ * rings: per record its rings of 3 points or more (0: not a polygon). With xy: the rings' points of the records that
+ * use says, no more than room (then it stops before that record), and ring, points per ring.
+ * count: points, rings. Returns the records, -1 = damaged. */
+API int32_t uf_shp(const uint8_t *file, int64_t size, int32_t type, int64_t *at, int32_t most, const uint8_t *use, int64_t room,
+                   int32_t *rings, int32_t *ring, double *xy, int64_t *count)
+{
+    int32_t n;
+    int64_t points = 0, nr = 0;
+    for (n = 0; n < most && *at < size; n++) {
+        const uint8_t *r = file + *at, *c = r + 8;
+        int64_t len;
+        int32_t parts, all, k, found = 0;
+        if (*at + 12 > size) return -1;
+        len = 2 * (int64_t)(int32_t)((uint32_t)r[4] << 24 | (uint32_t)r[5] << 16 | (uint32_t)r[6] << 8 | (uint32_t)r[7]);
+        if (len < 4 || *at + 8 + len > size) return -1;
+        if (le32(c) && le32(c) != type) return -1;
+        if (le32(c) && (type == 5 || type == 15 || type == 25)) {
+            if (len < 44) return -1;
+            parts = le32(c + 36); all = le32(c + 40);
+            if (parts < 0 || all < 0 || 44 + 4 * (int64_t)parts + 16 * (int64_t)all > len) return -1;
+            if (xy && use[n] && points + all > room) break;
+            for (k = 0; k < parts; k++) {
+                const int32_t a = le32(c + 44 + 4 * (int64_t)k), b = k + 1 < parts ? le32(c + 48 + 4 * (int64_t)k) : all;
+                if (a < 0 || b < a || b > all) return -1;
+                if (b - a < 3) continue;
+                found++;
+                if (!xy || !use[n]) continue;
+                memcpy(xy + 2 * points, c + 44 + 4 * (int64_t)parts + 16 * (int64_t)a, (size_t)(b - a) * 16);
+                points += b - a;
+                ring[nr++] = b - a;
+            }
+        }
+        rings[n] = found;
+        *at += 8 + len;
+    }
+    count[0] = points; count[1] = nr;
+    return n;
+}
+
+/* A number column of a .dbf file: n records of `stride` bytes, the field at `data`, width bytes. whole: a field
+ * without decimals; words: a text field. kind: 0 = empty, 1 = a number, 2 = for Python (pyshp). */
+API void uf_column(const uint8_t *data, int32_t n, int32_t stride, int32_t width, int32_t whole_, int32_t words, double *v, uint8_t *kind)
+{
+    int32_t i;
+    for (i = 0; i < n; i++, data += stride) {
+        const char *p = (const char *)data, *end = p + width, *q;
+        while (p < end && *p == ' ') p++;
+        while (end > p && end[-1] == ' ') end--;
+        v[i] = 0;
+        kind[i] = 0;
+        if (p == end) continue;
+        for (q = p; q < end && *q == '*'; q++) ;
+        if (q == end && !words) continue;                     /* empty, as QGIS writes it */
+        q = p;
+        kind[i] = 2;
+        if (whole_) { for (; q < end && (*q >= '0' && *q <= '9'); q++) ; if (q < end) continue; q = p; }
+        if (decimal(&q, end, 0, !words, v + i) == 1 && q == end) kind[i] = 1;
+    }
+}
+
+/* Buildings as the readers give them, made ready for city_buildings.sqlite (build_city.py): box: min and max lon, min and
+ * max lat, degrees; cell: the coverage squares (size `square` degrees) it touches, first and last column, first and last
+ * row; size, out: what table b keeps (blob()). Returns the bytes in out (room: 32 per building, 4 per ring, 9
+ * per point), -1 = out of memory, -2 - i: building i is not in GPS coordinates. */
+API int64_t uf_buildings(int32_t count, const int32_t *rings, const int32_t *ring, const double *xy, double square,
+                         double *box, int32_t *cell, int32_t *size, uint8_t *out)
+{
+    int64_t used = 0, v_room = 256, body_room = 4096, points, k;
+    int32_t *v = (int32_t *)malloc((size_t)v_room * 8), i, r;
+    uint8_t *data = (uint8_t *)malloc((size_t)body_room);
+    for (i = 0; i < count && v && data; i++) {
+        double *b = box + 4 * (int64_t)i;
+        for (r = 0, points = 0; r < rings[i]; r++) points += ring[r];
+        if (points > v_room) {
+            free(v);
+            v_room = 2 * points;
+            v = (int32_t *)malloc((size_t)v_room * 8);
+            if (!v) break;
+        }
+        b[0] = b[2] = INF; b[1] = b[3] = -INF;
+        for (k = 0; k < points; k++) {
+            const double x = xy[2 * k], y = xy[2 * k + 1];
+            if (!(x >= -180 && x <= 180 && y >= -90 && y <= 90)) { free(v); free(data); return -2 - (int64_t)i; }
+            if (x < b[0]) b[0] = x;
+            if (x > b[1]) b[1] = x;
+            if (y < b[2]) b[2] = y;
+            if (y > b[3]) b[3] = y;
+            v[2 * k] = near_int(x * 1e7); v[2 * k + 1] = near_int(y * 1e7);
+        }
+        for (r = 0; r < 4; r++) cell[4 * (int64_t)i + r] = floor_int(b[r] / square);
+        size[i] = blob(out + used, rings[i], ring, v, points, &data, &body_room);
+        if (!size[i]) break;
+        used += size[i];
+        xy += 2 * points; ring += rings[i];
+    }
+    free(v); free(data);
+    return i < count ? -1 : used;
 }
 
 /* Sizes of City, Rays and Area: fast.py checks them against its own before the first call. */

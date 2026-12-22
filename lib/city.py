@@ -10,6 +10,7 @@ import math
 import io
 import os
 import sqlite3
+import struct
 import threading
 import weakref
 import zlib
@@ -21,6 +22,7 @@ import shapely
 from shapely.geometry import LineString, Polygon
 from shapely.ops import unary_union
 
+import box_index
 import fast
 from paths import DATA, WINDOWS
 
@@ -109,8 +111,7 @@ class City:
         self.cell = float(meta["cell_deg"])
         self.cover = set(self.conn().execute("SELECT cx, cy FROM cover"))
         self._cov = {}   # coverage() answers by cell
-        self.bbox = self.conn().execute(
-            "SELECT min(minx), min(miny), max(maxx), max(maxy) FROM idx").fetchone()
+        self.bbox = box_index.bounds(self.conn()) or (None,) * 4
         self.ground = None   # Ground grid, so heights can be shown above sea level
 
     def conn(self):
@@ -495,6 +496,8 @@ class Packed(Rows):
 
     def outlines(self, which):
         e, b = self.edges, self.at[which]
+        if L := fast.lib():
+            return fast.rings(L, e, b)
         first, n = e.bstart[b].astype(np.intp), (e.bstart[b + 1] - e.bstart[b]).astype(np.intp)
         to = np.cumsum(n)
         v = np.arange(n.sum()) + np.repeat(first - to + n, n)
@@ -569,20 +572,37 @@ def tile_png(city, z, x, y, hide=None):
             cx, cy = pixels(clon[t], clat[t])
             inside = (cx >= 0) & (cx < 256) & (cy >= 0) & (cy < 256)
             canvas[cy[inside], cx[inside]] = rgba[t[inside]]
-            img = Image.fromarray(canvas, "RGBA")
             t = order[here.big[order]]                                   # the rest: real outlines
             if len(t):
                 ll, start, end, owner = here.outlines(t)
                 # whole pixels, as Pillow takes them
-                xy = np.column_stack(pixels(ll[:, 0] / 1e7, ll[:, 1] / 1e7)).astype(np.float32).ravel()
-                fills = np.ascontiguousarray(rgba[t]).view("<u4")[:, 0][owner].tolist()
+                xy = np.column_stack(pixels(ll[:, 0] / 1e7, ll[:, 1] / 1e7))
+                fills = np.ascontiguousarray(rgba[t]).view("<u4")[:, 0][owner]
+                L = None if outline else fast.lib()
+                if L:                                                    # thousands of them: in C, the same pixels
+                    ok = end - start >= 3
+                    fast.fill(L, canvas, xy, start[ok], end[ok], fills[ok])
+                    t = t[:0]
+            img = Image.fromarray(canvas, "RGBA")
+            if len(t):
+                xy = xy.astype(np.float32).ravel()
                 polygon, flat = ImageDraw.Draw(img).polygon, flat_ok()
-                for s, e, c in zip((2 * start).tolist(), (2 * end).tolist(), fills):
+                for s, e, c in zip((2 * start).tolist(), (2 * end).tolist(), fills.tolist()):
                     if e - s >= 6:
                         polygon(xy[s:e] if flat else xy[s:e].tolist(), fill=c, outline=outline)
-    buf = io.BytesIO()
-    img.save(buf, "PNG", compress_level=3)   # 10 % larger than the usual 6, in half the time
-    return buf.getvalue()
+    return png_of(img)
+
+
+def png_of(img):
+    """A map square as PNG bytes. Pillow looks for the best filter of every line, which takes longer than all the rest
+    and makes squares of few colours larger: without it, a third of the time."""
+    w, h = img.size
+    rows = np.zeros((h, 1 + 4 * w), np.uint8)   # 0 in front of every line: no filter
+    rows[:, 1:] = np.asarray(img).reshape(h, 4 * w)
+    out = b"\x89PNG\r\n\x1a\n"
+    for kind, data in ((b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0)), (b"IDAT", zlib.compress(rows, 2)), (b"IEND", b"")):
+        out += struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+    return out
 
 
 LUT_N = 1024
@@ -905,9 +925,7 @@ def smaller(parts):
             big.paste(Image.open(io.BytesIO(png)).convert("RGBA"), (256 * (k % 2), 256 * (k // 2)))
     # RGBa: colours weighted with how much is there (an empty pixel is black and must not darken the others)
     out = big.convert("RGBa").resize((256, 256), Image.Resampling.BOX).convert("RGBA")
-    buf = io.BytesIO()
-    out.save(buf, "PNG", compress_level=3)
-    return buf.getvalue()
+    return png_of(out)
 
 
 def low_tile(box, z, x, y, get):

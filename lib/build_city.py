@@ -16,23 +16,33 @@ Several datasets (0.5): each one is kept in city_sources/ (one database per data
 in priority order) and they are merged into city_buildings.sqlite: in each coverage square the
 highest dataset that covers it wins; at the edge of its coverage, lower datasets fill gaps with
 buildings that do not overlap its buildings. --add puts a new dataset below the others.
+
+Files are read in C (native/fast.c through fast.py: quick()), or here in Python without that library, or when a
+file has something in it that the C code does not read: the same buildings in the same order (slow()).
 """
 import argparse
 import array
+import io
 import json
 import math
 import os
 import re
 import shutil
 import sqlite3
+import struct
 import sys
 import tempfile
 import time
 import urllib.request
 import zipfile
 import zlib
+from itertools import compress
 from pathlib import Path
 
+import numpy as np
+
+import fast
+from box_index import by_place, fill_index, read_index
 from paths import DATA
 
 OUT = DATA / "city_buildings.sqlite"
@@ -43,6 +53,8 @@ TEJIDO_URL = ("https://cdn.buenosaires.gob.ar/datosabiertos/datasets/secretaria-
 TEJIDO = "Tejido Urbano, Gobierno de la Ciudad de Buenos Aires (CC-BY-2.5-AR)"
 FLOOR_M = 3.0
 SAMPLE = 5000                     # features read to list the fields
+SOME = 50_000                     # buildings at a time
+TEXT = 1 << 23                    # bytes of a GeoJSON file at a time
 MAX_UNZIPPED = 8 * 1024 ** 3      # bytes inside a .zip
 GEOJSON = (".geojson", ".json", ".geojsonl", ".geojsonseq", ".geojsons", ".ndjson", ".jsonl")
 # field names, lower case, best first
@@ -98,40 +110,101 @@ def pack(rings):
 
 
 # ---------------------------------------------------------------- readers: (properties, rings)
-def geojson_features(path):
-    """(properties, rings) per feature; rings is None for anything that is not a polygon."""
+def geojson_kind(path):
+    """How a GeoJSON file is laid out: ("lines", where they start, {}), ("list", where the first feature of the
+    collection starts, what the file says before it) or ("whole", 0, {}): anything else."""
     with open(path, "rb") as f:
-        head = f.read(2048).lstrip()
-    if head.startswith(b"{") and b'"FeatureCollection"' not in head and b"\n{" in head:
-        def feats():   # GeoJSON lines
-            with open(path, encoding="utf-8") as f:
-                for line in f:
-                    line = line.strip().lstrip("\x1e")
-                    if line:
-                        yield json.loads(line)
-    else:
-        with open(path, encoding="utf-8") as f:
+        head = f.read(1 << 20)
+    mark = 3 if head.startswith(b"\xef\xbb\xbf") else 0   # some programs put one in front
+    text, said = head.decode("latin-1"), {}   # one character per byte: what is not ASCII is not looked at
+    read, blank = json.JSONDecoder().raw_decode, re.compile(r"[ \t\r\n]*")
+    at = blank.match(text, mark).end()
+    try:
+        while text[at] in "{,":
+            key, at = read(text, blank.match(text, at + 1).end())
+            at = blank.match(text, at).end()
+            if text[at] != ":":
+                break
+            at = blank.match(text, at + 1).end()
+            if key == "features" and text[at] == "[":
+                return "list", at + 1, said
+            said[key], at = read(text, at)
+            at = blank.match(text, at).end()
+    except (ValueError, IndexError):
+        pass
+    if text[mark:].lstrip("\x1e \t\r\n").startswith("{") and re.search(r"\n\x1e?\{", text):
+        return "lines", mark, {}
+    return "whole", 0, {}
+
+
+def after_list(path, said, rest):
+    """The end of a feature collection, behind its features, with what it said before them (said)."""
+    said = {**said, **json.loads("{" + rest.strip().removeprefix(","))}
+    crs = json.dumps(said.get("crs") or {})
+    if crs != "{}" and not re.search(r"4326|CRS84|WGS ?84", crs, re.I):
+        raise ImportError_(f"{Path(path).name} is not in GPS coordinates ({crs[:80]}). "
+                           "Save it as GeoJSON in WGS84 (EPSG:4326), e.g. in QGIS, and try again.")
+    return said
+
+
+def geojson_objects(path):
+    """The features of a GeoJSON file, one after the other: a collection is not read into memory whole."""
+    kind, at, said = geojson_kind(path)
+    if kind == "lines":
+        with open(path, encoding="utf-8-sig") as f:
+            for line in f:
+                line = line.strip().lstrip("\x1e")
+                if line:
+                    yield json.loads(line)
+        return
+    if kind == "whole":
+        with open(path, encoding="utf-8-sig") as f:
             doc = json.load(f)
-        crs = json.dumps(doc.get("crs") or {})
-        if crs != "{}" and not re.search(r"4326|CRS84|WGS ?84", crs, re.I):
-            raise ImportError_(f"{Path(path).name} is not in GPS coordinates ({crs[:80]}). "
-                               "Save it as GeoJSON in WGS84 (EPSG:4326), e.g. in QGIS, and try again.")
-        def feats():
-            yield from doc.get("features", []) if doc.get("type") == "FeatureCollection" else [doc]
-    for ft in feats():
-        g = ft.get("geometry") or {}
-        props = ft.get("properties") or {}
-        if g.get("type") == "Polygon":
-            polys = [g.get("coordinates") or []]
-        elif g.get("type") == "MultiPolygon":
-            polys = g.get("coordinates") or []
-        else:
-            yield props, None
-            continue
-        yield props, [[(p[0], p[1]) for p in ring] for poly in polys for ring in poly[:1] if len(ring) >= 3]
+        after_list(path, doc, "}")
+        yield from doc.get("features", []) if doc.get("type") == "FeatureCollection" else [doc]
+        return
+    if said.get("crs"):
+        after_list(path, said, "}")
+    read, between = json.JSONDecoder().raw_decode, re.compile(r"[ \t\r\n,]*")
+    with open(path, "rb") as f:
+        f.seek(at)
+        lines = io.TextIOWrapper(f, encoding="utf-8")
+        text, at, size = lines.read(1 << 20), 0, 1 << 20
+        while True:
+            at = between.match(text, at).end()
+            if text[at:at + 1] == "]":
+                after_list(path, said, text[at + 1:] + lines.read())
+                return
+            try:
+                ft, at = read(text, at)
+            except ValueError:   # the text ends in the middle of it, or it is broken
+                more = lines.read(size)
+                if not more:
+                    raise
+                text, at, size = text[at:] + more, 0, 2 * size
+                continue
+            yield ft
 
 
-def shapefile_features(path):
+def outer_rings(ft):
+    """(properties, rings) of one GeoJSON feature; rings is None for anything that is not a polygon."""
+    g = ft.get("geometry") or {}
+    props = ft.get("properties") or {}
+    if g.get("type") == "Polygon":
+        polys = [g.get("coordinates") or []]
+    elif g.get("type") == "MultiPolygon":
+        polys = g.get("coordinates") or []
+    else:
+        return props, None
+    return props, [[(p[0], p[1]) for p in ring] for poly in polys for ring in poly[:1] if len(ring) >= 3]
+
+
+def geojson_features(path):
+    return map(outer_rings, geojson_objects(path))
+
+
+def shapefile_reader(path):
+    """pyshp's reader of a shapefile in GPS coordinates."""
     import shapefile   # pyshp
     prj = next((p for p in Path(path).parent.glob(Path(path).stem + ".*") if p.suffix.lower() == ".prj"), None)
     if prj is not None:
@@ -141,15 +214,25 @@ def shapefile_features(path):
             name = re.search(r'(?:GEOGCS|GEOGCRS|PROJCS|PROJCRS)\s*\[\s*"([^"]*)"', text)
             raise ImportError_(f"{Path(path).name} is not in GPS coordinates ({name.group(1) if name else 'its .prj'}). "
                                "Save it in EPSG:4326, e.g. in QGIS (Export > Save Features As), and try again.")
-    src = shapefile.Reader(str(Path(path).with_suffix("")))
-    names = [f[0] for f in src.fields[1:]]
-    for rec, shp in zip(src.iterRecords(), src.iterShapes()):
-        props = dict(zip(names, rec))
-        if shp.shapeType not in (5, 15, 25) or not shp.points:
-            yield props, None
-            continue
-        parts = list(shp.parts) + [len(shp.points)]
-        yield props, [[(p[0], p[1]) for p in shp.points[a:b]] for a, b in zip(parts, parts[1:]) if b - a >= 3]
+    # names with accents in another encoding: only the numbers count here
+    return shapefile.Reader(str(Path(path).with_suffix("")), encodingErrors="replace")
+
+
+def shapefile_features(path):
+    with shapefile_reader(path) as src:
+        names = [f[0] for f in src.fields[1:]]
+        records = src.iterRecords()
+        rec = next(records, None)
+        for k, shp in enumerate(src.iterShapes()):
+            if rec is None or rec.oid != k:   # a deleted record: pyshp leaves it out, but not its shape
+                continue
+            props = dict(zip(names, rec))
+            rec = next(records, None)
+            if shp.shapeType not in (5, 15, 25) or not shp.points:
+                yield props, None
+                continue
+            parts = list(shp.parts) + [len(shp.points)]
+            yield props, [[(p[0], p[1]) for p in shp.points[a:b]] for a, b in zip(parts, parts[1:]) if b - a >= 3]
 
 
 def prepare(path, workdir):
@@ -230,6 +313,194 @@ def inspect(path, workdir):
 
 
 # ---------------------------------------------------------------- build
+class NotQuick(Exception):
+    """Something in this file is not for the C code."""
+
+
+def not_degrees(name, x, y):
+    return ImportError_(f"{name} is not in GPS coordinates (found {x:.0f}, {y:.0f}). "
+                        "Save it in WGS84 (EPSG:4326) and try again.")
+
+
+def ready(name, props, rings, height, floors, per_floor):
+    """One feature for the database, in Python: (height, box, coverage squares, what table b keeps); or the word
+    for what is missing."""
+    if not rings:
+        return "polygon"
+    h = height_of(props, height, floors, per_floor)
+    if h is None:
+        return "height"
+    xs = [x for r in rings for x, _ in r]
+    ys = [y for r in rings for _, y in r]
+    box = min(xs), max(xs), min(ys), max(ys)
+    if not (-180 <= box[0] <= box[1] <= 180 and -90 <= box[2] <= box[3] <= 90):
+        raise not_degrees(name, box[0], box[2])
+    return float(h), box, [math.floor(v / CELL_DEG) for v in box], pack(rings)
+
+
+def slow(data, name, height, floors, per_floor):
+    """The buildings of a file, SOME at a time, in Python: (heights, boxes, coverage squares, what table b keeps,
+    how many had no height, how many are not polygons)."""
+    rows, missing = [], []
+    for props, rings in features(data):
+        row = ready(name, props, rings, height, floors, per_floor)
+        (missing if isinstance(row, str) else rows).append(row)
+        if len(rows) >= SOME:
+            yield (*zip(*rows), missing.count("height"), missing.count("polygon"))
+            rows, missing = [], []
+    yield (*(zip(*rows) if rows else [()] * 4), missing.count("height"), missing.count("polygon"))
+
+
+def quick(L, data, name, height, floors, per_floor):
+    """The same in C. NotQuick: start again with slow()."""
+    return (quick_shapefile if data.suffix.lower() == ".shp" else quick_geojson)(L, data, name, height, floors, per_floor)
+
+
+def in_c(L, name, h, rings, ring, xy):
+    got = fast.buildings(L, rings, ring, xy, CELL_DEG)
+    if isinstance(got, int):
+        first = int(rings[:got].sum())
+        at = int(ring[:first].sum())
+        raise not_degrees(name, *xy[at:at + int(ring[first:first + rings[got]].sum())].min(0))
+    return (h, *got)
+
+
+def quick_geojson(L, data, name, height, floors, per_floor):
+    kind, at, said = geojson_kind(data)
+    if kind == "whole":
+        raise NotQuick("not a list of features")
+    if said.get("crs"):
+        after_list(data, said, "}")
+    listed = kind == "list"
+    with open(data, "rb") as f:
+        f.seek(at)
+        text, last, ended = b"", False, False
+        while not ended:
+            more = f.read(TEXT)
+            text, last = text + more, len(more) < TEXT
+            while not ended:
+                got = fast.geojson(L, text, listed, last, height, floors, per_floor, SOME)
+                if got is None:
+                    raise NotQuick("not as GeoJSON should be")
+                kind = got["kind"]
+                good, asked = kind == 1, np.flatnonzero(kind == 3).tolist()
+                part = in_c(L, name, got["h"][good], got["rings"][good], got["ring"], got["xy"])
+                no_height, not_polygon = int((kind == 2).sum()), int((kind == 0).sum())
+                if asked:   # for Python: numbers of 20 digits, lists as properties...
+                    rows = [ready(name, *outer_rings(json.loads(text[a:b])), height, floors, per_floor) for a, b in got["at"][asked].tolist()]
+                    no_height, not_polygon = no_height + rows.count("height"), not_polygon + rows.count("polygon")
+                    rows = dict(zip(np.flatnonzero(good).tolist(), zip(*part))) | {i: r for i, r in zip(asked, rows) if not isinstance(r, str)}
+                    part = zip(*(rows[i] for i in sorted(rows))) if rows else [()] * 4
+                yield (*part, no_height, not_polygon)
+                text, ended = text[got["used"]:], got["ended"]
+                if len(kind) < SOME:
+                    break
+            if last:
+                break
+        if listed:
+            after_list(data, said, (text + f.read()).decode("utf-8"))
+
+
+def shapes_of(L, file, kind):
+    """The rings per record of a .shp file; None: not one the C code can read."""
+    at, rings = 100, []
+    while at < len(file):
+        got = fast.shp(L, file, kind, at, SOME)
+        if got is None:
+            return None
+        at = got[0]
+        rings.append(got[1])
+    return np.concatenate(rings) if rings else None
+
+
+def quick_shapefile(L, data, name, height, floors, per_floor):
+    table = next((p for p in data.parent.glob(data.stem + ".*") if p.suffix.lower() == ".dbf"), None)
+    with shapefile_reader(data) as src:
+        try:
+            file = np.memmap(data, np.uint8, "r")
+            head = np.fromfile(table, np.uint8, 12).tobytes()
+            n, start, width = struct.unpack("<LHH", head[4:12])
+            table = np.memmap(table, np.uint8, "r", offset=start, shape=(n, width))
+        except (OSError, ValueError, TypeError, struct.error) as e:   # empty, cut off, no room to map it (32-bit Windows)
+            raise NotQuick(str(e))
+        kind = int(file[32:36].view("<i4")[0]) if len(file) > 100 else -1
+        fields, sizes = [f[0] for f in src.fields[1:]], [int(f[2]) for f in src.fields[1:]]
+        index = next((p for p in data.parent.glob(data.stem + ".*") if p.suffix.lower() == ".shx"), None)
+        polygons = shapes_of(L, file, kind)
+        if polygons is None or len(polygons) != n or sum(sizes) + 1 != width or (index and (index.stat().st_size - 100) // 8 != n):
+            raise NotQuick("shapes and table do not go together")
+
+        def numbers(field):
+            """The field as number() reads it, 0 = none."""
+            if not field or field not in fields:
+                return np.zeros(n)
+            k = len(fields) - 1 - fields[::-1].index(field)
+            v, how = fast.column(L, table, 1 + sum(sizes[:k]), sizes[k], src.fields[k + 1][1] in "NF" and not src.fields[k + 1][3],
+                                 src.fields[k + 1][1] not in "NF")
+            if src.fields[k + 1][1] not in "NFC":
+                how[:] = 2
+            known, at = {}, 1 + sum(sizes[:k])
+            for i in np.flatnonzero((how == 2) & here).tolist():   # not a plain number: as pyshp reads it, each text once
+                raw = table[i, at:at + sizes[k]].tobytes()
+                if raw not in known:
+                    known[raw] = number(src.record(i)[k]) or 0
+                v[i] = known[raw]
+            return v
+
+        here = table[:, 0] != ord("*")                             # not deleted
+        h, more = numbers(height), numbers(floors)
+        h = np.where(h > 0, h, np.where(more > 0, more * per_floor, 0))
+        use = here & (polygons > 0) & (h > 0)
+        at, k = 100, 0
+        while k < n:
+            some = min(SOME, n - k)
+            got = fast.shp(L, file, kind, at, some, use[k:k + some])
+            if got is None:
+                raise NotQuick("one very large outline")
+            at, rings, ring, xy = got
+            part = slice(k, k + len(rings))
+            k += len(rings)
+            mine = use[part]
+            yield (*in_c(L, name, h[part][mine], rings[mine], ring, xy),
+                   int((here[part] & (polygons[part] > 0) & ~(h[part] > 0)).sum()), int((here[part] & (polygons[part] == 0)).sum()))
+
+
+class Buildings:
+    """A new building database, filled in the order of the ids: table by table, so no page of the file moves later."""
+    def __init__(self, db):
+        self.db, self.n, self.boxes, self.cells = db, 0, [], set()
+        db.executescript("""
+            PRAGMA journal_mode = OFF;   -- a new file: thrown away if anything stops it
+            PRAGMA synchronous = OFF;    -- on the disk before it is used: finish()
+            CREATE VIRTUAL TABLE idx USING rtree(id, minx, maxx, miny, maxy);
+            CREATE TABLE b(id INTEGER PRIMARY KEY, h REAL, geom BLOB);
+            CREATE TABLE cover(cx INTEGER, cy INTEGER, PRIMARY KEY(cx, cy)) WITHOUT ROWID;
+            CREATE TABLE meta(k TEXT PRIMARY KEY, v TEXT);""")
+
+    def add(self, h, box, cell, geom):
+        """More of them: heights, boxes and coverage squares (min and max lon, min and max lat), table b's outlines."""
+        n = len(geom)
+        if not n:
+            return
+        h = np.asarray(h, float).tolist()
+        self.db.executemany("INSERT INTO b VALUES (?,?,?)", zip(range(self.n + 1, self.n + n + 1), h, geom))
+        self.boxes.append(np.asarray(box, float))
+        self.n += n
+        for x0, x1, y0, y1 in np.unique(np.asarray(cell, np.int64), axis=0).tolist():
+            self.cells.update((cx, cy) for cx in range(x0, x1 + 1) for cy in range(y0, y1 + 1))
+
+    def finish(self, meta):
+        box = np.concatenate(self.boxes)
+        fill_index(self.db, box, by_place(box[:, 0] + box[:, 1], box[:, 2] + box[:, 3]))
+        self.db.executemany("INSERT INTO cover VALUES (?,?)", sorted(self.cells))
+        self.db.executemany("INSERT INTO meta VALUES (?,?)", meta)
+        self.db.commit()
+        file = self.db.execute("PRAGMA database_list").fetchone()[2]
+        self.db.close()
+        with open(file, "rb+") as f:
+            os.fsync(f.fileno())
+
+
 def build(path, source=None, progress=print, finish=True, height=None, floors=None, per_floor=FLOOR_M,
           mode="replace"):
     """Read `path`, write OUT. Returns a summary dict. progress(text) gets status lines.
@@ -254,49 +525,35 @@ def build(path, source=None, progress=print, finish=True, height=None, floors=No
         progress(f"Reading {path.name}: {how}")
         source = source or f"{path.stem} (imported {time.strftime('%Y-%m-%d')})"
         part.unlink(missing_ok=True)
-        db = sqlite3.connect(part)
-        db.executescript("""
-            CREATE VIRTUAL TABLE idx USING rtree(id, minx, maxx, miny, maxy);
-            CREATE TABLE b(id INTEGER PRIMARY KEY, h REAL, geom BLOB);
-            CREATE TABLE cover(cx INTEGER, cy INTEGER, PRIMARY KEY(cx, cy)) WITHOUT ROWID;
-            CREATE TABLE meta(k TEXT PRIMARY KEY, v TEXT);""")
-        cells, n, no_height, not_polygon = set(), 0, 0, 0
-        for props, rings in features(data):
-            if not rings:
-                not_polygon += 1
-                continue
-            h = height_of(props, height, floors, per_floor)
-            if h is None:
-                no_height += 1
-                continue
-            xs = [x for r in rings for x, _ in r]
-            ys = [y for r in rings for _, y in r]
-            x0, x1, y0, y1 = min(xs), max(xs), min(ys), max(ys)
-            if not (-180 <= x0 <= x1 <= 180 and -90 <= y0 <= y1 <= 90):
-                raise ImportError_(f"{path.name} is not in GPS coordinates (found {x0:.0f}, {y0:.0f}). "
-                                   "Save it in WGS84 (EPSG:4326) and try again.")
-            n += 1
-            db.execute("INSERT INTO idx VALUES (?,?,?,?,?)", (n, x0, x1, y0, y1))
-            db.execute("INSERT INTO b VALUES (?,?,?)", (n, float(h), pack(rings)))
-            for cx in range(math.floor(x0 / CELL_DEG), math.floor(x1 / CELL_DEG) + 1):
-                for cy in range(math.floor(y0 / CELL_DEG), math.floor(y1 / CELL_DEG) + 1):
-                    cells.add((cx, cy))
-            if n % 100000 == 0:
-                progress(f"{n:,} buildings read ({time.time() - t0:.0f} s)")
+        L = fast.lib()
+        for read in ([lambda: quick(L, data, path.name, height, floors, per_floor)] if L else []) \
+                + [lambda: slow(data, path.name, height, floors, per_floor)]:
+            if db is not None:
+                db.close()
+            part.unlink(missing_ok=True)
+            db = sqlite3.connect(part)
+            new, no_height, not_polygon, told = Buildings(db), 0, 0, 0
+            try:
+                for h, box, cell, geom, flat, other in read():
+                    new.add(h, box, cell, geom)
+                    no_height, not_polygon = no_height + flat, not_polygon + other
+                    if new.n // 100000 > told:
+                        told = new.n // 100000
+                        progress(f"{new.n:,} buildings read ({time.time() - t0:.0f} s)")
+                break
+            except NotQuick as e:
+                progress(f"Reading it in Python ({e}): this takes longer")
+        n = new.n
         if not n:
             raise ImportError_(f"{path.name}: no building has a height (left out {no_height:,})")
         progress(f"Saving {n:,} buildings")
-        db.executemany("INSERT INTO cover VALUES (?,?)", sorted(cells))
-        db.executemany("INSERT INTO meta VALUES (?,?)", [
+        new.finish([
             ("source", source), ("file", path.name), ("cell_deg", str(CELL_DEG)),
             ("built", time.strftime("%Y-%m-%d")), ("count", str(n)), ("no_height", str(no_height)),
             ("fields", json.dumps({"height": height, "floors": floors, "per_floor": per_floor})),
             # new for every build: the same file built twice in a day (other height fields)
             # would otherwise reuse the old map tiles and route checks (city.City.stamp)
             ("build_id", str(time.time_ns()))])
-        db.commit()
-        db.execute("VACUUM")
-        db.close()
         merged = register(part, mode, progress)
         if finish:
             part.replace(OUT)
@@ -437,6 +694,61 @@ def _cells(x0, x1, y0, y1):
             for cy in range(math.floor(y0 / CELL_DEG), math.floor(y1 / CELL_DEG) + 1)]
 
 
+def squares(box):
+    """The coverage squares boxes touch, as _cells(): (first and last column, first and last row) per box."""
+    return np.floor(np.asarray(box, float) / CELL_DEG).astype(np.int64)
+
+
+class Squares:
+    """A set of coverage squares, asked for many boxes at once."""
+    def __init__(self, cells=(), keys=None):
+        self.keys = np.unique(self.key(*np.array(list(cells), np.int64).reshape(-1, 2).T) if keys is None else keys)
+
+    @staticmethod
+    def key(cx, cy):
+        return (cx << 20) + cy
+
+    @staticmethod
+    def each(cell):
+        """Every square of every box: (whose, key)."""
+        w, h = cell[:, 1] - cell[:, 0] + 1, cell[:, 3] - cell[:, 2] + 1
+        many = (w * h).astype(np.intp)
+        whose = np.repeat(np.arange(len(cell)), many)
+        k = np.arange(len(whose)) - np.repeat(np.cumsum(many) - many, many)
+        return whose, Squares.key(cell[whose, 0] + k // h[whose], cell[whose, 2] + k % h[whose])
+
+    def touched(self, cell):
+        """Per box: does it touch any of them, and only them?"""
+        whose, key = self.each(cell)
+        hit = np.isin(key, self.keys)
+        count = np.bincount(whose[hit], minlength=len(cell))
+        return count > 0, count == np.bincount(whose, minlength=len(cell))
+
+
+def _overlaps(db, box, blobs, cell, top_box):
+    """Which of these buildings (their boxes, outlines and squares) overlap a building that is in db already (the ids
+    1, 2, ... with the boxes top_box)."""
+    import shapely
+    out = np.zeros(len(box), bool)
+    here = np.flatnonzero(Squares(keys=Squares.each(cell)[1]).touched(squares(top_box))[0])   # they share a square
+    if not len(here):
+        return out
+    b = top_box[here]
+    tree = shapely.STRtree(shapely.box(b[:, 0], b[:, 2], b[:, 1], b[:, 3]))
+    mine, other = tree.query(shapely.box(box[:, 0], box[:, 2], box[:, 1], box[:, 3]))   # boxes that touch
+    if not len(mine):
+        return out
+    known, both = np.unique(here[other], return_inverse=True)
+    theirs = np.empty(len(known), object)
+    for k, i in enumerate((known + 1).tolist()):
+        theirs[k] = _poly(db.execute("SELECT geom FROM b WHERE id = ?", (i,)).fetchone()[0])
+    ours = np.empty(len(box), object)
+    for k in np.unique(mine).tolist():
+        ours[k] = _poly(blobs[k])
+    out[mine[shapely.area(shapely.intersection(ours[mine], theirs[both])) > 0]] = True
+    return out
+
+
 def merge(items, progress=print, out=None):
     """Merge the datasets (highest priority first) into out (default OUT + ".part").
     In a coverage square where a higher dataset covers the square and all 8 around it, only
@@ -447,51 +759,40 @@ def merge(items, progress=print, out=None):
     tmp = out.with_name(out.name + ".merge")
     tmp.unlink(missing_ok=True)
     db = sqlite3.connect(tmp)
-    db.executescript("""
-        CREATE VIRTUAL TABLE idx USING rtree(id, minx, maxx, miny, maxy);
-        CREATE TABLE b(id INTEGER PRIMARY KEY, h REAL, geom BLOB);
-        CREATE TABLE cover(cx INTEGER, cy INTEGER, PRIMARY KEY(cx, cy)) WITHOUT ROWID;
-        CREATE TABLE meta(k TEXT PRIMARY KEY, v TEXT);""")
-    higher, full, cells, n = set(), set(), set(), 0
-    lines = []
+    new, higher, lines = Buildings(db), set(), []
     for k, e in enumerate(items):
         src = sqlite3.connect(f"file:{SOURCES / e['file']}?mode=ro", uri=True)
-        top, kept, dropped = n, 0, 0
-        for _, h, geom, x0, x1, y0, y1 in src.execute(
-                "SELECT b.id, b.h, b.geom, i.minx, i.maxx, i.miny, i.maxy FROM b JOIN idx i ON i.id = b.id"):
-            cs = _cells(x0, x1, y0, y1)
-            if k and all(c in full for c in cs):
-                dropped += 1
-                continue
-            if k and any(c in higher for c in cs):
-                near = db.execute("SELECT b.geom FROM idx JOIN b ON b.id = idx.id WHERE idx.id <= ? AND "
-                                  "maxx >= ? AND minx <= ? AND maxy >= ? AND miny <= ?",
-                                  (top, x0, x1, y0, y1)).fetchall()
-                if near:
-                    p = _poly(geom)
-                    if any(p.intersection(_poly(g)).area > 0 for (g,) in near):
-                        dropped += 1
-                        continue
-            n += 1
-            kept += 1
-            db.execute("INSERT INTO idx VALUES (?,?,?,?,?)", (n, x0, x1, y0, y1))
-            db.execute("INSERT INTO b VALUES (?,?,?)", (n, h, geom))
-            cells.update(cs)
+        ids, box = read_index(src)
+        box = box.astype(float)
+        cell = squares(box)
+        keep = np.ones(len(ids), bool)
+        if k:
+            full = Squares(c for c in higher if all((c[0] + i, c[1] + j) in higher for i in (-1, 0, 1) for j in (-1, 0, 1)))
+            keep = ~full.touched(cell)[1]
+            edge = np.flatnonzero(keep & Squares(higher).touched(cell)[0])
+            if len(edge) and new.n:
+                blobs = [src.execute("SELECT geom FROM b WHERE id = ?", (i,)).fetchone()[0] for i in ids[edge].tolist()]
+                keep[edge] = ~_overlaps(db, box[edge], blobs, cell[edge], np.concatenate(new.boxes))
+        rows, kept = src.execute("SELECT id, h, geom FROM b ORDER BY id"), new.n
+        while some := rows.fetchmany(SOME):
+            i, h, geom = zip(*some)
+            at = np.searchsorted(ids, i)
+            ok = keep[at].tolist()
+            at = at[ok]
+            new.add(list(compress(h, ok)), box[at], cell[at], list(compress(geom, ok)))
+        kept = new.n - kept
+        dropped = len(ids) - kept
         higher |= set(src.execute("SELECT cx, cy FROM cover"))
         src.close()
-        full = {c for c in higher if all((c[0] + i, c[1] + j) in higher for i in (-1, 0, 1) for j in (-1, 0, 1))}
         line = f"{e['source']}: {kept:,} buildings" + (f" ({dropped:,} left out: a higher dataset covers them)" if dropped else "")
         lines.append(line)
         progress(line)
-    db.executemany("INSERT INTO cover VALUES (?,?)", sorted(cells))
-    db.executemany("INSERT INTO meta VALUES (?,?)", [
+    n = new.n
+    new.finish([
         ("source", " + ".join(e["source"] for e in items)), ("file", " + ".join(e["source"] for e in items)),
         ("cell_deg", str(CELL_DEG)), ("built", time.strftime("%Y-%m-%d")), ("count", str(n)),
         ("sources", json.dumps([{"id": e["id"], "source": e["source"]} for e in items])),
         ("build_id", str(time.time_ns()))])
-    db.commit()
-    db.execute("VACUUM")
-    db.close()
     tmp.replace(out)
     progress(f"Merged {len(items)} datasets: {n:,} buildings in {time.time() - t0:.0f} s")
     return {"datasets": len(items), "buildings": n, "lines": lines}
