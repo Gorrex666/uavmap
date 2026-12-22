@@ -115,6 +115,11 @@ class GeoJson(unittest.TestCase):
                 self.assertGreater(len(want[0]), 500)
                 self.assertGreater(min(want[4:]), 100)
                 self.check(text, 30_000, 7)          # many pieces: features and numbers are cut in the middle
+        whole = self.check(files["lines"])
+        for name in ("lines", "list"):                   # accents in another encoding: the same buildings
+            self.assertEqual(self.check(files[name].encode("latin-1", "replace"))[1:4], whole[1:4])
+            with self.assertRaises(build_city.NotQuick):  # the field's name too: in Python
+                self.check(files[name].encode("latin-1", "replace"), fields=("calle \ufffdand\ufffd", "q"))
         self.check(files["list"], fields=("alto", None))
         self.check(files["list"], fields=(None, "pisos"))
         self.check(files["lines"], fields=("calle Ñandú", "q"))
@@ -145,13 +150,13 @@ class GeoJson(unittest.TestCase):
                      '{"type":"FeatureCollection","features":[{"type":"Feature","geometry":nul}]}', '{"type":"FeatureCollection","features":[{"a":1}',
                      '{"a":1}\n{"a":\n', '{"type":"FeatureCollection","features":[{"a":1} {"a":2 "b":3}]}'):
             file = self.d / "odd.geojson"
-            file.write_text(text)
+            file.write_text(text, encoding="utf-8")
             with self.assertRaises((build_city.NotQuick, ValueError), msg=text):
                 everything(build_city.quick(fast.lib(), file, "odd", "alto", None, 3))
         for where in ("crs before", "crs after"):
             crs = '"crs":{"properties":{"name":"EPSG:22185"}}'
             file.write_text('{"type":"FeatureCollection",' + (crs + "," if where == "crs before" else "") + '"features":[' + self.feature() + "]"
-                            + ("," + crs if where == "crs after" else "") + "}")
+                            + ("," + crs if where == "crs after" else "") + "}", encoding="utf-8")
             for read in (lambda: build_city.slow(file, "odd", "alto", None, 3), lambda: build_city.quick(fast.lib(), file, "odd", "alto", None, 3)):
                 with self.assertRaisesRegex(build_city.ImportError_, "not in GPS coordinates", msg=where):
                     everything(read())
@@ -166,7 +171,7 @@ class GeoJson(unittest.TestCase):
 
     def test_the_database_is_the_one_insert_makes(self):
         file = self.d / "town.geojsonl"
-        file.write_text("\n".join(self.feature() for _ in range(4000)))
+        file.write_text("\n".join(self.feature() for _ in range(4000)), encoding="utf-8")
         want = everything(build_city.slow(file, file.name, "alto", "pisos", 3.0))
         with redirect_stdout(io.StringIO()), patch.object(build_city, "OUT", self.d / "city_buildings.sqlite"), \
                 patch.object(build_city, "SOURCES", self.d / "sources"), patch.object(build_city, "SOME", 300):
@@ -180,7 +185,14 @@ class GeoJson(unittest.TestCase):
         self.assertEqual([(h, zlib.decompress(g)) for h, g in db.execute("SELECT h, geom FROM b ORDER BY id")], list(zip(want[0], want[3])))
         other.execute("CREATE VIRTUAL TABLE idx USING rtree(id, minx, maxx, miny, maxy)")
         other.executemany("INSERT INTO idx VALUES (?,?,?,?,?)", [(i, *b) for i, b in enumerate(want[1], 1)])
-        self.assertEqual(*(d.execute("SELECT * FROM idx ORDER BY id").fetchall() for d in (db, other)))
+        mine, sqlite = (np.array(d.execute("SELECT * FROM idx ORDER BY id").fetchall()) for d in (db, other))
+        self.assertEqual(mine[:, 0].tolist(), sqlite[:, 0].tolist())
+        for k, box in enumerate(np.array(want[1]).T, 1):
+            out = 1 if k % 2 == 0 else -1   # the box holds the building, as tight as 4 bytes allow
+            self.assertTrue((out * (mine[:, k] - box) >= 0).all())
+            self.assertTrue((out * (np.nextafter(mine[:, k].astype(np.float32), np.float32(-out * np.inf)) - box) < 0).all())
+            # older versions of SQLite round them a step or so wider, never the other way
+            self.assertTrue((out * (sqlite[:, k] - mine[:, k]) >= 0).all() and np.abs(sqlite[:, k] - mine[:, k]).max() < 2e-5)
         self.assertEqual({tuple(r) for r in db.execute("SELECT cx, cy FROM cover")},
                          {(x, y) for a, b, c, d in want[2] for x in range(a, b + 1) for y in range(c, d + 1)})
 
@@ -298,7 +310,7 @@ class Merge(unittest.TestCase):
                     rings.append([[x + 2 * a, y], [x + 3 * a, y], [x + 3 * a, y + b], [x + 2 * a, y]])
                 fts.append({"type": "Feature", "properties": {"h": r.randrange(3, 60)},
                             "geometry": {"type": "MultiPolygon", "coordinates": [[ring] for ring in rings]}})
-            (d / f"{name}.geojson").write_text(json.dumps({"type": "FeatureCollection", "features": fts}))
+            (d / f"{name}.geojson").write_text(json.dumps({"type": "FeatureCollection", "features": fts}), encoding="utf-8")
         with redirect_stdout(io.StringIO()), patch.object(build_city, "OUT", d / "city_buildings.sqlite"), \
                 patch.object(build_city, "SOURCES", d / "sources"), patch.object(build_city, "SOME", 400):
             for name in ("first", "second", "third"):

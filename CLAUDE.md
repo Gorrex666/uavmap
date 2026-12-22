@@ -119,7 +119,7 @@ All Python files except `app.py` (which starts the program and puts `lib/` on th
   piece, and `slow()` = Python (json, pyshp, shapely), used without the library and for anything `quick()` does not know
   (`NotQuick`: nothing is written before it is sure). A deleted row of a shapefile's table still counts as a row (`rec.oid`).
   `Buildings` writes the tables; `box_index.py` writes, reads and measures the R-tree through SQLite's own tables
-  (`rounded()` = SQLite's 4 byte boxes). `build(mode="add")`, `rebuild(order)`, `adopt_current()` (pre-0.5 data becomes dataset 1).
+  (`rounded()` = the tightest 4 byte box that holds the building; SQLite 3.45 makes them a step wider). `build(mode="add")`, `rebuild(order)`, `adopt_current()` (pre-0.5 data becomes dataset 1).
   `city.py`: queries on it and map tiles (one read-only connection per thread, closed by `weakref.finalize` when
   the thread ends: each web request is a thread). Map squares: shapes filled in C, outlines (zoom 17 on) and everything
   without the library by Pillow, `png_of()` writes the picture (no filter, level 2: twice as quick, about as small). Queries go through `_Conn` / `_Rows`: `City.close()` waits for the one that runs

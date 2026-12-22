@@ -23,6 +23,7 @@ except ImportError:   # the app's own libraries (the .venv): skip without them
 
 import analysis
 import app
+import fast
 import los_profiles
 import los_settings
 import route_file
@@ -112,7 +113,8 @@ class FormatTest(unittest.TestCase):
             data = b"".join(los_profiles.pack(r))
             own, highs = self.highs(data)
             self.assertEqual(los_profiles.unpack(data)["prof"], r["prof"])
-            for t, table in enumerate(highs):
+            self.assertEqual(highs is None, fast.lib() is None)
+            for t, table in enumerate(highs or ()):
                 want, gaps = [], []
                 for _, b in parts:
                     n, at = b.where(t)

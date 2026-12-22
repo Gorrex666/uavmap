@@ -2,7 +2,8 @@
 
 One INSERT per building is the slowest part of making such a file. With all boxes at hand the tree is written
 as SQLite keeps it (sqlite.org/rtree.html, "shadow tables"): full nodes, neighbours next to each other, bottom to
-top. The boxes in it are the ones SQLite would have written, its own rtreecheck() is in the tests.
+top. The boxes in it are those of the newest SQLite (older ones make them a step or so wider: both hold the
+building); its own rtreecheck() is in the tests.
 Used by build_city.py (the city) and outlines.py (downloaded areas).
 """
 import struct

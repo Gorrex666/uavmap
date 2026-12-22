@@ -148,17 +148,18 @@ def after_list(path, said, rest):
 
 
 def geojson_objects(path):
-    """The features of a GeoJSON file, one after the other: a collection is not read into memory whole."""
+    """The features of a GeoJSON file, one after the other: a collection is not read into memory whole.
+    Accents in another encoding than UTF-8 do not matter: only the numbers count here."""
     kind, at, said = geojson_kind(path)
     if kind == "lines":
-        with open(path, encoding="utf-8-sig") as f:
+        with open(path, encoding="utf-8-sig", errors="replace") as f:
             for line in f:
                 line = line.strip().lstrip("\x1e")
                 if line:
                     yield json.loads(line)
         return
     if kind == "whole":
-        with open(path, encoding="utf-8-sig") as f:
+        with open(path, encoding="utf-8-sig", errors="replace") as f:
             doc = json.load(f)
         after_list(path, doc, "}")
         yield from doc.get("features", []) if doc.get("type") == "FeatureCollection" else [doc]
@@ -168,7 +169,7 @@ def geojson_objects(path):
     read, between = json.JSONDecoder().raw_decode, re.compile(r"[ \t\r\n,]*")
     with open(path, "rb") as f:
         f.seek(at)
-        lines = io.TextIOWrapper(f, encoding="utf-8")
+        lines = io.TextIOWrapper(f, encoding="utf-8", errors="replace")
         text, at, size = lines.read(1 << 20), 0, 1 << 20
         while True:
             at = between.match(text, at).end()
@@ -369,6 +370,8 @@ def quick_geojson(L, data, name, height, floors, per_floor):
     kind, at, said = geojson_kind(data)
     if kind == "whole":
         raise NotQuick("not a list of features")
+    if "\ufffd" in f"{height}{floors}":   # the page's name of a field with accents that are not UTF-8
+        raise NotQuick("field names in another encoding")
     if said.get("crs"):
         after_list(data, said, "}")
     listed = kind == "list"
@@ -387,7 +390,7 @@ def quick_geojson(L, data, name, height, floors, per_floor):
                 part = in_c(L, name, got["h"][good], got["rings"][good], got["ring"], got["xy"])
                 no_height, not_polygon = int((kind == 2).sum()), int((kind == 0).sum())
                 if asked:   # for Python: numbers of 20 digits, lists as properties...
-                    rows = [ready(name, *outer_rings(json.loads(text[a:b])), height, floors, per_floor) for a, b in got["at"][asked].tolist()]
+                    rows = [ready(name, *outer_rings(json.loads(text[a:b].decode("utf-8", "replace"))), height, floors, per_floor) for a, b in got["at"][asked].tolist()]
                     no_height, not_polygon = no_height + rows.count("height"), not_polygon + rows.count("polygon")
                     rows = dict(zip(np.flatnonzero(good).tolist(), zip(*part))) | {i: r for i, r in zip(asked, rows) if not isinstance(r, str)}
                     part = zip(*(rows[i] for i in sorted(rows))) if rows else [()] * 4
@@ -398,7 +401,7 @@ def quick_geojson(L, data, name, height, floors, per_floor):
             if last:
                 break
         if listed:
-            after_list(data, said, (text + f.read()).decode("utf-8"))
+            after_list(data, said, (text + f.read()).decode("utf-8", "replace"))
 
 
 def shapes_of(L, file, kind):
