@@ -76,6 +76,7 @@ def _open(path):
             ("uf_size", [I], I),
             ("uf_rays", [POINTER(RaysC)], c_int),
             ("uf_full_city", [I, P, P, P, D, D, P, D, L, L, I, I, P], None),
+            ("uf_highs", [P, I, I, P, P, P], None),
             ("uf_reach", [I, P, P, P, D, D, P, I, I, D, D, D, P, P], None),
             ("uf_select", [I, P, P, P, P, P, P, D, D, D, D, P], I),
             ("uf_strips", [I, P, P, P, D, D, D, D, POINTER(CityC), P, P, P, P], c_int),
@@ -213,6 +214,14 @@ def rays(L, h0, kx, ky, half_w, bm, lon, lat, D, steps, suspect, city=None, all_
         if answer == 0:   # else: a height over 3,276.7 m, again with 4 bytes
             break
     return own, [a if m == total else a[:m].copy() for a, m in zip(h, q.total)], tallest
+
+
+def highs(L, h, steps):
+    """The highest of every 16 steps of rays in a row (2 or 4 byte heights), and per ray: a step has no terrain data."""
+    h, steps = np.ascontiguousarray(h), np.ascontiguousarray(steps, np.int32)
+    out, gap = np.empty(int(((steps + 15) // 16).sum()), h.dtype), np.empty(len(steps), np.uint8)
+    L.uf_highs(ptr(h), h.itemsize == 4, len(steps), ptr(steps), ptr(out), ptr(gap))
+    return out, gap
 
 
 def full_city(L, h0, lon, lat, D, cover):

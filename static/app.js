@@ -243,6 +243,8 @@ function source() { return $('src').value; }
 // City data: footprints cut exactly against the route; Open Buildings: a 1 m strip per sample.
 function exactProfile() {
   const src = source(), pts = M.pts, exact = M.city_line !== undefined, last = pts.length - 1;
+  if (M.barsOf === src) return;   // done before: nothing else changes them
+  M.barsOf = src;
   const bars = M.bars = [];    // d_from, d_to, top ASL of each bar drawn on the graph, one after the other
   for (let i = 0; i <= last; i++) {
     const p = pts[i], a = i ? pts[i - 1].to : p.d, b = i < last ? (p.d + pts[i + 1].d) / 2 : p.d;
@@ -418,21 +420,13 @@ const SignalLine = L.Polyline.extend({   // drawn by itself on the map's canvas
     g.restore();
   },
 });
-function wpNumber(i) { return (M.wps[i]?.wp_index ?? i) + 1; }
-function renderNow() {
-  losButton();
-  if (!M) return drawDraft();
-  if (wpDragging) { renderAfterDrag = true; return; }   // a waypoint is being dragged: redraw when it is dropped
-  graphVer++;   // the graph's fixed layer is redrawn
-  const home = homeAlt(), ground = homeGround(), margin = parseFloat($('clr').value) || 0, mode = $('mode').value;
-  routeLayer.clearLayers(); $('report').textContent = ''; $('sec-report').classList.add('has');
-  if (home === null || ground === null) { $('sec-home').open = true; return say('banner', 'No home altitude: type it in "Home m ASL"', '#b71c1c'); }
-  const setAltitude = w => { w.asl = (mode === 'asl' || (mode === 'auto' && (w.p3 & 1))) ? w.alt : ground + w.alt; };
-  M.wps.forEach(setAltitude);
-  M.edit_wps?.forEach(setAltitude);
+// What a redraw needs of every sample: height above the obstacles, state. A long route has 50,000 of them, and
+// most redraws (an edit was sent, the buildings of the radio obstacles came) change none.
+function clearances(src, margin) {
+  const wps = M.wps, key = `${src}|${margin}|${wps.map(w => w.asl)}`;
+  if (M.clear?.key === key) return M.clear;
   const legs = {}, cov = [0, 0, 0];
   let min = Infinity, missing = 0, sus = 0;
-  const src = source(), wps = M.wps;
   for (const p of M.pts) {
     const a = wps[p.leg].asl, obs = p.obs = obsFor(p, src), plan = p.plan = a + (wps[p.leg + 1].asl - a) * p.t;
     const clr = p.clr = obs === null ? null : plan - obs;
@@ -443,16 +437,41 @@ function renderNow() {
     if (clr < min) min = clr;
     if (!legs[p.leg] || clr < legs[p.leg].clr) legs[p.leg] = p;
   }
+  graphVer++;
+  return M.clear = { key, legs, cov, min, missing, sus };
+}
+// The checked route on the map, made again only when a sample changed. It stays below everything added later.
+function drawRoute(opacity) {
+  const old = M.lines, lk = M.radio?.lk;
+  if (!old || old.of !== M.clear || old.lk !== lk || !old.on.every(l => routeLayer.hasLayer(l))) {
+    old?.on.forEach(l => routeLayer.removeLayer(l));
+    M.lines = { of: M.clear, lk, opacity: 1, on: [
+      L.polyline(routeLine(0, M.pts.length - 1), { color: '#000', weight: ROUTE_W + 2, interactive: false }).addTo(routeLayer),
+      new SignalLine(signalLegs()).addTo(routeLayer)] };
+  }
+  if (M.lines.opacity !== opacity) M.lines.on.forEach(l => l.setStyle({ opacity }));
+  M.lines.opacity = opacity;
+}
+function wpNumber(i) { return (M.wps[i]?.wp_index ?? i) + 1; }
+function renderNow() {
+  losButton();
+  if (!M) return drawDraft();
+  if (wpDragging) { renderAfterDrag = true; return; }   // a waypoint is being dragged: redraw when it is dropped
+  const home = homeAlt(), ground = homeGround(), margin = parseFloat($('clr').value) || 0, mode = $('mode').value;
+  routeLayer.eachLayer(l => { if (!M.lines?.on.includes(l)) routeLayer.removeLayer(l); });
+  $('report').textContent = ''; $('sec-report').classList.add('has');
+  if (home === null || ground === null) { routeLayer.clearLayers(); $('sec-home').open = true; return say('banner', 'No home altitude: type it in "Home m ASL"', '#b71c1c'); }
+  const setAltitude = w => { w.asl = (mode === 'asl' || (mode === 'auto' && (w.p3 & 1))) ? w.alt : ground + w.alt; };
+  M.wps.forEach(setAltitude);
+  M.edit_wps?.forEach(setAltitude);
+  const src = source(), { min, missing, legs, cov } = clearances(src, margin);
+  let sus = M.clear.sus;
   // route: dark edge first (all of it), then the line on top: white OK, orange caution, red unsafe;
   // whole where the radio link is good, dashes and dots where it is not
   radioNow(home);
-  L.polyline(routeLine(0, M.pts.length - 1), { color: '#000', weight: ROUTE_W + 2, interactive: false }).addTo(routeLayer);
-  new SignalLine(signalLegs()).addTo(routeLayer);
+  drawRoute(EDIT ? 0.3 : 1);
   // waypoints: drag to move, click for the altitude popup (editor below)
-  if (EDIT) {   // edited, new check not in yet: old route faded, new one thin
-    routeLayer.eachLayer(l => l.setStyle && l.setStyle({ opacity: 0.3 }));
-    L.polyline(EDIT.wps.map(w => [w.lat, w.lon]), UNCHECKED).addTo(routeLayer);
-  }
+  if (EDIT) L.polyline(EDIT.wps.map(w => [w.lat, w.lon]), UNCHECKED).addTo(routeLayer);   // edited, new check not in yet: old route faded, new one thin
   drawWps(EDIT ? EDIT.wps : M.edit_wps || M.wps);
   homeMark(M.homePt).addTo(routeLayer);
   const worst = Object.values(legs).filter(p => p.st > 0).sort((a, b) => a.clr - b.clr);
@@ -501,22 +520,25 @@ function J(v) { return v > -0.78 ? 6.9 + 20 * Math.log10(Math.sqrt((v - 0.1) * (
 const GAP = -32768, BLOCK = 16, GROUP = 8, EMPTY_PROF = { d: new Float64Array(0), H: new Float64Array(0) };
 const bulge = (x, D) => x * (D - x) / 1.7e7;   // 2 x 8,500 km: earth radius with refraction
 function stepProf(h, at, n, step, end) {
-  return { h, at, n, step, end, top: null, topG: null, incomplete: false };
+  return { h, at, n, step, end, high: null, highAt: 0, gap: false, top: null, topG: null, incomplete: false };
 }
 // once per ray, when it is first needed
 function prepare(P) {
   const { h, at, n, step, end } = P, m = Math.ceil(n / BLOCK), top = new Float64Array(m);
-  let gap = false;
+  let gap = P.gap;
   for (let q = 0, i = at, before = GAP; q < m; q++) {
     const stop = Math.min(i + BLOCK, at + n), x1 = q * BLOCK * step, x2 = x1 + BLOCK * step;
     let high = before, low = 0;   // a block's first place is the boundary with the step before it
-    for (; i < stop; i++) {
-      const v = h[i];
-      if (v > high) high = v;
-      if (v < low) low = v;
+    if (P.high) high = P.high[P.highAt + q];   // the app has looked already
+    else {
+      for (; i < stop; i++) {
+        const v = h[i];
+        if (v > high) high = v;
+        if (v < low) low = v;
+      }
+      before = h[i - 1];
+      if (low <= GAP) gap = true;
     }
-    before = h[i - 1];
-    if (low <= GAP) gap = true;
     // + 1 mm: the page's ray may be up to 5 cm longer than the saved one
     top[q] = high / 10 + bulge(x2 < end / 2 ? x2 : x1 > end / 2 ? x1 : end / 2, end) + 0.001;
   }
@@ -1014,6 +1036,7 @@ function radioNow(home) {
     if (p.lst === 2 && !sum.lost) sum.lost = p;
   });
   M.radio = { LOS, key, shapes: shapesVer, lk, sum };
+  graphVer++;
   radioObstacles(home, lk);
   return lk;
 }
@@ -1540,11 +1563,24 @@ function showTarget(a) {
 if (panelChannel) panelChannel.onmessage = e => { if (e.data && e.data.hello) panelChannel.postMessage({ target: panelTarget }); };
 function live() { located = null; liveUav(); liveMap(); liveNext(); }   // everything now (settings changed, 1 s check)
 
-// The graph has two layers: the fixed part (grid, buildings, alert level, plan, numbers,
-// peaks, radio dots) is drawn once into a stored picture and only redrawn when the
-// results, settings or size change (graphVer); mouse movement and live updates only
-// copy that picture and draw the crosshair, the selected point and the UAV on top.
-let graphVer = 0, graphCache = null;
+// The graph is drawn in layers, each a stored picture of itself and all below it (graphLayer()): the buildings
+// (grid, bars, alert level: a rectangle per sample, by far the most work), the flight (radio lines, plan, waypoint
+// numbers), the radio obstacles and the legend. Each is only redrawn when what it shows or the size changes
+// (graphVer: results or settings); mouse movement and live updates only copy the last one and draw the crosshair,
+// the selected point and the UAV on top.
+let graphVer = 0;
+const graphLayers = { walls: null, flight: null, marks: null };
+function graphLayer(name, key, W, H, r, paint) {   // key: a list of what it shows; paint(g): on what is below it
+  const old = graphLayers[name];
+  if (old && old.key.length === key.length && old.key.every((v, i) => v === key[i])) return old;
+  const canvas = old?.canvas || document.createElement('canvas');
+  canvas.width = W * r; canvas.height = H * r;   // empties it too
+  const g = canvas.getContext('2d');
+  g.setTransform(r, 0, 0, r, 0, 0);
+  paint(g);
+  return graphLayers[name] = { key, canvas };
+}
+function copyLayer(g, layer, r) { g.setTransform(1, 0, 0, 1, 0, 0); g.drawImage(layer.canvas, 0, 0); g.setTransform(r, 0, 0, r, 0, 0); }
 let GX = 150;   // graph: plot area starts GX px from the left (legend column + heights); set in draw()
 const GR = 10;   // and ends GR px from the right
 const FLOOR_STEP_PX = 14;   // radio lines: one point every this many pixels (the worst ray in it)
@@ -1584,10 +1620,11 @@ function legendItems(compare) {
   items.push(['UAV', g2 => { [['#000', 4], ['#fff', 2]].forEach(([c, w]) => { g2.strokeStyle = c; g2.lineWidth = w; g2.beginPath(); g2.arc(11, 0, 5, 0, 7); g2.stroke(); }); }]);
   return items;
 }
-// where the plot starts: right after the longest legend label and the height numbers
+// where the plot starts: right after the longest legend label and the height numbers. "radio obstacle" always
+// counts: the graph does not move when the first one is found.
 function graphLeft(g, compare) {
   g.save(); g.font = '11px sans-serif';
-  const label = Math.max(...legendItems(compare).map(([l]) => g.measureText(l).width));
+  const label = Math.max(...legendItems(compare).map(([l]) => g.measureText(l).width), g.measureText('radio obstacle').width);
   const nums = g.measureText('8888').width;
   g.restore();
   return Math.ceil(36 + label + 8 + nums + 6);
@@ -1645,7 +1682,7 @@ function floorBins(bin) {
   });
   return [lost, full];
 }
-function drawFixed(g, W, H, X, Y, bottom, top, margin, compare) {
+function drawWalls(g, W, H, X, Y, bottom, top, margin, compare) {
   g.font = '11px sans-serif'; g.fillStyle = TH().gridText; g.strokeStyle = TH().gridLine;
   for (let i = 0; i <= 4; i++) {
     const v = bottom + (top - bottom) * i / 4, d = M.total * i / 4;
@@ -1674,6 +1711,8 @@ function drawFixed(g, W, H, X, Y, bottom, top, margin, compare) {
     M.pts.forEach(p => { if (p.ob === null) { pen = false; return; } g[pen ? 'lineTo' : 'moveTo'](X(p.d), Y(p.ob)); pen = true; });
     g.stroke(); g.setLineDash([]);
   }
+}
+function drawFlight(g, W, X, Y, top) {
   if (LOS) {   // radio: lost below the dotted line, full signal above the dashed line (one point per ray)
     // one point every FLOOR_STEP_PX, the highest value of the rays in that stretch (you need to be
     // above the worst one). They do not change the graph's scale: where a line is above the top it
@@ -1754,6 +1793,9 @@ function drawFixed(g, W, H, X, Y, bottom, top, margin, compare) {
     g.strokeText(n, x, y); g.fillText(n, x, y);
   });
   g.restore();
+}
+function drawMarks(g, H, X, Y, compare) {
+  g.font = '11px sans-serif';
   // numbered purple triangles on the plan line where that building's loss is worst; one that would lie on a
   // worse one is left out (the list and the map have them all)
   const taken = [];
@@ -1790,16 +1832,12 @@ function draw() {
   const now = `${key}|${sel && sel.d}|${hover && hover.d}|${at}|${onGraph && onGraph.forward}|${onGraph && onGraph.inCorridor}`;
   if (now === drawn) return;
   drawn = now;
+  const walls = graphLayer('walls', [M.bars, W, H, r, top, bottom, margin, compare, GX, LIGHT], W, H, r, o => drawWalls(o, W, H, X, Y, bottom, top, margin, compare));
+  const flight = graphLayer('flight', [walls, M.clear, M.radio?.lk], W, H, r, o => { copyLayer(o, walls, r); drawFlight(o, W, X, Y, top); });
+  const marks = graphLayer('marks', [flight, peaks, M.radio?.sum], W, H, r, o => { copyLayer(o, flight, r); drawMarks(o, H, X, Y, compare); });
   g.setTransform(r, 0, 0, r, 0, 0);
   g.clearRect(0, 0, W, H);
-  if (!graphCache || graphCache.key !== key) {
-    const off = graphCache && graphCache.canvas || document.createElement('canvas');
-    off.width = W * r; off.height = H * r;
-    const og = off.getContext('2d'); og.setTransform(r, 0, 0, r, 0, 0);
-    drawFixed(og, W, H, X, Y, bottom, top, margin, compare);
-    graphCache = { key, canvas: off };
-  }
-  g.setTransform(1, 0, 0, 1, 0, 0); g.drawImage(graphCache.canvas, 0, 0); g.setTransform(r, 0, 0, r, 0, 0);
+  copyLayer(g, marks, r);
   if (sel) { g.fillStyle = TH().sel; g.fillRect(X(sel.d), 10, 1, H - 30); }
   if (hover) {   // crosshair and markers at the hovered sample
     g.strokeStyle = TH().cross; g.lineWidth = 1; g.setLineDash([4, 3]);
@@ -1926,15 +1964,22 @@ function losFile(buf) {
   const ids = read(Int32Array, s.rays), steps = read(Int32Array, s.rays), ends = read(Int32Array, s.rays);
   const own = read(Uint8Array, s.rays);
   pos += -s.rays & 3;
-  const [city, ob, max] = s.total.map(m => read(s.wide ? Int32Array : Int16Array, m));
+  const table = m => read(s.wide ? Int32Array : Int16Array, m), [city, ob, max] = s.total.map(table);
+  const highs = s.high && s.high.map(table);   // the highest of every BLOCK steps, since 0.601
   if (pos !== buf.byteLength) throw new Error('the line of sight file is damaged');
   r.prof = { city: {}, ob: {}, max: {} };
-  for (let i = 0, c = 0, o = 0, x = 0; i < s.rays; i++) {
-    const m = steps[i], end = ends[i] / 10, P = stepProf(city, c, m, s.bin_m, end), j = ids[i];
-    c += m;
-    r.prof.city[j] = r.prof.ob[j] = r.prof.max[j] = P;   // the other two only where they differ
-    if (own[i] & 1) { r.prof.ob[j] = stepProf(ob, o, m, s.bin_m, end); o += m; }
-    if (own[i] & 2) { r.prof.max[j] = stepProf(max, x, m, s.bin_m, end); x += m; }
+  const next = [[city, 0, 0], [ob, 0, 0], [max, 0, 0]];   // each table, where its next ray starts, also in its highs
+  const ray = (t, i) => {
+    const q = next[t], m = steps[i], P = stepProf(q[0], q[1], m, s.bin_m, ends[i] / 10);
+    if (highs) { P.high = highs[t]; P.highAt = q[2]; P.gap = (own[i] & 16 << t) > 0; q[2] += Math.ceil(m / BLOCK); }
+    q[1] += m;
+    return P;
+  };
+  for (let i = 0; i < s.rays; i++) {
+    const j = ids[i];
+    r.prof.city[j] = r.prof.ob[j] = r.prof.max[j] = ray(0, i);   // the other two only where they differ
+    if (own[i] & 1) r.prof.ob[j] = ray(1, i);
+    if (own[i] & 2) r.prof.max[j] = ray(2, i);
   }
   return r;
 }

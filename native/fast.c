@@ -2002,6 +2002,53 @@ API int64_t uf_buildings(int32_t count, const int32_t *rings, const int32_t *rin
     return i < count ? -1 : used;
 }
 
+/* The highest of every 16 heights along rays (one after the other, steps each) and the one before them: the page leaves out
+ * blocks of steps that cannot matter (prepare() in app.js), and this way it need not look at all of them.
+ * h, high: 2 or 4 bytes (wide); gap: 1 = the ray has a step without terrain data. */
+API void uf_highs(const void *heights, int32_t wide, int32_t rays, const int32_t *steps, void *out, uint8_t *gap)
+{
+    int32_t r, k, i;
+    if (wide) {
+        const int32_t *h = (const int32_t *)heights;
+        int32_t *high = (int32_t *)out;
+        for (r = 0; r < rays; h += steps[r++]) {
+            gap[r] = 0;
+            for (k = 0; k < steps[r]; k += 16) {
+                int32_t top = k ? h[k - 1] : MISSING;
+                for (i = k; i < k + 16 && i < steps[r]; i++) { if (h[i] > top) top = h[i]; gap[r] |= h[i] == MISSING; }
+                *high++ = top;
+            }
+        }
+        return;
+    }
+    {
+        const int16_t *h = (const int16_t *)heights;
+        int16_t *high = (int16_t *)out;
+        for (r = 0; r < rays; h += steps[r++]) {
+            gap[r] = 0;
+            k = 0;
+#ifdef UF_SSE2
+            for (; k + 16 <= steps[r]; k += 16) {
+                const __m128i none = _mm_set1_epi16(-32768), a = _mm_loadu_si128((const __m128i *)(h + k)), b = _mm_loadu_si128((const __m128i *)(h + k + 8));
+                __m128i top = _mm_max_epi16(a, b);
+                int16_t t;
+                gap[r] |= _mm_movemask_epi8(_mm_cmpeq_epi16(_mm_min_epi16(a, b), none)) != 0;
+                top = _mm_max_epi16(top, _mm_srli_si128(top, 8));
+                top = _mm_max_epi16(top, _mm_srli_si128(top, 4));
+                top = _mm_max_epi16(top, _mm_srli_si128(top, 2));
+                t = (int16_t)_mm_extract_epi16(top, 0);
+                *high++ = k && h[k - 1] > t ? h[k - 1] : t;
+            }
+#endif
+            for (; k < steps[r]; k += 16) {
+                int16_t top = k ? h[k - 1] : -32768;
+                for (i = k; i < k + 16 && i < steps[r]; i++) { if (h[i] > top) top = h[i]; gap[r] |= h[i] == -32768; }
+                *high++ = top;
+            }
+        }
+    }
+}
+
 /* Sizes of City, Rays and Area: fast.py checks them against its own before the first call. */
 API int32_t uf_size(int32_t which)
 {

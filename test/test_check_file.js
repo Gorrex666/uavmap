@@ -17,7 +17,7 @@ vm.runInContext("const HOME_AGL = 2, IGNORE_M = 10, WEAK_DB = 10, GRAPH_NEAR_M =
     + "const $ = () => ({ value: '10' }), TelemetryPanel = { age: () => 0 }, problem = () => null, noteCourse = () => {};\n"
     + part("// Each sample stands for the route", "// ---- the radio link on the route line") + part("function rayGeom(", "// The radio numbers of one ray only change")
     + part("// distance (m) from a position", "const SRC_NAME =") + part("// bearing of the route at a sample", "// ---- next waypoint (card under")
-    + part("let located = null", "// the drone icon on the map: cheap") + part("// For the radio lines: the highest", "function drawFixed(")
+    + part("let located = null", "// the drone icon on the map: cheap") + part("// For the radio lines: the highest", "function drawWalls(")
     + part("// A route check: its samples", "// A line of sight as the app keeps it")
     + "\nthis.out = { checkFile, routeLine, halfway, floorBins, locate, project, Link, stepProf, set(m, l) { M = m; LOS = l; located = null; }, fly(u, c) { uav = u; uavCourse = c; located = null; return locate(); } };", ctx);
 const { checkFile, routeLine, halfway, floorBins, Link, stepProf, set, fly } = ctx.out;

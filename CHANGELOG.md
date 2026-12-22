@@ -1,6 +1,6 @@
 # uavmap version history
 
-Every version, newest first, and what it changed. Current version: **0.600** (19 Dec 2026).
+Every version, newest first, and what it changed. Current version: **0.601** (22 Dec 2026).
 
 Made on 16 Dec 2026 from the git tags, commits and release notes of this repository, and the author's development notes. Dates are Buenos Aires time. "PR" is the pull request on GitHub. For a new version: add a line to the table and a section above the last one.
 
@@ -8,7 +8,8 @@ Made on 16 Dec 2026 from the git tags, commits and release notes of this reposit
 
 | Version | Date | Main change |
 |---|---|---|
-| **0.600** | 19 Dec, 21 Dec, 22 Dec | Clearer left panel, HUD resizes either way, session log, Linux video setup, video signal bar, install as app; starts without Earth Engine |
+| **0.601** | 22 Dec | City map, building import and waypoint edits faster, 10 bugs fixed |
+| 0.600 | 19 Dec, 21 Dec | Clearer left panel, HUD resizes either way, session log, Linux video setup, video signal bar, install as app; starts without Earth Engine |
 | 0.599 | 18 Dec | Tidier program folder, one launcher, manuals rewritten |
 | 0.598 | 18 Dec | Clearer video settings, 40 MS/s quality |
 | 0.597 | 17 Dec | kp_live always stops, FPV video in the manual |
@@ -60,7 +61,19 @@ Made on 16 Dec 2026 from the git tags, commits and release notes of this reposit
 
 ---
 
-## December 14 to 18: speed, fixes, mission making
+## December 14 to 22: speed, fixes, mission making
+
+### 0.601 (22 Dec 2026, PRs #139 and #140)
+
+The same results as 0.600: maps, databases, heights and radio numbers were compared one by one. The times are of one computer, with a made-up city of 806,000 buildings.
+
+- City buildings on the map: a square far away (zoom 13) 79 -> 25 ms, near (zoom 16) 4.4 -> 1.9 ms. All squares of the city, once after an import: 6.2 -> 2.5 s. The shapes are filled in C now, with the same pixels as before.
+- Importing building data: 806,000 buildings (GeoJSON) 19.7 -> 3.1 s, a shapefile of 103,000 4.2 -> 0.5 s. Joining two datasets 14 -> 5 s. A large GeoJSON file is read piece by piece, no longer whole into memory. The database is 2 to 15 % larger.
+- After moving a waypoint (Re-check wait 0): the new result on a 155 km route 1.42 -> 1.09 s, on a 22 km route 0.47 -> 0.36 s. The page draws about 35 to 40 % less: the graph is kept in layers, the route line is only made again when it changed, and the app sends the highest of every 16 heights along.
+- The graph no longer moves a little to the right when the first radio obstacle comes.
+- Fixes, building import: in a shapefile with deleted rows every building after one got the height of the next (**import such a file again**); a shapefile with accents in another encoding and a GeoJSON file with a mark in front were refused; a failed import left a large half-finished file.
+- Fixes, the rest: with a full disk the telemetry stopped when the UAV armed (now only the recording stops, and it is tried again every 30 s); the building outlines were missing where three downloaded areas overlap; one setting written as `name: value` in config.ini made the whole file unreadable after changing it in the page; config.ini saved by an old Notepad (UTF-8 with a mark in front) was not read; one accent in another encoding switched the aircraft off.
+- A line of sight saved by 0.601 cannot be opened by 0.600 or older (after going back to an old version: check the mission again). Older ones open as before.
 
 ### 0.600 (19 Dec 2026, PRs #123 to #135)
 
@@ -76,7 +89,6 @@ Made on 16 Dec 2026 from the git tags, commits and release notes of this reposit
 - Linux: updating builds kp_live again.
 - Faster: the HUD and the graph draw only what changed; a waypoint edit on a 57 km route 490 -> 215 ms, same results. After an edit the page reuses the radio numbers of the rays that did not change: about 30% less on a long route.
 - Earth Engine (21 Dec, same version): the start gives up after 20 s with a line in the terminal instead of hanging at "Rays:" forever; uavmap starts anyway (saved missions, downloaded areas) and the next new check tries again. Addresses: IPv4 first (a broken IPv6 route stopped Google's sign-in).
-- Fixes (22 Dec, same version): with a full disk the telemetry stopped when the UAV armed (now only the recording stops, and it is tried again every 30 s); the building outlines were missing where three downloaded areas overlap; one setting written as `name: value` in config.ini made the whole file unreadable after changing it in the page; config.ini saved by an old Notepad (UTF-8 with a mark in front) was not read; one accent in another encoding switched the aircraft off; a failed building import left a large half-finished file.
 - Fixes: page 1 px too high, replay bar over the HUD, "Target 10.81 km" on two lines, all three TP-Link cards found for USB 3, a second uavmap is refused, aircraft asked less often while off, the Video receiver window off screen in a narrow window, folded section titles on two lines, the installer's count of saved missions, the flight panel outside the map after showing the left panel again, building outlines drawn over the city data at its edge.
 
 ### 0.599 (18 Dec 2026, PRs #114 to #121)

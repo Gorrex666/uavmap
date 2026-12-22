@@ -86,6 +86,47 @@ class FormatTest(unittest.TestCase):
             self.assertEqual([v.tolist() for v in part[name].values()], [v.tolist() for v in whole[name].values()][1:])
         self.assertEqual(c.sizes().tolist(), b.sizes().tolist()[1:])
 
+    def highs(self, data):
+        """The highest of every 16 steps in the bytes, per table, or None without them."""
+        n = int.from_bytes(data[:4], "little")
+        s = json.loads(data[4:4 + n])["steps"]
+        at = 4 + n + 12 * s["rays"] + (s["rays"] + 3) // 4 * 4 + sum(s["total"]) * (4 if s["wide"] else 2)
+        own = np.frombuffer(data, "u1", s["rays"], 4 + n + 12 * s["rays"])
+        if "high" not in s:
+            return own, None
+        return own, np.split(np.frombuffer(data, "<i4" if s["wide"] else "<i2", offset=at), np.cumsum(s["high"])[:2])
+
+    def test_the_highest_of_every_16_steps_goes_along(self):
+        rnd = np.random.default_rng(1)
+        for size, dtype in ((300, np.int16), (6000, np.int32)):
+            parts, first = [], 0
+            for _ in range(3):
+                steps = rnd.permutation([1, 2, 15, 16, 17, 31, 32, 33, 100, 7])
+                city_, other = (rnd.uniform(-50, size, steps.sum()) for _ in range(2))
+                city_[rnd.random(len(city_)) < 0.01] = np.nan
+                keep = np.repeat(rnd.random(len(steps)) < 0.5, steps)
+                parts.append((range(first, first + len(steps)), block(city_, np.where(keep, city_, other), np.fmax(city_, other), steps)))
+                first += len(steps)
+            self.assertEqual(parts[0][1].h[0].dtype, dtype)
+            r = self.result(*parts)
+            data = b"".join(los_profiles.pack(r))
+            own, highs = self.highs(data)
+            self.assertEqual(los_profiles.unpack(data)["prof"], r["prof"])
+            for t, table in enumerate(highs):
+                want, gaps = [], []
+                for _, b in parts:
+                    n, at = b.where(t)
+                    for ray in np.flatnonzero(b.has(t)):
+                        h = b.h[t][at[ray]:at[ray] + n[ray]].tolist()
+                        want += [max(h[max(k - 1, 0):k + 16]) for k in range(0, len(h), 16)]
+                    gaps += [bool(b.has(t)[ray]) and min(b.h[t][at[ray]:at[ray] + n[ray]]) in (GAP, los_profiles.GAP32) for ray in range(len(n))]
+                self.assertEqual(table.tolist(), want)
+                self.assertEqual(((own & 16 << t) > 0).tolist(), gaps)
+            with patch.object(los_profiles.fast, "lib", lambda: None):   # without the library: the page looks at every step
+                plain = b"".join(los_profiles.pack(r))
+            self.assertIsNone(self.highs(plain)[1])
+            self.assertEqual(los_profiles.unpack(plain)["prof"], r["prof"])
+
     def test_no_rays(self):
         got = los_profiles.unpack(b"".join(los_profiles.pack(self.result())))
         self.assertEqual(got["prof"]["city"], {})

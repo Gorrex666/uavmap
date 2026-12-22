@@ -49,7 +49,9 @@ All Python files except `app.py` (which starts the program and puts `lib/` on th
   per system works with every Python): `uf_rays` (buildings along the rays, ground, the three tables),
   `uf_reach` / `uf_select` (adaptive rays), `uf_full_city`, `uf_strips` / `uf_near` (route check), `uf_area_rays`
   (downloaded areas), `uf_area_route`, `uf_line_cuts` (buildings cut by the route line: the plain cases, the others
-  are named in `ask` and cut by shapely), `uf_roof_grid`. Neighbouring rays are looked at in bundles, tallest building
+  are named in `ask` and cut by shapely), `uf_roof_grid`; since 0.601 `uf_rings` / `uf_fill` (map squares: the pixels of Pillow's
+  `polygon()`, compared with Pillow itself in test/test_packed.py), `uf_geojson` / `uf_shp` / `uf_column` / `uf_buildings` (building
+  import), `uf_highs` (what the page needs to leave out blocks of steps). Neighbouring rays are looked at in bundles, tallest building
   first (0.587); ground heights four at a time, exactly one by one near a cell's edge. The same arithmetic in the same
   order as the numpy code, which stays as fallback and
   reference: change both, the results must be equal to the last digit. Called in batches on threads (ctypes frees
@@ -58,6 +60,7 @@ All Python files except `app.py` (which starts the program and puts `lib/` on th
   systems: packaging/linux/1install.sh compiles it when there is a compiler.
 - `los_profiles.py` (0.580): a line of sight result. One height per `bin_m` step, whole decimetres in 2 bytes (4 over
   3,276.7 m), `GAP` = no terrain; tables city / ob / max, the last two only for rays where they differ (`own`).
+  `high` (0.601, only with the library) = the highest of every 16 steps, as `BLOCK` in app.js; without it the page looks itself.
   `Block` = some rays worked out together, `Profiles` = the result, `pack()` = the bytes of the file and of the
   answer (`"v": 4`, layout in its docstring; the page: `losFile()`), `encode()` = the numpy way to make a Block.
 - `route_file.py` (0.587): a route check's samples as columns (`Points`; `pts[i]` gives the dict of before, with its `strip`),
@@ -112,9 +115,14 @@ All Python files except `app.py` (which starts the program and puts `lib/` on th
   shows them to confirm), `build()`, `--download-ba` for Tejido Urbano; `job()` runs it for the page.
   Several datasets: one database each in `DATA/city_sources/` (+ `list.json`, highest first), merged into
   `city_buildings.sqlite` by `merge()` (per coverage square the highest wins; at its edge lower ones fill gaps
-  without overlapping). `build(mode="add")`, `rebuild(order)`, `adopt_current()` (pre-0.5 data becomes dataset 1).
+  without overlapping). Two ways to read a file (0.601), the same database (test/test_build_quick.py): `quick()` = in C, piece by
+  piece, and `slow()` = Python (json, pyshp, shapely), used without the library and for anything `quick()` does not know
+  (`NotQuick`: nothing is written before it is sure). A deleted row of a shapefile's table still counts as a row (`rec.oid`).
+  `Buildings` writes the tables; `box_index.py` writes, reads and measures the R-tree through SQLite's own tables
+  (`rounded()` = SQLite's 4 byte boxes). `build(mode="add")`, `rebuild(order)`, `adopt_current()` (pre-0.5 data becomes dataset 1).
   `city.py`: queries on it and map tiles (one read-only connection per thread, closed by `weakref.finalize` when
-  the thread ends: each web request is a thread). Queries go through `_Conn` / `_Rows`: `City.close()` waits for the one that runs
+  the thread ends: each web request is a thread). Map squares: shapes filled in C, outlines (zoom 17 on) and everything
+  without the library by Pillow, `png_of()` writes the picture (no filter, level 2: twice as quick, about as small). Queries go through `_Conn` / `_Rows`: `City.close()` waits for the one that runs
   (closing a file that is being read crashes Python) and a closed City never opens its file again; `outlines._shut()` for areas. `app.py` `swap_city()` installs new data while running
   (closes the old file first: Windows cannot replace an open file). Page: Building data section.
 - `areas.py`: downloaded areas: Earth Engine's obstacle (Open Buildings on the surface model, read at `FINE_M` 2 m,
@@ -137,7 +145,7 @@ All Python files except `app.py` (which starts the program and puts `lib/` on th
   `files_sooner()` expects to be done first (`analysis.outline_seconds()` learns Earth Engine's speed, `Files.hurry` gives up on a slow
   connection). A building belongs to the area or square that holds its middle. `ahead()`: the files come while a new area's
   heights do. `read_rows()`, `make()`: in fast.c (`uf_outline_rows`, `uf_outline_make`) and in numpy, the same numbers; what is
-  inside an outline follows Pillow's polygon() (`covered()`). `fill_index()` writes the R-tree's own tables (rtreecheck() in the tests). Kept in
+  inside an outline follows Pillow's polygon() (`covered()`). `box_index.fill_index()` writes the R-tree's own tables (rtreecheck() in the tests). Kept in
   `DATA/areas/<id>.outlines.sqlite`, same tables as the city data, so `city.tile_png()` / `building_at()` draw and read it, but
   heights are above SEA LEVEL and it has no ground grid. Map and mouse label only (`/outlines/z/x/y.png`, `/api/ob_at?outlines=`
   one map pixel in m, page layer `outlines`: same place in the order as Open Buildings, cuts nothing). Where the page shows the city
@@ -241,7 +249,10 @@ All Python files except `app.py` (which starts the program and puts `lib/` on th
   error (no separate GPS error box since 0.600, the user's choice). Flight panel (HUD): pulled at the right edge, the
   bottom or the corner it scales, same shape (`setScale()`, `opts.room()`; panel.html the same); its top bar (mode,
   camera, ↗, –) keeps its normal size (zoom 1 / scale, the user's choice): heights through `heightAt()` / `scaleFor()`. It and the
-  graph draw only what changed (`drawn`, `parts`): keep that when adding to them.
+  graph draw only what changed (`drawn`, `parts`): keep that when adding to them. The graph (0.601) is three layers, each with what
+  is below it (`graphLayer()`: walls, flight, marks): what a layer shows must be in its key. A redraw keeps the heights above
+  the obstacles of all samples (`clearances()`, `graphVer`) and the route lines on the map (`drawRoute()`) until something they
+  depend on changes. test/test_redraw.js.
   Next-waypoint card (app.js `showNext()`): `nextIdx` from route matching. The A button is always shown: `autoNext`
   on (orange) = on to the next waypoint once the one shown is reached (`goOn()`); off = manual, the card and scope stay
   on the chosen one (`pinIdx`) whatever the UAV does, until A (the user's choice: no other release). ◀ ▶ choose and switch

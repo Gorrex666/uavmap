@@ -55,8 +55,8 @@ the data you have*. The section then lists the datasets, highest first:
   where it covers the square and the 8 around it, lower datasets are not used there.
 - At the **edge** of a higher dataset, a lower dataset's building is kept only if it does not
   overlap any building of the higher ones: it fills gaps, never doubles a building.
-- **↑ ↓** change the order, **✕** removes one; the rest are merged again (seconds for a city
-  district, a minute or two for a whole city). **Remove** removes them all.
+- **↑ ↓** change the order, **✕** removes one; the rest are merged again (seconds, also for a
+  whole city). **Remove** removes them all.
 - The map credits show every dataset in use (*A + B*).
 - Terminal: `lib/build_city.py FILE --add` adds a file below the others, `lib/build_city.py --list` lists them.
 - The data you had before the last change is kept as `city_buildings.sqlite.bak` (data folder).

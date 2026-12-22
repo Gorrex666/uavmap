@@ -1,4 +1,4 @@
-UAVMAP: THE DETAILS (version 0.600)
+UAVMAP: THE DETAILS (version 0.601)
 
 You do not need this to use the app. The manual is MANUAL.md, in this folder
 (short, with pictures). Look here when you want to know exactly how something works.
