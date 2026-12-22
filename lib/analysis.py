@@ -390,9 +390,11 @@ def ob_at(lon, lat, ee_ok=True, near=None, under=None):
         # the route check or line of sight could use
         return roof.addBands(ground).reduceRegion(
             reducer=ee.Reducer.first(), geometry=ee.Geometry.Point([lon, lat]), scale=1).getInfo()
+    asked = _ob_pool.submit(ask)
     try:
-        res = _ob_pool.submit(ask).result(timeout=OB_EE_TIMEOUT_S)
+        res = asked.result(timeout=OB_EE_TIMEOUT_S)
     except Exception as e:
+        asked.cancel()   # not begun yet (others hang before it): nobody waits for its answer any more
         _ob_ee_pause[0] = time.monotonic() + OB_EE_PAUSE_S
         why = "no answer" if isinstance(e, (TimeoutError, FutureTimeout)) else type(e).__name__
         raise ValueError(f"{outside}, and Earth Engine did not answer ({why}; offline?)") from e

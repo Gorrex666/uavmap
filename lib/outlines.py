@@ -886,10 +886,10 @@ def tile(z, x, y, under=None):
         if png is None:
             png = one
         else:
-            under = Image.open(io.BytesIO(png)).convert("RGBA")
-            under.alpha_composite(Image.open(io.BytesIO(one)).convert("RGBA"))
+            below = Image.open(io.BytesIO(png)).convert("RGBA")
+            below.alpha_composite(Image.open(io.BytesIO(one)).convert("RGBA"))
             buf = io.BytesIO()
-            under.save(buf, "PNG")
+            below.save(buf, "PNG")
             png = buf.getvalue()
     return png or _empty()
 

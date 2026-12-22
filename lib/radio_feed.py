@@ -385,6 +385,7 @@ def run(my_gen):
 #   then        {"t": seconds, "x": "<CRSF frame as hex>"}  every frame as received
 REC_DIR = DATA / "recordings"
 REC_BEFORE_S, REC_AFTER_S = 30, 10
+REC_RETRY_S = 30   # a recording that failed (the disk is full) is tried again after this
 mission_text = lambda: None   # app.py sets this: the mission loaded in the page
 recording_now = {"name": None}
 
@@ -394,11 +395,14 @@ class Recorder:
         self.source = source
         self.pre = collections.deque()   # last REC_BEFORE_S seconds, while not recording
         self.fh, self.t0, self.stop_at, self.last = None, None, None, 0.0
+        self.retry_at = -math.inf        # after a failure (the disk is full): not before this time
 
     def frame(self, f, now, armed):
         self.last = now
         if self.fh:
             self.write(f, now)
+            if not self.fh:   # it failed
+                return
             if armed:
                 self.stop_at = None
             elif self.stop_at is None:
@@ -409,18 +413,11 @@ class Recorder:
         self.pre.append((now, f))
         while self.pre and now - self.pre[0][0] > REC_BEFORE_S:
             self.pre.popleft()
-        if armed and config().get("record_flights", True):
+        if armed and now >= self.retry_at and config().get("record_flights", True):
             self.open(now)
 
     def open(self, now):
-        try:
-            REC_DIR.mkdir(exist_ok=True)
-            name = time.strftime("flight_%Y%m%d_%H%M%S.jsonl")
-            self.fh = open(REC_DIR / name, "w", buffering=1)
-        except OSError as e:
-            print("Cannot record the flight:", e)
-            self.fh = None
-            return
+        name = time.strftime("flight_%Y%m%d_%H%M%S.jsonl")
         self.t0 = self.pre[0][0] if self.pre else now
         try:
             mission = mission_text()
@@ -428,21 +425,40 @@ class Recorder:
             mission = None
         selection = mission if isinstance(mission, dict) else {"text": mission}
         start = time.time() - (now - self.t0)   # by the computer's clock as it is now, like the file name
-        self.fh.write(json.dumps({"type": "header", "version": 2, "start": start,
-                                  "started": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(start)),
-                                  "source": self.source, "home_rule": settings["home_rule"],
-                                  "mission": selection.get("text"), "mission_no": selection.get("mission", 1)}) + "\n")
+        header = json.dumps({"type": "header", "version": 2, "start": start,
+                             "started": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(start)),
+                             "source": self.source, "home_rule": settings["home_rule"],
+                             "mission": selection.get("text"), "mission_no": selection.get("mission", 1)})
+        try:
+            REC_DIR.mkdir(exist_ok=True)
+            self.fh = open(REC_DIR / name, "w", buffering=1)
+            self.fh.write(header + "\n")
+        except OSError as e:
+            self.failed(e, now)
+            try:
+                (REC_DIR / name).unlink()   # nothing in it
+            except OSError:
+                pass
+            return
+        recording_now["name"] = name
         for t, f in self.pre:
             self.write(f, t)
+            if not self.fh:
+                return
         self.pre.clear()
-        recording_now["name"] = name
         print("Recording the flight:", name)
 
     def write(self, f, t):
         try:
             self.fh.write(json.dumps({"t": round(t - self.t0, 3), "x": f.hex()}) + "\n")
-        except OSError:
-            self.close()
+        except OSError as e:
+            self.failed(e, self.last)
+
+    def failed(self, e, now):
+        """The telemetry goes on without a recording; a new file is tried in a while."""
+        print("Cannot record the flight:", e)
+        self.retry_at = now + REC_RETRY_S
+        self.close()
 
     def tick(self, now):
         # 10 s after disarming (even if the radio went quiet), or telemetry gone for good
@@ -455,7 +471,8 @@ class Recorder:
                 self.fh.close()
             except OSError:
                 pass
-            print("Recording saved:", recording_now["name"])
+            if recording_now["name"]:
+                print("Recording saved:", recording_now["name"])
             self.fh, self.stop_at = None, None
             recording_now["name"] = None
 
@@ -835,18 +852,7 @@ _config = {"mtime": None, "values": {"invert_pitch": True, "invert_roll": False,
 def _set_map_line(key, value):
     """Rewrite only the `key = value` line of config.ini [map] (comments and other settings stay)."""
     config()   # creates config.ini if it is missing
-    text = CONFIG_FILE.read_text(encoding="utf-8", errors="surrogateescape")
-    line = f"{key} = {value}"
-    pattern = rf"(?m)^{key}\s*=.*$"
-    if re.search(pattern, text):
-        text = re.sub(pattern, line, text, count=1)
-    elif re.search(r"(?m)^\[map\]\s*$", text):
-        text = re.sub(r"(?m)^\[map\]\s*$", "[map]\n" + line, text, count=1)
-    else:
-        text = text.rstrip("\n") + "\n\n[map]\n" + line + "\n"
-    tmp = CONFIG_FILE.with_name(CONFIG_FILE.name + ".tmp")
-    tmp.write_text(text, encoding="utf-8", errors="surrogateescape")
-    tmp.replace(CONFIG_FILE)
+    config_file.write_text(CONFIG_FILE, config_file.with_option(config_file.read_text(CONFIG_FILE), "map", key, value))
 
 
 def set_building_layers(value):
@@ -872,7 +878,7 @@ def config_text():
     """Return the editor text and an opaque revision for those exact bytes."""
     config()
     data, revision = config_file.snapshot(CONFIG_FILE)
-    text = data.decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
+    text = data.decode("utf-8-sig", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
     return {"text": text, "mtime": revision}
 
 
@@ -912,9 +918,9 @@ def config():
         if mtime != _config["mtime"]:
             original = CONFIG_FILE.read_bytes()   # the backup if this start converts it (below)
             cp = configparser.ConfigParser(interpolation=None)
-            cp.read_string(CONFIG_FILE.read_text(encoding="utf-8", errors="surrogateescape"))
+            cp.read_string(config_file.read_text(CONFIG_FILE))
             if not cp.has_option("telemetry", "hud_max_rate"):   # from before the rate limits: add them once
-                text = CONFIG_FILE.read_text(encoding="utf-8", errors="surrogateescape")
+                text = config_file.read_text(CONFIG_FILE)
                 if cp.has_section("telemetry"):
                     text = re.sub(r"(?m)^(udp_port\s*=.*)$", lambda m: m.group(1) + "\n" + RATE_TEXT, text, count=1) \
                         if re.search(r"(?m)^udp_port\s*=", text) else \
@@ -927,7 +933,7 @@ def config():
                 mtime = config_file.cache_stamp(CONFIG_FILE)
             if cp.has_section("horizon") and not cp.has_option("horizon", "altitude_marker"):
                 # from before the waypoint altitude marker: add its settings once, after panel_style
-                text = CONFIG_FILE.read_text(encoding="utf-8", errors="surrogateescape")
+                text = config_file.read_text(CONFIG_FILE)
                 if re.search(r"(?m)^panel_style\s*=", text):
                     text = re.sub(r"(?m)^(panel_style\s*=.*)$", lambda m: m.group(1) + "\n" + MARKER_TEXT, text, count=1)
                 else:
@@ -939,7 +945,7 @@ def config():
             if cp.has_option("telemetry", "map_max_rate") and not cp.has_option("telemetry", "waypoint_max_rate"):
                 # written by the version before the split: add the waypoint limit; a map limit still at
                 # that version's 30 becomes the new 10 (the waypoint part keeps 30)
-                text = CONFIG_FILE.read_text(encoding="utf-8", errors="surrogateescape")
+                text = config_file.read_text(CONFIG_FILE)
                 text = re.sub(r"(?m)^#   map_max_rate: aircraft on the map, clearance, distance to the next waypoint and\n"
                               r"#\s+the approach scope, on each new GPS position.*\n", "", text, count=1)
                 text = re.sub(r"(?m)^map_max_rate\s*=\s*(\S+).*$",
@@ -961,7 +967,7 @@ def config():
                     f.write("\n" + ADSB_TEXT)
                 cp.read_string(ADSB_TEXT)
                 mtime = config_file.cache_stamp(CONFIG_FILE)
-            new_layout = config_layout.migrate(CONFIG_FILE.read_text(encoding="utf-8", errors="surrogateescape"))
+            new_layout = config_layout.migrate(config_file.read_text(CONFIG_FILE))
             if new_layout:
                 # once: every setting in order with its default, notes at the end. Every value set
                 # and every line this version does not use are kept; the old file is saved first.

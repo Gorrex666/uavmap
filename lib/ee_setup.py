@@ -102,7 +102,7 @@ def from_config():
     import configparser
     try:
         cp = configparser.ConfigParser(interpolation=None)
-        cp.read_string(CONFIG_FILE.read_text(encoding="utf-8", errors="surrogateescape"))
+        cp.read_string(config_file.read_text(CONFIG_FILE))
         return _clean(cp.get("earthengine", "project", fallback=""))
     except (OSError, configparser.Error):
         return ""
@@ -133,7 +133,7 @@ def save(p):
     if not CONFIG_FILE.exists():
         import radio_feed   # the full default file, with this section in it
         CONFIG_FILE.write_text(radio_feed.CONFIG_TEXT, encoding="utf-8", errors="surrogateescape")
-    text = CONFIG_FILE.read_text(encoding="utf-8", errors="surrogateescape")
+    text = config_file.read_text(CONFIG_FILE)
     lines = text.splitlines(keepends=True)
     start = next((i for i, l in enumerate(lines) if l.strip().lower() == "[earthengine]"), None)
     if start is None:   # older config.ini: add the section at the end
@@ -310,7 +310,7 @@ def check(p, at=TEST_POINT, out=print):
 
 def has_section():
     try:
-        return any(l.strip().lower() == "[earthengine]" for l in CONFIG_FILE.read_text(encoding="utf-8", errors="surrogateescape").splitlines())
+        return any(l.strip().lower() == "[earthengine]" for l in config_file.read_text(CONFIG_FILE).splitlines())
     except OSError:
         return False
 
