@@ -88,7 +88,7 @@ class Squares:
             age = time.time() - f.stat().st_mtime
         except OSError:
             age = None
-        if age is not None and 0 <= age < self.days * 86400:
+        if age is not None and abs(age) < self.days * 86400:   # below 0: the computer's clock was corrected since
             return f.read_bytes()
         key = (z, x, y)
         if time.monotonic() - self.failed.get(key, float("-inf")) < self.AGAIN_S:

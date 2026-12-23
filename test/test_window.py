@@ -91,8 +91,11 @@ class SquaresTest(unittest.TestCase):
         self.assertRegex(asked[0].get_header("User-agent"), r"^uavmap/[\d.]+$")   # nothing about the user
         with patch.object(window_app.urllib.request, "urlopen", side_effect=OSError("no internet")) as gone:
             self.assertEqual(self.squares.get(14, 5, 6, window_app.STREETS), self.PNG)
+            f = self.squares.folder / "14" / "5" / "6.png"
+            os.utime(f, (time.time() + 3600,) * 2)   # kept before the clock was set back
+            self.assertEqual(self.squares.get(14, 5, 6, window_app.STREETS), self.PNG)
             self.assertEqual(gone.call_count, 0)
-            f = self.squares.folder / "14" / "5" / "6.png"   # an old one: asked again, and used without an answer
+            # an old one: asked again, and used without an answer
             os.utime(f, (time.time() - 90 * 86400,) * 2)
             self.assertEqual(self.squares.get(14, 5, 6, window_app.STREETS), self.PNG)
             for _ in range(3):
