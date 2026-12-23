@@ -15,14 +15,14 @@ if [ -f "$DIR/.venv/bin/python" ] && ! (cd "$DIR" && .venv/bin/python -c "import
     echo "Note: no Earth Engine project ID in config.ini: the notebook can't analyze NEW missions until you set it there."
 fi
 echo "Packing $DIR -> $OUT (a few hundred MB, takes a minute)…"
-# left out: the Python environment and the icon script (1install.sh makes them on the notebook),
+# left out: the Python environment and the icons' scripts (1install.sh makes them on the notebook),
 # uploads and downloads, Google's outline files (hundreds of MB, used once), backups, half-written files, logs
 tar -czf "$OUT" -C "$(dirname "$DIR")" \
     --exclude="$NAME/.venv" --exclude='__pycache__' --exclude='*.tmp' --exclude='*.part' \
     --exclude="$NAME/imports" --exclude="$NAME/downloads" --exclude="$NAME/areas/google" --exclude="$NAME/logs" \
     --exclude='*.bak' --exclude='*.before_*' \
     --exclude="$NAME/city_buildings.new.sqlite" --exclude="$NAME/city_buildings.old.sqlite" \
-    --exclude="$NAME/start_standalone.sh" --exclude="$NAME/standalone_icon.png" \
+    --exclude="$NAME/start_browser.sh" --exclude="$NAME/start_window.sh" --exclude="$NAME/start_standalone.sh" \
     "$NAME"
 ls -lh "$OUT"
 echo "Done. On the notebook: tar -xzf uavmap_field.tar.gz -C ~   then   sh ~/$NAME/packaging/linux/1install.sh"

@@ -1,5 +1,6 @@
 # The checks from CLAUDE.md "Run and test", on every pull request and every push to main:
-# Linux (compile, shell syntax, page syntax, Python and page tests, the app in demo mode) and
+# Linux (compile, shell syntax, page syntax, Python and page tests, the app in demo mode), the standalone
+# version's window built for each system, and
 # Windows, 64-bit and 32-bit Python (Python tests: file locking and paths differ there).
 # Releases: release.yml.
 name: checks
@@ -18,9 +19,37 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  window:
+    # The standalone version's window (native/window) is built here for every system; its Linux program is also in
+    # the repository (the tests check that it was made from these sources).
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/uavmap-window
+            ~/.cache/zig
+          key: window-${{ hashFiles('native/window/build.py') }}
+      - name: Build
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q cmake libx11-dev libxext-dev libxcursor-dev libxi-dev libxrandr-dev libxfixes-dev libxss-dev
+          pip install -q ziglang==0.17.1
+          python native/window/build.py linux-x86_64 windows-64bit windows-32bit
+          native/uavmap-window-linux-x86_64 --version
+      - uses: actions/upload-artifact@v4
+        with:
+          name: window
+          path: native/uavmap-window-*
+
   linux:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -33,6 +62,7 @@ jobs:
         run: |
           python -m venv .venv
           .venv/bin/pip install -q -c packaging/build-constraints.txt earthengine-api shapely pyshp pillow numpy pyserial
+          command -v Xvfb || { sudo apt-get update -q; sudo apt-get install -y -q xvfb; }   # a screen for the window's tests
       - name: Compile and syntax
         run: |
           .venv/bin/python -m py_compile *.py lib/*.py test/*.py packaging/windows/*.py
@@ -71,6 +101,7 @@ jobs:
           [ $ok = 1 ]
 
   windows:
+    needs: window
     # 64-bit and 32-bit Python: both Windows installers are built (release.yml)
     strategy:
       fail-fast: false
@@ -83,6 +114,10 @@ jobs:
         shell: pwsh
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4   # the standalone version's window, for the tests
+        with:
+          name: window
+          path: native
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"

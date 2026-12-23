@@ -57,6 +57,7 @@ let documentId = 0, selectionId = 0, flushPopup = null;
 const editErrors = new Map();
 let wpPopupRefresh = null;   // the open waypoint popup's clearance update (set by wpPopup)
 let missionName = null;   // file name for Save
+let viewSent = '', viewTimer = null, viewDraft = false, targetSet = false;   // shareView()
 let wpDragging = false, renderAfterDrag = false, lastDragEvent = -1e9;
 let dragWaiters = [];
 function dragEnded() { return wpDragging ? new Promise(r => dragWaiters.push(r)) : Promise.resolve(); }
@@ -310,6 +311,7 @@ function render() {
   try { renderNow(); } finally {
     const took = Math.round(performance.now() - t0);
     if (took > 100) trace('render_slow', { took_ms: took, wps: M ? M.wps.length : 0, pts: M && M.pts ? M.pts.length : 0 });
+    if (M) shareView();
   }
 }
 // Each sample stands for the route from halfway to its neighbours: that place (lat, lon) after sample i.
@@ -1459,6 +1461,7 @@ const TARGET_ICON = L.divIcon({ className: 'tgticon', iconSize: [30, 30], iconAn
 function setTarget(t) {
   target = t ? { lat: t.lat, lon: t.lon } : null;
   targetScope = false;
+  targetSet = true; shareView();
   try { localStorage.setItem('uavmap-target', JSON.stringify(target)); } catch (e) { /* no storage */ }
   drawTarget();
   trace('target', target ? { lat: +target.lat.toFixed(7), lon: +target.lon.toFixed(7) } : { removed: true });
@@ -2217,6 +2220,7 @@ async function analyze(keep = false, why = 'home') {
       : losErr ? 'Line of sight failed: ' + losErr : newLos ? '' : 'Calculating line of sight…';
     LOS = matchingLos(newLos, res);
     shown = true;
+    viewDraft = draft;
     show(res, !keep);
     refreshSaved();
 
@@ -2388,6 +2392,7 @@ $('saved').onchange = async () => {
       losMsg = 'Saved by 0.578 with a waypoint altitude as the home height. Calculate now works the line of sight out again.';
     }
     LOS = matchingLos(m.los, m);
+    viewDraft = false;
     show(m);
     if (mapHome && !sameHome(mapHome, M.homePt)) $('homeinfo').textContent += ' · of this saved check, not the one you set on the map';
     losButton(); updateEstimate();
@@ -4317,3 +4322,41 @@ $('cfgsave').onclick = async () => {
   } catch (e) { $('cfgstat').textContent = 'not saved: ' + e.message; }
 };
 cfgLoad();
+
+// ---- the standalone window (lib/window_app.py, 0.602): the mission on this page and its settings are sent to uavmap
+// when they change, so the window shows them a moment later. Its "Plan in browser" opens this page with #window:
+// what it shows is opened here.
+function shareView() { clearTimeout(viewTimer); viewTimer = setTimeout(sendView, 400); }
+function viewNow() {
+  const v = {}, h = M?.homePt, alt = parseFloat($('home').value);
+  if (target || targetSet) v.target = target;
+  if (!M || !$('text').value.trim()) return v;
+  const own = h && !['WP1', 'mission file'].includes(h.src);
+  v.mission = { mission: $('text').value, name: missionName || '', preset: $('presetSel').value, home: own ? { lat: h.lat, lon: h.lon, src: h.src } : null,
+    mission_no: missionNo, mine: !!mapHome && homeOverride === mapHome, draft: viewDraft };
+  return { ...v, margin: parseFloat($('clr').value) || 0, radio: $('radio').selectedIndex, source: source(), alt_mode: $('mode').value, home_alt: isFinite(alt) ? alt : null };
+}
+async function sendView() {
+  const v = viewNow(), text = JSON.stringify(v);
+  if (text === viewSent || !Object.keys(v).length) return;
+  viewSent = text;
+  try { await postJson('/api/view', v); } catch (e) { viewSent = ''; }   // uavmap is away: with the next change
+}
+async function openView() {
+  const v = (await request('/api/window?rev=-1')).view, m = v?.mission;
+  if (!m?.mission) return;
+  beginDocument();
+  $('text').value = m.mission; missionName = m.name || null; missionNo = m.mission_no || 1;
+  if (isFinite(v.margin)) $('clr').value = v.margin;
+  if (RADIOS[v.radio]) $('radio').selectedIndex = v.radio;
+  if (['city', 'ob', 'max'].includes(v.source)) $('src').value = v.source;
+  if (['auto', 'rel', 'asl'].includes(v.alt_mode)) $('mode').value = v.alt_mode;
+  if (m.home) { homeOverride = { ...m.home, alt: v.home_alt ?? null }; if (m.mine) mapHome = homeOverride; }
+  if (v.target) setTarget(v.target);
+  checkHint();
+  analyze(false);
+}
+if (location.hash === '#window') {
+  history.replaceState(null, '', location.pathname);
+  openView().catch(e => say('banner', 'The mission of the window could not be opened: ' + e.message, '#b71c1c'));
+}

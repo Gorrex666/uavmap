@@ -1,6 +1,6 @@
 #!/bin/sh
 # Installs everything uavmap needs on Linux Mint / Ubuntu, then adds the desktop and
-# menu icon. From nothing, with internet, paste this in a terminal:
+# menu icons. From nothing, with internet, paste this in a terminal:
 #
 #   wget -qO- https://raw.githubusercontent.com/Gorrex666/uavmap/main/packaging/linux/1install.sh | sh
 #
@@ -21,7 +21,7 @@ if [ ! -f "$0" ] || [ ! -f "$DIR/app.py" ]; then   # piped: $0 is just "sh"
     if [ -z "$SKIP_APT" ]; then
         step "System packages (asks for your password)"
         sudo apt-get update
-        sudo apt-get install -y git python3 python3-venv xdg-utils
+        sudo apt-get install -y git python3 python3-venv xdg-utils zenity
     fi
     if [ -d "$DEST/.git" ]; then
         step "Updating the app in $DEST"
@@ -52,7 +52,7 @@ cd "$DIR"
 step "1/7 System packages (asks for your password)"
 if [ -z "$SKIP_APT" ]; then
     sudo apt-get update
-    sudo apt-get install -y python3 python3-venv xdg-utils
+    sudo apt-get install -y python3 python3-venv xdg-utils zenity   # zenity: the standalone version's file window
 else
     echo "Done."
 fi
@@ -98,6 +98,7 @@ step "4/7 Checks"
 .venv/bin/python -c "import ee, shapely, shapefile, PIL, numpy; print('Python libraries: OK')"
 # the line of sight in C: ready for 64-bit PCs; on others it is compiled here if there is a compiler
 .venv/bin/python lib/fast.py || { command -v cc >/dev/null && .venv/bin/python lib/fast.py build; } || echo "That is fine, only slower."
+.venv/bin/python lib/window_app.py || true   # the standalone version: ready for 64-bit PCs
 if [ -n "$NEW_DIALOUT" ]; then echo "Radio over USB: allowed now. Log out and in once (or restart the PC) before using it."
 elif id -nG "$USER" | grep -qw dialout; then echo "Radio over USB (serial port access): OK"
 else echo "For telemetry from the radio over USB run once: sudo usermod -aG dialout $USER   (then log out and in)"; fi
@@ -162,5 +163,7 @@ else
 fi
 
 echo
-echo "Installed in $DIR. Start it with the 'uavmap' icon on the desktop or in the menu."
+echo "Installed in $DIR. Start it with an icon on the desktop or in the menu:"
+echo "  uavmap             in the browser: plan and check missions, and fly"
+[ -f start_window.sh ] && echo "  uavmap standalone  its own window, lighter: for flying"
 echo "Settings, and your Earth Engine project ID: $DIR/config.ini"

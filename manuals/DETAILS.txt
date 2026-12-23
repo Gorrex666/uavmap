@@ -1,4 +1,4 @@
-UAVMAP: THE DETAILS (version 0.601)
+UAVMAP: THE DETAILS (version 0.602)
 
 You do not need this to use the app. The manual is MANUAL.md, in this folder
 (short, with pictures). Look here when you want to know exactly how something works.
@@ -15,6 +15,7 @@ Planning aid only, not collision avoidance. See 19, LIMITS.
    8  Missions and the editor       18  Tests without a drone
    9  Home                          19  Limits
   10  Map and graph                 20  Credits and licences
+                                    21  The standalone version
 
 "City data" = the building file on your computer (Buenos Aires, or the one you
 imported). "Open Buildings" = Google's estimate, used everywhere else.
@@ -33,13 +34,21 @@ Linux
     own building file: sh packaging/linux/1install.sh buildings.zip
   - Only the desktop and menu icons again: sh packaging/linux/install_launcher.sh
   - Start: the icon, or ./run.sh. Stop: Ctrl+C in the terminal.
+  - Start the standalone version (see 21): its icon, or ./run.sh --window. Stop:
+    close its window.
+  - Two downloads: uavmap-X-browser-linux.tar.gz and uavmap-X-standalone-linux.tar.gz.
+    The standalone one has both versions, the other only the browser one. The
+    install line above gives you both.
 
 Windows
+  - Two setup files: "browser" and "standalone" (see 21). Install one or both:
+    they share the settings and the data.
   - Run the setup file. Run a newer one to update: settings and data stay.
   - The Start menu has uavmap, the Earth Engine sign-in, Share areas and the
     data folder.
   - Uninstalling deletes everything uavmap made: settings, city data, missions,
-    recordings and downloaded areas.
+    recordings and downloaded areas. If the other version is still installed, all
+    that stays for it (0.602 on: update an older one before you remove it).
 
 Computer: Linux 64-bit or Windows 10/11, processor from about 2006 on (SSE3),
 2 GB of memory (4 GB for long line of sight checks). No graphics card needed.
@@ -57,6 +66,7 @@ by itself. A kp_live from an older uavmap gives no picture at 5 MS/s: the termin
 and Video receiver… say so.
 
 Start options (./run.sh OPTION, or uavmap.exe OPTION):
+  --window                      the standalone version: its own window (see 21)
   --source usb | udp | replay   where telemetry comes from
   --no-los                      line of sight off, this time only
   --preset CUSTOM               open with the Custom precision
@@ -74,6 +84,7 @@ The program (Linux: the app folder. Windows: uavmap.exe and its program folder):
   app.py, run.sh   start it (the icon runs run.sh)
   lib/                  the rest of the program, and the airport list
   static/               the page        native/   the fast line of sight library
+                                                  and the standalone window
   manuals/              this file, the manual and the others
   demo/                 the demo flight
 
@@ -90,6 +101,10 @@ Your data. Linux: the app folder (~/uavmap). Windows: Start menu > uavmap data f
   city_sources/             each dataset you imported
   city_ground_fabdem.npz    ground heights of the city
   city_edges-*.bin, city_tiles/   made by the app to be faster
+  view.json                 what is open (mission, margin, radio...), for the
+                            standalone window
+  map_squares/              street map and Open Buildings squares the standalone
+                            window has shown: they are there without internet
   timing.json               how fast this computer is, for the time estimate
   logs/uavmap.log           what happened in this session: errors of the app and
                             of the page, what kp_live said. Written again at each
@@ -738,3 +753,43 @@ What the radio sends over WiFi: test/WIFI_TEST.txt
                               (NGA), public domain
   Leaflet                     static/LEAFLET_LICENSE
   This app                    MIT, see LICENSE
+  Standalone window           made with SDL2 (zlib licence), PlutoVG (MIT), parts of
+                              FreeType and stb, DejaVu fonts: native/window/README.txt
+
+
+21. THE STANDALONE VERSION
+
+A small program with its own window (0.602) instead of a browser, for flying. The
+rest of uavmap runs behind it as always: same checks, same numbers, same files. It
+starts uavmap and stops it when you close the window.
+
+What it has: map with buildings, outlines and streets, route with the radio signal,
+radio obstacle list, drone, clearance, flight panel, height graph, next-waypoint
+card and scope, target, home, aircraft, FPV video (panel or its own window, always
+on top), recordings.
+What stays in the browser ("Plan in browser"): making and changing missions,
+building data and downloaded areas, config.ini, video receiver settings, USB device
+and UDP port. A mission opened or changed there is in the window a moment later,
+with the same margin, radio, home and target; the other way round too.
+
+How much work it is (ms of processor in a second, one computer without a graphics
+card; the browser is Chrome):
+                                        browser    standalone
+  in flight, map and panel                  218            52
+  dragging the map                          827           130
+  memory of the window                                  30 MB
+
+  - The mouse and the keys: see MANUAL.md. Arrows move the map.
+  - Settings > Size of everything: for a sharp or a small screen.
+  - It remembers the mission, the place on the map and the settings (view.json).
+  - Street map and Open Buildings squares it has shown are kept (map_squares/, a few
+    hundred MB at most) and are there without internet.
+  - Linux: 64-bit PCs, X11 (or Wayland through XWayland, as Mint and Ubuntu have
+    it). Another system: python3 native/window/build.py makes the program (what it
+    needs is at the top of that file). "Open a mission file" uses zenity or kdialog;
+    you can also drop the file on the window.
+  - If the window cannot be shown, uavmap opens the browser instead.
+  - No window and no message? logs/uavmap.log, and on Linux logs/window_start.txt.
+  - Both versions installed: the second one you start only opens its window or page
+    for the uavmap that runs. Closing the window does not stop uavmap while a page
+    is open.

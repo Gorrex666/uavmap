@@ -123,7 +123,7 @@ def fix_shortcuts(origin, exe=None):
     """Windows, uavmap.exe only: the browser's shortcuts of the app of this origin start uavmap.exe instead (which
     then opens the app). Also finds an app installed from the browser's menu: from then on uavmap.exe opens it.
     What the shortcut ran is kept for command(). Returns how many were changed."""
-    exe = exe or (sys.executable if getattr(sys, "frozen", False) else None)
+    exe = exe or (sys.executable if getattr(sys, "frozen", False) and Path(sys.executable).stem.lower() == "uavmap" else None)
     if not (WINDOWS and exe):
         return 0
     aid = app_id(origin)
