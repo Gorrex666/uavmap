@@ -64,7 +64,7 @@ Made on 16 Dec 2026 from the git tags, commits and release notes of this reposit
 
 ## December 14 to 22: speed, fixes, mission making
 
-### 0.602 (23 Dec 2026, PRs #144 and #PRNUM)
+### 0.602 (23 Dec 2026, PRs #144 and #145)
 
 For the notebook in the field: the same map, panels and video, for less work. From this version on there are two versions of uavmap for each system (Linux, Windows 64-bit, Windows 32-bit):
 
