@@ -51,3 +51,18 @@ test("a layer of the graph is drawn again only when what it shows changed", () =
     assert.equal(drawn, 4);
     assert.equal(layer(2, 900, "white").canvas, a.canvas);           // one picture per layer, used again
 });
+
+test("the round horizon has the same shape whatever the dots of its canvas", () => {
+    const panel = fs.readFileSync(path.join(__dirname, "..", "static", "panel.js"), "utf8");
+    const from = panel.indexOf("  function horizon("), to = panel.indexOf("// Flight display (panel_style = pfd)");
+    assert.ok(from > 0 && to > from);
+    const horizon = vm.runInNewContext("const inv = {}, has = v => v != null;\n" + panel.slice(from, to) + "\nhorizon;");
+    const circles = width => {
+        const seen = [], g = new Proxy({}, { set: () => true, get: (_, what) => (...a) => { if (what === "arc") seen.push(a.slice(0, 3).map(v => v / width)); } });
+        horizon({ width, getContext: () => g }, 5, 10);
+        return seen;
+    };
+    const a = circles(540), b = circles(254);
+    assert.ok(a.length);
+    a.forEach((c, i) => c.forEach((v, j) => assert.ok(Math.abs(v - b[i][j]) < 1e-9, `${v} ${b[i][j]}`)));
+});

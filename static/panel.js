@@ -87,7 +87,7 @@ window.TelemetryPanel = (() => {
   }
 
   function horizon(c, pitch, roll) {
-    const g = c.getContext('2d'), W = c.width, cx = W / 2, cy = W / 2, R = W / 2 - 4, k = W / 300;
+    const g = c.getContext('2d'), W = c.width, cx = W / 2, cy = W / 2, R = W * (0.5 - 4 / 540), k = W / 300;   // the rim's 4 dots are of 540 (fitDots() gives fewer)
     const ppd = R / 45;   // pixels per degree of pitch
     const known = has(pitch) && has(roll);
     const p = known ? (inv.pitch ? -pitch : pitch) : 0, ro = known ? (inv.roll ? -roll : roll) : 0;
