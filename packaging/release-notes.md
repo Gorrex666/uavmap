@@ -22,6 +22,13 @@ The same results as 0.600, faster. Measured on one computer, with a made-up city
 | Join two datasets | 14 s | 5 s |
 | Move a waypoint, 155 km route (Re-check wait 0) | 1.4 s | 1.1 s |
 
+**Published again on 23 Dec, with:**
+
+- **Maximize button in the video window:** the square under its camera button. The video goes on in an ordinary window as big as the screen; that one does not stay on top.
+- **Linux download:** `2video_setup.sh` could not build the video receiver, a file was missing.
+
+If you installed VERSION before 23 Dec, install it again.
+
 **Fixed:**
 
 - **Shapefiles with deleted rows:** every building after a deleted row got the height of the next one. If you deleted buildings from a shapefile yourself before importing it, import it again.
