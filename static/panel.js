@@ -272,12 +272,13 @@ window.TelemetryPanel = (() => {
     // size: the panel scales (zoom), so everything keeps its place and its proportions, whichever way it is
     // pulled; only its top bar (mode, camera, ↗, –) keeps its normal size (the user's choice, after 0.600).
     // opts.room() (optional): the height (px) there is for it.
-    let scale = 1;
+    let scale = 1, ready = false;
     const head = q('head');
     function setScale(s) {
       scale = Math.max(SCALE_MIN, Math.min(SCALE_MAX, s || 1));
       root.style.zoom = scale;
       head.style.zoom = 1 / scale;   // zoom multiplies: the bar at 1 again, as wide as the panel
+      if (ready) fitDots();
       return scale;
     }
     // its height (screen px) at scale s, and the scale for a height: the top bar's height stays, the rest scales.
@@ -336,6 +337,25 @@ window.TelemetryPanel = (() => {
       put(up ? 'ux' : 'dx', !fresh ? '' : pfdStyle
         ? `LQ ${lq}%` + (up && u.tx_mw ? `  TX ${+(u.tx_mw / 1000).toFixed(3)} W` : '')
         : `RSSI ${rssi} dBm\nSNR ${has(snr) ? snr : '—'}` + tx);
+    }
+
+    // The displays have exactly the dots they take on the screen: with more (580 across before 0.602) every update drew
+    // four times as many, and the browser made each picture smaller again.
+    const dots = new Map();   // canvas -> its width on the screen (dots), measured when its size changes, not at every update
+    function fitDots() {
+      for (const c of [canvas, pfdCanvas]) {
+        const w = Math.min(880, Math.round(c.clientWidth * scale * (window.devicePixelRatio || 1)));
+        if (!w || w === dots.get(c)) continue;   // 0: not shown
+        dots.set(c, w);
+        const h = Math.round(w * c.height0 / c.width0);
+        if (c.width !== w || c.height !== h) { c.width = w; c.height = h; again(); }   // empty now
+      }
+    }
+    for (const c of [canvas, pfdCanvas]) { c.width0 = c.width; c.height0 = c.height; }
+    if ('ResizeObserver' in window) {
+      const ro = new ResizeObserver(fitDots);
+      ro.observe(canvas); ro.observe(pfdCanvas);
+      window.addEventListener('resize', fitDots);   // the browser's own zoom, another screen
     }
 
     let last, target = null;
@@ -440,6 +460,7 @@ window.TelemetryPanel = (() => {
       if (st !== style) { style = st; root.classList.toggle('pfdmode', st === 'pfd'); video.refit(); again(); }
     }
     const video = Video(root, q, again);
+    ready = true;
     return { update, setFolded, setInvert, setScale, setTarget, heightAt, scaleFor, head };
   }
   // The video receiver's signal: kp_live's status (video_feed.radio_status()), once a second in the video stream, also
@@ -528,6 +549,8 @@ window.TelemetryPanel = (() => {
     let sig = null, lastPic = -1e9, noise = null, noiseTimer = null, noiseN = 0, stats = false;   // the signal: see signalLevel()
     // nothing is fetched or drawn while the page is hidden (another tab, minimised) or the panel folded
     const showing = () => avail && running && !doc.hidden && !root.classList.contains('collapsed') && (alone || !VideoWindows.open());
+    // nothing shows through the picture: told so, the browser puts it on the screen for a fifth less (0.602)
+    const ink = () => cv.getContext('2d', { alpha: false });
     let said = null;
     function say(t) { t = t || ''; if (t === said) return; said = t; msg.textContent = t; msg.style.display = t ? 'block' : 'none'; }
     function draw() {
@@ -535,7 +558,7 @@ window.TelemetryPanel = (() => {
       const f = ready;
       if (!f || !ctrl) return;
       if (cv.width !== f.w || cv.height !== f.h) { cv.width = f.w; cv.height = f.h; img = null; }
-      const g = cv.getContext('2d');
+      const g = ink();
       if (!img) { img = g.createImageData(f.w, f.h); d32 = new Uint32Array(img.data.buffer); }
       const d = d32, n = f.w * f.h, p = f.pix;
       if (f.bpp === 1) for (let i = 0; i < n; i++) d[i] = 0xFF000000 | (p[i] * 0x010101);   // grey
@@ -640,7 +663,7 @@ window.TelemetryPanel = (() => {
     function noiseStop() { if (noiseTimer) win.clearInterval(noiseTimer); noiseTimer = null; }
     function noiseFrame() {
       if (!noiseWanted()) return noiseStop();   // pictures again (they draw themselves), or off
-      const g = cv.getContext('2d');
+      const g = ink();
       if (!noise || noise.g !== g) noise = { g, pat: g.createPattern(noiseTile(doc), 'repeat') };
       const s = Math.max(cv.height / NOISE.h, 1), [x, y] = NOISE.at[noiseN = (noiseN + 1) & 7];
       noise.pat.setTransform(new win.DOMMatrix().translate(x * s, y * s).scale(s));

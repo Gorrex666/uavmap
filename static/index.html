@@ -70,6 +70,7 @@
  #map.leaflet-grab,#map .leaflet-grab,#map .leaflet-interactive{cursor:crosshair}
  #map.leaflet-dragging .leaflet-grab{cursor:move}
  #map.picking,#map.picking .leaflet-grab,#map.picking .leaflet-interactive{cursor:cell}
+ .bldsq img.leaflet-tile{mix-blend-mode:normal}   /* building squares: Leaflet mixes every picture with what is below it, which costs a lot (for the streets' seams at half zooms) */
  .uavicon{background:none;border:0;pointer-events:none} .uavicon svg{display:block;transition:transform .2s linear;overflow:visible}
  .uavicon.stale svg{opacity:.45;filter:grayscale(1)}
  .homeicon{background:none;border:0}

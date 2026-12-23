@@ -1,8 +1,9 @@
 """FPV video from Kepyur's kp_live (a Wi-Fi card used as a 5.8 GHz analog receiver) for the telemetry panel.
 
 The receiver is started and stopped by hand, with the video button of the panel (POST /api/video), and runs
-until that button stops it or the app ends; every panel then shows the video. kp_live writes raw rgb0 pictures on its standard output (--frames); they
-go to the page as they are, without packing: on this computer that costs less than any picture format.
+until that button stops it or the app ends; every panel then shows the video. kp_live writes raw pictures on its
+standard output (--frames), since 0.602 only the dots the page shows (makes_small()); they go to the page as they
+are, without packing: on this computer that costs less than any picture format.
 
   GET /api/video          settings the page needs, and what kp_live is doing
   POST /api/video         {"on": true} starts kp_live, {"on": false} stops it
@@ -16,8 +17,8 @@ When it fails, the terminal gets one short line (cause(); the same one again onl
 the state (the flight panel shows no error text, the user's choice); what kp_live said goes to the session log.
 
 Settings: config.ini [video] (config_layout.py; read through los_settings.py). The kp_live options
-KP_GREY, KP_RATE, KP_EVERY, KP_FRAME_H, KP_LITE and KP_COMB are environment variables of the user's
-patched kp_live; an unpatched one ignores them. Listen only: nothing is sent to the aircraft.
+KP_GREY, KP_RATE, KP_EVERY, KP_FRAME_H, KP_LITE, KP_COMB, KP_SMALL, KP_BYTES and KP_GROUP are environment variables
+of the user's patched kp_live; an unpatched one ignores them. Listen only: nothing is sent to the aircraft.
 """
 import functools
 import json
@@ -45,7 +46,7 @@ RATES = {"max": "1", "full": None, "low": "3", "lowest": "4"}   # quality -> KP_
 LOG = DATA / "logs" / "kp_live.log"
 SETUP = "sh packaging/linux/2video_setup.sh"   # Linux: makes kp_live and gives this user the card
 PATCH = APP / "packaging" / "windows" / "kepyur" / "kepyur-windows.patch"   # what SETUP builds kp_live with
-OLD = f"kp_live was built for an older uavmap (at 5 MS/s: no picture). Build it again, in the app folder: {SETUP}"
+OLD = f"kp_live was built for an older uavmap (it takes more of the processor than it has to). Build it again, in the app folder: {SETUP}"
 MADE = ".made-by-uavmap"   # in the Kepyur folder SETUP made: "<Kepyur commit> <cksum of PATCH>"
 CARDS = {("2357", "0115"), ("2357", "012d"), ("2357", "0138"), ("0bda", "b812")}   # USB IDs kp_live knows (RTL8812BU)
 SAME_S = 300   # the same failure again within this time: only in the log
@@ -124,6 +125,12 @@ def command(s=None):
         env["KP_RATE"] = RATES[s["quality"]]
     if int(s["picture_every"]) > 1:
         env["KP_EVERY"] = str(int(s["picture_every"]))
+    if makes_small(prog):
+        if s["page_size"] == "half":
+            env["KP_SMALL"] = "1"
+        if not s["colour"]:
+            env["KP_BYTES"] = "1"
+    env["KP_GROUP"] = "4"   # its threads take the card's data four pieces at a time (1 ms later, a quarter less work)
     if s["light_decoder"]:
         env["KP_LITE"] = "1"
     if s["comb_filter"]:
@@ -161,7 +168,7 @@ def _patch_sum(stamp):
 
 def outdated(s=None):
     """Linux: kp_live was built by SETUP from an older PATCH (or the build did not finish), so it lacks uavmap's
-    newer changes (before 0.600: no picture at 5 MS/s). SETUP builds it again. False when it is not SETUP's."""
+    newer changes (before 0.600: no picture at 5 MS/s; before 0.602: half as much work again). SETUP builds it again. False when it is not SETUP's."""
     if WINDOWS:
         return False
     s = s or settings()
@@ -172,6 +179,21 @@ def outdated(s=None):
         st = PATCH.stat()
         return made[1:] != _patch_sum((st.st_mtime_ns, st.st_size))
     except (OSError, ValueError):
+        return False
+
+
+@functools.lru_cache(maxsize=8)
+def _knows(path, stamp):
+    return b"KP_SMALL" in Path(path).read_bytes()
+
+
+def makes_small(prog):
+    """kp_live sends the pictures as the page gets them (KP_SMALL, KP_BYTES; since 0.602), and draws no more than
+    that. One built before knows nothing of it: it sends whole ones, and shrink() makes them small here."""
+    try:
+        st = prog.stat()
+        return _knows(str(prog), (st.st_mtime_ns, st.st_size))
+    except OSError:
         return False
 
 
@@ -281,17 +303,18 @@ class Video:
         """One start: the card ready, kp_live, its pictures until it ends."""
         try:
             with self.launch:
-                proc = self._open(mark, s)
+                proc, small = self._open(mark, s) or (None, False)
             if proc:
                 errs = threading.Thread(target=self._errors, args=(mark, proc), daemon=True, name="kp_live errors")
                 errs.start()
-                self._read(mark, proc, size, not s["colour"], s["page_size"] == "half", int(s["channel_mhz"]), errs)
+                self._read(mark, proc, size, not s["colour"], s["page_size"] == "half", small, int(s["channel_mhz"]), errs)
         except (OSError, ValueError) as e:   # ValueError: command()
             with self.lock:
                 if self.on is mark:
                     self._failed(f"{getattr(e, 'strerror', None) or e}")
 
     def _open(self, mark, s):
+        """(kp_live started, whether it sends the pictures as the page gets them), or None: turned off meanwhile."""
         argv, env, folder = command(s)
         LOG.parent.mkdir(parents=True, exist_ok=True)
         with open(LOG, "wb") as log:
@@ -322,7 +345,7 @@ class Video:
             fcntl.fcntl(proc.stdout.fileno(), 1031, 1 << 20)   # F_SETPIPE_SZ
         except (ImportError, OSError):
             pass
-        return proc
+        return proc, "KP_SMALL" in env or "KP_BYTES" in env
 
     def _errors(self, mark, proc):
         """kp_live's standard error: into its log, as it says it; its status (a line of JSON once a second) also
@@ -343,13 +366,13 @@ class Video:
                         self.radio = self.radio_n, HEADER.pack(MAGIC_STATUS, 0, 0, 0, 0, 0, len(body)) + body
         proc.stderr.close()
 
-    def _read(self, mark, proc, size, grey, half, mhz, errs):
+    def _read(self, mark, proc, size, grey, half, small, mhz, errs):
         w, h = size
-        n = w * h * 4
-        buf = bytearray(n)
-        view = memoryview(buf)
         pw, ph = ((w + 1) // 2, (h + 1) // 2) if half else (w, h)
+        n = pw * ph * (1 if grey else 4) if small else w * h * 4
+        buf = bytearray(n)
         while True:
+            view = memoryview(buf)
             got = 0
             while got < n:
                 k = proc.stdout.readinto(view[got:])
@@ -360,7 +383,9 @@ class Video:
                 break
             now = time.monotonic()
             # no page reading: kp_live's picture is only taken off the pipe (it waits while the pipe is full)
-            pixels = shrink(buf, w, h, grey, half) if self.watchers else None
+            pixels = None if not self.watchers else buf if small else shrink(buf, w, h, grey, half)
+            if small and pixels is not None:
+                buf = bytearray(n)   # the pages are sent the one that came
             with self.lock:
                 if self.on is not mark:
                     break

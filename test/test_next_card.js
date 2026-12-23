@@ -22,7 +22,7 @@ function mission(n = 5, flags = {}) {
 }
 function card(M) {
   const els = {}, noop = () => {};
-  const $ = id => els[id] ??= { style: {}, classList: { toggle: noop }, innerHTML: '' };
+  const $ = id => els[id] ??= { style: {}, classList: { toggle: noop }, innerHTML: '', dist: {}, querySelector() { return this.dist; } };
   const p = vm.createContext({
     $, M, EDIT: null, uav: null, problem: () => null, localStorage: { getItem: () => null, setItem: noop }, uavTurn: 0,
     map: { distance: ([a, b], [c, d]) => Math.hypot(a - c, b - d) / M1 },
@@ -40,6 +40,7 @@ function card(M) {
   };
   p.to = (x, y = 0) => { const n = Math.ceil(Math.abs(x - p.x) / 5) || 1, x0 = p.x; for (let k = 1; k <= n; k++) p.fly(x0 + (x - x0) * k / n, y); };
   p.shows = () => /→ ([^<]*)</.exec($('nextwp').innerHTML)[1];
+  p.far = () => $('nextwp').dist.textContent;   // written by itself: it changes at every position, the card does not
   p.note = () => /<small>([^<]*)</.exec($('nextwp').innerHTML)[1];
   p.zoomed = () => /class="scope"/.test($('nextwp').innerHTML);
   p.orange = () => /class="nauto on"/.test($('nextwp').innerHTML);
@@ -51,7 +52,9 @@ function card(M) {
 
 test('automatic: A is there and orange, the card goes from waypoint to waypoint', () => {
   const p = card(mission());
-  assert.equal(p.shows(), 'WP2'); assert.ok(p.orange());
+  assert.equal(p.shows(), 'WP2'); assert.ok(p.orange()); assert.equal(p.far(), '280 m');
+  const card1 = p.$('nextwp').innerHTML;
+  p.to(100); assert.equal(p.far(), '190 m'); assert.equal(p.$('nextwp').innerHTML, card1);
   p.to(280); assert.equal(p.shows(), 'WP2'); assert.ok(p.zoomed());
   p.to(315); assert.equal(p.shows(), 'WP2');               // it stays a moment after the waypoint (25 m)
   p.to(340); assert.equal(p.shows(), 'WP3'); assert.ok(p.orange());

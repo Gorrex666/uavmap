@@ -97,6 +97,24 @@ const RADIOS = [   // f MHz, TX dBm, TX/RX antenna dBi, RX sensitivity dBm
   { name: '915M control', f: 915, tx: 24, gt: 2, gr: 2, sens: -112 },
   { name: '5.8G video', f: 5800, tx: 23, gt: 2, gr: 3, sens: -90 }];
 
+// Leaflet moves every map square and every mark with a 3D transform, which makes each of them a layer of its own: with a
+// mission open some 40, put together again for every picture while the map is dragged. The marks that stay where they
+// are share one (0.602; `ownLayer`: a mark that moves by itself, 10 times a second), and in Firefox the squares of a
+// map too. Not in Chrome: it would paint them all again at every zoom (measured: zooming slower, dragging the same).
+const GRID_ADD = L.GridLayer.prototype._addTile, MARKER_SET = L.Marker.prototype._setPos;
+if (L.Browser.gecko) L.GridLayer.include({
+  _addTile(coords, container) {
+    GRID_ADD.call(this, coords, container);
+    const tile = this._tiles[this._tileCoordsToKey(coords)].el, at = L.DomUtil.getPosition(tile);
+    tile.style.transform = ''; tile.style.left = at.x + 'px'; tile.style.top = at.y + 'px';
+  },
+});
+L.Marker.include({
+  _setPos(at) {
+    MARKER_SET.call(this, at);
+    if (this._icon && !this.options.ownLayer) this._icon.style.transform = `translate(${at.x}px,${at.y}px)`;
+  },
+});
 const MAP_MAX_ZOOM = 22;   // closest zoom; city buildings are drawn sharp at every zoom
 const ZOOM_STEP = 0.5;      // map zoom: half levels (16, 16.5, 17 …) for the wheel, + / − and the zoom bar
 const ZOOM_BAR_MIN = 10;   // left end of the zoom bar (you can still zoom further out with the wheel or −)
@@ -156,7 +174,7 @@ const UAV_SVG = (() => {
   <circle r="${r}" stroke="#000" stroke-width="5"/><circle r="${r}" stroke="#fff" stroke-width="2.5"/>
  </g><circle r="${UAV_DOT_R}" fill="#e53935" stroke="#000" stroke-width="0.4"/></svg>`;
 })();
-const marker = L.marker([0, 0], { interactive: false, keyboard: false, zIndexOffset: 1000,
+const marker = L.marker([0, 0], { ownLayer: true, interactive: false, keyboard: false, zIndexOffset: 1000,
   icon: L.divIcon({ className: 'uavicon', iconSize: [UAV_ICON_PX, UAV_ICON_PX], iconAnchor: [UAV_ICON_PX / 2, UAV_ICON_PX / 2],
     html: UAV_SVG }) });
 let uavCourse = 0, uavTurn = 0;   // uavTurn: shown angle, kept continuous so 359° -> 1° turns 2°, not back round
@@ -172,9 +190,17 @@ function placeUav(u, bad) {
   const el = marker.getElement();
   if (!el) return;
   uavTurn += ((uavCourse - uavTurn) % 360 + 540) % 360 - 180;
-  el.firstChild.style.transform = `rotate(${uavTurn}deg)`;
-  const y2 = -UAV_RING_R - speedLine(u.speed_ms);
-  el.querySelectorAll('.sl').forEach(l => l.setAttribute('y2', y2));
+  const icon = el.firstChild, turn = Math.round(2 * uavTurn) / 2, y2 = -Math.round(2 * (UAV_RING_R + speedLine(u.speed_ms))) / 2;
+  if (icon._turn !== turn) {   // half degrees, half pixels: what cannot be seen is not drawn again
+    // turned bit by bit (index.html .uavicon) only when positions come slowly: 60 pictures a second of the whole
+    // window for as long as it turns. With a position every 0.1 or 0.2 s it turns as it moves, step by step.
+    const now = performance.now(), smooth = now - (icon._turned || 0) > 350;
+    icon._turned = now;
+    if (icon._smooth !== smooth) { icon._smooth = smooth; icon.style.transition = smooth ? '' : 'none'; }
+    icon._turn = turn;
+    icon.style.transform = `rotate(${turn}deg)`;
+  }
+  if (icon._y2 !== y2) { icon._y2 = y2; el.querySelectorAll('.sl').forEach(l => l.setAttribute('y2', y2)); }
   el.classList.toggle('stale', !!bad);
 }
 
@@ -1390,12 +1416,13 @@ function showNext(u, best, stale) {
       + btn('nauto' + (autoNext ? ' on' : ''), 'A', autoNext ? 'Automatic is on: goes to the next waypoint once this one is reached. Click for manual: stay on this one'
         : 'Manual: stays on this waypoint. Click for automatic: go to the next one once this one is reached')
       + btn('ntgtuav', '⌖', 'Target here: place a target where the UAV is now (or middle-click the map)');
-  const html = nextOpen
-    ? `<button class="nfold" title="Hide">–</button><div class="row"><span class="wp">→ ${name}</span><span class="dist${fmtDist(dist).length > 6 ? ' long' : ''}">${fmtDist(dist)}</span></div>`
+  const far = fmtDist(dist), html = nextOpen
+    ? `<button class="nfold" title="Hide">–</button><div class="row"><span class="wp">→ ${name}</span><span class="dist${far.length > 6 ? ' long' : ''}"></span></div>`
       + `<div class="nbar"><small>${note}</small><span class="ntools">${tools}</span></div>`
       + (scopeAt ? scopeSvg(u, scopeAt) : '')
     : `<span class="wp">→</span><button class="nfold" title="Show the distance to the next waypoint">+</button>`;
-  if (html !== box._html) { box._html = html; box.innerHTML = html; }   // unchanged: no work
+  if (html !== box._html) { box._html = html; box.innerHTML = html; box._far = null; }   // unchanged: no work
+  if (nextOpen && far !== box._far) { box._far = far; box.querySelector('.dist').textContent = far; }   // most of the time only this
   box.classList.toggle('stale', !!stale);
   box.style.display = nextOpen ? 'block' : 'flex';
 }
@@ -1622,10 +1649,15 @@ function legendItems(compare) {
 }
 // where the plot starts: right after the longest legend label and the height numbers. "radio obstacle" always
 // counts: the graph does not move when the first one is found.
+const TEXT_WIDE = new Map();   // the graph's words: how wide each one is (measuring them at every redraw takes time)
+function textWide(g, text) {
+  if (!TEXT_WIDE.has(text)) TEXT_WIDE.set(text, g.measureText(text).width);
+  return TEXT_WIDE.get(text);
+}
 function graphLeft(g, compare) {
   g.save(); g.font = '11px sans-serif';
-  const label = Math.max(...legendItems(compare).map(([l]) => g.measureText(l).width), g.measureText('radio obstacle').width);
-  const nums = g.measureText('8888').width;
+  const label = Math.max(...legendItems(compare).map(([l]) => textWide(g, l)), textWide(g, 'radio obstacle'));
+  const nums = textWide(g, '8888');
   g.restore();
   return Math.ceil(36 + label + 8 + nums + 6);
 }
@@ -2771,11 +2803,11 @@ function hiddenTile(coords, size, masks) {   // true: every part of the tile is 
   }
   return true;
 }
-function cutOut(g, coords, size, masks) {
-  if (!masks.length) return;
-  if (masks.includes('all')) { g.clearRect(0, 0, size.x, size.y); return; }
-  if (!cityBox) return;
-  const z = coords.z, ox = coords.x * size.x, oy = coords.y * size.y;
+function cutsOf(coords, size, masks) {   // the parts of a tile that are cut out: [x, y, width, height] in its pixels
+  if (!masks.length) return [];
+  if (masks.includes('all')) return [[0, 0, size.x, size.y]];
+  if (!cityBox) return [];
+  const z = coords.z, ox = coords.x * size.x, oy = coords.y * size.y, cuts = [];
   const nw = map.unproject([ox, oy], z), se = map.unproject([ox + size.x, oy + size.y], z);
   const x0 = Math.max(cityBox[0], Math.floor(nw.lng / cityCell)), x1 = Math.min(cityBox[2], Math.floor(se.lng / cityCell));
   const y0 = Math.max(cityBox[1], Math.floor(se.lat / cityCell)), y1 = Math.min(cityBox[3], Math.floor(nw.lat / cityCell));
@@ -2785,10 +2817,11 @@ function cutOut(g, coords, size, masks) {
         if (!cells.has(cx + ',' + cy)) continue;
         const a = map.project([(cy + 1) * cityCell, cx * cityCell], z), b = map.project([cy * cityCell, (cx + 1) * cityCell], z);
         const px = Math.floor(a.x - ox), py = Math.floor(a.y - oy);   // whole pixels: no hairline gaps
-        g.clearRect(px, py, Math.ceil(b.x - ox) - px, Math.ceil(b.y - oy) - py);
+        cuts.push([px, py, Math.ceil(b.x - ox) - px, Math.ceil(b.y - oy) - py]);
       }
     }
   }
+  return cuts;
 }
 // Tiles from this app are drawn on request, which can take seconds on a slow notebook, and a
 // browser opens at most 6 connections to the app: the live feed holds one. So at most
@@ -2802,13 +2835,25 @@ function appTileNext() {
     const job = appTiles.queue.shift();
     if (job.cancelled) continue;
     appTiles.running++;
-    job.ctl = new AbortController();
-    fetch(job.url, { signal: job.ctl.signal })
-      .then(r => { if (!r.ok) throw new Error('tile not available'); return r.blob(); })
-      .then(b => window.createImageBitmap ? createImageBitmap(b) : blobImage(b))
+    (job.img ? loadImage(job) : loadBitmap(job))
       .then(img => { if (!job.cancelled) job.ok(img); }, e => { if (!job.cancelled) job.fail(e); })
       .finally(() => { appTiles.running--; appTileNext(); });
   }
+}
+function loadImage(job) {   // job.img shows the square itself; job.stop(): it left the screen, the browser stops loading it
+  return new Promise((ok, fail) => {
+    job.stop = () => { job.img.onload = job.img.onerror = null; job.img.src = L.Util.emptyImageUrl; fail(new Error('cancelled')); };
+    job.img.onload = () => ok(job.img);
+    job.img.onerror = () => fail(new Error('tile not available'));
+    job.img.src = job.url;
+  });
+}
+function loadBitmap(job) {   // a picture to draw on a canvas
+  const ctl = new AbortController();
+  job.stop = () => ctl.abort();
+  return fetch(job.url, { signal: ctl.signal })
+    .then(r => { if (!r.ok) throw new Error('tile not available'); return r.blob(); })
+    .then(b => window.createImageBitmap ? createImageBitmap(b) : blobImage(b));
 }
 function blobImage(b) {   // older browsers without createImageBitmap
   return new Promise((ok, fail) => {
@@ -2819,7 +2864,7 @@ function blobImage(b) {   // older browsers without createImageBitmap
   });
 }
 const BuildingTiles = L.GridLayer.extend({
-  initialize(url, name, options) { this._url = url; this._name = name; L.GridLayer.prototype.initialize.call(this, options); },
+  initialize(url, name, options) { this._url = url; this._name = name; L.GridLayer.prototype.initialize.call(this, { className: 'bldsq', ...options }); },
   onAdd(map) {
     L.GridLayer.prototype.onAdd.call(this, map);
     this.on('tileunload', this._cancelTile, this);
@@ -2847,33 +2892,38 @@ const BuildingTiles = L.GridLayer.extend({
     const job = (e.tile || e.el || {})._load;
     if (!job) return;
     job.cancelled = true;
-    if (job.ctl) job.ctl.abort();
-    if (job.img) job.img.src = '';   // another site's tile: the browser stops loading it
+    if (job.stop) job.stop();
   },
   createTile(coords, done) {
-    const size = this.getTileSize(), tile = document.createElement('canvas');
-    tile.width = size.x; tile.height = size.y;
-    const masks = masksFor(this._name, coords.z);
-    if (hiddenTile(coords, size, masks)) { setTimeout(() => done(null, tile), 0); return tile; }   // nothing would show
+    const size = this.getTileSize(), masks = masksFor(this._name, coords.z);
+    if (hiddenTile(coords, size, masks)) {   // nothing would show
+      const none = document.createElement('div');
+      setTimeout(() => done(null, none), 0);
+      return none;
+    }
+    // A plain picture, unless something is cut out of it: the browser keeps pictures drawn together, while every canvas
+    // is a layer of its own that it puts together again for each screen picture (0.602: dragging the map).
+    const cuts = cutsOf(coords, size, masks), cut = cuts.length > 0, tile = document.createElement(cut ? 'canvas' : 'img');
+    if (cut) { tile.width = size.x; tile.height = size.y; } else { tile.alt = ''; tile.decoding = 'async'; }
     const show = img => {
-      const g = tile.getContext('2d');
-      g.drawImage(img, 0, 0, size.x, size.y);
-      if (img.close) img.close();
-      cutOut(g, coords, size, masks);
+      if (cut) {
+        const g = tile.getContext('2d');
+        g.drawImage(img, 0, 0, size.x, size.y);
+        if (img.close) img.close();
+        for (const c of cuts) g.clearRect(...c);
+      }
       done(null, tile);
     };
     let url = L.Util.template(this._url, { x: coords.x, y: coords.y, z: coords.z });
     if (this._name === 'outlines' && underCity(masks)) url += (url.includes('?') ? '&' : '?') + 'city=' + encodeURIComponent(cityKey);
-    const job = tile._load = { cancelled: false };
+    const job = tile._load = { cancelled: false, url, img: cut ? null : tile };
     if (url.startsWith('/')) {   // this app: queued, see APP_TILES_AT_ONCE
-      Object.assign(job, { url, ok: show, fail: e => done(e, tile) });
+      Object.assign(job, { ok: show, fail: e => done(e, tile) });
       appTiles.queue.push(job);
       appTileNext();
     } else {   // another site (Earth Engine): its own connections; drawing its image is allowed,
-      const img = job.img = new Image();   // the page never reads its pixels
-      img.onload = () => { if (!job.cancelled) show(img); };
-      img.onerror = () => { if (!job.cancelled) done(new Error('tile not available'), tile); };
-      img.src = url;
+      job.img ||= new Image();   // the page never reads its pixels
+      loadImage(job).then(show, e => { if (!job.cancelled) done(e, tile); });
     }
     return tile;
   },
@@ -3419,35 +3469,55 @@ tpPlace();
 if ('ResizeObserver' in window) new ResizeObserver(barPlace).observe(tpEl);   // a line more at its top (REPLAY, STALE)
 tpanel.update(null);
 
-// On each new GPS position, so they follow the link's speed by themselves, each with its own
-// upper limit (config.ini): the drone icon ([map] uav_icon_rate), the map part (clearance,
-// graph; [telemetry] map_max_rate) and the next-waypoint part (distance, approach scope;
-// waypoint_max_rate). The last two cost the browser about 6 ms of drawing each on a slow
-// notebook. The telemetry panel updates on every message.
+// In flight, everything a message changes (flight panel, drone icon, graph, card) is written together, right before the
+// browser's next picture: each picture costs a slow computer about the same however little of the window changed, and
+// apart they made two or three of them a message (measured in Firefox, 0.602).
+// The panel follows every message; the parts of the map follow each new GPS position, each with its own upper limit
+// (config.ini): the drone icon ([map] uav_icon_rate), the map part (clearance, graph; [telemetry] map_max_rate) and
+// the next-waypoint part (distance, approach scope; waypoint_max_rate).
 const liveParts = {
-  uav: { ms: 1000 / 30, timer: null, last: -1e9, run: liveUav },
-  map: { ms: 1000 / 10, timer: null, last: -1e9, run: liveMap },
-  next: { ms: 1000 / 30, timer: null, last: -1e9, run: liveNext },
+  uav: { ms: 1000 / 30, asked: false, due: 0, run: liveUav },
+  map: { ms: 1000 / 10, asked: false, due: 0, run: liveMap },
+  next: { ms: 1000 / 30, asked: false, due: 0, run: liveNext },
 };
-function liveSoon(parts = Object.values(liveParts)) {
-  for (const part of parts) {
-    if (part.timer) continue;
-    const wait = Math.max(0, part.ms - (performance.now() - part.last));   // not Date.now(): that can jump back
-    part.timer = setTimeout(() => { part.timer = null; part.last = performance.now(); part.run(); }, wait);
+let liveFrame = null, liveTimer = null, liveShown = -1e9, liveTick = false;
+function liveAsk() { for (const part of Object.values(liveParts)) part.asked = true; }
+function liveSoon() {   // liveDraw() with the next picture; a window that is not seen gets none: then by the clock
+  if (liveFrame) return;
+  const go = () => { cancelAnimationFrame(f.frame); clearTimeout(f.timer); liveFrame = null; liveDraw(); };
+  const f = liveFrame = { frame: requestAnimationFrame(go), timer: setTimeout(go, 250) };
+}
+function liveDraw() {
+  const now = liveShown = performance.now();   // not Date.now(): that can jump back
+  clearTimeout(liveTimer);
+  if (liveTick) { liveTick = false; located = null; liveAsk(); }
+  tpanel.update(uav);
+  let next = Infinity;
+  for (const part of Object.values(liveParts)) {
+    if (!part.asked) continue;
+    // up to half early: positions that come every 100 ms, give or take, are all shown at 10 a second (the time
+    // gained is paid back: part.due). One that comes too soon waits for the next message, not for its own picture.
+    if (now >= part.due - part.ms / 2) { part.asked = false; part.due = Math.max(part.due, now) + part.ms; part.run(); }
+    else next = Math.min(next, part.due);
   }
+  if (next < Infinity) liveTimer = setTimeout(liveSoon, next - now + 150);   // no message any more
 }
 const feed = new EventSource('/stream');
 feed.onmessage = e => {
   const was = uav;
   uav = TelemetryPanel.stamp(JSON.parse(e.data));
-  tpanel.update(uav);
   // the map only needs a new GPS position (or the link coming and going): not battery or link numbers
-  if (!was || uav.pos_time !== was.pos_time || uav.connected !== was.connected || uav.source !== was.source) liveSoon();
+  if (!was || uav.pos_time !== was.pos_time || uav.connected !== was.connected || uav.source !== was.source) liveAsk();
+  liveSoon();
   followUavHome();
 };
 feed.onerror = () => { uav = null; tpanel.update(uav); live(); };
-// so a silent feed turns STALE (the drone icon keeps its own limit: uav_icon_rate)
-setInterval(() => { located = null; liveSoon([liveParts.uav]); liveMap(); liveNext(); tpanel.update(uav); }, 1000);
+// once a second everything, so a silent feed turns STALE: with the next message, or now when none comes
+setInterval(() => {
+  const late = liveTick || performance.now() - liveShown > 500;
+  liveTick = true;
+  if (late) liveSoon();
+}, 1000);
 refreshSaved();
 
 // ---- telemetry from the radio (USB or WiFi) ----

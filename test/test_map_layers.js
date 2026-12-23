@@ -83,3 +83,44 @@ test("a layer drawn again asks for squares of whole zoom levels, and for none be
         assert.deepEqual(asked, want, `zoom ${zoom}`);
     }
 });
+
+test("a square is a plain picture, a canvas only when something is cut out of it, and nothing is loaded for one that would not show", async () => {
+    const asked = [], made = [];
+    const element = kind => { const e = { kind, style: {}, ops: [] }; made.push(e);
+        if (kind === "img") Object.defineProperty(e, "src", { set(u) { asked.push(u); e.url = u; }, get() { return e.url; } });
+        if (kind === "canvas") e.getContext = () => ({ drawImage: (...a) => e.ops.push(["draw", ...a.slice(1)]), clearRect: (...a) => e.ops.push(["clear", ...a]) });
+        return e; };
+    const pic = { close() {} };
+    let shown = true;
+    // a map of 256 dots a square at zoom 0 = 1 degree a square here: the city's cells are quarters of a degree
+    const ctx = vm.createContext({ Set, Math, Promise, Error, setTimeout, encodeURIComponent, AbortController, console,
+        map: { hasLayer: () => shown, unproject: ([x, y]) => ({ lng: x / 256, lat: -y / 256 }), project: ([lat, lng]) => ({ x: lng * 256, y: -lat * 256 }) },
+        document: { createElement: element }, Image: function () { return element("img"); }, window: { createImageBitmap: true }, createImageBitmap: async () => pic,
+        fetch: async u => { asked.push(u); return { ok: true, blob: async () => ({}) }; },
+        L: { GridLayer: { extend: o => o, prototype: {} }, Util: { template: (u, c) => u.replace("{z}/{x}/{y}", `${c.z}/${c.x}/${c.y}`), emptyImageUrl: "empty" } } });
+    vm.runInContext(part("let buildingOrder", "// several changes come together at start")
+        + ";cityCell = 0.25; cityKey = 'k'; buildingLayers.city = { options: {} }; buildingLayers.outlines = { options: {} };"
+        + "this.out = { layer: (name, url) => Object.assign(Object.create(BuildingTiles), { _name: name, _url: url, getTileSize: () => ({ x: 256, y: 256 }) }),"
+        + " cells: (c, box) => { cityCells = new Set(c); cityBox = box; } };", ctx);
+    const { layer, cells } = ctx.out, at = (x, y) => ({ x, y, z: 14 });
+    const square = (l, c) => new Promise((ok, no) => { const t = l.createTile(c, e => (e ? no(e) : setTimeout(() => ok(t)))); setTimeout(() => t.onload && t.onload()); });
+    const outlines = layer("outlines", "/outlines/{z}/{x}/{y}.png?v=1");
+    cells(["1,-1"], [1, -1, 1, -1]);   // one quarter of a degree, in the square 0/0
+    const cut = await square(outlines, at(0, 0)), whole = await square(outlines, at(5, 5));
+    assert.equal(cut.kind, "canvas");
+    assert.deepEqual(cut.ops.map(([what, ...at]) => [what, ...at.map(v => v + 0)]), [["draw", 0, 0, 256, 256], ["clear", 64, 0, 64, 64]]);
+    assert.equal(whole.kind, "img");
+    assert.equal(whole.src, "/outlines/14/5/5.png?v=1&city=k");
+    // all of the square is the city's: an empty one, nothing asked
+    const all = []; for (let x = 0; x < 5; x++) for (let y = -4; y < 1; y++) all.push(x + "," + y);   // (and those it touches)
+    cells(all, [0, -4, 4, 0]);
+    const n = asked.length, none = await square(outlines, at(0, 0));
+    assert.equal(none.kind, "div"); assert.equal(asked.length, n);
+    // the city's own squares: nothing cuts them
+    assert.equal((await square(layer("city", "/city/{z}/{x}/{y}.png"), at(0, 0))).kind, "img");
+    // one that leaves the screen while it loads: the browser stops loading it, and the next one gets its turn
+    const gone = outlines.createTile(at(6, 6), () => assert.fail("a square that left was shown"));
+    outlines._cancelTile({ tile: gone });
+    assert.equal(gone.src, "empty");
+    assert.equal((await square(outlines, at(7, 7))).src, "/outlines/14/7/7.png?v=1&city=k");
+});

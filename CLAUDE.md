@@ -204,6 +204,9 @@ All Python files except `app.py` (which starts the program and puts `lib/` on th
   and altitude numbers (a black outline, `OUTLINE`, no box) and the vertical speed bar, nothing behind it, over the picture, the user's choice; the line under it
   stays and the classic style keeps the horizon's height (`fit()`): the panel does not change size). `[video]` settings in config_layout.py, read
   with los_settings.py; they become kp_live options and the `KP_*` variables of the user's patched kp_live (`command()`).
+  Since 0.602 kp_live draws only what is shown: `KP_EVERY` in its decoder (`DecoderOpts::every`), `KP_SMALL` (the field's own lines, every
+  other dot), `KP_BYTES` (1 byte a dot), and `KP_GROUP=4` wakes its threads once per 4 banks (a quarter less work, 1 ms). The pictures are those
+  `shrink()` made, bit for bit. `makes_small()` looks for `KP_SMALL` in the program's file: an older one sends whole pictures, shrunk here.
   Settings popup beside the left panel (Telemetry section > "Video receiver…", `static/video_settings.js`): `POST /api/video`
   `{"settings": {...}}` -> `save_settings()` checks every value (hover: `#vptip` explainer beside the popup, `tipShow()`; Receiver FPS = `picture_every` shown as rates of a 50/60 a second camera, Panel FPS limit = `max_fps`), then `los_settings.set_option()`. Windows: `program()` / `windows_program()` find
   kp_live-avx2.exe / kp_live.exe (bundled: `packaging/windows/kepyur`, built from Kepyur GPL-2.0 with the patches there; `BUNDLED`),
@@ -255,6 +258,12 @@ All Python files except `app.py` (which starts the program and puts `lib/` on th
   is below it (`graphLayer()`: walls, flight, marks): what a layer shows must be in its key. A redraw keeps the heights above
   the obstacles of all samples (`clearances()`, `graphVer`) and the route lines on the map (`drawRoute()`) until something they
   depend on changes. test/test_redraw.js.
+  What costs in flight (0.602) is the browser: each screen picture has nearly the same price however little changed, so everything a message
+  changes is written in one screen frame: `liveSoon()` / `liveDraw()` (panel and all `liveParts`; a part that comes too soon waits for the next
+  message, never for a picture of its own; test/test_live_loop.js). No CSS transition while positions come fast. `fitDots()` (panel.js):
+  the display's canvas has the dots it takes on the screen. Building squares (`createTile()`) are `<img>`, a canvas only where something is cut
+  out (`cutsOf()`); marks that stand still share one layer (2D transform; `ownLayer` = the drone), in Firefox the squares too, not in Chrome
+  (slower zoom). Measure before adding layers, blending or a second timer.
   Next-waypoint card (app.js `showNext()`): `nextIdx` from route matching. The A button is always shown: `autoNext`
   on (orange) = on to the next waypoint once the one shown is reached (`goOn()`); off = manual, the card and scope stay
   on the chosen one (`pinIdx`) whatever the UAV does, until A (the user's choice: no other release). ◀ ▶ choose and switch
