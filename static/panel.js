@@ -780,7 +780,6 @@ window.TelemetryPanel = (() => {
 <canvas class="vidc" width="720" height="576"></canvas><div class="off"></div><div class="vmsg"></div><div class="vst" hidden></div>
 <button class="vid" title="FPV video (config.ini [video])" style="display:none">${HTML.match(/<svg[^]*?<\/svg>/)[0]}</button>
 <button class="vmax" title="Maximize: an ordinary window as big as the screen (it does not stay on top)"${grow ? '' : ' hidden'}><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="4" y="4" width="16" height="16"/></svg></button>`;
-    root.classList.toggle('canmax', !!grow);
     outer.replaceChildren(root);
     const q = c => root.querySelector('.' + c);
     const v = Video(root, q, () => {}, true), win = outer.ownerDocument.defaultView;

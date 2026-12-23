@@ -12,9 +12,9 @@ const from = src.indexOf("  function maximize(pip)"), to = src.indexOf("  return
 // a video window (grow = the button is there) in a made-up browser; opens = window.open() works
 function videoWindow({ onTop = true, opens = true } = {}) {
     assert.ok(from > 0 && to > from);
-    const said = [], opened = [], on = {}, parts = {}, classes = {};
+    const said = [], opened = [], on = {}, parts = {};
     const doc = { hidden: false, addEventListener: (n, f) => { on[n] = f; } };
-    const root = { classList: { toggle: (c, v) => { classes[c] = v; } }, querySelector: c => parts[c] ||= {} };
+    const root = { querySelector: c => parts[c] ||= {} };
     doc.createElement = () => root;
     const big = {};
     const win = { document: doc, closed: false, setInterval: () => 1, clearInterval() {},
@@ -28,12 +28,12 @@ function videoWindow({ onTop = true, opens = true } = {}) {
         Video: () => ({ close() {} }), VideoWindows: { here: v => said.push(v), closer() {} },
         outer: { ownerDocument: doc, replaceChildren() {} } });
     vm.runInContext(src.slice(from, to) + `videoWindow(outer${onTop ? ", maximize" : ""});`, box);
-    return { said, opened, win, big, classes, html: root.innerHTML, box, press: () => parts[".vmax"].onclick() };
+    return { said, opened, win, big, html: root.innerHTML, box, press: () => parts[".vmax"].onclick() };
 }
 
 test("maximize: an ordinary window as big as the screen it is on, and the one on top closes", () => {
     const w = videoWindow();
-    assert.equal(w.classes.canmax, true);
+    assert.doesNotMatch(w.html, /class="vmax"[^>]* hidden>/);
     w.press();
     assert.deepEqual(w.opened, [["http://127.0.0.1:8766/video", "uavvideo", "left=1920,top=0,width=1920,height=1040"]]);
     assert.equal(w.win.closed, true);
@@ -56,6 +56,5 @@ test("closed by hand, the video goes back to the flight panels", () => {
 
 test("an ordinary video window has no such button: its frame has one", () => {
     const w = videoWindow({ onTop: false });
-    assert.equal(w.classes.canmax, false);
     assert.match(w.html, /class="vmax"[^>]* hidden>/);
 });

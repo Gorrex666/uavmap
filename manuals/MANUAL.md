@@ -133,7 +133,7 @@ works as the 5.8 GHz receiver. Nothing is sent to the drone.
 
 1. **Telemetry > Video receiver…**: **Channel** = your VTX's MHz. NTSC: **Resolution** 720x484.
 2. Press the camera button at the top of the panel. Press it again to stop.
-3. The camera button with the arrow opens the video alone in its own window, as big as you make it. It stays on top of uavmap (Chrome or Edge; other browsers: an ordinary window). It has its own camera button. The square button beside it = as big as the screen, in an ordinary window (not on top). While it is open, the flight panel shows no video. Press the button again (or close the window): the video is back in the panel.
+3. The camera button with the arrow opens the video alone in its own window, as big as you make it. It stays on top of uavmap (Chrome or Edge; other browsers: an ordinary window). It has its own camera button. The square button under it = as big as the screen, in an ordinary window (not on top). While it is open, the flight panel shows no video. Press the button again (or close the window): the video is back in the panel.
 4. The video window shows the signal as a bar: `[▬▬▬▬▬▬   ]`, green = good, yellow = weak, red and empty = no picture. It sits over the top of the picture.
 5. No picture coming (no lock): static, as in goggles.
 
