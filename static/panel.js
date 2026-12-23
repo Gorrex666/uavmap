@@ -751,7 +751,7 @@ window.TelemetryPanel = (() => {
         const d = pip.document, css = d.createElement('link');
         css.rel = 'stylesheet'; css.href = new URL('/panel.css', location.href).href;
         d.head.append(css); d.title = 'UAV video'; d.body.style.cssText = 'margin:0;background:#000';
-        videoWindow(d.body);
+        videoWindow(d.body, maximize);
         videoWin = pip;
         return;
       } catch (e) { console.warn('video window on top:', e); }
@@ -759,24 +759,39 @@ window.TelemetryPanel = (() => {
     videoWin = window.open('/video', 'uavvideo', 'width=736,height=600');
   }
 
+  // The maximize button of the window on top. The browser keeps such a window under about 80 % of the screen, draws
+  // its frame itself and refuses full screen in it, so the video goes on in an ordinary window (/video) as big as the
+  // screen, with the system's own maximize button beside its X; that one is not on top. false: it did not open.
+  function maximize(pip) {
+    const s = pip.screen, at = { left: s.availLeft || 0, top: s.availTop || 0, width: s.availWidth, height: s.availHeight };
+    const big = pip.open(new URL('/video', location.href).href, 'uavvideo', Object.entries(at).map(([k, v]) => `${k}=${v}`).join(','));
+    if (!big) return false;
+    videoWin = big;
+    return true;
+  }
+
   // The FPV video alone, in its own window (/video, video.html): the picture as big as the window, the same
   // camera button (starts and stops the receiver for every panel), nothing over the picture.
-  function videoWindow(outer) {
+  // grow = maximize(): only the window on top has that button, an ordinary one has it on its frame.
+  function videoWindow(outer, grow = null) {
     const root = outer.ownerDocument.createElement('div');
     root.className = 'vw pfdmode';   // pfdmode: the picture is not fitted to a classic horizon
     root.innerHTML = `<div class="vtitle">UAV video</div><div class="vsig"></div>
 <canvas class="vidc" width="720" height="576"></canvas><div class="off"></div><div class="vmsg"></div><div class="vst" hidden></div>
-<button class="vid" title="FPV video (config.ini [video])" style="display:none">${HTML.match(/<svg[^]*?<\/svg>/)[0]}</button>`;
+<button class="vid" title="FPV video (config.ini [video])" style="display:none">${HTML.match(/<svg[^]*?<\/svg>/)[0]}</button>
+<button class="vmax" title="Maximize: an ordinary window as big as the screen (it does not stay on top)"${grow ? '' : ' hidden'}><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="4" y="4" width="16" height="16"/></svg></button>`;
     outer.replaceChildren(root);
     const q = c => root.querySelector('.' + c);
     const v = Video(root, q, () => {}, true), win = outer.ownerDocument.defaultView;
     // minimised (hidden), it shows nothing: then the panels have the video
-    const say = () => VideoWindows.here(!win.document.hidden);
+    let moved = false;   // the video went on in the big window: the flight panels do not get it in between
+    const say = () => { if (!moved) VideoWindows.here(!win.document.hidden); };
     say();
     const beat = win.setInterval(say, 1000);
     win.document.addEventListener('visibilitychange', say);
     VideoWindows.closer(() => win.close());
-    win.addEventListener('pagehide', () => { win.clearInterval(beat); v.close(); VideoWindows.here(false); });
+    if (grow) q('vmax').onclick = () => { if (grow(win)) { moved = true; win.close(); } };
+    win.addEventListener('pagehide', () => { win.clearInterval(beat); v.close(); if (!moved) VideoWindows.here(false); });
     return v;
   }
 

@@ -212,7 +212,9 @@ All Python files except `app.py` (which starts the program and puts `lib/` on th
   Linux: `card()` finds the three TP-Link cards and Realtek's own ID (`CARDS`, also in 2video_setup.sh).
   Video window (`videoWindow()` in panel.js: the same `Video()` with only the button, picture and message; the user's choice:
   no overlay), opened by the panel's `vpop` button (shown when the receiver is available), `openVideo()`: always on top
-  (the user's choice) through Document Picture-in-Picture (Chrome, Edge), else `/video` (static/video.html). `Video()` uses the
+  (the user's choice) through Document Picture-in-Picture (Chrome, Edge), else `/video` (static/video.html).
+  Its square button (`maximize()`; under the camera button, both 16x14 px, the user's choice): Chrome limits a window on top to about 80 % of the screen, draws its frame and refuses full screen, so the
+  video moves to an ordinary `/video` window as big as the screen (not on top; `moved`: no panel shows it in between; test/test_video_maximize.js). `Video()` uses the
   timers and screen frames of its own window (`win`, `doc`); `close()` when that window goes. One picture at a time (the
   user's choice): while a video window is open and not hidden, the flight panels show no video (`VideoWindows`: the window says
   it is there every second over BroadcastChannel `uavmap-video`, `open()` = heard in the last 3.5 s; `alone` = the video window);
