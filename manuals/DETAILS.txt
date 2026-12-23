@@ -483,6 +483,8 @@ screen, not uavmap. So:
     "Hardware accelerated". Firefox: about:support, "Compositing" says WebRender,
     without "(Software)".
   - Fold what you do not look at (flight panel, graph). A smaller window is less work.
+  - FPV video: in its own window, not in the flight panel. In the panel the browser puts
+    the whole page together again for every picture (Firefox: almost twice the work).
 
 STALE = no new position for 10 s. Under 4 satellites the app says there is no fix.
 
