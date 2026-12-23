@@ -73,6 +73,7 @@ The same results as 0.600: maps, databases, heights and radio numbers were compa
 - The graph no longer moves a little to the right when the first radio obstacle comes.
 - Fixes, building import: in a shapefile with deleted rows every building after one got the height of the next (**import such a file again**); files with accents in another encoding than UTF-8, and a GeoJSON file with a mark in front, were refused; a failed import left a large half-finished file.
 - Fixes, the rest: with a full disk the telemetry stopped when the UAV armed (now only the recording stops, and it is tried again every 30 s); the building outlines were missing where three downloaded areas overlap; one setting written as `name: value` in config.ini made the whole file unreadable after changing it in the page; config.ini saved by an old Notepad (UTF-8 with a mark in front) was not read; one accent in another encoding switched the aircraft off.
+- Not in the 0.601 downloads yet (23 Dec, after the release): in the Linux download (.tar.gz) `2video_setup.sh` could not build kp_live, a file was left out of it. A copy made with git always had it.
 - A line of sight saved by 0.601 cannot be opened by 0.600 or older (after going back to an old version: check the mission again). Older ones open as before.
 
 ### 0.600 (19 Dec 2026, PRs #123 to #135)
