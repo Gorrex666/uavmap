@@ -1,3 +1,15 @@
+diff --git a/native/CMakeLists.txt b/native/CMakeLists.txt
+index 7fb9630..46ffd43 100644
+--- a/native/CMakeLists.txt
++++ b/native/CMakeLists.txt
+@@ -39,6 +39,7 @@ if(KEPYUR_RADIO)
+   target_include_directories(kepyur_radio PUBLIC radio)
+   target_link_libraries(kepyur_radio PUBLIC kepyur_dsp wsdrcore)
+   target_compile_options(kepyur_radio PRIVATE -O2 -Wall -Wextra)
++  set_source_files_properties(radio/watch_analog.cpp PROPERTIES COMPILE_OPTIONS -O3)  # uavmap: Radio::unpack in vectors
+ endif()
+ 
+ # ---- the decoders on a recording. Desktop, and on a device for their speed (scripts/phone.sh bench) ----
 diff --git a/native/dsp/demod.cpp b/native/dsp/demod.cpp
 index 7279646..7c2df65 100644
 --- a/native/dsp/demod.cpp
@@ -222,10 +234,57 @@ index 0000000..7a01818
 +
 +}  // namespace kp
 diff --git a/native/dsp/video.cpp b/native/dsp/video.cpp
-index e367366..c682bf3 100644
+index e367366..728510b 100644
 --- a/native/dsp/video.cpp
 +++ b/native/dsp/video.cpp
-@@ -818,11 +818,14 @@ FrontEnd::FrontEnd(double fs_in, double shift_hz, FrameSink sink, const DecoderO
+@@ -191,6 +191,8 @@ private:
+   int part_y = 0;             // the frame's lines [0, part_y) are in and out already
+   std::vector<double> row_t;  // when the samples each of the field's rows was drawn from were taken (LineTimes)
+   uint64_t frames_out = 0, fields_seen = 0;
++  uint64_t fields_done = 0;  // fields that have ended (DecoderOpts::every counts them)
++  bool drawing = true;       // the field in hand goes out: its lines are drawn
+   // fpvDROID: re-phase instead of re-acquire. After a jump in the signal (stream restart, a dropped bank)
+   // the hsyncs keep coming, one line apart, but outside the PLL's window. A run of them on a steady grid
+   // while the PLL freewheels moves the line grid onto them within a few lines.
+@@ -512,7 +514,8 @@ private:
+ 
+   // ... through the notch chain: its burst out of the colour ring, and the line into its row (line_draw.h).
+   void notch_line(LineInfo &l, bool locked) {
+-    l.colour = colour(filt.burst(R, l.ls), locked);
++    if (o.colour) l.colour = colour(filt.burst(R, l.ls), locked);  // (black and white: no use for a burst)
++    if (!drawing) return;
+     const LevelPair lv = drawn_against(l);
+     drawer.draw(field_row(l.k), R, l, DrawParams{levels.sign, lv.tip, lv.blank, filt.cdel()});
+     row_drawn(l.k);
+@@ -588,6 +591,7 @@ private:
+ 
+   // A field begins: strips or not, as the switches say now
+   void begin_field() {
++    drawing = !o.fields || comb || o.every < 2 || fields_done % static_cast<uint64_t>(o.every) == 0;
+     field_strips = o.fields && pic.strips;
+     part_y = 0;
+     std::fill(row_t.begin(), row_t.end(), 0);
+@@ -595,7 +599,18 @@ private:
+ 
+   // The field being drawn has ended (DecoderOpts::fields): what is not out yet of its frame goes out. All of it, or
+   // with strips the last one.
+-  void field_done() { put_part(std_->window.frame_lines()); }
++  void field_done() {
++    const bool out = o.every < 2 || fields_done % static_cast<uint64_t>(o.every) == 0;
++    fields_done++;
++    if (!out) {
++      frames_out++;  // (the pictures a second: those that come, not those that go out)
++      return;
++    }
++    if (!o.rows || field_strips) return put_part(std_->window.frame_lines());
++    const int A = std_->window.lines;
++    frames_out++;
++    if (sink) sink(Frame{(cur_field == 0 ? fieldA : fieldB).data(), o.width, A, std_, 0, A, times_of(0, 2 * A)});
++  }
+   // A frame woven from two fields (not DecoderOpts::fields)
+   void emit(const std::vector<uint8_t> &a, const std::vector<uint8_t> &b) {
+     weave(a.data(), b.data(), o.width, std_->window.lines, frame.data());
+@@ -818,11 +833,14 @@ FrontEnd::FrontEnd(double fs_in, double shift_hz, FrameSink sink, const DecoderO
    for (auto *v : {&_er, &_ei, &_cr, &_ci, &_yr, &_yi}) v->assign(kTab / 2 + 2 * kHb + 8, 0.f);
    _dec = new Decoder(_fs_out, std::move(sink), o, _picture);
    // (the filter goes by the hold's measure of the sync's noise: without the hold there is none)
@@ -242,7 +301,7 @@ index e367366..c682bf3 100644
    delete _dec;
  }
 diff --git a/native/dsp/video.h b/native/dsp/video.h
-index a45087d..0857864 100644
+index a45087d..2bbadb8 100644
 --- a/native/dsp/video.h
 +++ b/native/dsp/video.h
 @@ -13,6 +13,7 @@
@@ -253,7 +312,25 @@ index a45087d..0857864 100644
  #include "video_std.h"
  
  namespace kp {
-@@ -181,6 +182,7 @@ private:
+@@ -36,6 +37,7 @@ struct LineTimes {
+ struct Frame {
+   const uint8_t *data;  // the whole picture, line 0 first
+   int width, height;    // DecoderOpts::width x PictureWindow::frame_lines(): 720 x 484 (NTSC) / 720 x 576 (PAL)
++                        // (half as tall with DecoderOpts::rows)
+   const VideoStd *std;  // the analog standard
+   int y0 = 0, y1 = height;  // the lines that are new with this frame (unless said: all of them) ...
+   LineTimes times{};    // ... and when they were taken
+@@ -81,6 +83,9 @@ struct DecoderOpts {
+   int std_force = 0;           // 0 auto, 1 NTSC, 2 PAL
+   bool force_invert = false;   // only try sync at the high-frequency end
+   bool colour = true;          // decode colour (falls back to grey when there is no usable burst)
++  // uavmap: a small window on a slow computer (KP_EVERY, KP_SMALL). With `fields`, not in strips:
++  int every = 1;               // only every Nth picture goes out: the others are followed, but not drawn
++  bool rows = false;           // a picture is its field's own lines, each once (half as tall), not each twice
+   // Three things the decoder does to keep its picture, each of which the bench and the tests can turn off to see
+   // what the others do by themselves (kp_replay --no-levels, --no-flywheel, --no-hold):
+   bool follow_levels = true;   // the sync levels follow a signal that jumps up or down, or slides (sync_levels.h)
+@@ -181,6 +186,7 @@ private:
    void tune(double hz);
    Decoder *_dec;
    ChannelFilter *_chan = nullptr;  // the channel filter (channel_filter.h); null: none (DecoderOpts::channel_filter)
@@ -276,7 +353,7 @@ index 2921267..3b7702d 100644
      _on = on;
      for (auto &d : _path) d.reset(s.fs);
 diff --git a/native/radio/radio.cpp b/native/radio/radio.cpp
-index 0e86090..9fd867e 100644
+index 0e86090..5fc44f6 100644
 --- a/native/radio/radio.cpp
 +++ b/native/radio/radio.cpp
 @@ -14,8 +14,14 @@
@@ -324,6 +401,26 @@ index 0e86090..9fd867e 100644
  
  namespace {
  constexpr double kStep = 20e6;  // analog scan: a hump up to ~13 MHz wide is fully inside some step's span
+@@ -208,6 +230,7 @@ void Radio::on_bank(const uint8_t *b, size_t n, uint64_t seq, uint32_t gen, doub
+   }
+   last = t_now, last_gen = gen;
+   std::vector<uint8_t> v;
++  bool wake;
+   {
+     std::lock_guard<std::mutex> l(_qm);
+     if (!_pool.empty()) {
+@@ -224,9 +247,10 @@ void Radio::on_bank(const uint8_t *b, size_t n, uint64_t seq, uint32_t gen, doub
+       _dropped++;
+     }
+     _q.push_back(Bank{std::move(v), seq, gen, fs, centre, shift, gain_db, t_now});
++    wake = _q.size() >= banks_a_time();
+   }
+   _banks++;
+-  _qcv.notify_one();
++  if (wake) _qcv.notify_one();
+ }
+ 
+ void Radio::tune(double hz, int rate_sel) {
 diff --git a/native/radio/rules.cpp b/native/radio/rules.cpp
 index f96c5e1..2a5bcb9 100644
 --- a/native/radio/rules.cpp
@@ -339,10 +436,32 @@ index f96c5e1..2a5bcb9 100644
    if (fs < 40e6) return c0;
    double best = c0, err = 1e18;
 diff --git a/native/radio/rules.h b/native/radio/rules.h
-index ab6156c..a2b1dd7 100644
+index ab6156c..92fd48a 100644
 --- a/native/radio/rules.h
 +++ b/native/radio/rules.h
-@@ -46,6 +46,7 @@ bool drop_gone(std::vector<Pilot> &list, double resume_hz, int64_t scan_t0_ms);
+@@ -8,6 +8,7 @@
+ #include <complex>
+ #include <cstddef>
+ #include <cstdint>
++#include <cstdlib>
+ #include <deque>
+ #include <string>
+ #include <utility>
+@@ -15,6 +16,13 @@
+ 
+ namespace kp {
+ 
++// uavmap, KP_GROUP=N: a thread is woken once N banks wait for it (0.2 ms each at 20 MS/s, 0.4 at 10), not for every one:
++// on a slow computer waking a thread costs as much as what it then does with a bank. Not set: every one, as ever.
++inline size_t banks_a_time() {
++  static const size_t n = std::getenv("KP_GROUP") ? static_cast<size_t>(std::clamp(std::atoi(std::getenv("KP_GROUP")), 1, 16)) : 1;
++  return n;
++}
++
+ // A video signal a scan found.
+ struct Pilot {
+   double hz = 0;         // carrier, as measured
+@@ -46,6 +54,7 @@ bool drop_gone(std::vector<Pilot> &list, double resume_hz, int64_t scan_t0_ms);
  // the DC and inside the stream's flat band. At 20 MS/s: the nearest one. The stream ends 10 MHz from its centre and no
  // place beside it serves every transmitter: one that clears a sync 1.2 MHz deep has the DC on the tip of one 2 MHz
  // deep (recorded: channel_filter.cpp tip_reach).
@@ -351,7 +470,7 @@ index ab6156c..a2b1dd7 100644
  double analog_centre(double hz, double fs);
  
 diff --git a/native/radio/watch_analog.cpp b/native/radio/watch_analog.cpp
-index c70f7fa..034442c 100644
+index c70f7fa..040e2fd 100644
 --- a/native/radio/watch_analog.cpp
 +++ b/native/radio/watch_analog.cpp
 @@ -3,6 +3,7 @@
@@ -362,7 +481,7 @@ index c70f7fa..034442c 100644
  
  #include "log.h"
  #include "radio.h"
-@@ -175,7 +176,11 @@ void Radio::watch_analog(Bank &b) {
+@@ -175,7 +176,15 @@ void Radio::watch_analog(Bank &b) {
    if (std::fabs(b.centre_hz + b.shift_hz - req) > 1e3 || b.fs != wsdr::Receiver::rate_of(req_rate)) return;
    if (req_centre > 0 && b.centre_hz != req_centre) return;
    if (!_fe || b.fs != _fe_fs || b.shift_hz != _fe_shift) {
@@ -370,11 +489,34 @@ index c70f7fa..034442c 100644
 +    DecoderOpts dopts;
 +    // KP_GREY=1: black and white. (5 MS/s: always; the colour subcarrier is past half the rate)
 +    dopts.colour = !std::getenv("KP_GREY") && b.fs >= 7.5e6;
++    // KP_EVERY=N: only every Nth picture goes out. KP_SMALL=1: half as wide and half as tall (every other dot of every
++    // other line; in colour the dots are left out by kp_live)
++    if (const char *e = std::getenv("KP_EVERY")) dopts.every = std::max(1, std::atoi(e));
++    if (std::getenv("KP_SMALL")) dopts.rows = true, dopts.width = dopts.colour ? dopts.width : dopts.width / 2;
 +    if (std::getenv("KP_LITE")) dopts.hold = false, dopts.channel_filter = false;  // KP_LITE=1: lighter decoder
 +    _fe = std::make_shared<FrontEnd>(b.fs, b.shift_hz, [this](const Frame &f) { on_frame(f); }, dopts,
                                       PictureOpts{.comb = _watch_comb.load(), .strips = _strips.load()});
      _fe_fs = b.fs;
      _fe_shift = b.shift_hz;
+@@ -242,6 +251,7 @@ void Radio::watch_analog(Bank &b) {
+     }
+   }
+   _fe->demod(_iq.data(), _iq.size(), d);
++  bool wake;
+   {
+     std::lock_guard<std::mutex> l(_dqm);
+     if (_dq.size() >= 128) {  // ~26 ms behind: drop the oldest (the decoder re-phases)
+@@ -252,8 +262,9 @@ void Radio::watch_analog(Bank &b) {
+     const auto t_done = Clock::now();
+     _dq.push_back(DBlock{_fe, std::move(d), std::chrono::duration<float, std::milli>(t_in - b.t).count(),
+                          std::chrono::duration<float, std::milli>(t_done - t_in).count(), t_done});
++    wake = _dq.size() >= banks_a_time();
+   }
+-  _dqcv.notify_one();
++  if (wake) _dqcv.notify_one();
+ }
+ 
+ void Radio::decode_analog_loop() {
 diff --git a/native/tests/radio_unit.cpp b/native/tests/radio_unit.cpp
 index 5a2d7eb..6c45291 100644
 --- a/native/tests/radio_unit.cpp
@@ -394,23 +536,24 @@ index 5a2d7eb..6c45291 100644
      const double c = analog_centre(hz, 40e6), d = std::fabs(hz - c);
      assert(std::fmod(c, 5e6) == 0 && d >= 4.5e6 && d <= 7.5e6);
 diff --git a/native/tools/kp_live.cpp b/native/tools/kp_live.cpp
-index 65ba99d..ecdea49 100644
+index 65ba99d..2e49056 100644
 --- a/native/tools/kp_live.cpp
 +++ b/native/tools/kp_live.cpp
-@@ -15,7 +15,12 @@
+@@ -15,7 +15,13 @@
  //                                           --frames still writes whole pictures, each put together from its strips
  //   ... --frames | ffplay -f rawvideo -pixel_format rgb0 -video_size 720x484 -framerate 60 -fflags nobuffer -i -
  //                                           (PAL: 720x576)
 +//   ... --usb3 | --no-usb3                  switch an adapter found at USB 2 to USB 3 first (default on Windows)
 +// Environment: KP_RATE (watch rate_sel: 2 = 20 MS/s, 3 = 10, 4 = 5), KP_GREY=1 (black and white), KP_LITE=1 (no
-+// hold, no channel filter), KP_COMB=1 (comb filter), KP_EVERY=N (--frames: every Nth picture), KP_FRAME_H=H
-+// (--frames: only pictures H lines tall). --kind is accepted and ignored (analog only).
++// hold, no channel filter), KP_COMB=1 (comb filter), KP_EVERY=N (only every Nth picture is drawn), KP_FRAME_H=H
++// (--frames: only pictures H lines tall), KP_SMALL=1 (--frames: every other dot of every other line, 360x288),
++// KP_BYTES=1 (--frames: one byte a dot, for black and white). --kind is accepted and ignored (analog only).
  // Status JSON goes to stderr once a second.
 +#include <algorithm>
  #include <map>
  #include <atomic>
  #include <chrono>
-@@ -26,20 +31,69 @@
+@@ -26,20 +32,69 @@
  #include <string>
  #include <thread>
  #include <vector>
@@ -480,7 +623,7 @@ index 65ba99d..ecdea49 100644
    for (int i = 1; i < argc; i++) {
      const std::string k = argv[i];
      if (k == "--scan") mode = "scan";
-@@ -50,7 +104,10 @@ int main(int argc, char **argv) {
+@@ -50,7 +105,10 @@ int main(int argc, char **argv) {
      else if (k == "--stop-after" && i + 1 < argc) stop_after = std::atof(argv[++i]);
      else if (k == "--retune" && i + 2 < argc) { retune_s = std::atof(argv[++i]); retune_mhz = std::atof(argv[++i]); }
      else if (k == "--frames") frames = true;
@@ -491,7 +634,7 @@ index 65ba99d..ecdea49 100644
      else if (k == "--strips") strips = true;
      else if (k == "--antennas" && i + 1 < argc) {
        const std::string v = argv[++i];
-@@ -60,25 +117,37 @@ int main(int argc, char **argv) {
+@@ -60,25 +118,52 @@ int main(int argc, char **argv) {
      else if (k == "-v") set_log_debug(true);
      else {
        std::fprintf(stderr, "usage: kp_live [--scan [--stop-after SECONDS] | --watch MHZ [--retune SECONDS MHZ] | --test RATE_SEL SECONDS] "
@@ -509,20 +652,38 @@ index 65ba99d..ecdea49 100644
 +  _setmode(_fileno(stdout), _O_BINARY);  // the pictures are bytes: no \n -> \r\n
 +#endif
    std::vector<uint8_t> pic;  // as a screen that draws only the lines a frame says are new (Frame::y0, y1)
++  std::vector<uint8_t> small_pic;  // KP_SMALL, KP_BYTES
    std::map<std::pair<int, int>, long> written;  // --frames: the pictures written, by size (said at the end)
    Radio radio([&](const Frame &f) {
      if (!frames || g_stop) return;
-+    if (const char *h = std::getenv("KP_FRAME_H")) if (f.height != std::atoi(h)) return;  // only pictures this tall
-+    static const int every = std::getenv("KP_EVERY") ? std::max(1, std::atoi(std::getenv("KP_EVERY"))) : 1;
-+    static long seen = 0;
-+    if (f.y1 >= f.height && seen++ % every) return;  // KP_EVERY=N: only every Nth picture
-     const size_t rowb = static_cast<size_t>(f.width) * 4;
-     pic.resize(rowb * f.height);
-     std::memcpy(pic.data() + f.y0 * rowb, f.data + f.y0 * rowb, (f.y1 - f.y0) * rowb);
+-    const size_t rowb = static_cast<size_t>(f.width) * 4;
+-    pic.resize(rowb * f.height);
+-    std::memcpy(pic.data() + f.y0 * rowb, f.data + f.y0 * rowb, (f.y1 - f.y0) * rowb);
++    static const int only_h = std::getenv("KP_FRAME_H") ? std::atoi(std::getenv("KP_FRAME_H")) : 0;
++    static const bool small = std::getenv("KP_SMALL"), bytes = std::getenv("KP_BYTES");
++    if (only_h && f.std->window.frame_lines() != only_h) return;  // only pictures this tall
++    const uint8_t *data = f.data;
++    size_t size = static_cast<size_t>(f.width) * f.height * 4;
++    if (strips && !small) {  // (put together from its strips)
++      const size_t rowb = static_cast<size_t>(f.width) * 4;
++      pic.resize(size);
++      std::memcpy(pic.data() + f.y0 * rowb, f.data + f.y0 * rowb, (f.y1 - f.y0) * rowb);
++      data = pic.data();
++    }
      if (f.y1 < f.height) return;  // (a picture's last strip, or all of it)
 -    std::fwrite(pic.data(), 1, pic.size(), stdout);
 -    std::fflush(stdout);
-+    if (std::fwrite(pic.data(), 1, pic.size(), stdout) != pic.size() || std::fflush(stdout)) {
++    if (small || bytes) {
++      // (the lines are the field's own already with KP_SMALL, and in black and white the dots are half as many too)
++      const int step = small && f.width > 360 ? 2 : 1;
++      const size_t dots = static_cast<size_t>(f.width / step) * f.height;
++      const uint32_t *in = reinterpret_cast<const uint32_t *>(data);
++      small_pic.resize(bytes ? dots : dots * 4);
++      if (bytes) for (size_t i = 0; i < dots; i++) small_pic[i] = static_cast<uint8_t>(in[i * step]);
++      else for (size_t i = 0; i < dots; i++) std::memcpy(&small_pic[i * 4], in + i * step, 4);
++      data = small_pic.data(), size = small_pic.size();
++    }
++    if (std::fwrite(data, 1, size, stdout) != size || std::fflush(stdout)) {
 +      g_stop = true;  // the reader went away (Windows has no SIGPIPE)
 +      return;
 +    }
@@ -532,15 +693,17 @@ index 65ba99d..ecdea49 100644
    try {
      radio.open(-1);
    } catch (const std::exception &e) {
-@@ -88,6 +157,8 @@ int main(int argc, char **argv) {
+@@ -88,7 +173,9 @@ int main(int argc, char **argv) {
    radio.set_diversity(diversity);
    radio.set_gain(gain);
    radio.set_watch_rate(watch_rate);
+-  radio.set_strips(strips);
 +  if (const char *r = std::getenv("KP_RATE")) radio.set_watch_rate(std::atoi(r));  // 2 = 20 MS/s, 3 = 10, 4 = 5
 +  if (std::getenv("KP_COMB")) radio.set_comb(true);
-   radio.set_strips(strips);
++  radio.set_strips(strips && !std::getenv("KP_SMALL"));  // (a small picture is not made of strips)
    radio.set_blind_spot_repair(undc);
    if (rec_secs > 0) radio.record(rec_secs, rec_prefix);
+   if (mode == "scan") radio.scan();
 diff --git a/third_party/wifi-sdr/src/recording.cpp b/third_party/wifi-sdr/src/recording.cpp
 index f4fb53a..b45d5a5 100644
 --- a/third_party/wifi-sdr/src/recording.cpp

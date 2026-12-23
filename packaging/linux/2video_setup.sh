@@ -58,7 +58,7 @@ kp_current() { [ ! -f "$MARK" ] || [ "$(cat "$MARK")" = "$(built_from)" ]; }   #
 
 check() {   # what is ready; 0 = everything
     ok=0
-    if kp_ready && ! kp_current; then echo "  OLD      kp_live was built for an older uavmap (at 5 MS/s: no picture). Build it again: sh $0"; ok=1
+    if kp_ready && ! kp_current; then echo "  OLD      kp_live was built for an older uavmap (it takes more of the processor than it has to). Build it again: sh $0"; ok=1
     elif kp_ready; then echo "  OK       kp_live: $KP"
     elif [ -x "$KP" ]; then echo "  MISSING  $KP is there, but without uavmap's settings (quality, black and white...)"; ok=1
     else echo "  MISSING  kp_live ($KP)"; ok=1; fi

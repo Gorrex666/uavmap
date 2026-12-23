@@ -262,6 +262,37 @@ class VideoStreamTest(unittest.TestCase):
         self.assertEqual(video_feed.HEADER.unpack(head)[1:4], (32, 24, 1))
         self.assertEqual(len(pixels), 32 * 24)
 
+    def test_a_kp_live_that_sends_the_page_s_dots_only(self):
+        # one built since 0.602 (KP_SMALL, KP_BYTES), one from before: the page gets the same pictures
+        for colour, size in ((False, "half"), (True, "half"), (False, "full"), (True, "full")):
+            got = []
+            for small in (True, False):
+                with patch.object(video_feed, "makes_small", lambda prog: small):
+                    v = self.run_fake(colour=colour, page_size=size)
+                    shape = {}
+                    for _, head, pixels in self.frames(v, 4):
+                        w, h, n = video_feed.HEADER.unpack(head)[1:4]
+                        self.assertEqual(len(pixels), w * h * n)
+                        shape = (w, h, n)
+                        rows = {bytes(pixels[y * w * n:(y + 1) * w * n]) for y in range(h)}
+                    got.append((shape, rows))   # the rows there are (the picture moves)
+                    v.stop(wait=True)
+            self.assertEqual(got[0][0], got[1][0], (colour, size))
+            self.assertEqual(got[0][1], got[1][1], (colour, size))
+
+    def test_what_an_older_kp_live_is_asked(self):
+        with tempfile.TemporaryDirectory() as d:
+            prog = Path(d) / "kp_live"
+            for text, small in ((b"\x7fELF KP_FRAME_H", False), (b"\x7fELF KP_FRAME_H KP_SMALL KP_BYTES!", True)):
+                prog.write_bytes(text)
+                env = video_feed.command(values(program=str(prog)))[1]
+                self.assertEqual(("KP_SMALL" in env, "KP_BYTES" in env), (small, small))
+                self.assertEqual(env["KP_GROUP"], "4")
+            env = video_feed.command(values(program=str(prog), colour=True, page_size="full"))[1]
+            self.assertFalse("KP_SMALL" in env or "KP_BYTES" in env)
+            env = video_feed.command(values(program=str(prog), colour=True))[1]
+            self.assertTrue("KP_SMALL" in env and "KP_BYTES" not in env)
+
     def test_shrink(self):
         import numpy as np
         a = np.random.default_rng(1).integers(0, 255, (7, 5, 4), np.uint8)   # odd sizes too

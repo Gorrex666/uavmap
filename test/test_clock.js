@@ -13,16 +13,17 @@ function part(start, end) {
   return src.slice(a, b);
 }
 function page() {
-  const clock = { wall: 1.8e12, up: 5000 }, timers = [], ran = [];
+  const clock = { wall: 1.8e12, up: 5000 }, timers = [], ran = []; let ids = 0;
   const p = vm.createContext({ performance: { now: () => clock.up }, Date: { now: () => clock.wall }, window: {}, document: {},
-    setTimeout: (fn, ms) => { timers.push({ fn, at: clock.up + ms }); return timers.length; },
+    setTimeout: (fn, ms) => { timers.push({ fn, at: clock.up + ms, id: ++ids }); return ids; }, clearTimeout: id => { const i = timers.findIndex(t => t.id === id); if (i >= 0) timers.splice(i, 1); },
+    requestAnimationFrame: fn => p.setTimeout(fn, 16), cancelAnimationFrame: id => p.clearTimeout(id), tpanel: { update: () => ran.push('panel') }, uav: null, located: null,
     liveUav: () => ran.push('uav'), liveMap: () => ran.push('map'), liveNext: () => ran.push('next') });
   vm.runInContext(read('panel.js') + ';const TelemetryPanel = window.TelemetryPanel;' + "const STALE_S = 10;"
     + part('const SRC_NAME', '// bearing of the route at a sample') + part('const liveParts', 'const feed = new EventSource')
-    + 'Object.assign(globalThis, { problem, liveSoon, stamp: TelemetryPanel.stamp });', p);
+    + 'Object.assign(globalThis, { problem, ask() { liveAsk(); liveSoon(); }, stamp: TelemetryPanel.stamp });', p);
   p.pass = (ms, wall = ms) => {
     clock.up += ms; clock.wall += wall;
-    for (const t of timers.splice(0)) if (t.at <= clock.up) t.fn(); else timers.push(t);
+    for (const t of [...timers]) if (t.at <= clock.up && timers.includes(t)) { timers.splice(timers.indexOf(t), 1); t.fn(); }
   };
   return Object.assign(p, { ran });
 }
@@ -30,11 +31,11 @@ const message = (pos_age, more) => ({ source: 'udp', connected: true, lat: -34.6
 
 test('the map goes on after the clock is set back an hour', () => {
   const p = page();
-  p.liveSoon(); p.pass(5);
-  assert.deepEqual(p.ran.splice(0).sort(), ['map', 'next', 'uav']);
+  p.ask(); p.pass(20);
+  assert.deepEqual(p.ran.splice(0).sort(), ['map', 'next', 'panel', 'uav']);
   p.pass(200, -3600000);
-  p.liveSoon(); p.pass(150);
-  assert.deepEqual(p.ran.splice(0).sort(), ['map', 'next', 'uav']);
+  p.ask(); p.pass(150);
+  assert.deepEqual(p.ran.splice(0).sort(), ['map', 'next', 'panel', 'uav']);
 });
 
 test('an old position is STALE, whatever the clock does', () => {

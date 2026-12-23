@@ -475,6 +475,17 @@ The page follows the radio by itself: faster telemetry, faster page. Limits for 
 slow computer: hud_max_rate, waypoint_max_rate, map_max_rate in [telemetry], and
 [map] uav_icon_rate.
 
+Slow computer: most of the work in flight is the browser putting the page on the
+screen, not uavmap. So:
+  - Use Chrome or Chromium. In flight it needed a third less processor than Firefox
+    (measured without a graphics card).
+  - Let the browser use the graphics chip. Chrome: chrome://gpu, "Compositing" says
+    "Hardware accelerated". Firefox: about:support, "Compositing" says WebRender,
+    without "(Software)".
+  - Fold what you do not look at (flight panel, graph). A smaller window is less work.
+  - FPV video: in its own window, not in the flight panel. In the panel the browser puts
+    the whole page together again for every picture (Firefox: almost twice the work).
+
 STALE = no new position for 10 s. Under 4 satellites the app says there is no fix.
 
 
@@ -546,6 +557,9 @@ with kp_live.exe):
   - The button shows when kp_live is found: [video] kepyur_folder (~/kepyur) and
     program (build/desktop/kp_live). The app switches the card to USB 3 first if it
     came up on USB 2 (switch_usb3). kp_live's messages: logs/kp_live.log.
+  - kp_live draws only the pictures and dots that are shown (Receiver FPS, half
+    size), since 0.602. One built before still works, with half as much work again:
+    1install.sh builds it again by itself.
   - Linux: sh packaging/linux/2video_setup.sh builds kp_live in ~/kepyur and gives
     you the card (see 1). For TP-Link Archer T4U v3, T3U, T3U Plus and other
     RTL8812BU cards. The card then works only for video, until "undo".

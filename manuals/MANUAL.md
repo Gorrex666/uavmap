@@ -149,7 +149,7 @@ works as the 5.8 GHz receiver. Nothing is sent to the drone.
 | <img src="img/video-panel.png" width="300" alt="Telemetry panel with the video"> | <img src="img/video-settings.png" width="330" alt="Video receiver settings"> |
 | Speed, altitude and the climb bar stay on the picture | **Save and restart** uses the changes at once |
 
-Slow computer: **Quality** 10 MS/s, **Colour** off, **Fast decoder** on, **Level fix** off, **Receiver FPS** 25, **Panel FPS limit** 12. MS/s = million samples a second: more is sharper and uses more CPU.
+Slow computer: **Quality** 10 MS/s, **Colour** off, **Fast decoder** on, **Level fix** off, **Receiver FPS** 25, **Panel FPS limit** 12. MS/s = million samples a second: more is sharper and uses more CPU. Chrome or Chromium is lighter than Firefox.
 Hover over a setting to see what it does. Receiver FPS = what kp_live sends to uavmap; Panel FPS limit = what the panel draws, at most.
 
 ## Replay a flight

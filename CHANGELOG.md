@@ -8,6 +8,7 @@ Made on 16 Dec 2026 from the git tags, commits and release notes of this reposit
 
 | Version | Date | Main change |
 |---|---|---|
+| 0.602 | not released yet | Map in flight and FPV video need less of a slow computer |
 | **0.601** | 22 Dec, 23 Dec | City map, building import and waypoint edits faster, 10 bugs fixed, video window can be maximized |
 | 0.600 | 19 Dec, 21 Dec | Clearer left panel, HUD resizes either way, session log, Linux video setup, video signal bar, install as app; starts without Earth Engine |
 | 0.599 | 18 Dec | Tidier program folder, one launcher, manuals rewritten |
@@ -62,6 +63,24 @@ Made on 16 Dec 2026 from the git tags, commits and release notes of this reposit
 ---
 
 ## December 14 to 22: speed, fixes, mission making
+
+### 0.602 (not released yet)
+
+For the notebook in the field: the same map, panels and video, for less work. Measured on a computer without a graphics card, in ms of processor a second.
+
+| | 0.601 | 0.602 |
+|---|---|---|
+| Map and flight panel in flight, Chrome | 288 | 218 |
+| Dragging the map, Chrome | 989 | 827 |
+| Zooming, Chrome | 1147 | 884 |
+| Video: receiver (kp_live, 10 MS/s, black and white) | 340 | 210 |
+| Video: uavmap | 42 | 13 |
+| Video: the window in the browser (Firefox) | 190 | 158 |
+
+- In flight every message from the radio is one redraw of the page. Before, the panel, the drone, the graph and the card came apart: two or three.
+- The flight display has the dots it takes on the screen, not four times as many. The building squares are plain pictures.
+- Video: kp_live draws only the pictures and dots that are shown, and its parts wake each other less often (1 ms more delay). The pictures are the same to the last bit. Linux: `1install.sh` builds kp_live again by itself; without that the video works as before.
+- Chrome or Chromium is lighter than Firefox: a third less in flight.
 
 ### 0.601 (22 Dec 2026, PRs #139 to #143)
 
