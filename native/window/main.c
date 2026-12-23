@@ -298,7 +298,7 @@ static double steps_do(void) {   // -> when to go on
 int main(int argc, char **argv) {
   const char *stamp = STAMP;
   bool look = false;
-  if (argc > 1 && !strcmp(argv[1], "--numbers")) { if (argc > 9) PORT = atoi(argv[9]); return argc < 9 ? 2 : numbers_main(argv + 2); }
+  if (argc > 1 && !strcmp(argv[1], "--numbers")) { if (argc > 9) PORT = atoi(argv[9]); net_start(); return argc < 9 ? 2 : numbers_main(argv + 2); }
   for (int i = 1; i < argc; i++) {
     if (!strcmp(argv[i], "--port") && i + 1 < argc) PORT = atoi(argv[++i]);
     else if (!strcmp(argv[i], "--steps") && i + 1 < argc) steps_read(argv[++i]);
