@@ -85,9 +85,10 @@ body.light .tp .lq .snr{color:#424242}
 .vw .off::before{content:'No video receiver here (config.ini [video], see the manual: FPV video)'}
 .vw.vidavail .off::before{content:'Video off. Press the camera button (top right) to start the receiver.'}
 .vw .vmsg{display:none;position:absolute;left:10px;bottom:10px;font-size:12px;color:#fff;background:rgba(0,0,0,.7);padding:3px 8px;border-radius:4px}
-.vw .vid{position:absolute;top:8px;right:8px;display:inline-flex;align-items:center;justify-content:center;width:32px;height:28px;padding:0;
+.vw .vid,.vw .vmax{position:absolute;top:8px;right:8px;display:inline-flex;align-items:center;justify-content:center;width:32px;height:28px;padding:0;
  background:rgba(58,58,58,.8);color:#fff;border:1px solid #555;border-radius:5px;cursor:pointer}
 .vw .vid.on{background:#e67e00;border-color:#ffa000}
+.vw .vmax{right:46px} .vw .vmax[hidden]{display:none}   /* maximize: only in the window on top (panel.js maximize()) */
 /* the receiver's signal bar (panel.js signalLevel()): over the top of the picture, no background, a thin dark edge,
    ending before the camera button. An installed app (Window Controls Overlay) gets a plain title strip to drag the window by */
 .vw .vtitle{display:none}
@@ -102,4 +103,5 @@ body.light .tp .lq .snr{color:#424242}
 .vw .vst{position:absolute;left:5px;top:5px;background:rgba(0,0,0,.31);color:#eee;font:8.6px/1.45 monospace;padding:4px 7px;
  border-radius:3px;white-space:pre;z-index:2}
 .vw.sig .vst{top:18px}
+.vw.sig.canmax .vsig{right:86px}
 .vw .vst .mut{color:#999}

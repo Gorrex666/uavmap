@@ -513,7 +513,12 @@ with kp_live.exe):
     window: the picture as big as the window, nothing over it, its own camera
     button in the corner. In Chrome and Edge it stays on top of every other window,
     also when you click uavmap (Picture-in-Picture); other browsers open an ordinary
-    window (/video). It does not start the receiver by itself; closing it does not
+    window (/video). The browser keeps the window on top under about 80 % of the screen
+    and draws its frame itself, so its maximize button (the square, beside the camera
+    button) moves the video to an ordinary window as big as the screen: that one has the
+    system's own maximize button beside its X, but does not stay on top. To have it on
+    top again, close it and open the video window from the panel.
+    The video window does not start the receiver by itself; closing it does not
     stop it. One picture at a time: while it is open (and not minimised), the
     flight panels (also the one in its own window) show no video. The same button,
     orange while the window is open, closes it; the video goes back to the panels.
