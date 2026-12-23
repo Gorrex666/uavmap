@@ -1,0 +1,325 @@
+"""The standalone window: uavmap's side of it (lib/window_app.py) and the program itself (native/window).
+
+- its numbers are the page's own (static/app.js, through test/window_page.js; needs node);
+- it is started with a made-up flight and goes through its menus, map and video, without a screen when there is none.
+Both need the program for this system: in the repository for Linux, else native/window/build.py makes it."""
+import json
+import os
+import re
+import shutil
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+import urllib.request
+import zlib
+from pathlib import Path
+from unittest.mock import patch
+
+import libpath
+import window_app
+
+ROOT = libpath.ROOT
+PROGRAM = window_app.program()
+
+
+class ViewTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.file = Path(tmp.name) / "view.json"
+        self.view = window_app.View(self.file)
+
+    def test_kept_and_counted(self):
+        rev = self.view.set({"margin": 25, "mission": {"mission": "<mission/>", "mission_no": 2}})
+        self.assertGreater(rev, 1)
+        self.assertEqual(self.view.set({"margin": 25}), rev)             # nothing new
+        self.assertEqual(self.view.set({"window": {"zoom": 14}}), rev)   # the window's own place: nobody else's business
+        self.assertGreater(self.view.set({"home_alt": None, "target": {"lat": 1, "lon": 2}}), rev)
+        again = window_app.View(self.file)
+        self.assertEqual(again.data["mission"]["mission_no"], 2)
+        self.assertEqual(again.data["window"], {"zoom": 14})
+        self.assertIsNone(again.data["home_alt"])
+
+    def test_wrong_values(self):
+        for bad in ({"margin": "9"}, {"margin": True}, {"other": 1}, {"mission": {"text": ""}}, [], {"target": 5}):
+            with self.assertRaises(ValueError):
+                self.view.set(bad)
+        self.file.write_text('{"margin": "x", "radio": 1, "mission": []}', encoding="utf-8")
+        self.assertEqual(window_app.View(self.file).data, {"radio": 1})
+        self.file.write_text("[1]", encoding="utf-8")
+        self.assertEqual(window_app.View(self.file).data, {})
+
+    def test_the_window_gets_it_once(self):
+        with patch.object(window_app, "VIEW", self.view):
+            rev = self.view.set({"margin": 5})
+            self.assertEqual(window_app.answer(-1, {"version": "x"}), {"version": "x", "rev": rev, "view": {"margin": 5}})
+            self.assertNotIn("view", window_app.answer(rev, {}))
+
+
+class Answer:
+    def __init__(self, body):
+        self.body = body
+
+    def read(self, n=-1):
+        return self.body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        pass
+
+
+class SquaresTest(unittest.TestCase):
+    PNG = b"\x89PNG\r\n\x1a\n picture"
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.squares = window_app.Squares("streets", 60, Path(tmp.name))
+
+    def test_kept_for_offline(self):
+        asked = []
+        with patch.object(window_app.urllib.request, "urlopen", lambda r, timeout: asked.append(r) or Answer(self.PNG)):
+            self.assertEqual(self.squares.get(14, 5, 6, window_app.STREETS), self.PNG)
+        self.assertEqual(asked[0].full_url, "https://tile.openstreetmap.org/14/5/6.png")
+        self.assertRegex(asked[0].get_header("User-agent"), r"^uavmap/[\d.]+$")   # nothing about the user
+        with patch.object(window_app.urllib.request, "urlopen", side_effect=OSError("no internet")) as gone:
+            self.assertEqual(self.squares.get(14, 5, 6, window_app.STREETS), self.PNG)
+            f = self.squares.folder / "14" / "5" / "6.png"
+            os.utime(f, (time.time() + 3600,) * 2)   # kept before the clock was set back
+            self.assertEqual(self.squares.get(14, 5, 6, window_app.STREETS), self.PNG)
+            self.assertEqual(gone.call_count, 0)
+            # an old one: asked again, and used without an answer
+            os.utime(f, (time.time() - 90 * 86400,) * 2)
+            self.assertEqual(self.squares.get(14, 5, 6, window_app.STREETS), self.PNG)
+            for _ in range(3):
+                with self.assertRaises(OSError):
+                    self.squares.get(14, 7, 7, window_app.STREETS)
+            self.assertEqual(gone.call_count, 2)   # each once, not at every question
+
+    def test_only_pictures(self):
+        with patch.object(window_app.urllib.request, "urlopen", lambda r, timeout: Answer(b"<html>sign in to this WiFi")):
+            with self.assertRaises(OSError):
+                self.squares.get(3, 1, 1, window_app.STREETS)
+        self.assertEqual(list(self.squares.folder.glob("*/*/*")), [])
+
+    def test_not_more_than_the_limit(self):
+        for i in range(10):
+            f = self.squares.folder / "9" / "1" / f"{i}.png"
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_bytes(b"x" * 100)
+            os.utime(f, (1e9 + i, 1e9 + i))
+        self.squares.LIMIT = 450
+        self.squares.tidy()
+        self.assertEqual(sorted(f.name for f in self.squares.folder.glob("*/*/*")), ["6.png", "7.png", "8.png", "9.png"])
+
+
+class EndTest(unittest.TestCase):
+    """uavmap ends when its window is closed, unless a page or another window is still open."""
+    def setUp(self):
+        p = patch.multiple(window_app, WAIT_S=0.5, CONNECTED=[0], ASKED=[0.0])
+        p.start()
+        self.addCleanup(p.stop)
+
+    def run_window(self, code="print('window: hello')"):
+        p = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        began = time.monotonic()
+        with patch("builtins.print") as say:
+            open_ = window_app.run(1, p)
+        return open_, time.monotonic() - began, [str(c.args[0]) for c in say.call_args_list]
+
+    def test_closed(self):
+        open_, _, said = self.run_window()
+        self.assertTrue(open_)
+        self.assertIn("window: hello", said)
+
+    def test_could_not_be_shown(self):
+        open_, _, said = self.run_window("print('window: no screen'); raise SystemExit(2)")
+        self.assertFalse(open_)
+        self.assertIn("window: no screen", said)
+
+    def test_a_page_is_open(self):
+        window_app.connected(True)
+        threading.Timer(1.5, window_app.connected, (False,)).start()
+        open_, took, said = self.run_window()
+        self.assertTrue(open_)
+        self.assertGreater(took, 1.5)
+        self.assertEqual(sum("uavmap goes on" in s for s in said), 1)
+
+
+def shapes_of(text):
+    """The silhouettes of adsb_icons.js / adsb.js in the short form of native/window/aircraft.c."""
+    out = {}
+    for name, body in re.findall(r"(\w+): `(.*?)`", re.sub(r"(?m)^\s*//.*$", "", text), re.S):
+        parts = []
+        for kind, rest in re.findall(r"<(path|rect|circle)\b(.*?)/>", body, re.S):
+            a = dict(re.findall(r'([\w-]+)="(.*?)"', rest, re.S))
+            thin, at = a.get("class") == "line", lambda *k: " ".join(a.get(x, "0") for x in k)
+            if kind == "path":
+                parts.append(("L " if thin else "P ") + re.sub(r"\s+", " ", a["d"]).strip())
+            elif kind == "rect":
+                parts.append(("S " if thin else "D " if "fill" in a else "R ") + at("x", "y", "width", "height", "rx"))
+            else:
+                parts.append("C " + at("cx", "cy", "r"))
+        out[name] = "|".join(parts)
+    return out
+
+
+@unittest.skipUnless(window_app.SOURCES.is_dir(), "without the sources of the window")
+class SourcesTest(unittest.TestCase):
+    def test_aircraft_look_as_on_the_page(self):
+        page = shapes_of((ROOT / "static/adsb_icons.js").read_text(encoding="utf-8"))
+        page.update(shapes_of((ROOT / "static/adsb.js").read_text(encoding="utf-8").split("const SYMBOLS")[1].split("function bool")[0]))
+        here = dict(re.findall(r'^  \{"(\w+)", "([^"]+)"\},$', (window_app.SOURCES / "aircraft.c").read_text(encoding="utf-8"), re.M))
+        self.assertEqual(here, page)
+
+    @unittest.skipUnless(sys.platform.startswith("linux") and os.uname().machine == "x86_64", "the one in the repository is for 64-bit Linux")
+    def test_the_program_in_the_repository_is_made_from_these_sources(self):
+        self.assertIsNotNone(PROGRAM, "python3 native/window/build.py linux-x86_64, and commit the program")
+        said = subprocess.run([PROGRAM, "--version"], stdout=subprocess.PIPE, text=True, timeout=20).stdout
+        self.assertEqual(said.strip(), f"built-from-{window_app.stamp()}")
+
+
+def city(folder):
+    """Some made-up buildings along the demo flight's route."""
+    feats = []
+    for i in range(60):
+        for j in range(45):
+            x, y, h = -58.4175 + i * .00025, -34.5735 + j * .00022, (6, 9, 12, 15, 48, 9, 21)[(i * 7 + j * 3) % 7]
+            if (i + j) % 5:
+                ring = [[x + a, y + b] for a, b in ((0, 0), (.00016, .00003), (.00013, .00014), (-.00003, .00011), (0, 0))]
+                feats.append({"type": "Feature", "properties": {"height": h}, "geometry": {"type": "Polygon", "coordinates": [ring]}})
+    f = folder / "city.geojson"
+    f.write_text(json.dumps({"type": "FeatureCollection", "features": feats}), encoding="utf-8")
+    env = {**os.environ, "UAVMAP_DATA": str(folder)}
+    subprocess.run([sys.executable, ROOT / "lib/build_city.py", f, "--source", "Example city"], env=env, check=True,
+                   stdout=subprocess.DEVNULL, timeout=120)
+
+
+def colours(f):
+    """How many colours a BMP of the window has, and its size."""
+    b = f.read_bytes()
+    at, w, h, bits = struct.unpack_from("<I", b, 10)[0], *struct.unpack_from("<ii", b, 18), struct.unpack_from("<H", b, 28)[0]
+    n = bits // 8
+    return len({b[i:i + 3] for i in range(at, len(b) - n, n * 7)}), (w, abs(h)), zlib.crc32(b)
+
+
+@unittest.skipUnless(PROGRAM, "no window for this system (native/window/build.py)")
+class ProgramTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True) if sys.version_info >= (3, 10) else tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.tmp.cleanup)
+        cls.folder = Path(cls.tmp.name)
+        city(cls.folder)
+        video = f"[video]\nenabled = yes\nprogram = {ROOT / 'test' / 'fake_video.py'}\nstats = yes\n" if not window_app.WINDOWS else ""
+        (cls.folder / "config.ini").write_text("[adsb]\nenabled = no\n" + video, encoding="utf-8")
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            cls.port = s.getsockname()[1]
+        cls.app = subprocess.Popen([sys.executable, ROOT / "app.py", "--fake-obstacles", "--port", str(cls.port)],
+                                   env={**os.environ, "UAVMAP_DATA": cls.tmp.name}, stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
+        cls.addClassCleanup(cls.stop)
+        for _ in range(120):
+            if window_app.running(cls.port):
+                return
+            time.sleep(0.25)
+        raise RuntimeError("uavmap did not start")
+
+    @classmethod
+    def stop(cls):
+        cls.app.terminate()
+        cls.app.wait(20)
+
+    def post(self, path, body):
+        r = urllib.request.Request(f"http://127.0.0.1:{self.port}{path}", json.dumps(body).encode(), {"Content-Type": "application/json"})
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(r, timeout=60) as a:
+            return a.read()
+
+    @unittest.skipUnless(shutil.which("node"), "needs node")
+    def test_numbers_are_the_pages(self):
+        for name in ("demo/demo_flight.mission", "test/close_waypoints.mission"):
+            body = {"mission": (ROOT / name).read_text(encoding="utf-8"), "preset": "AUTO", "mission_no": 1}
+            check, los = self.folder / "a.check", self.folder / "a.los"
+            check.write_bytes(self.post("/api/analyze", body))
+            los.write_bytes(self.post("/api/los", {**body, "alt_mode": "auto", "home_alt": None, "home_ground": None, "page": "test"}))
+            for choice in (("city", 0, 10, "-", "auto"), ("ob", 1, 25, 31.5, "auto"), ("max", 2, 0, "-", "asl")):
+                with self.subTest(mission=name, choice=choice):
+                    words = [str(w) for w in (check, los, *choice, self.port)]
+                    page = subprocess.run(["node", ROOT / "test/window_page.js", *words], stdout=subprocess.PIPE, timeout=120, check=True)
+                    here = subprocess.run([PROGRAM, "--numbers", *words], stdout=subprocess.PIPE, timeout=60, check=True)
+                    page, here = json.loads(page.stdout), json.loads(here.stdout)
+                    self.assertGreater(len(page["clr"]), 100)
+                    for key, want in page.items():
+                        got, near = here[key], 0.01 if key == "bars" else 1e-5   # bars: 4 byte numbers, only drawn
+                        a, b = (want, got) if isinstance(want, list) else ([want], [got])
+                        self.assertEqual(len(a), len(b), key)
+                        for i, (x, y) in enumerate(zip(a, b)):
+                            if x != y:
+                                self.assertTrue(isinstance(x, (int, float)) and isinstance(y, (int, float)) and abs(x - y) <= near, f"{key}[{i}]: page {x}, window {y}")
+
+    def screen(self):
+        """A screen for the window: Xvfb where there is one, else SDL's own that shows nothing."""
+        env = dict(os.environ)
+        if window_app.WINDOWS:
+            return env
+        env.pop("WAYLAND_DISPLAY", None)
+        if shutil.which("Xvfb"):
+            r, w = os.pipe()
+            x = subprocess.Popen(["Xvfb", "-displayfd", str(w), "-screen", "0", "1400x900x24", "-nolisten", "tcp"], pass_fds=(w,), stderr=subprocess.DEVNULL)
+            self.addCleanup(lambda: (x.terminate(), x.wait(10)))
+            os.close(w)
+            with os.fdopen(r) as said:
+                env["DISPLAY"] = ":" + said.readline().strip()
+        else:
+            env["SDL_VIDEODRIVER"] = "dummy"
+        return env
+
+    def steps(self, text, env):
+        f = self.folder / "steps.txt"
+        f.write_text(text, encoding="utf-8")
+        r = subprocess.run([PROGRAM, "--port", str(self.port), "--steps", f], cwd=self.folder, env=env, stdout=subprocess.PIPE,
+                           stderr=subprocess.STDOUT, text=True, timeout=90)
+        self.assertEqual(r.returncode, 0, r.stdout[-3000:])
+        self.assertEqual(r.stdout, "")   # it says nothing when all is well
+
+    def test_a_flight(self):
+        env = self.screen()
+        self.post("/api/demo_flight", {})
+        time.sleep(1)
+        self.post("/api/replay", {"action": "seek", "value": 60})
+        menus = "\n".join(f"act 1 {i}\nwait .1\nkey Escape" for i in (1, 2, 3, 4))
+        self.steps(f"""size 1280 800\nwait 3\nshot flight.bmp\nwait .5\nshot later.bmp\n{menus}
+drag 500 300 300 200\nwheel 1 400 300\nwheel -1 400 300\nmove 400 600\nmove 420 640\nclick 420 640\nclick 500 300 3\nkey Escape
+act 3 0\nwait .3\nshot light.bmp\nact 3 0\nkey F11\nwait .3\nkey F11\nsize 700 420\nwait .3\nsize 1280 800\nkey F\nkey C\nkey Space\nwait .3\nquit\n""", env)
+        flight, later, light = (colours(self.folder / f"{n}.bmp") for n in ("flight", "later", "light"))
+        self.assertEqual(flight[1], (1280, 800))
+        self.assertGreater(flight[0], 200)
+        self.assertGreater(light[0], 200)
+        self.assertNotEqual(flight[2], later[2])   # it flies
+        view = json.loads((self.folder / "view.json").read_text(encoding="utf-8"))
+        self.assertIn("<mission", view["mission"]["mission"])   # the recording's own, kept for the next start
+        self.assertEqual(view["window"]["light"], 0)
+
+    @unittest.skipIf(window_app.WINDOWS, "the made-up video is a Python file")
+    def test_video(self):
+        env = self.screen()
+        self.post("/api/video", {"on": True})
+        self.addCleanup(self.post, "/api/video", {"on": False})
+        act = re.search(r"enum \{ (A_NONE.*?) \};", (window_app.SOURCES / "ui.h").read_text(encoding="utf-8"), re.S)[1]
+        act = {n.strip(): i for i, n in enumerate(act.split(","))}
+        self.steps(f"size 1280 800\nwait 2.5\nshot panel.bmp\nact {act['A_VIDEO_WINDOW']} 0\nwait 1\nvideo own.bmp\nshot without.bmp\nact {act['A_VIDEO_WINDOW']} 0\nwait .5\nquit\n", env)
+        panel, own, without = (colours(self.folder / f"{n}.bmp") for n in ("panel", "own", "without"))
+        self.assertEqual(own[1], (640, 512))
+        self.assertGreater(own[0], 5)
+        self.assertNotEqual(panel[2], without[2])   # one picture at a time: the panel has none meanwhile
+
+
+if __name__ == "__main__":
+    unittest.main()

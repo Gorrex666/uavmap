@@ -1,13 +1,14 @@
 # uavmap: notes for Claude
 
-Local web app (Python standard-library HTTP server + plain JS/Leaflet page) for INAV
+Local web app (Python standard-library HTTP server + plain JS/Leaflet page; since 0.602 also a standalone version with
+its own window for flying, in C: the user wants both, for each system, in every release) for INAV
 aircraft: checks a `.mission` route against buildings and ground heights, and shows
 live CRSF telemetry straight from an EdgeTX/ELRS radio. Made for Buenos Aires.
 User docs: README.md (GitHub page: short, essentials only, the user's choice, stays at the top); all manuals and text docs
 in `manuals/` (the user's choice): MANUAL.md (the manual, for people who
 don't like to read: pictures, small tables, few words; keep it that way), DETAILS.txt (everything, was README.txt:
 new details go here), FIELD_INSTALL.txt, EARTH_ENGINE.md, BUILDING_DATA.md, ADAPTIVE_RAYS.md, v0.5/ (the 0.5 plan and prototypes). Pictures in manuals/img: the app with made-up buildings and test/fake_flight.py, made by
-`test/manual_pictures/` (`make_city.py`, then `pics.js`; how: at their top); take them again when the screen changes.
+`test/manual_pictures/` (`make_city.py`, then `pics.js` and `window_pic.py`; how: at their top); take them again when the screen changes.
 
 ## Run and test
 
@@ -28,6 +29,9 @@ new details go here), FIELD_INSTALL.txt, EARTH_ENGINE.md, BUILDING_DATA.md, ADAP
   test/test_ee_start.py.
 - Fake radio over WiFi: start the app with source "Radio over WiFi (UDP)", load
   `test/dummy_mission.mission`, then `python3 test/fake_flight.py`.
+- Standalone version: `./run.sh --window` (with `--fake-obstacles --demo` too). After every change in `native/window`:
+  `python3 native/window/build.py linux-x86_64` (needs `pip install ziglang==0.17.1`, cmake, X11 headers: at its top) and
+  commit `native/uavmap-window-linux-x86_64`: the program carries a sum of its sources, one made from others is not started.
 - Line of sight engine: `python3 lib/fast.py build` after every change of `native/fast.c` (and commit
   `native/fast-linux-x86_64-64bit.so`: the library carries a hash of its source, an old one is not used);
   `test/test_fast.py` compares it with numpy and shapely; `UAVMAP_NO_FAST=1` runs anything without it. The
@@ -58,6 +62,17 @@ All Python files except `app.py` (which starts the program and puts `lib/` on th
   Python's lock). Only SSE2, no `-ffast-math`, no FMA (processors of 2006). The struct sizes are checked at load.
   64-bit Linux: in the repository; Windows: built in the workflows (`uavmap.spec` refuses to pack without it); other
   systems: packaging/linux/1install.sh compiles it when there is a compiler.
+- `native/window/` + `window_app.py` (0.602): the standalone version, what each C file does: `native/window/README.txt`. SDL2
+  (downloaded by build.py, checked) and PlutoVG (in the repository), drawn in memory, only what changed goes to the screen, no graphics
+  card, SSE2 only. It asks app.py for everything over 127.0.0.1, like the page: `/api/window?rev=` (state and what is open, every second or
+  two), `/stream?window`, `/basemap/`, `/roofs/` (map squares from the internet, kept in `DATA/map_squares`, `Squares`), `/video/stream`.
+  Rules, numbers and looks are the page's (app.js, panel.js, adsb.js): **a change in the page's flight part goes into the C file too**, and the
+  user's choices for the page (video, HUD, mouse, route line) hold there; test/test_window.py compares the numbers (test/window_page.js
+  runs the page's) and the aircraft shapes, and flies it without a screen (`--steps FILE`). Missions are made and changed in the browser only.
+  `View` = what is open, `DATA/view.json`: the page sends it (`shareView()` in app.js, `POST /api/view`), so a mission checked in the
+  browser shows in the window, and `/#window` opens the page with what the window has (`openView()`). `app.py --window` starts the window
+  at once and ends with it (`run()`; not while a page is connected, `CONNECTED`); a second start only opens a window for the uavmap that runs;
+  no window possible: the browser (`browser_instead()`).
 - `los_profiles.py` (0.580): a line of sight result. One height per `bin_m` step, whole decimetres in 2 bytes (4 over
   3,276.7 m), `GAP` = no terrain; tables city / ob / max, the last two only for rays where they differ (`own`).
   `high` (0.601, only with the library) = the highest of every 16 steps, as `BLOCK` in app.js; without it the page looks itself.
@@ -313,7 +328,9 @@ All Python files except `app.py` (which starts the program and puts `lib/` on th
 - `paths.py`: `APP` (the app folder: app.py, static, native, demo), `LIB` (lib/: the Python files and their data) and `DATA` (everything the app writes). Never use `__file__` for data:
   the Windows build keeps data in `%LOCALAPPDATA%\uavmap`. `version.py`: the version number.
 - `packaging/windows/`: `uavmap_win.py` (entry of uavmap.exe: browser, project ID, `--sign-in`,
-  `--selftest`, building file drop), PyInstaller spec, Inno Setup script, icon. Uninstalling removes everything
+  `--selftest`, building file drop; and of uavmap-standalone.exe: no console, `STANDALONE`), PyInstaller spec (both programs in one
+  folder), Inno Setup script (`/DKind=browser|standalone`: own AppId and folder each, data shared, uninstalling one keeps it for the
+  other), icons. Uninstalling removes everything
   uavmap made (the user's choice): stops uavmap.exe, deletes `%LOCALAPPDATA%\uavmap` and `%TEMP%\uavmap-*`, the
   program folder only at the default install path. Silent uninstalls preserve the shared Earth Engine
   directory. Interactive uninstall offers to remove its credentials file. Updates keep the data.
@@ -334,7 +351,7 @@ All Python files except `app.py` (which starts the program and puts `lib/` on th
   the Windows build runs in UTF-8 mode (uavmap.spec, checked by --selftest).
 - INAV reports pitch with the opposite sign: `config.ini [horizon] invert_pitch = yes` is correct.
 - Never commit generated or personal data: see `.gitignore` (sqlite, ground npz, edges bin, city_tiles,
-  city_sources, missions, recordings, logs, config.ini, timing.json, telemetry_settings.json, project_id.txt, .venv).
+  city_sources, map_squares, view.json, missions, recordings, logs, config.ini, timing.json, telemetry_settings.json, project_id.txt, .venv; the Windows window programs).
 - The route check's saved name (`check_stem`) must not hold the home height or altitude mode: the line of sight is
   linked to it. Bump `RESULT_VERSION` when the same file gives another result.
 - Line of sight: never show a ray-less or partly checked result as "clear"; say what was not checked
@@ -351,6 +368,6 @@ All Python files except `app.py` (which starts the program and puts `lib/` on th
 
 ## Releases
 
-Update `version.py`, `packaging/release-notes.md` and `CHANGELOG.md` (every version: a line in the table, a section above the last one, and "Current version" at the top; short, what changed for the user), merge, and push one tag `vX.Y` matching the version. The Linux job and both Windows jobs (matrix: x64 = `windows-64bit`, x86 = `windows-32bit`, each built with a Python of its own bits) must pass before the publish job creates one GitHub release with three files: `uavmap-X.Y-linux.tar.gz`, `uavmap-X.Y-windows-64bit-setup.exe`, `uavmap-X.Y-windows-32bit-setup.exe`. `uavmap.iss` takes `/DArch=x64|x86`; both share the AppId, so one replaces the other, and every install first removes `{app}\_internal` where uavmap.exe already is (old libraries). Manual workflow runs build artifacts for inspection. NumPy is held at 2.3.x (build-constraints.txt; 1install.sh adds `numpy<2.4` through `PIP_CONSTRAINT` only when /proc/cpuinfo lacks sse4_2 or popcnt): 2.4+ needs x86-64-v2 and crashed on the user's pre-2009 Sony Vaio. Do not raise it without keeping old processors working. Platform differences in code go through `paths.WINDOWS`; the USB radio uses pyserial
+Update `version.py`, `packaging/release-notes.md` and `CHANGELOG.md` (every version: a line in the table, a section above the last one, and "Current version" at the top; short, what changed for the user), merge, and push one tag `vX.Y` matching the version. The Linux job and both Windows jobs (matrix: x64 = `windows-64bit`, x86 = `windows-32bit`, each built with a Python of its own bits) must pass before the publish job creates one GitHub release with six files, the browser version and the standalone one for each system (the user's choice, 0.602): `uavmap-X.Y-browser-linux.tar.gz`, `uavmap-X.Y-browser-windows-64bit-setup.exe`, `uavmap-X.Y-browser-windows-32bit-setup.exe` and the same three with `standalone` (on Linux that one has both). The `window` job builds the standalone window for all systems first. `uavmap.iss` takes `/DArch=x64|x86` and `/DKind`; both bits share the AppId, so one replaces the other, and every install first removes `{app}\_internal` where uavmap.exe already is (old libraries). Manual workflow runs build artifacts for inspection. NumPy is held at 2.3.x (build-constraints.txt; 1install.sh adds `numpy<2.4` through `PIP_CONSTRAINT` only when /proc/cpuinfo lacks sse4_2 or popcnt): 2.4+ needs x86-64-v2 and crashed on the user's pre-2009 Sony Vaio. Do not raise it without keeping old processors working. Platform differences in code go through `paths.WINDOWS`; the USB radio uses pyserial
 on Windows only.
 

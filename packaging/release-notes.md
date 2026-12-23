@@ -1,20 +1,39 @@
 # UAVMap VERSION
 
-All downloads below contain the same version.
+**Two versions of uavmap, for each system:**
 
-- **Linux Mint or Ubuntu:** extract `uavmap-VERSION-linux.tar.gz`, enter the extracted `uavmap` folder, and run `sh packaging/linux/1install.sh`.
-- **Windows 10 or 11, 64-bit (most computers):** run `uavmap-VERSION-windows-64bit-setup.exe`.
-- **Windows 10 or 11, 32-bit:** run `uavmap-VERSION-windows-32bit-setup.exe`. Not sure which one? Settings > System > About > System type.
+- **browser**: plan, check and fly in the browser, as before.
+- **standalone**: its own window for flying, about a quarter of the browser's work. For an old notebook. Planning is one click away, in the browser.
 
-Installing over an existing copy keeps your settings and saved missions. You can install the 32-bit one over the 64-bit one (or the other way round): it replaces it.
+| Your computer | Browser version | Standalone version |
+|---|---|---|
+| **Windows 10 or 11, 64-bit** (most computers) | `uavmap-VERSION-browser-windows-64bit-setup.exe` | `uavmap-VERSION-standalone-windows-64bit-setup.exe` |
+| **Windows 10 or 11, 32-bit** | `uavmap-VERSION-browser-windows-32bit-setup.exe` | `uavmap-VERSION-standalone-windows-32bit-setup.exe` |
+| **Linux Mint or Ubuntu** | `uavmap-VERSION-browser-linux.tar.gz` | `uavmap-VERSION-standalone-linux.tar.gz` (has both) |
+
+Linux: extract it, enter the `uavmap` folder and run `sh packaging/linux/1install.sh`. The standalone download gives you an icon for each version. Windows: 32 or 64-bit? Settings > System > About > System type.
+
+You can install both: they share your missions and settings. Installing over an existing copy keeps them, and the 32-bit one can replace the 64-bit one (or the other way round).
 
 The 32-bit version can use at most 2 GB of memory on 32-bit Windows (4 GB on 64-bit Windows). Use the 64-bit version when the computer can run it.
 
 ### New in VERSION
 
+- **Standalone version:** map, route with the radio signal, drone, flight panel, graph, next-waypoint card, aircraft, FPV video and recordings in a small window of its own. A mission checked in the browser shows there by itself. Same checks, same numbers.
+
+| Processor work, ms a second (computer without a graphics card) | Browser (Chrome) | Standalone |
+|---|---|---|
+| Map and flight panel in flight | 218 | 52 |
+| Dragging the map | 827 | 130 |
+
+- **The browser version is lighter too:** in flight 288 -> 218, FPV video receiver 340 -> 210. Linux: run `sh packaging/linux/1install.sh` to build the video receiver again.
+- **Street map without internet** (standalone): places it has shown before are kept.
+
+### New in 0.601
+
 The same results as 0.600, faster. Measured on one computer, with a made-up city of 806,000 buildings:
 
-| | 0.600 | VERSION |
+| | 0.600 | 0.601 |
 |---|---|---|
 | A map square of the city, far away / near | 79 / 4.4 ms | 25 / 1.9 ms |
 | Import 806,000 buildings (GeoJSON) | 19.7 s | 3.1 s |
@@ -22,12 +41,10 @@ The same results as 0.600, faster. Measured on one computer, with a made-up city
 | Join two datasets | 14 s | 5 s |
 | Move a waypoint, 155 km route (Re-check wait 0) | 1.4 s | 1.1 s |
 
-**Published again on 23 Dec, with:**
+**Since 23 Dec:**
 
 - **Maximize button in the video window:** the square under its camera button. The video goes on in an ordinary window as big as the screen; that one does not stay on top.
 - **Linux download:** `2video_setup.sh` could not build the video receiver, a file was missing.
-
-If you installed VERSION before 23 Dec, install it again.
 
 **Fixed:**
 

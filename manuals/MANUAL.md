@@ -1,6 +1,6 @@
 # uavmap manual
 
-For version 0.601. Short, with pictures. Every detail is in [DETAILS.txt](DETAILS.txt).
+For version 0.602. Short, with pictures. Every detail is in [DETAILS.txt](DETAILS.txt).
 
 > **Planning aid only, not collision avoidance.** Wires, masts, antennas, cranes, trees and new
 > buildings can be missing. Always check the route yourself.
@@ -119,6 +119,34 @@ in INAV yourself.
 |---|---|---|
 | <img src="img/card-auto.png" width="266" alt="Card in automatic"> | <img src="img/card-manual.png" width="266" alt="Card in manual"> | <img src="img/card-near.png" width="266" alt="Zoomed view near the waypoint"> |
 | Goes to the next waypoint by itself | Stays on the waypoint you chose with ◀ ▶ | Shows the drone over the waypoint, zoomed |
+
+## The standalone version: its own window for flying
+
+The same map, flight panel, graph and video, without a browser. On an old notebook it needs about a
+quarter of the work. Plan in the browser, fly with this.
+
+![The standalone window with a drone in flight](img/window.png)
+
+| Number | What it is |
+|---|---|
+| **1** | **Mission**: open a file, or one that was checked before |
+| **2** | **Telemetry**: your radio (USB or WiFi), a recording, the demo flight |
+| **3** | **Settings**: margin, radio, buildings, home, what is shown, size of everything |
+| **4** | **Plan in browser**: opens the page. A mission checked there shows here by itself |
+| **5** | The result (click it: details), and the state of the telemetry |
+| **6** | Next waypoint, as in the browser |
+| **7** | Flight panel. The camera buttons (when there is a receiver) are in its top bar |
+| **8** | Your route from the side |
+| **9** | Aircraft on or off, light or dark |
+
+| Start it | |
+|---|---|
+| Linux | The **uavmap standalone** icon, or `./run.sh --window` in the app folder |
+| Windows | Start menu > **uavmap standalone** (its own setup file: `...-standalone-windows-...`) |
+
+- Mouse: as in the browser (drag, right click = menu, middle click = target). To change waypoints: **4**.
+- Keys: **F** whole mission, **C** to the drone, **+ -** zoom, **Space** play or pause a recording, **F11** full screen.
+- Close the window: uavmap stops too (not while its page is open in the browser).
 
 ## FPV video
 

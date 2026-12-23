@@ -1,5 +1,6 @@
 # Push v<version> to build and test Linux and Windows (64-bit and 32-bit), then publish the
-# three files together in one release. Manual runs build artifacts for inspection.
+# six files together in one release: the browser version and the standalone version (its own window)
+# for each system. Manual runs build artifacts for inspection.
 name: release
 
 on:
@@ -11,6 +12,34 @@ permissions:
   contents: read
 
 jobs:
+  window:
+    # The standalone version's window (native/window) is built here for every system; its Linux program is also in
+    # the repository (the tests check that it was made from these sources).
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/uavmap-window
+            ~/.cache/zig
+          key: window-${{ hashFiles('native/window/build.py') }}
+      - name: Build
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q cmake libx11-dev libxext-dev libxcursor-dev libxi-dev libxrandr-dev libxfixes-dev libxss-dev
+          pip install -q ziglang==0.17.1
+          python native/window/build.py linux-x86_64 windows-64bit windows-32bit
+          native/uavmap-window-linux-x86_64 --version
+      - uses: actions/upload-artifact@v4
+        with:
+          name: window
+          path: native/uavmap-window-*
+
   linux:
     runs-on: ubuntu-latest
     steps:
@@ -26,12 +55,19 @@ jobs:
             echo "Tag $GITHUB_REF_NAME does not match version.py ($VER)"; exit 1
           fi
       - name: Package
+        # The standalone version is everything; the browser version is the same without the window
         run: |
-          git archive --format=tar.gz --prefix=uavmap/ -o "uavmap-$VER-linux.tar.gz" HEAD
-          tar -xzf "uavmap-$VER-linux.tar.gz" -C "$RUNNER_TEMP"
+          NOT=":!native/window :!native/uavmap-window-linux-x86_64 :!test/test_window.py :!test/window_page.js"
+          git archive --format=tar.gz --prefix=uavmap/ -o "uavmap-$VER-browser-linux.tar.gz" HEAD -- . $NOT
+          git archive --format=tar.gz --prefix=uavmap/ -o "uavmap-$VER-standalone-linux.tar.gz" HEAD
+          for kind in browser standalone; do
+            mkdir "$RUNNER_TEMP/$kind"
+            tar -xzf "uavmap-$VER-$kind-linux.tar.gz" -C "$RUNNER_TEMP/$kind"
+          done
+          test ! -e "$RUNNER_TEMP/browser/uavmap/native/window"
       - name: Smoke test packaged app (demo mode)
         run: |
-          cd "$RUNNER_TEMP/uavmap"
+          cd "$RUNNER_TEMP/browser/uavmap"
           sh "$GITHUB_WORKSPACE/packaging/linux/check-install.sh" "$PWD"
           node --test test/test_*.js
           .venv/bin/python -m py_compile *.py lib/*.py test/*.py
@@ -43,12 +79,31 @@ jobs:
           curl -fsS -o /dev/null http://127.0.0.1:8766/
           curl -fsS -o /dev/null http://127.0.0.1:8766/favicon.ico
           cat app.log
+      - name: "Smoke test of the standalone version: it opens its window and ends with it"
+        run: |
+          command -v Xvfb || { sudo apt-get update -q; sudo apt-get install -y -q xvfb; }
+          cd "$RUNNER_TEMP/standalone/uavmap"
+          sh "$GITHUB_WORKSPACE/packaging/linux/check-install.sh" "$PWD"
+          Xvfb :55 -screen 0 1400x900x24 -nolisten tcp &
+          export DISPLAY=:55
+          sleep 2
+          ./run.sh --window --fake-obstacles --demo --port 8767 > window.log 2>&1 &
+          app=$!
+          for i in $(seq 30); do curl -fs "http://127.0.0.1:8767/api/window?rev=-1" > /dev/null && break; sleep 1; done
+          sleep 5
+          cat window.log
+          pkill -TERM -f uavmap-window-linux-x86_64   # as closing it: the window must still be there
+          code=0; timeout 30 tail --pid=$app -f /dev/null; wait $app || code=$?
+          cat window.log
+          [ $code = 0 ]
+          grep -q "uavmap closed" logs/uavmap.log
       - uses: actions/upload-artifact@v4
         with:
           name: uavmap-linux
           path: uavmap-*-linux.tar.gz
 
   windows:
+    needs: window
     # 64-bit and 32-bit installers, each built with a Python of its own bits.
     strategy:
       fail-fast: false
@@ -67,6 +122,10 @@ jobs:
         shell: pwsh
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4   # the standalone version's window, for the tests and the installers
+        with:
+          name: window
+          path: native
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -97,17 +156,40 @@ jobs:
         run: |
           python -m unittest discover -s test
           if ($LASTEXITCODE -ne 0) { throw "tests failed" }
-      - name: Build uavmap.exe
+      - name: Build uavmap.exe and uavmap-standalone.exe
         run: |
           pyinstaller --noconfirm packaging/windows/uavmap.spec
           if ($LASTEXITCODE -ne 0) { throw "pyinstaller failed" }
           # the program file must be the right kind (PE machine: 0x8664 = 64-bit, 0x14c = 32-bit)
-          python -c "import struct, sys; b = open('dist/uavmap/uavmap.exe', 'rb').read(4096); m = struct.unpack_from('<H', b, struct.unpack_from('<I', b, 0x3c)[0] + 4)[0]; print(hex(m)); sys.exit(m != {'x64': 0x8664, 'x86': 0x14c}[sys.argv[1]])" $env:ARCH
-          if ($LASTEXITCODE -ne 0) { throw "uavmap.exe is not $env:BITS" }
+          foreach ($exe in "uavmap.exe", "uavmap-standalone.exe", "_internal/native/uavmap-window-$env:BITS.exe") {
+            python -c "import struct, sys; b = open('dist/uavmap/' + sys.argv[2], 'rb').read(4096); m = struct.unpack_from('<H', b, struct.unpack_from('<I', b, 0x3c)[0] + 4)[0]; print(sys.argv[2], hex(m)); sys.exit(m != {'x64': 0x8664, 'x86': 0x14c}[sys.argv[1]])" $env:ARCH $exe
+            if ($LASTEXITCODE -ne 0) { throw "$exe is not $env:BITS" }
+          }
       - name: Self-test (packaged libraries, city data, drawing)
         run: |
           .\dist\uavmap\uavmap.exe --selftest
           if ($LASTEXITCODE -ne 0) { throw "selftest failed" }
+          $p = Start-Process -FilePath .\dist\uavmap\uavmap-standalone.exe -ArgumentList "--selftest" -PassThru -Wait -RedirectStandardOutput self.log -RedirectStandardError self.err
+          Get-Content self.log, self.err
+          if ($p.ExitCode -ne 0) { throw "selftest of the standalone version failed" }
+      - name: "Smoke test of the standalone version: it opens its window and ends with it"
+        run: |
+          $env:UAVMAP_DATA = "$env:RUNNER_TEMP\standalone-data"
+          $p = Start-Process -FilePath .\dist\uavmap\uavmap-standalone.exe -ArgumentList "--fake-obstacles","--demo" -PassThru
+          $handle = $p.Handle   # kept, or its exit code is not known later
+          $ok = $false
+          for ($i = 0; $i -lt 40 -and -not $ok; $i++) {
+            Start-Sleep 1
+            try { Invoke-WebRequest "http://127.0.0.1:8766/api/window?rev=-1" -UseBasicParsing | Out-Null; $ok = $true } catch {}
+          }
+          Start-Sleep 6
+          $w = Get-Process "uavmap-window-$env:BITS" -ErrorAction SilentlyContinue
+          Get-Content "$env:UAVMAP_DATA\logs\uavmap.log"
+          if (-not $ok -or -not $w) { throw "no window (answer: $ok)" }
+          "window: '$($w.MainWindowTitle)', $([int]($w.WorkingSet64 / 1MB)) MB, processor time $($w.CPU) s"
+          if (-not $w.CloseMainWindow()) { throw "the window cannot be closed" }
+          if (-not $p.WaitForExit(30000)) { throw "uavmap did not end with its window" }
+          if ($p.ExitCode -ne 0) { throw "uavmap ended with code $($p.ExitCode)" }
       - name: Smoke test (demo mode)
         run: |
           $env:UAVMAP_DATA = "$env:RUNNER_TEMP\uavmap-data"
@@ -142,23 +224,34 @@ jobs:
           Stop-Process -Id $p.Id -Force
           Get-Content app.log
           Get-ChildItem $env:UAVMAP_DATA
-      - name: Build installer
+      - name: Build installers
         run: |
-          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=$env:VER" "/DArch=$env:ARCH" packaging\windows\uavmap.iss
-          if ($LASTEXITCODE -ne 0) { throw "ISCC failed" }
+          foreach ($kind in "browser", "standalone") {
+            & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=$env:VER" "/DArch=$env:ARCH" "/DKind=$kind" packaging\windows\uavmap.iss
+            if ($LASTEXITCODE -ne 0) { throw "ISCC failed" }
+            if (-not (Test-Path "Output\uavmap-$env:VER-$kind-windows-$env:BITS-setup.exe")) { throw "installer name" }
+          }
           Get-ChildItem Output
-          if (-not (Test-Path "Output\uavmap-$env:VER-windows-$env:BITS-setup.exe")) { throw "installer name" }
-      - name: Install test (silent)
+      - name: Install test (silent, both versions)
         run: |
-          $setup = Get-Item "Output\uavmap-$env:VER-windows-$env:BITS-setup.exe"
-          Start-Process -FilePath $setup.FullName -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/CURRENTUSER","/NORESTART" -Wait
-          $exe = "$env:LOCALAPPDATA\Programs\uavmap\uavmap.exe"
+          foreach ($kind in "browser", "standalone") {
+            $setup = Get-Item "Output\uavmap-$env:VER-$kind-windows-$env:BITS-setup.exe"
+            Start-Process -FilePath $setup.FullName -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/CURRENTUSER","/NORESTART" -Wait
+          }
+          $programs = "$env:LOCALAPPDATA\Programs"
+          $exe = "$programs\uavmap\uavmap.exe"
           if (-not (Test-Path $exe)) { throw "not installed at $exe" }
+          if (Test-Path "$programs\uavmap\uavmap-standalone.exe") { throw "the browser version holds the standalone one" }
           & $exe --selftest
           if ($LASTEXITCODE -ne 0) { throw "installed selftest failed" }
+          $exe = "$programs\uavmap-standalone\uavmap-standalone.exe"
+          if (-not (Test-Path $exe)) { throw "not installed at $exe" }
+          if (Test-Path "$programs\uavmap-standalone\uavmap.exe") { throw "the standalone version holds the browser one" }
+          $p = Start-Process -FilePath $exe -ArgumentList "--selftest" -PassThru -Wait
+          if ($p.ExitCode -ne 0) { throw "installed selftest of the standalone version failed" }
       - name: "Update test: old program libraries go, data stays"
         run: |
-          $setup = Get-Item "Output\uavmap-$env:VER-windows-$env:BITS-setup.exe"
+          $setup = Get-Item "Output\uavmap-$env:VER-browser-windows-$env:BITS-setup.exe"
           $app = "$env:LOCALAPPDATA\Programs\uavmap"
           Set-Content "$app\_internal\from_an_older_version.pyd" "x"
           Set-Content "$env:LOCALAPPDATA\uavmap\users_file.txt" "keep"
@@ -167,6 +260,15 @@ jobs:
           if (-not (Test-Path "$env:LOCALAPPDATA\uavmap\users_file.txt")) { throw "an update removed user data" }
           & "$app\uavmap.exe" --selftest
           if ($LASTEXITCODE -ne 0) { throw "selftest after update failed" }
+      - name: "Uninstalling one version keeps the data for the other"
+        run: |
+          $app = "$env:LOCALAPPDATA\Programs\uavmap-standalone"
+          Start-Process -FilePath "$app\unins000.exe" -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -Wait
+          for ($i = 0; $i -lt 90 -and (Test-Path $app); $i++) { Start-Sleep 1 }
+          Start-Sleep 3
+          if (Test-Path $app) { throw "not removed: $app" }
+          if (-not (Test-Path "$env:LOCALAPPDATA\uavmap\users_file.txt")) { throw "the data of the other version was removed" }
+          if (-not (Test-Path "$env:LOCALAPPDATA\Programs\uavmap\uavmap.exe")) { throw "the other version was removed" }
       - name: "Silent uninstall removes app data and preserves shared Earth Engine settings"
         run: |
           $data = "$env:LOCALAPPDATA\uavmap"
@@ -191,7 +293,7 @@ jobs:
           }
       - name: "Uninstall test: a folder the user picked keeps their other files"
         run: |
-          $setup = Get-Item "Output\uavmap-$env:VER-windows-$env:BITS-setup.exe"
+          $setup = Get-Item "Output\uavmap-$env:VER-browser-windows-$env:BITS-setup.exe"
           $dir = "$env:TEMP\pickedfolder\uavmap"
           New-Item -ItemType Directory -Force $dir | Out-Null
           Set-Content "$dir\keep.txt" "not uavmap's"
@@ -225,7 +327,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           ver=${GITHUB_REF_NAME#v}
-          files="packages/uavmap-$ver-linux.tar.gz packages/uavmap-$ver-windows-64bit-setup.exe packages/uavmap-$ver-windows-32bit-setup.exe"
+          files=""
+          for kind in browser standalone; do
+            for system in linux.tar.gz windows-64bit-setup.exe windows-32bit-setup.exe; do files="$files packages/uavmap-$ver-$kind-$system"; done
+          done
           ls -l packages
           for f in $files; do test -s "$f" || { echo "missing: $f"; exit 1; }; done
           sed "s/VERSION/$ver/g" packaging/release-notes.md > notes.md

@@ -49,6 +49,7 @@ from adsb_diagnostics import diagnostics
 import session_log
 import trace_log
 import video_feed
+import window_app
 
 from paths import APP, DATA, WINDOWS
 from version import VERSION
@@ -69,6 +70,7 @@ FILES = {"/": ("index.html", "text/html; charset=utf-8"),
          "/favicon.ico": ("favicon.ico", "image/x-icon"),
          "/icon.svg": ("icons/uavmap-small.svg", "image/svg+xml"),
          "/icon-256.png": ("icons/uavmap-256.png", "image/png"),
+         "/icon-window.png": ("icons/uavmap-window-256.png", "image/png"),
          "/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json"),   # installs as an app
          "/panel": ("panel.html", "text/html; charset=utf-8"),
          "/video": ("video.html", "text/html; charset=utf-8"),   # the FPV video in its own window
@@ -363,8 +365,39 @@ class Handler(mwp_feed.Handler):
             if los is None:
                 return self.reply({"error": "Not found"}, 404)
             self.reply_los(los)
+        elif self.path.startswith(("/basemap/", "/roofs/")) and self.path.split("?")[0].endswith(".png"):
+            self.send_square(*self.path.split("?")[0][1:-4].split("/"))
+        elif self.path.startswith("/api/window?"):   # the standalone window (window_app.py)
+            self.reply(window_status(parse_qs(self.path.split("?", 1)[1]).get("rev", [""])[0]))
+        elif self.path == "/stream?window":
+            self.path = "/stream"
+            super().do_GET()
+        elif self.path == "/stream":   # a page: uavmap does not end with its window while one is open
+            window_app.connected(True)
+            try:
+                super().do_GET()
+            finally:
+                window_app.connected(False)
         else:
-            super().do_GET()   # /latest and /stream
+            super().do_GET()   # /latest
+
+    def send_square(self, kind, *at):
+        """A map square from the internet for the standalone window: streets, or Open Buildings roofs."""
+        try:
+            z, x, y = (int(v) for v in at)
+            if not (0 <= z <= 20 and 0 <= x < 1 << z and 0 <= y < 1 << z):
+                raise ValueError
+            if kind == "basemap":
+                body = window_app.BASEMAP.get(z, x, y, window_app.STREETS)
+            else:
+                body = window_app.ROOFS.get(z, x, y, lambda: window_app.roof_url(analysis.roof_tile_url))
+        except (ValueError, TypeError):
+            return self.send_error(404)
+        except OSError:   # no internet: the window asks again later. Not one line of the log for each
+            self.send_response(503)
+            self.send_header("Content-Length", "0")
+            return self.end_headers()
+        self.send([body], "image/png")
 
     def do_POST(self):
         tok = trace_log.begin(self.path)   # timed in logs/trace_*.jsonl (config.ini [debug] trace)
@@ -387,7 +420,7 @@ class Handler(mwp_feed.Handler):
                               "/api/buildings/download", "/api/buildings/remove", "/api/buildings/restore",
                               "/api/buildings/build", "/api/buildings/cancel", "/api/buildings/order", "/api/map_layers", "/api/adsb", "/api/config",
                               "/api/areas", "/api/building_shapes", "/api/missions/clear", "/api/video", "/api/page_error",
-                              "/api/app_installed")
+                              "/api/app_installed", "/api/view", "/api/open_browser")
                 or self.headers.get("Content-Type") != "application/json"):
             return self.send_error(404)
         if self.path == "/api/buildings/download":
@@ -534,6 +567,17 @@ class Handler(mwp_feed.Handler):
                 return self.reply({"ok": True, "app": bool(info)})
             except (ValueError, TypeError, AttributeError, OSError) as e:
                 return self.reply({"error": str(e)[:200]}, 400)
+        if self.path == "/api/view":   # what is open, from the page or the window (window_app.py)
+            try:
+                size = int(self.headers.get("Content-Length", 0))
+                if size > 2 * window_app.MAX_TEXT:
+                    raise ValueError("Mission file too large")
+                return self.reply({"rev": window_app.VIEW.set(json.loads(self.rfile.read(size)))})
+            except (ValueError, TypeError) as e:
+                return self.reply({"error": str(e)[:200]}, 400)
+        if self.path == "/api/open_browser":   # the window's "Plan in the browser"
+            window_app.open_browser(args.port)
+            return self.reply({"ok": True})
         if self.path == "/api/page_error":   # a bug in the page (panel.js): into the session log
             try:
                 size = int(self.headers.get("Content-Length", 0))
@@ -614,6 +658,19 @@ class Handler(mwp_feed.Handler):
                 msg = f"{type(e).__name__}: {e}"
             return self.reply({"error": msg[:400]}, 400)
         self.reply(result)
+
+
+def window_status(rev):
+    """What the standalone window asks for every second or two, all in one."""
+    order = radio_feed.config()["building_layers"]
+    shapes = outlines.stamp()
+    roofs = not args.fake_obstacles and (window_app.ROOFS.folder.is_dir() or not EE["problem"])
+    return window_app.answer(int(rev) if rev.isdigit() else -1, {
+        "version": VERSION, "fake": bool(args.fake_obstacles), "ee_problem": EE["problem"], "los_on": los_on(),
+        "telemetry": radio_feed.info(), "video": video_feed.VIDEO.status(), "order": order,
+        "city": tile_key() if analysis.CITY else None, "city_name": analysis.CITY.source if analysis.CITY else None,
+        "outlines": shapes, "roofs": roofs, "areas": [m["bbox"] for m in areas.metas()],
+        "adsb": bool(live_adsb or args.adsb_demo)})
 
 
 _cover = {}
@@ -769,6 +826,8 @@ def tidy_up():
     """Once at start, in the background: files a closed app left half written, and lines of sight
     saved before 0.5 as plain text (up to 70 MB each): packed, they take about a tenth."""
     try:
+        window_app.BASEMAP.tidy()
+        window_app.ROOFS.tidy()
         areas.tidy()
         areas.look_over()
         for f in [*CACHE.glob("*.tmp"), *DRAFTS.glob("*.tmp")]:
@@ -1720,6 +1779,8 @@ def main():
                    help="start with the line of sight off (route check only) for this run; config.ini is not changed")
     p.add_argument("--ground", choices=["fabdem", "copernicus"], default="fabdem",
                    help="ground height under city buildings (fabdem = bare earth, non-commercial licence)")
+    p.add_argument("--window", action="store_true",
+                   help="the standalone version: opens its own window and ends when it is closed (lighter than a browser)")
     args = p.parse_args()
     ee_setup.prefer_ipv4()   # before any network use: a broken IPv6 route must not hang anything
     if args.adsb_demo and not args.demo:
@@ -1736,8 +1797,11 @@ def main():
     try:   # first of all: a second uavmap must not touch the files of the one that runs
         server = Server(("127.0.0.1", args.port), Handler)
     except OSError as e:
+        if args.window and window_app.running(args.port):   # started already: its window, that is all
+            sys.exit(0 if window_app.run(args.port) else 1)
         sys.exit(f"Port {args.port} is in use: uavmap is probably running already. Open http://127.0.0.1:{args.port}\n({e})")
     session_log.start(sys.argv[1:])
+    window = window_app.start(args.port) if args.window else None   # at once: it waits for the answers
     args.preset = analysis.OLD_NAMES.get(args.preset, args.preset)   # the page lists AUTO and CUSTOM
     analysis.configure(args.preset, args.ground)
     print(f"uavmap {VERSION}, data in {DATA}")
@@ -1789,7 +1853,13 @@ def main():
     import signal
     signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt))
     try:
-        if args.demo:
+        if args.window and args.demo:
+            threading.Thread(target=demo_flight, daemon=True).start()
+        if window and window_app.run(args.port, window):
+            pass   # closed: uavmap ends
+        elif args.window:   # it could not be shown: the page does the same
+            window_app.browser_instead(args.port)
+        elif args.demo:
             demo_flight()
         else:
             threading.Event().wait()   # the radio reader runs in its own thread
@@ -1806,7 +1876,8 @@ def main():
         # files are written atomically, so nothing is lost by not waiting on the other pools
         SAVER.shutdown(wait=True)   # a line of sight still being written: under a second
         session_log.stop()
-        sys.stdout.flush()
+        if sys.stdout:   # None in a Windows program without a console
+            sys.stdout.flush()
         os._exit(0)
 
 

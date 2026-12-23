@@ -1,6 +1,6 @@
 # uavmap version history
 
-Every version, newest first, and what it changed. Current version: **0.601** (22 Dec 2026, published again on 23 Dec).
+Every version, newest first, and what it changed. Current version: **0.602** (23 Dec 2026).
 
 Made on 16 Dec 2026 from the git tags, commits and release notes of this repository, and the author's development notes. Dates are Buenos Aires time. "PR" is the pull request on GitHub. For a new version: add a line to the table and a section above the last one.
 
@@ -8,8 +8,8 @@ Made on 16 Dec 2026 from the git tags, commits and release notes of this reposit
 
 | Version | Date | Main change |
 |---|---|---|
-| 0.602 | not released yet | Map in flight and FPV video need less of a slow computer |
-| **0.601** | 22 Dec, 23 Dec | City map, building import and waypoint edits faster, 10 bugs fixed, video window can be maximized |
+| **0.602** | 23 Dec | **Standalone version**: its own window for flying, a quarter of the browser's work. Map in flight and FPV video lighter in the browser too |
+| 0.601 | 22 Dec, 23 Dec | City map, building import and waypoint edits faster, 10 bugs fixed, video window can be maximized |
 | 0.600 | 19 Dec, 21 Dec | Clearer left panel, HUD resizes either way, session log, Linux video setup, video signal bar, install as app; starts without Earth Engine |
 | 0.599 | 18 Dec | Tidier program folder, one launcher, manuals rewritten |
 | 0.598 | 18 Dec | Clearer video settings, 40 MS/s quality |
@@ -64,9 +64,26 @@ Made on 16 Dec 2026 from the git tags, commits and release notes of this reposit
 
 ## December 14 to 22: speed, fixes, mission making
 
-### 0.602 (not released yet)
+### 0.602 (23 Dec 2026, PRs #144 and #145)
 
-For the notebook in the field: the same map, panels and video, for less work. Measured on a computer without a graphics card, in ms of processor a second.
+For the notebook in the field: the same map, panels and video, for less work. From this version on there are two versions of uavmap for each system (Linux, Windows 64-bit, Windows 32-bit):
+
+- **Browser:** as before.
+- **Standalone:** its own small window (`native/window`, in C) with what you need in flight: map, route, drone, flight panel, graph, next-waypoint card, aircraft, video, recordings. No browser. Missions are made and changed in the browser ("Plan in browser"), and show in the window by themselves. Same checks and same numbers: a test compares them with the page's.
+
+Measured on a computer without a graphics card, in ms of processor a second:
+
+| | Browser (Chrome) | Standalone |
+|---|---|---|
+| Map and flight panel in flight | 218 | 52 |
+| Dragging the map | 827 | 130 |
+| The window's memory | | 30 MB |
+
+- Linux: a second icon, **uavmap standalone**, or `./run.sh --window`. After `git pull`, run `sh packaging/linux/install_launcher.sh` once for the icon.
+- Windows: a setup file of its own. Both versions can be installed; they share missions and settings. Uninstalling one keeps the data for the other.
+- The names of the downloads have `browser` or `standalone` in them.
+
+The browser version, before and now, in ms of processor a second:
 
 | | 0.601 | 0.602 |
 |---|---|---|

@@ -1,4 +1,4 @@
-"""uavmap.exe: the Windows program the installer puts in the Start menu.
+"""uavmap.exe and uavmap-standalone.exe: the Windows programs the installers put in the Start menu.
 
   uavmap.exe                     start the app, open http://127.0.0.1:8766 in the browser (in uavmap's own
                                  window when it is installed as an app: app_window.py)
@@ -11,6 +11,10 @@
   any other options go to app.py (--demo, --fake-obstacles, --preset CUSTOM ...); --no-browser
   does not open the browser.
 
+uavmap-standalone.exe is the same program for the standalone version: it opens uavmap's own window (app.py --window,
+lib/window_app.py) instead of the browser and ends with it. It has no console: one is made for the options above that
+talk to the user, and what goes wrong is shown in a message.
+
 Settings and data live in %LOCALAPPDATA%\\uavmap (see paths.py).
 """
 import multiprocessing
@@ -22,6 +26,22 @@ import threading
 import time
 
 PORT = 8766
+STANDALONE = getattr(sys, "frozen", False) and os.path.basename(sys.executable).lower().startswith("uavmap-standalone")
+
+
+def console():
+    """uavmap-standalone.exe: a console window, for what asks or tells something there."""
+    if STANDALONE and sys.stdin is None:
+        import ctypes
+        if ctypes.windll.kernel32.AllocConsole():
+            sys.stdin = open("CONIN$", encoding="utf-8", errors="replace")
+            sys.stdout = sys.stderr = open("CONOUT$", "w", encoding="utf-8", errors="replace", buffering=1)
+
+
+def message(text):
+    if STANDALONE:
+        import ctypes
+        ctypes.windll.user32.MessageBoxW(None, str(text), "uavmap", 0x10)   # MB_ICONERROR
 
 
 def up(port):
@@ -89,7 +109,7 @@ def selftest():
     for name in ("ee", "googleapiclient.discovery", "shapely", "shapefile", "PIL.Image", "numpy", "serial",
                  "app", "analysis", "ee_setup", "radio_feed", "mission_io", "mission_edit", "feed", "trace_log",
                  "rays", "los_settings", "los_profiles", "areas", "outlines", "ob_files", "share_areas", "fast", "route_file",
-                 "session_log", "video_feed"):
+                 "session_log", "video_feed", "window_app"):
         importlib.import_module(name)
         print("import", name, "OK")
     import shapefile
@@ -161,7 +181,29 @@ def selftest():
     # B350 uses the ICAO database because it has no manual icon override.
     assert adsb_feed.classify_aircraft("B350") == "twin_prop", "ICAO aircraft database missing or invalid"
     print("ICAO aircraft database OK")
+    if STANDALONE:
+        import subprocess
+        import window_app
+        found = window_app.program()
+        assert found and subprocess.run([str(found), "--version"], timeout=60).returncode == 0, "the window's program"
+        print("standalone window OK")
     print("selftest OK")
+
+
+def standalone(args):
+    """uavmap's own window. Already running (either version): app.py only opens a window for it."""
+    import app
+    sys.argv = ["uavmap", "--window"] + [a for a in args if a != "--window"]
+    try:
+        app.main()
+    except KeyboardInterrupt:
+        pass
+    except SystemExit as e:
+        if e.code:
+            message(e.code if isinstance(e.code, str) else
+                    "uavmap could not open its window. Is an older uavmap running? Close it and start again.\n"
+                    "More: logs\\uavmap.log in the uavmap data folder.")
+            sys.exit(1)
 
 
 def main():
@@ -172,6 +214,10 @@ def main():
     args = sys.argv[1:]
     if args[:1] == ["--selftest"]:
         return selftest()
+    talks = args and (args[0] in ("--sign-in", "--share-areas") or not args[0].startswith("--"))
+    if STANDALONE and not talks:
+        return standalone(args)
+    console()
     if args[:1] == ["--sign-in"]:
         return sign_in()
     if args[:1] == ["--share-areas"]:

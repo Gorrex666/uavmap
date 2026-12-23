@@ -9,8 +9,13 @@ test ! -e config.ini
 export HOME="$(mktemp -d)"
 export SKIP_APT=1 SKIP_DIALOUT=1 SKIP_CITY=1 SKIP_EE=1
 sh packaging/linux/1install.sh </dev/null
-test -x start_standalone.sh
+test -x start_browser.sh
 test -f "$HOME/.local/share/applications/uavmap.desktop"
+if [ -d native/window ]; then   # the package with the standalone version
+    test -x start_window.sh
+    test -f "$HOME/.local/share/applications/uavmap-window.desktop"
+    .venv/bin/python lib/window_app.py | grep -q "standalone version: OK"
+fi
 test -s config.ini
 echo '# retained during upgrade' >> config.ini
 mkdir -p missions

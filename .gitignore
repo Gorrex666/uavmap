@@ -22,6 +22,8 @@ city_sources/
 timing.json
 city_tiles/
 areas/
+map_squares/
+view.json
 *.tmp
 
 # Your flights and logs
@@ -33,6 +35,10 @@ logs/
 native/fast-*
 !native/fast-linux-x86_64-64bit.so
 
+# The standalone window (native/window/build.py): the same
+native/uavmap-window*
+!native/uavmap-window-linux-x86_64
+
 # Backups
 *.bak
 *.bak[0-9]*
@@ -40,5 +46,6 @@ native/fast-*
 *.backup
 
 # Made by install_launcher.sh on each machine
+start_browser.sh
+start_window.sh
 start_standalone.sh
-standalone_icon.png
