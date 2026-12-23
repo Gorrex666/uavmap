@@ -3,6 +3,7 @@
 set -eu
 cd "$1"
 test -f packaging/linux/1install.sh
+test -s packaging/windows/kepyur/kepyur-windows.patch   # 2video_setup.sh builds kp_live with it
 test ! -e .venv
 test ! -e config.ini
 export HOME="$(mktemp -d)"

@@ -1,6 +1,11 @@
 # Not part of the Linux release package (git archive)
 .github export-ignore
-packaging/windows export-ignore
+packaging/windows/* export-ignore
+# but the changes to Kepyur and its licence are: packaging/linux/2video_setup.sh builds kp_live with them
+packaging/windows/kepyur -export-ignore
+packaging/windows/kepyur/* export-ignore
+packaging/windows/kepyur/kepyur-windows.patch -export-ignore
+packaging/windows/kepyur/COPYING.kepyur.txt -export-ignore
 packaging/*.md export-ignore
 packaging/*.txt export-ignore
 packaging/linux/check-install.sh export-ignore
