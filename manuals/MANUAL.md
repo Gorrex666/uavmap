@@ -1,6 +1,6 @@
 # uavmap manual
 
-For version 0.602. Short, with pictures. Every detail is in [DETAILS.txt](DETAILS.txt).
+For version 0.603. Short, with pictures. Every detail is in [DETAILS.txt](DETAILS.txt).
 
 > **Planning aid only, not collision avoidance.** Wires, masts, antennas, cranes, trees and new
 > buildings can be missing. Always check the route yourself.
@@ -122,29 +122,30 @@ in INAV yourself.
 
 ## The standalone version: its own window for flying
 
-The same map, flight panel, graph and video, without a browser. On an old notebook it needs about a
-quarter of the work. Plan in the browser, fly with this.
+The same map, left panel, flight panel, graph and video, without a browser. On an old notebook it needs
+about a quarter of the work. Plan in the browser, fly with this.
 
 ![The standalone window with a drone in flight](img/window.png)
 
 | Number | What it is |
 |---|---|
-| **1** | **Mission**: open a file, or one that was checked before |
-| **2** | **Telemetry**: your radio (USB or WiFi), a recording, the demo flight |
-| **3** | **Settings**: margin, radio, buildings, home, what is shown, size of everything |
-| **4** | **Plan in browser**: opens the page. A mission checked there shows here by itself |
-| **5** | The result (click it: details), and the state of the telemetry |
-| **6** | Next waypoint, as in the browser |
-| **7** | Flight panel. The camera buttons (when there is a receiver) are in its top bar |
-| **8** | Your route from the side |
-| **9** | Aircraft on or off, light or dark |
+| **1** | The left panel, as in the browser: same sections, same names, same order. ◀ hides it |
+| **2** | The result of the check, and the clearance now |
+| **3** | **Plan in browser**: make or change a mission. A mission checked there shows here by itself |
+| **4** | Next waypoint |
+| **5** | Flight panel. The camera buttons (when there is a receiver) are in its top bar |
+| **6** | Your route from the side |
+| **7** | What the map shows |
+| **8** | Aircraft on or off, light or dark |
+
+Only here: **Map and graph** also has the height graph on or off, full screen, and the size of everything.
 
 | Start it | |
 |---|---|
 | Linux | The **uavmap standalone** icon, or `./run.sh --window` in the app folder |
 | Windows | Start menu > **uavmap standalone** (its own setup file: `...-standalone-windows-...`) |
 
-- Mouse: as in the browser (drag, right click = menu, middle click = target). To change waypoints: **4**.
+- Mouse: as in the browser (drag, right click = menu, middle click = target). To change waypoints: **3**.
 - Keys: **F** whole mission, **C** to the drone, **+ -** zoom, **Space** play or pause a recording, **F11** full screen.
 - Close the window: uavmap stops too (not while its page is open in the browser).
 

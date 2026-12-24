@@ -1,6 +1,6 @@
 # uavmap version history
 
-Every version, newest first, and what it changed. Current version: **0.602** (23 Dec 2026).
+Every version, newest first, and what it changed. Current version: **0.603** (24 Dec 2026).
 
 Made on 16 Dec 2026 from the git tags, commits and release notes of this repository, and the author's development notes. Dates are Buenos Aires time. "PR" is the pull request on GitHub. For a new version: add a line to the table and a section above the last one.
 
@@ -8,7 +8,8 @@ Made on 16 Dec 2026 from the git tags, commits and release notes of this reposit
 
 | Version | Date | Main change |
 |---|---|---|
-| **0.602** | 23 Dec | **Standalone version**: its own window for flying, a quarter of the browser's work. Map in flight and FPV video lighter in the browser too |
+| **0.603** | 24 Dec | The standalone version has the browser's left panel: same sections, names and order |
+| 0.602 | 23 Dec | **Standalone version**: its own window for flying, a quarter of the browser's work. Map in flight and FPV video lighter in the browser too |
 | 0.601 | 22 Dec, 23 Dec | City map, building import and waypoint edits faster, 10 bugs fixed, video window can be maximized |
 | 0.600 | 19 Dec, 21 Dec | Clearer left panel, HUD resizes either way, session log, Linux video setup, video signal bar, install as app; starts without Earth Engine |
 | 0.599 | 18 Dec | Tidier program folder, one launcher, manuals rewritten |
@@ -62,7 +63,15 @@ Made on 16 Dec 2026 from the git tags, commits and release notes of this reposit
 
 ---
 
-## December 14 to 22: speed, fixes, mission making
+## December 14 to 24: speed, fixes, mission making
+
+### 0.603 (24 Dec 2026)
+
+- **Standalone version: the left panel of the browser version.** The bar at the top with its own menus is gone. In its place: Mission, Home and heights, Route check, Telemetry, Map and graph, Building data and All settings (config.ini), with the same names, order, fields and hints as on the page. A test compares the names, so the two stay alike.
+- New in the standalone window, before only in the browser: importing building data and its order, downloaded areas (list, download, the boxes on the map), the config.ini editor, the video receiver settings, USB device, UDP port and mwp, precision, Clear all, and the map's layers button.
+- ◀ hides the panel, ☰ shows it again. The work in flight is the same as before.
+- Both versions: the config.ini editor shows the file as it is now when you open its section. Before, Save was refused after another setting had been changed.
+- Fix (standalone): the flight panel's place is used again at the next start.
 
 ### 0.602 (23 Dec 2026, PRs #144 and #145)
 

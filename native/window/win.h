@@ -54,6 +54,7 @@ static inline Box box(int x, int y, int w, int h) { return (Box){x, y, w, h}; }
 typedef enum { SANS, SANSB, MONO, MONOB } Font;
 typedef enum { LEFT, MIDDLE, RIGHT } Align;
 void fonts_start(void);
+extern Box TEXT_CLIP;                  // text() draws only in it; empty: everywhere
 float text_wide(Font f, float size, const char *text);
 void text(Pic *p, Font f, float size, float x, float y, u32 rgb, Align a, const char *text);   // y: its base line
 void text_edge(Pic *p, Font f, float size, float x, float y, u32 rgb, u32 edge, float wide, Align a, const char *text);
@@ -85,6 +86,7 @@ void net_start(void);
 Reply http_get(const char *path);
 Reply http_post(const char *path, const char *json);
 Reply http_send(const char *method, const char *path, const char *kind, const void *body, size_t n, int wait_s);
+Reply http_upload(const char *path, SDL_RWops *file, long long n, SDL_atomic_t *per_cent);      // a file of any size
 typedef struct { intptr_t sock; char buf[65536]; int at, n; } Stream;
 Stream *stream_open(const char *path); // NULL: no answer
 bool stream_read(Stream *s, void *to, size_t n);                 // false: closed

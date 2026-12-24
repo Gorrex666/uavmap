@@ -4304,23 +4304,26 @@ $('adsbbtn').onclick = async () => {
 if (window.ADSB) adsbOverlayLoop();
 
 // config.ini at the bottom of the panel: see and edit the settings; most are used at once
-let cfgMtime = null;
+let cfgMtime = null, cfgWas = null;   // cfgWas: the text as loaded or saved
 async function cfgLoad() {
   try {
     const r = await request('/api/config');
-    $('cfgtext').value = r.text; cfgMtime = r.mtime;
+    $('cfgtext').value = r.text; cfgWas = $('cfgtext').value; cfgMtime = r.mtime;
     $('cfgstat').textContent = '';
   } catch (e) { $('cfgstat').textContent = 'not loaded: ' + e.message; }
 }
 $('cfgreload').onclick = cfgLoad;
 $('cfgsave').onclick = async () => {
+  const text = $('cfgtext').value;
   $('cfgstat').textContent = 'saving…';
   try {
-    const r = await postJson('/api/config', { text: $('cfgtext').value, mtime: cfgMtime });
-    cfgMtime = r.mtime;
+    const r = await postJson('/api/config', { text, mtime: cfgMtime });
+    cfgMtime = r.mtime; cfgWas = text;
     $('cfgstat').textContent = 'saved';
   } catch (e) { $('cfgstat').textContent = 'not saved: ' + e.message; }
 };
+// opened: the file as it is now (other settings are saved in it too), unless something typed is not saved yet
+$('cfgbox').addEventListener('toggle', () => { if ($('cfgbox').open && $('cfgtext').value === cfgWas) cfgLoad(); });
 cfgLoad();
 
 // ---- the standalone window (lib/window_app.py, 0.602): the mission on this page and its settings are sent to uavmap

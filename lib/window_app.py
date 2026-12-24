@@ -203,9 +203,9 @@ def connected(come):
         CONNECTED[0] += 1 if come else -1
 
 
-def open_browser(port):
-    """The page, with what the window shows (static/app.js openView())."""
-    threading.Thread(target=webbrowser.open, args=(f"http://127.0.0.1:{port}/#window",), daemon=True).start()
+def open_browser(port, page="#window"):
+    """The page, with what the window shows (static/app.js openView()); "panel" = the flight panel alone."""
+    threading.Thread(target=webbrowser.open, args=(f"http://127.0.0.1:{port}/{page}",), daemon=True).start()
 
 
 def start(port, more=()):

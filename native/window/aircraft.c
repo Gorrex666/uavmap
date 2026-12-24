@@ -191,7 +191,7 @@ static void put_all(double now) {      // every aircraft at its place now
 // ---- the small box: status, airport, radius, A
 static void status_draw(void) {
   static char was[1600]; char key[1600];
-  snprintf(key, sizeof key, "%d%d%d%c%d|%s|%g|%d|%d|%g|%s", active, live, A.glide, state, PILL == PILL_IDLE, place_name, A.radius, n, STATUS.hot, K, TELL);
+  snprintf(key, sizeof key, "%d%d%d%d%c%d|%s|%g|%d|%d|%g|%s", S.side, active, live, A.glide, state, PILL == PILL_IDLE, place_name, A.radius, n, STATUS.hot, K, TELL);
   bool on = active && here;
   if (!strcmp(key, was) && STATUS.t.on == on) return;
   memcpy(was, key, sizeof was);
@@ -214,7 +214,7 @@ static void status_draw(void) {
     ptext(&d, SANSB, 11, w - 13, 17, c, MIDDLE, "A");
     board_zone(&STATUS, w - 22, 4, 18, 18, A_ADSB_GLIDE, 0, TELL);
   }
-  double x = MAPBOX.x + (PILL == PILL_IDLE ? 10 : 102) * K, y = MAPBOX.y + 12 * K;
+  double x = MAPBOX.x + ((PILL == PILL_IDLE ? 10 : 102) + (S.side ? 0 : 38)) * K, y = MAPBOX.y + 12 * K;
   STATUS.t.clip = MAPBOX;
   if (STATUS.t.on && STATUS.t.x == floor(x + .5) && STATUS.t.y == floor(y + .5)) thing_new(&STATUS.t); else thing_put(&STATUS.t, true, x, y);
   if (new_) left_place();
@@ -295,7 +295,7 @@ static void aircraft_seen(const J *j) {
   for (int i = n - 1; i >= 0; i--) if (!stay[i]) drop(i);   // from the end: the one that takes its place was looked at
   tell_state(j);
   put_all(now); status_draw();
-  if (was != active || had != here) ui_bar();
+  if (was != active || had != here) ui_chrome();
 }
 static void answered(Reply r, J *j, void *with) {
   (void)with;
@@ -306,7 +306,7 @@ static void answered(Reply r, J *j, void *with) {
 }
 static void switched(Reply r, J *j, void *with) {
   (void)with;
-  if (r.status != 200) { say_to(BANNER, sizeof BANNER, "Aircraft on/off not saved: %s", jstr(j, "error", "uavmap does not answer")); BANNER_COL = 0xb71c1c; ui_bar(); }
+  if (r.status != 200) { say_to(BANNER, sizeof BANNER, "Aircraft on/off not saved: %s", jstr(j, "error", "uavmap does not answer")); BANNER_COL = 0xb71c1c; side_again(); }
   due = 0;
 }
 void aircraft_start(void) { due = now_s() + .3; }

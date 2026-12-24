@@ -260,7 +260,8 @@ static void paint(Box b) {
     extent(l, z, b, &x0, &y0, &x1, &y1);
     for (int x = x0; x <= x1; x++) for (int y = y0; y <= y1; y++) square(l, z, x, y, b);
   }
-  route_draw(base, (double)BX, (double)BY, Z, b);
+  areas_paint(base, (double)BX, (double)BY, Z, b);
+  if (!ROUTE_HIDDEN) route_draw(base, (double)BX, (double)BY, Z, b);
 }
 static void corner(int64_t *x, int64_t *y) {   // the map's corner on the screen, in pixels of the whole map
   double wx, wy;
@@ -363,9 +364,9 @@ static void renew(int l) {   // other squares from now on
 static void show_layers(void) {   // showBuildingLayers(): a layer after one that covers everywhere would never show
   int c = place_in_order(L_CITY), o = place_in_order(L_ROOFS);
   on[L_STREETS] = STREETS && *path[L_STREETS];
-  on[L_ROOFS] = *path[L_ROOFS] && (all_layers || o >= 0);
-  on[L_CITY] = *path[L_CITY] && (all_layers || (c >= 0 && !(on[L_ROOFS] && o >= 0 && o < c)));
-  on[L_OUTLINES] = *path[L_OUTLINES] && (all_layers || o >= 0);
+  on[L_ROOFS] = *path[L_ROOFS] && !HIDDEN[L_ROOFS] && (all_layers || o >= 0);
+  on[L_CITY] = *path[L_CITY] && !HIDDEN[L_CITY] && (all_layers || (c >= 0 && !(on[L_ROOFS] && o >= 0 && o < c)));
+  on[L_OUTLINES] = *path[L_OUTLINES] && !HIDDEN[L_OUTLINES] && (all_layers || o >= 0);
   for (int l = 0; l < LAYERS; l++) renew(l);
   dirty_wants = true;
   map_stale();
@@ -405,6 +406,9 @@ void map_cover(const J *c) {
   show_layers();
 }
 bool map_layer_shown(int l) { return on[l]; }
+bool map_layer_there(int l) { return *path[l]; }
+bool HIDDEN[LAYERS], ROUTE_HIDDEN;
+void map_hide(int l, bool yes) { if (l == LAYERS) { ROUTE_HIDDEN = yes; map_stale(); } else { HIDDEN[l] = yes; show_layers(); } }
 void map_streets(bool yes) { if (STREETS != yes) { STREETS = yes; show_layers(); } }
 void map_roof_sources(double lat, double lon, bool *city, bool *ob) {   // roofSources(); ob: the map shows Open Buildings there
   bool obs = on[L_ROOFS] || on[L_OUTLINES];

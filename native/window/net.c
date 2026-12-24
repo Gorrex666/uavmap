@@ -72,19 +72,23 @@ bool stream_line(Stream *s, char *to, size_t room) {   // without its end; what 
   to[n] = 0;
   return true;
 }
+static bool answer(Stream *s, int *status, long long *length) {   // the head of what comes back; none: closed
+  char row[1024];
+  if (!stream_line(s, row, sizeof row) || sscanf(row, "HTTP/%*s %d", status) != 1) { stream_close(s); return false; }
+  while (stream_line(s, row, sizeof row) && *row) if (!SDL_strncasecmp(row, "content-length:", 15)) *length = atoll(row + 15);
+  return true;
+}
 static Stream *start(const char *method, const char *path, const char *kind, const void *body, size_t n, int wait_s, int *status, long long *length) {
   Stream *s = need(sizeof *s);
-  char head[2048], row[1024];
+  char head[2048];
   s->sock = dial(wait_s);
   if (s->sock < 0) { free(s); return NULL; }
   int k = snprintf(head, sizeof head, "%s %s HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nConnection: close\r\n", method, path, PORT);
   if (body) k += snprintf(head + k, sizeof head - (size_t)k, "Content-Type: %s\r\nContent-Length: %llu\r\n", kind, (unsigned long long)n);
   k += snprintf(head + k, sizeof head - (size_t)k, "\r\n");
   *status = 0; *length = -1;
-  if (!send_all(s->sock, head, (size_t)k) || (body && !send_all(s->sock, body, n)) || !stream_line(s, row, sizeof row)
-      || sscanf(row, "HTTP/%*s %d", status) != 1) { stream_close(s); return NULL; }
-  while (stream_line(s, row, sizeof row) && *row) if (!SDL_strncasecmp(row, "content-length:", 15)) *length = atoll(row + 15);
-  return s;
+  if (!send_all(s->sock, head, (size_t)k) || (body && !send_all(s->sock, body, n))) { stream_close(s); return NULL; }
+  return answer(s, status, length) ? s : NULL;
 }
 Stream *stream_open(const char *path) {
   int status; long long n;
@@ -100,11 +104,8 @@ void stream_stop(Stream *s) {
 #endif
 }
 void stream_close(Stream *s) { if (s) { CLOSE(s->sock); free(s); } }
-Reply http_send(const char *method, const char *path, const char *kind, const void *body, size_t n, int wait_s) {
-  Reply r = {0};
-  long long len;
-  Stream *s = start(method, path, kind, body, n, wait_s, &r.status, &len);
-  if (!s) return r;
+static Reply whole(Stream *s, int status, long long len) {   // the answer, and the end
+  Reply r = {.status = status};
   if (len >= 0 && len < 1ll << 31) {
     r.body = need((size_t)len + 1); r.n = (size_t)len;
     if (!stream_read(s, r.body, r.n)) { free(r.body); r = (Reply){0}; }
@@ -121,6 +122,28 @@ Reply http_send(const char *method, const char *path, const char *kind, const vo
   }
   stream_close(s);
   return r;
+}
+Reply http_send(const char *method, const char *path, const char *kind, const void *body, size_t n, int wait_s) {
+  int status; long long len;
+  Stream *s = start(method, path, kind, body, n, wait_s, &status, &len);
+  return s ? whole(s, status, len) : (Reply){.status = status};
+}
+Reply http_upload(const char *path, SDL_RWops *file, long long n, SDL_atomic_t *per_cent) {
+  static char piece[1 << 18];          // one at a time
+  char head[2048];
+  Stream *s = need(sizeof *s);
+  s->sock = dial(0);
+  if (s->sock < 0) { free(s); return (Reply){0}; }
+  int k = snprintf(head, sizeof head, "POST %s HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nConnection: close\r\nContent-Type: application/octet-stream\r\nContent-Length: %lld\r\n\r\n", path, PORT, n);
+  bool ok = send_all(s->sock, head, (size_t)k);
+  for (long long sent = 0; ok && sent < n;) {
+    size_t got = SDL_RWread(file, piece, 1, (size_t)(n - sent < (long long)sizeof piece ? n - sent : (long long)sizeof piece));
+    ok = got && send_all(s->sock, piece, got);
+    sent += (long long)got; SDL_AtomicSet(per_cent, (int)(100 * sent / n));
+  }
+  int status = 0; long long len = -1;
+  if (!answer(s, &status, &len)) return (Reply){0};   // (refused half way: the answer says why)
+  return whole(s, status, len);
 }
 Reply http_get(const char *path) { return http_send("GET", path, NULL, NULL, 0, 60); }
 Reply http_post(const char *path, const char *json) { return http_send("POST", path, "application/json", json, strlen(json), 0); }

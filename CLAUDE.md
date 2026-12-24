@@ -69,6 +69,9 @@ All Python files except `app.py` (which starts the program and puts `lib/` on th
   Rules, numbers and looks are the page's (app.js, panel.js, adsb.js): **a change in the page's flight part goes into the C file too**, and the
   user's choices for the page (video, HUD, mouse, route line) hold there; test/test_window.py compares the numbers (test/window_page.js
   runs the page's) and the aircraft shapes, and flies it without a screen (`--steps FILE`). Missions are made and changed in the browser only.
+  Left panel (0.603, the user's choice: the same menu in both): `side.c` + `form.c`, `data.c` (building data, areas), `vidset.c` (video receiver):
+  the page's sections, names, order and looks. **A change in the page's left panel goes there too**; the test looks for every name of
+  index.html in the C files. `press A_NAME ARG` in a steps file clicks a button wherever it is.
   `View` = what is open, `DATA/view.json`: the page sends it (`shareView()` in app.js, `POST /api/view`), so a mission checked in the
   browser shows in the window, and `/#window` opens the page with what the window has (`openView()`). `app.py --window` starts the window
   at once and ends with it (`run()`; not while a page is connected, `CONNECTED`); a second start only opens a window for the uavmap that runs;

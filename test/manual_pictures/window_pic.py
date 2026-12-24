@@ -21,7 +21,7 @@ import window_app  # noqa: E402
 DATA, PORT, UDP = Path(os.environ.get("UAVMAP_DATA", "data")).resolve(), 8773, 14561
 MISSION, OUT = Path("example.mission").resolve(), REPO / "manuals" / "img" / "window.png"
 SIZE = (1440, 880)
-BADGES = {1: (81, 30), 2: (178, 30), 3: (263, 30), 4: (392, 30), 5: (874, 34), 6: (263, 148), 7: (1060, 66), 8: (118, 812), 9: (1403, 34)}
+BADGES = {1: (150, 24), 2: (290, 203), 3: (40, 855), 4: (350, 131), 5: (1074, 30), 6: (350, 800), 7: (1386, 20), 8: (1391, 831)}
 
 
 def post(path, body):
@@ -39,7 +39,8 @@ def main():
         try:
             while not window_app.running(PORT):
                 time.sleep(0.3)
-            post("/api/view", {"mission": {"mission": MISSION.read_text(encoding="utf-8"), "name": MISSION.name, "preset": "AUTO", "mission_no": 1}, "margin": 10})
+            post("/api/view", {"mission": {"mission": MISSION.read_text(encoding="utf-8"), "name": MISSION.name, "preset": "AUTO", "mission_no": 1}, "margin": 10,
+                               "window": {"open": 1 << 0 | 1 << 3}})   # Mission and Route check are open
             fly = subprocess.Popen([sys.executable, REPO / "test/fake_flight.py", "--mission", MISSION, "--port", str(UDP), "--arm-away", "0",
                                     "--fast", "4", "--ground", "20", "--cruise", "60", "--max", "60"], stdout=subprocess.DEVNULL)
             steps = Path(tmp) / "steps.txt"

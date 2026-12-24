@@ -1,12 +1,12 @@
-// What lies on the map and round it: the bar at the top with its menus, the list of radio obstacles, legend, zoom bar,
-// line of sight box, replay bar, and the height of the roof under the mouse.
+// What lies on the map and round it: the list of radio obstacles, legend, zoom bar, line of sight box, replay bar, the
+// round buttons, the menus, and the height of the roof under the mouse. The left panel: side.c.
 #include "ui.h"
-Board TOPBAR, LIST, LEGEND, ZOOMBAR, PILLBOX, REPLAY, TAG, MENU, LABEL, NOTES;
-int MENU_OPEN; double PLACE_LAT, PLACE_LON;
+Board LIST, LEGEND, ZOOMBAR, PILLBOX, REPLAY, TAG, MENU, LABEL, NOTES, AREAKEY, LAYERBOX, SHOWSIDE, CORNER[2];
+int MENU_OPEN, CHOOSING; double PLACE_LAT, PLACE_LON;
 static double wide(void) { return MAPBOX.w / K; }
 static double high(void) { return MAPBOX.h / K; }
 static void place(Board *b, bool on, double x, double y) { b->t.clip = MAPBOX; thing_put(&b->t, on, MAPBOX.x + x * K, MAPBOX.y + y * K); if (on) thing_new(&b->t); }
-static void shorten(Page *d, Font f, float size, char *t, double room) {   // … at its end when it is too long
+void shorten(Page *d, Font f, float size, char *t, double room) {   // … at its end when it is too long
   if (pwide(d, f, size, t) <= room) return;
   size_t n = strlen(t);
   while (n > 1) {
@@ -16,58 +16,11 @@ static void shorten(Page *d, Font f, float size, char *t, double room) {   // �
   }
 }
 
-// ---- the bar at the top
-void ui_bar(void) {
-  if (empty(BAR)) return;
-  static const struct { const char *name; int act, arg; const char *tip; } buttons_[] = {
-    {"Mission ▼", A_MENU, M_MISSION, "Open a mission: a file, or one that was checked before"},
-    {"Telemetry ▼", A_MENU, M_TELEMETRY, "Radio over USB or WiFi, or a recorded flight"},
-    {"Settings ▼", A_MENU, M_SETTINGS, "Margin, radio, buildings, home, what the map shows"},
-    {"Plan in browser ↗", A_BROWSER, 0, "Opens uavmap's page: make and change missions, building data, all settings. What you check there is shown here too"}};
-  Page d;
-  double w = BAR.w / K, x = 6;
-  board_start(&TOPBAR, w, BAR.h / K, &d);
-  prect(&d, 0, 0, w, 36, LIGHT ? 0xffffff : 0x181818, 1); prect(&d, 0, 35, w, 1, T.chart_line, 1);
-  for (int i = 0; i < countof(buttons_); i++) {
-    double bw = pwide(&d, SANS, 13, buttons_[i].name) + 18;
-    if (i == 3 && w < 900) { bw = 30; }
-    button(&d, x, 6, bw, 24, bw == 30 ? "↗" : buttons_[i].name, 13, buttons_[i].act == A_MENU && MENU_OPEN == buttons_[i].arg, hot(&TOPBAR, buttons_[i].act, buttons_[i].arg));
-    board_zone(&TOPBAR, x, 6, bw, 24, buttons_[i].act, buttons_[i].arg, buttons_[i].tip);
-    x += bw + 5;
-  }
-  double right = w - 6;
-  const struct { const char *name; int act; bool on; const char *tip; } round_[] = {{LIGHT ? "☾" : "☀", A_THEME, false, LIGHT ? "Dark theme" : "Light theme"}, {"✈", A_AIRCRAFT, aircraft_on(), "Aircraft (ADS-B) on the map"}};
-  for (int i = 0; i < 2; i++) {
-    if (i && !ST.adsb) continue;
-    right -= 28;
-    bool over = hot(&TOPBAR, round_[i].act, 0);
-    u32 c = round_[i].on ? (LIGHT ? 0x9a7400 : 0xffcf00) : T.ink;
-    pround(&d, right, 4, 28, 28, 14, LIGHT ? (over ? 0xe0e0e0 : 0xeeeeee) : over ? 0x3a3a3a : 0x2c2c2c, 1, round_[i].on ? c : LIGHT ? 0xb0b0b0 : 0x555555, 1);
-    ptext(&d, SANS, 16, right + 14, 24, c, MIDDLE, round_[i].name);
-    board_zone(&TOPBAR, right, 4, 28, 28, round_[i].act, 0, round_[i].tip);
-    right -= 6;
-  }
-  // the result of the check, and the clearance where the UAV is now
-  char a[400], b[300];
-  snprintf(a, sizeof a, "%s", PICKING ? "Click the map: home (Esc: cancel)" : BANNER); snprintf(b, sizeof b, "%s", LIVE);
-  double room = right - x - 8, wa = *a ? pwide(&d, SANSB, 13, a) + 20 : 0, wb = pwide(&d, SANSB, 13, b) + 20;
-  if (wa + wb + 6 > room) { double half = (room - 6) / 2; if (wa < half) wb = room - 6 - wa; else if (wb < half) wa = room - 6 - wb; else wa = wb = half; }
-  x += 4;
-  if (wa > 60) { pround(&d, x, 6, wa, 24, 4, PICKING ? 0x6a1b9a : BANNER_COL, 1, 0, 0); shorten(&d, SANSB, 13, a, wa - 16); ptext(&d, SANSB, 13, x + 9, 23, 0xffffff, LEFT, a); board_zone(&TOPBAR, x, 6, wa, 24, A_MENU, M_DETAILS, "Click: details of the check"); x += wa + 6; }
-  if (wb > 60) { pround(&d, x, 6, wb, 24, 4, LIVE_COL, 1, 0, 0); shorten(&d, SANSB, 13, b, wb - 16); ptext(&d, SANSB, 13, x + 9, 23, 0xffffff, LEFT, b); }
-  thing_put(&TOPBAR.t, true, BAR.x, BAR.y); thing_new(&TOPBAR.t);
-}
-void banner_live(void) {
-  static char was[300]; static u32 col;
-  if (!strcmp(was, LIVE) && col == LIVE_COL) return;
-  memcpy(was, LIVE, sizeof was); col = LIVE_COL; ui_bar();
-}
-
 // ---- the radio obstacles, and the point chosen on the graph
 static int first_row, rows_seen;
 static const char *link_words[] = {"good", "weak", "lost"};
 void left_place(void) {   // the list and the card under it, at the left
-  double y = PILL != PILL_IDLE ? 46 : STATUS.t.on ? 44 : 10;
+  double y = PILL != PILL_IDLE || !S.side ? 46 : STATUS.t.on ? 44 : 10;
   if (LIST.t.p && LIST.t.on) { place(&LIST, true, 10, y); y += LIST.t.p->h / K + 6; }
   if (CARD.t.p && shown_card()) place(&CARD, true, 10, y);
 }
@@ -181,7 +134,7 @@ static void ui_legend(void) {
     pround(&d, 7, y + 1, 12, 9, 0, height_colour(i / 6.), 1, 0x666666, 1);
     ptext(&d, MONOB, 11, 22, y + 10, T.ink, LEFT, say_to(t, sizeof t, "%d", 25 * i));
   }
-  place(&LEGEND, high() > 260, wide() - 59, 10);
+  place(&LEGEND, high() > 260, wide() - 59, 70);
 }
 void ui_zoom(void) {
   static double z = NONE, k; static bool l; static int w, h, hot_;
@@ -210,7 +163,7 @@ void ui_pill(void) {
   double a = 0, b = 0, t = fmod(now_s(), 1.4) / 1.4 * 1.4 - .4;
   if (PILL == PILL_DONE) b = 1; else if (PILL == PILL_RUN) b = PILL_PART; else if (PILL == PILL_WAIT) { a = clampd(t, 0, 1); b = clampd(t + .4, 0, 1); }
   if (b > a) prect(&d, 9 + 68 * a, 23, 68 * (b - a), 2, LIGHT ? 0x424242 : 0xe0e0e0, 1);
-  place(&PILLBOX, true, 10, 10);
+  place(&PILLBOX, true, S.side ? 10 : 48, 10);
   if ((was == PILL_IDLE) != (PILL == PILL_IDLE) || was < 0) { was = PILL; left_place(); }
   was = PILL;
 }
@@ -281,7 +234,7 @@ void ui_hud_place(bool whole) {
   double x = clampd(S.hud_x, 0, fmax(0, wide() - w)), y = clampd(S.hud_y, 0, fmax(0, whole ? H - 10 - h : H - 40));
   if (whole || S.hud_x > wide() - w) S.hud_x = x;
   if (whole) S.hud_y = y;
-  HUD.t.clip = box(0, MAPBOX.y, SCREEN->w, SCREEN->h - MAPBOX.y);
+  HUD.t.clip = box(MAPBOX.x, 0, SCREEN->w - MAPBOX.x, SCREEN->h);
   HUD.t.opacity = 256;
   if (!HUD.t.p || HUD.t.p->w != (int)ceil(300 * S.hud_scale * K) || HUD.t.p->h != (int)ceil(hud_height(S.hud_scale))) { pic_fit(&HUD.t.p, (int)ceil(300 * S.hud_scale * K), (int)ceil(hud_height(S.hud_scale))); hud_again(); }
   double sx = MAPBOX.x + x * K, sy = MAPBOX.y + y * K;
@@ -290,28 +243,88 @@ void ui_hud_place(bool whole) {
 }
 void ui_layout(void) {
   if (SCREEN == NULL) return;
-  ui_bar(); ui_legend(); ui_zoom(); ui_notes(); ui_hud_place(false); ui_pill(); ui_list(); card_draw(); ui_replay();
   if (MENU_OPEN) ui_menu(M_NONE, 0, 0);
+  side_again(); vid_again(); dialog_again(); ui_chrome(); ui_legend(); ui_zoom(); ui_notes(); ui_hud_place(false); ui_pill(); ui_list(); card_draw(); ui_replay();
+}
+static void round_button(Board *b, double foot, const char *sign, int act, bool lit, double alpha, const char *tip) {
+  Page d;
+  bool over = b->hot > 0;
+  board_start(b, 34, 34, &d);
+  u32 c = lit ? (LIGHT ? 0x9a7400 : 0xffcf00) : T.ink;
+  pround(&d, 0, 0, 34, 34, 17, LIGHT ? (over ? 0xe0e0e0 : 0xeeeeee) : over ? 0x3a3a3a : 0x2c2c2c, 1, lit ? c : LIGHT ? 0xb0b0b0 : 0x555555, 1);
+  ptext(&d, SANS, 18, 17, 23.5, c, MIDDLE, sign);
+  board_zone(b, 0, 0, 34, 34, act, 0, tip);
+  b->t.opacity = (int)(256 * (over ? 1 : alpha));
+  thing_put(&b->t, true, SCREEN->w - 46 * K, SCREEN->h - (foot + 34) * K); thing_new(&b->t);
+}
+void ui_chrome(void) {
+  if (!SCREEN) return;
+  Page d;
+  round_button(&CORNER[0], 12, LIGHT ? "☾" : "☀", A_THEME, false, 1, LIGHT ? "Dark theme" : "Light theme");
+  if (ST.adsb) round_button(&CORNER[1], 54, "✈", A_AIRCRAFT, aircraft_on(), aircraft_on() ? 1 : .55, "Aircraft (ADS-B) on the map"); else thing_put(&CORNER[1].t, false, 0, 0);
+  // the map's layers: three sheets, as on the page
+  bool over = LAYERBOX.hot > 0 || MENU_OPEN == M_LAYERS;
+  board_start(&LAYERBOX, 44, 44, &d);
+  pround(&d, 0, 0, 44, 44, 5, LIGHT ? 0xffffff : 0x232323, 1, LIGHT ? 0xcccccc : 0x444444, 1);
+  plutovg_canvas_t *g = d.p->g;
+  for (int i = 2; i >= 0; i--) {
+    double y = 17 + 5 * i;
+    plutovg_canvas_new_path(g);
+    plutovg_canvas_move_to(g, (float)(22 * K), (float)((y - 7) * K)); plutovg_canvas_line_to(g, (float)(35 * K), (float)(y * K)); plutovg_canvas_line_to(g, (float)(22 * K), (float)((y + 7) * K)); plutovg_canvas_line_to(g, (float)(9 * K), (float)(y * K)); plutovg_canvas_close_path(g);
+    ink(g, LIGHT ? (over ? 0x333333 : 0x616161) : over ? 0xd5d5d5 : 0x8c8c8c, 1); plutovg_canvas_fill_preserve(g); ink(g, LIGHT ? 0xffffff : 0x232323, 1); plutovg_canvas_set_line_width(g, (float)(1.4 * K)); plutovg_canvas_stroke(g);
+  }
+  board_zone(&LAYERBOX, 0, 0, 44, 44, A_LAYERS, 0, "Layers: what the map shows");
+  place(&LAYERBOX, true, wide() - 54, 12);
+  if (!S.side) {
+    over = SHOWSIDE.hot > 0;
+    board_start(&SHOWSIDE, 30, 30, &d);
+    pround(&d, 0, 0, 30, 30, 4, LIGHT ? (over ? 0xf0f0f0 : 0xffffff) : over ? 0x3a3a3a : 0x2c2c2c, 1, LIGHT ? 0x90a4ae : 0x555555, 1);
+    for (int i = 0; i < 3; i++) prect(&d, 8, 9 + 5 * i, 14, 2, T.ink, 1);
+    board_zone(&SHOWSIDE, 0, 0, 30, 30, A_SIDE, 0, "Show panel");
+  }
+  place(&SHOWSIDE, !S.side, 10, 10);
+  if (areas_shown()) {                 // what the boxes on the map mean
+    static const char *const say[] = {"downloaded: checks here are local", "other ground model: not used"};
+    int n = areas_unused() ? 2 : 1; double w = 10; d = (Page){SCREEN, K, 0, 0};
+    for (int i = 0; i < n; i++) w += 19 + pwide(&d, SANS, 12, say[i]) + (i ? 12 : 0);
+    board_start(&AREAKEY, w + 6, 25, &d);
+    pround(&d, 0, 0, w + 6, 25, 4, LIGHT ? 0xffffff : 0x181818, .92, LIGHT ? 0xcccccc : 0x333333, 1);
+    double x = 8;
+    for (int i = 0; i < n; i++) { pround(&d, x, 8, 14, 9, 0, 0x26a69a, i ? 0 : .3, i ? 0x9e9e9e : 0x26a69a, 1); ptext(&d, SANS, 12, x + 19, 16.8, LIGHT ? 0x424242 : 0xbdbdbd, LEFT, say[i]); x += 31 + pwide(&d, SANS, 12, say[i]); }
+  }
+  place(&AREAKEY, areas_shown(), 10, high() - 36 - 31);
 }
 
-// ---- menus
-typedef enum { ROW, CHECK, PICK, STEP, HEAD, NOTE, LINE } Kind;
-typedef struct { Kind kind; char text[600], value[60]; int act, arg; bool on, off; } Row;
-static Row *row; static int rows, rows_room, menu_from; static double menu_x, menu_y, menu_w;
-static Row *put(Kind k, int act, int arg, bool on, const char *format, ...) {
-  if (rows == rows_room) row = grow(row, (rows_room = rows_room * 2 + 64) * sizeof *row);
-  Row *r = row + rows++;
-  *r = (Row){.kind = k, .act = act, .arg = arg, .on = on};
-  va_list a; va_start(a, format); vsnprintf(r->text, sizeof r->text, format, a); va_end(a);
-  return r;
+// ---- lines of text
+int wrap(Page *d, Font f, float size, const char *t, double room, char out[][200], int most) {
+  int n = 0; char now[200] = "";
+  while (*t && n < most) {
+    size_t w = strcspn(t, " \n");
+    char word[160], next[400];
+    snprintf(word, sizeof word, "%.*s", (int)mini((int)w, 150), t);
+    if (w > 12 && pwide(d, f, size, word) > room) {   // a path: cut where the line ends
+      size_t k = strlen(word);
+      snprintf(next, sizeof next, "%s%s%s", now, *now ? " " : "", word);
+      while (k > 1 && pwide(d, f, size, next) > room) { do k--; while (k > 1 && (word[k] & 0xc0) == 0x80); snprintf(next, sizeof next, "%s%s%.*s", now, *now ? " " : "", (int)k, word); }
+      if (k <= 3 && *now) { snprintf(out[n++], 200, "%s", now); *now = 0; continue; }
+      snprintf(out[n++], 200, "%.199s", next); *now = 0; t += k; continue;
+    }
+    snprintf(next, sizeof next, "%s%s%s", now, *now ? " " : "", word);
+    if (*now && pwide(d, f, size, next) > room) { snprintf(out[n++], 200, "%s", now); snprintf(now, sizeof now, "%s", word); } else snprintf(now, sizeof now, "%.199s", next);
+    t += w;
+    if (*t == '\n') { if (n < most) snprintf(out[n++], 200, "%s", now); *now = 0; }
+    if (*t) t++;
+  }
+  if (*now && n < most) snprintf(out[n++], 200, "%s", now);
+  return n;
 }
-static void details(void) {   // what the page says under "Details of the check"
-  if (!SHOWN) { put(NOTE, 0, 0, false, "No mission is open."); return; }
-  #define SAY(...) put(NOTE, 0, 0, false, __VA_ARGS__)
+void details(Form *f) {   // what the page says under "Details of the check"
+  u32 ink_ = LIGHT ? 0x37474f : 0xcfd8dc; char line_[700];
+  #define SAY(...) do { snprintf(line_, sizeof line_, __VA_ARGS__); form_note(f, 13, ink_, line_); } while (0)
   #define N0(v) floor((v) + .5)
   char t[80] = "";
   if (N0(W->home) != N0(W->ground)) snprintf(t, sizeof t, ", ground station %.0f m ASL", N0(W->home));
-  SAY("%d WPs, %.2f km, ground at home %.0f m ASL%s", M->wps, M->total / 1000, N0(W->ground), t);
+  SAY("%d WPs, %.2f km, ground at home %.0f m ASL%s, preset %s", M->wps, M->total / 1000, N0(W->ground), t, *M->preset ? M->preset : "AUTO");
   if (!M->city) SAY("City data not installed: Open Buildings only");
   else if (W->c.src != SRC_OB) SAY("Buildings: city data %.0f%%, city edge (highest of both) %.0f%%, Open Buildings %.0f%% of route", N0(100. * W->cov[2] / M->n), N0(100. * W->cov[1] / M->n), N0(100. * W->cov[0] / M->n));
   double sus = W->c.src == SRC_OB ? 0 : fmax(W->suspect, W->L ? jnum(W->L->j, "suspect", 0) : 0);
@@ -319,7 +332,15 @@ static void details(void) {   // what the page says under "Details of the check"
   if (M->edits) SAY("JUMP route shown in execution order. Repeated visits use the same waypoint number. Infinite loops show one repeated cycle.");
   for (int i = 0; i < (M->edits ? M->edits : M->wps); i++) if ((M->edits ? M->edit : M->wp)[i].at_home) SAY("WP%d: fly-by-home, checked at home (INAV ignores the position in the file)", i + 1);
   if (M->rth) SAY("RTH: the flight home is not checked. INAV flies it at its own RTH altitude.");
-  for (int s = 2; s >= 1; s--) for (int l = 0; l < M->wps; l++) { int i = W->leg_worst[l]; if (i >= 0 && W->st[i] == s) SAY("WP%d→%d: %.0f m at %.2f km (obstacle %.0f, plan %.0f)", wp_number(l), wp_number(l + 1), N0(W->clr[i]), M->d[i] / 1000, N0(W->obs[i]), N0(W->plan[i])); }
+  bool *said = need((size_t)M->wps + 1);
+  for (;;) {                           // the legs under the margin, the worst first
+    int k = -1;
+    for (int l = 0; l < M->wps; l++) { int i = W->leg_worst[l]; if (i >= 0 && !said[l] && W->st[i] && known(W->clr[i]) && (k < 0 || W->clr[i] < W->clr[W->leg_worst[k]])) k = l; }
+    if (k < 0) break;
+    said[k] = true; int i = W->leg_worst[k];
+    SAY("WP%d→%d: %.0f m at %.2f km (obstacle %.0f, plan %.0f)", wp_number(k), wp_number(k + 1), N0(W->clr[i]), M->d[i] / 1000, N0(W->obs[i]), N0(W->plan[i]));
+  }
+  free(said);
   const char *name = RADIOS[W->c.radio].name;
   if (!W->L) { SAY("%s", *LOS_SAYS ? LOS_SAYS : "Line of sight not calculated"); return; }
   if (W->unknown) SAY("%s: link unknown at %d of %d route samples (missing terrain).", name, W->unknown, M->n);
@@ -342,141 +363,95 @@ static void details(void) {   // what the page says under "Details of the check"
   if (jbool(i, "grid_limited", false)) SAY("Home and route span a large area: evenly spaced rays are used, to limit memory.");
   for (J *k = jget(i, "warnings") ? jget(i, "warnings")->kids : NULL; k; k = k->next) SAY("config.ini: %s", jstr(k, NULL, ""));
 }
+
+// ---- menus
+typedef enum { ROW, CHECK, PICK, LINE } Kind;
+typedef struct { Kind kind; char text[600], value[60]; int act, arg; bool on; } Row;
+static Row *row; static int rows, rows_room, menu_from; static double menu_x, menu_y, menu_w, menu_top; static bool menu_new;
+static Row *put(Kind k, int act, int arg, bool on, const char *format, ...) {
+  if (rows == rows_room) row = grow(row, (rows_room = rows_room * 2 + 64) * sizeof *row);
+  Row *r = row + rows++;
+  *r = (Row){.kind = k, .act = act, .arg = arg, .on = on};
+  va_list a; va_start(a, format); vsnprintf(r->text, sizeof r->text, format, a); va_end(a);
+  return r;
+}
+#define KEY_(s) snprintf(row[rows - 1].value, sizeof row->value, "%s", s)
 static void fill(void) {
   rows = 0;
-  Row *r; char t[200];
-  if (MENU_OPEN == M_MISSION) {
-    put(ROW, A_OPEN, 0, false, "Open a mission file…");
-    put(ROW, A_FIT, 0, false, "Show the whole mission")->off = !SHOWN; snprintf(row[rows - 1].value, 60, "F");
-    if (calc_offered()) put(ROW, A_CALC, 0, false, "Calculate the line of sight now");
-    if (SHOWN && M->missions > 1) { put(HEAD, 0, 0, false, "Missions in this file"); for (int i = 1; i <= M->missions && i < 20; i++) put(PICK, A_SEGMENT, i, M->mission == i, "Mission %d of %d", i, M->missions); }
-    put(HEAD, 0, 0, false, "Checked before");
-    if (!SAVEDS) put(NOTE, 0, 0, false, "Nothing yet. Open a file here, or plan in the browser.");
-    for (int i = 0; i < SAVEDS; i++) put(ROW, A_SAVED, i, false, "%s", SAVED[i].name);
-  } else if (MENU_OPEN == M_TELEMETRY) {
-    static const char *const names[] = {"Radio over USB", "Radio over WiFi (UDP)", "Replay a recording"}, *const keys[] = {"usb", "udp", "replay"};
-    for (int i = 0; i < 3; i++) put(PICK, A_SOURCE, i, !strcmp(ST.source, keys[i]), "%s", names[i])->off = !strcmp(U.source, "demo");
-    put(NOTE, 0, 0, false, "%s", ST.answered ? ST.state : "uavmap does not answer");
-    put(LINE, 0, 0, false, "");
-    put(ROW, A_DEMO, 0, false, "Load the demo flight");
-    if (U.any && known(U.lat)) { put(ROW, A_CENTRE, 0, false, "Go to the UAV on the map"); snprintf(row[rows - 1].value, 60, "C"); }
-    if (!strcmp(ST.source, "replay")) { put(HEAD, 0, 0, false, "Recorded flights"); for (int i = 0; i < RECORDSS; i++) put(PICK, A_RECORDING, i, !strcmp(RECORDS[i].id, ST.recording), "%s", RECORDS[i].name); }
-    put(NOTE, 0, 0, false, "USB device and UDP port: in the browser, Telemetry.");
-  } else if (MENU_OPEN == M_SETTINGS) {
-    r = put(STEP, A_MARGIN, 1, false, "Margin"); snprintf(r->value, 60, "%g m", S.margin);
-    put(HEAD, 0, 0, false, "Radio"); for (int i = 0; i < countof(RADIOS); i++) put(PICK, A_RADIO, i, S.radio == i, "%s", RADIOS[i].name);
-    put(HEAD, 0, 0, false, "Buildings used by the check");
-    static const char *const data[] = {"City data (Open Buildings outside)", "Open Buildings only", "Highest of both"}; for (int i = 0; i < 3; i++) put(PICK, A_DATA, i, S.src == (Source)i, "%s", data[i]);
-    put(HEAD, 0, 0, false, "Waypoint heights");
-    static const char *const h[] = {"As in the file", "Relative to home", "Above sea level (ASL)"}, *const m[] = {"auto", "rel", "asl"}; for (int i = 0; i < 3; i++) put(PICK, A_HEIGHTS, i, !strcmp(S.alt_mode, m[i]), "%s", h[i]);
-    put(HEAD, 0, 0, false, "Home"); put(NOTE, 0, 0, false, "%s", home_says(t, sizeof t));
-    r = put(STEP, A_HOME_ALT, 1, false, "Ground station"); if (known(S.home_alt)) snprintf(r->value, 60, "%g m ASL", S.home_alt); else if (M && known(M->home)) snprintf(r->value, 60, "ground, %.0f m", M->home); else snprintf(r->value, 60, "ground");
-    put(ROW, A_HOME_PICK, 0, false, "Set home on the map"); put(ROW, A_HOME_RESET, 0, false, "Home as in the mission file"); put(CHECK, A_FOLLOW, 0, S.follow, "Home moves to the arm point");
-    put(HEAD, 0, 0, false, "Shown");
-    put(CHECK, A_STREETS, -1, S.streets, "Streets under the buildings"); put(CHECK, A_LOS, 0, S.los, "Line of sight with every check"); put(CHECK, A_SCOPE, 0, S.scope, "Approach scope near waypoints");
-    put(CHECK, A_COORDS, 0, S.coords, "GPS coordinates at the mouse"); put(CHECK, A_COMPARE, 0, S.compare, "Open Buildings on the graph"); put(CHECK, A_GRAPH, 0, S.graph, "Height graph"); r = put(CHECK, A_FULL, 0, S.full, "Full screen"); snprintf(r->value, 60, "F11");
-    put(HEAD, 0, 0, false, "Size of everything");
-    static const int sizes[] = {0, 100, 125, 150, 200}; for (int i = 0; i < 5; i++) { if (sizes[i]) put(PICK, A_SIZE, sizes[i], fabs(S.size * 100 - sizes[i]) < 1, "%d %%", sizes[i]); else put(PICK, A_SIZE, 0, S.size == 0, "As the screen wants it"); }
-    put(LINE, 0, 0, false, ""); put(NOTE, 0, 0, false, "uavmap %s. Planning aid only, not collision avoidance.", ST.version);
-  } else if (MENU_OPEN == M_PLACE) {
-    put(ROW, A_TARGET_AT, 0, false, "Target here"); snprintf(row[rows - 1].value, 60, "middle click");
+  if (MENU_OPEN == M_PLACE) {
+    put(ROW, A_TARGET_AT, 0, false, "Target here"); KEY_("middle click");
     if (S.have_target) put(ROW, A_TARGET_OFF, 0, false, "Remove the target");
     put(ROW, A_HOME_AT, 0, false, "Set home here"); put(ROW, A_COPY, 0, false, "Copy %.6f, %.6f", PLACE_LAT, PLACE_LON);
-  } else if (MENU_OPEN == M_DETAILS) {
-    if (*ST.ee) put(NOTE, 0, 0, true, "New missions can't be analyzed. %s", ST.ee);
-    details();
-    if (calc_offered()) put(ROW, A_CALC, 0, false, "Calculate the line of sight now");
+    if (SHOWN || (U.any && known(U.lat))) put(LINE, 0, 0, false, "");
+    if (SHOWN) { put(ROW, A_FIT, 0, false, "Show the whole mission"); KEY_("F"); }
+    if (U.any && known(U.lat)) { put(ROW, A_CENTRE, 0, false, "Go to the UAV"); KEY_("C"); }
+  } else if (MENU_OPEN == M_SELECT) {
+    const char *name[OPTIONS]; int n = 0, at = select_of(CHOOSING, name, &n);
+    for (int i = 0; i < n; i++) put(ROW, A_OPTION, i, i == at, "%s", name[i]);
+  } else if (MENU_OPEN == M_LAYERS) {
+    put(PICK, A_STREETS, 0, !S.streets, "Black background"); put(PICK, A_STREETS, 1, S.streets, "Streets (OpenStreetMap)"); put(LINE, 0, 0, false, "");
+    put(CHECK, A_LAYER, LAYERS, !ROUTE_HIDDEN, "Route");
+    static const char *const name[LAYERS] = {[L_CITY] = "City buildings (m ASL)", [L_OUTLINES] = "Building outlines (downloaded areas)", [L_ROOFS] = "Open Buildings roof height (m ASL)"};
+    for (int l = L_CITY; l > L_STREETS; l--) if (map_layer_there(l)) put(CHECK, A_LAYER, l, !HIDDEN[l], "%s", name[l]);
   }
-}
-static int wrap(Page *d, const char *t, double room, char out[][200], int most) {   // the lines of a note
-  int n = 0; char now[200] = "";
-  while (*t && n < most) {
-    size_t w = strcspn(t, " \n");
-    char next[400];
-    snprintf(next, sizeof next, "%s%s%.*s", now, *now ? " " : "", (int)mini((int)w, 150), t);
-    if (*now && pwide(d, SANS, 12, next) > room) { snprintf(out[n++], 200, "%s", now); snprintf(now, sizeof now, "%.*s", (int)mini((int)w, 150), t); } else snprintf(now, sizeof now, "%s", next);
-    t += w;
-    if (*t == '\n') { if (n < most) snprintf(out[n++], 200, "%s", now); *now = 0; }
-    if (*t) t++;
-  }
-  if (*now && n < most) snprintf(out[n++], 200, "%s", now);
-  return n;
 }
 void ui_menu_again(void) {
   if (!MENU_OPEN || !SCREEN) return;
-  static char lines[12][200];
   static Pic *ruler; pic_fit(&ruler, 4, 4);
   Page d = {ruler, K, 0, 0};
   fill();
-  double w = menu_w, most = (SCREEN->h / K) - menu_y - 8, total = 8;
-  double *tall = need((rows + 1) * sizeof *tall);
-  for (int i = 0; i < rows; i++) { Row *r = row + i; tall[i] = r->kind == NOTE ? 6 + 16 * wrap(&d, r->text, w - 24, lines, 12) : r->kind == HEAD ? 24 : r->kind == LINE ? 9 : 25; total += tall[i]; }
-  if (MENU_OPEN == M_PLACE && total > most) { menu_y = fmax(4, SCREEN->h / K - 8 - total); most = total; }
-  // too long: it scrolls, by whole rows
-  int last = rows; double h = total;
-  if (total > most) {
-    double from_end = 8; int f = rows;
-    while (f > 0 && from_end + tall[f - 1] <= most) from_end += tall[--f];
-    menu_from = maxi(0, mini(menu_from, f));
-    h = 8; last = menu_from;
-    while (last < rows && h + tall[last] <= most) h += tall[last++];
-  } else menu_from = 0;
+  bool choice = MENU_OPEN == M_SELECT;
+  if (!rows) { ui_menu(M_NONE, 0, 0); return; }
+  double each = choice ? 22 : 25, w = menu_w, H = SCREEN->h / K, y0 = menu_y, total = 8;
+  if (choice) { for (int i = 0; i < rows; i++) w = fmax(w, pwide(&d, SANS, 13, row[i].text) + 26); w = fmin(w, fmin(520, SCREEN->w / K - 8)); }
+  for (int i = 0; i < rows; i++) total += row[i].kind == LINE ? 9 : each;
+  double most = H - y0 - 6;
+  if (MENU_OPEN == M_PLACE && total > most) { y0 = fmax(4, H - 6 - total); most = H - y0 - 6; }
+  if (choice && total > most && menu_top - 6 > most) { most = menu_top - 6; y0 = menu_top - fmin(total, 8 + each * floor((most - 8) / each)); }   // above the field
+  int shown = total > most ? maxi(1, (int)((most - 8) / each)) : rows;    // too long (a field's choices): it scrolls
+  if (menu_new) { menu_new = false; for (int i = 0; choice && i < rows; i++) if (row[i].on) menu_from = i - shown / 2; }
+  menu_from = maxi(0, mini(menu_from, rows - shown));
+  double h = shown < rows ? 8 + each * shown : total;
   int hot_ = MENU.hot; const Zone *z = hot_ > 0 && hot_ <= MENU.zones ? MENU.zone + hot_ - 1 : NULL; int ha = z ? z->act : 0, hg = z ? z->arg : 0;
   board_start(&MENU, w, h, &d);
-  pround(&d, 0, 0, w, h, 6, T.card, .98, LIGHT ? 0x90a4ae : 0x546e7a, 1);
+  pround(&d, 0, 0, w, h, choice ? 3 : 6, T.card, choice ? 1 : .98, LIGHT ? 0x90a4ae : 0x546e7a, 1);
   double y = 4;
-  for (int i = menu_from; i < last; i++) {
+  for (int i = menu_from; i < menu_from + shown; i++) {
     Row *r = row + i;
-    bool over = ha && r->act == ha && (r->kind == STEP || r->arg == hg) && !r->off && r->kind != NOTE;
-    u32 c = r->off ? T.soft : T.ink;
-    if (over && r->kind != STEP) prect(&d, 4, y, w - 8, 25, LIGHT ? 0xe3eef0 : 0x2f3a3e, 1);
-    if (r->kind == HEAD) ptext(&d, SANSB, 12, 12, y + 18, T.soft, LEFT, r->text);
-    else if (r->kind == LINE) prect(&d, 8, y + 4, w - 16, 1, T.row_line, 1);
-    else if (r->kind == NOTE) { int n = wrap(&d, r->text, w - 24, lines, 12); for (int k = 0; k < n; k++) ptext(&d, SANS, 12, 12, y + 15 + 16 * k, r->on ? 0xffab40 : T.soft, LEFT, lines[k]); }
-    else {
-      double x = 12;
-      if (r->kind == CHECK || r->kind == PICK) {
-        bool round_ = r->kind == PICK;
-        pround(&d, 12, y + 6, 13, 13, round_ ? 6.5 : 2, r->on ? 0x26a69a : LIGHT ? 0xffffff : 0x1e1e1e, 1, r->on ? 0x26a69a : 0x888888, 1);
-        if (r->on && round_) pround(&d, 16, y + 10, 5, 5, 2.5, 0xffffff, 1, 0, 0); else if (r->on) ptext(&d, SANSB, 12, 18.5, y + 17, 0xffffff, MIDDLE, "✓");
-        x = 33;
-      }
-      char t[600]; snprintf(t, sizeof t, "%s", r->text);
-      double vw = *r->value ? pwide(&d, r->kind == STEP ? MONO : SANS, 12, r->value) : 0;
-      if (r->kind == STEP) {
-        static const int by[] = {-10, -1, 1, 10}; static const char *const name[] = {"−10", "−1", "+1", "+10"}; double bx = w - 10 - 2 * 32 - 2 * 27 - 78 - 12 - (r->act == A_HOME_ALT ? 32 : 0);
-        ptext(&d, SANS, 13, x, y + 17, c, LEFT, t);
-        for (int k = 0; k < 4; k++) {
-          double bw = k == 0 || k == 3 ? 32 : 27;
-          if (k == 2) { ptext(&d, MONO, 12, bx + 39 + (r->act == A_HOME_ALT ? 16 : 0), y + 17, c, MIDDLE, r->value); bx += 80 + (r->act == A_HOME_ALT ? 32 : 0); }
-          button(&d, bx, y + 2, bw, 20, name[k], 12, false, ha == r->act && hg == by[k]); board_zone(&MENU, bx, y + 2, bw, 20, r->act, by[k], NULL);
-          bx += bw + 3;
-        }
-      } else {
-        shorten(&d, SANS, 13, t, w - x - 14 - (vw ? vw + 8 : 0)); ptext(&d, SANS, 13, x, y + 17, c, LEFT, t);
-        if (vw) ptext(&d, SANS, 12, w - 12, y + 17, T.soft, RIGHT, r->value);
-        if (!r->off) board_zone(&MENU, 4, y, w - 8, 25, r->act, r->arg, NULL);
-      }
+    if (r->kind == LINE) { prect(&d, 8, y + 4, w - 16, 1, T.row_line, 1); y += 9; continue; }
+    bool over = ha && r->act == ha && r->arg == hg; double x = 12, base = y + each / 2 + 4.6;
+    if (over || (choice && r->on)) prect(&d, 4, y, w - 8, each, over ? (LIGHT ? 0xd7f3ee : 0x1f4d47) : LIGHT ? 0xe3eef0 : 0x2f3a3e, 1);
+    if (r->kind != ROW) {
+      bool round_ = r->kind == PICK;
+      pround(&d, 12, y + 6, 13, 13, round_ ? 6.5 : 2.5, r->on ? 0x26a69a : LIGHT ? 0xffffff : 0x3b3b3b, 1, r->on ? 0x26a69a : 0x858585, 1);
+      if (r->on && round_) pround(&d, 16, y + 10, 5, 5, 2.5, 0xffffff, 1, 0, 0); else if (r->on) ptext(&d, SANSB, 12, 18.5, y + 17, LIGHT ? 0xffffff : 0x10201e, MIDDLE, "✓");
+      x = 33;
     }
-    y += tall[i];
+    char t[600]; snprintf(t, sizeof t, "%s", r->text);
+    double vw = *r->value ? pwide(&d, SANS, 12, r->value) : 0;
+    shorten(&d, SANS, 13, t, w - x - 12 - (vw ? vw + 8 : 0)); ptext(&d, SANS, 13, x, base, T.ink, LEFT, t);
+    if (vw) ptext(&d, SANS, 12, w - 12, base, T.soft, RIGHT, r->value);
+    board_zone(&MENU, 4, y, w - 8, each, r->act, r->arg, NULL);
+    y += each;
   }
-  if (last < rows || menu_from) { double all = h - 12, bar = fmax(20, all * (last - menu_from) / rows); pround(&d, w - 6, 6 + (all - bar) * menu_from / maxi(1, rows - (last - menu_from)), 3, bar, 1.5, 0x888888, 1, 0, 0); }
-  free(tall);
-  MENU.t.clip = box(0, 0, 0, 0);
-  thing_put(&MENU.t, true, menu_x * K, menu_y * K); thing_new(&MENU.t);
+  if (shown < rows) { double all = h - 12, bar = fmax(20, all * shown / rows); pround(&d, w - 6, 6 + (all - bar) * menu_from / (rows - shown), 3, bar, 1.5, 0x888888, 1, 0, 0); }
+  double x = MENU_OPEN == M_LAYERS ? menu_x - w : clampd(menu_x, 4, fmax(4, SCREEN->w / K - w - 4));
+  thing_put(&MENU.t, true, x * K, y0 * K); thing_new(&MENU.t);
 }
 void ui_menu(int which, int x, int y) {
-  MENU_OPEN = which; menu_from = 0; MENU.hot = -1;
-  if (!which) { thing_put(&MENU.t, false, 0, 0); ui_bar(); return; }
-  menu_w = which == M_PLACE ? 260 : which == M_DETAILS ? 460 : which == M_MISSION ? 400 : 370;
-  menu_w = fmin(menu_w, SCREEN->w / K - 8);
-  if (which == M_PLACE) { menu_x = x / K; menu_y = y / K; }
-  else {
-    menu_x = 6; menu_y = BAR.h / K;
-    for (int i = 0; i < TOPBAR.zones; i++) if (TOPBAR.zone[i].act == A_MENU && TOPBAR.zone[i].arg == which) menu_x = TOPBAR.zone[i].b.x / K;
-  }
-  menu_x = clampd(menu_x, 4, fmax(4, SCREEN->w / K - menu_w - 4));
-  ui_bar(); ui_menu_again();
+  int was = MENU_OPEN;
+  MENU_OPEN = which; menu_from = 0; MENU.hot = -1; menu_new = true;
+  if (was == M_SELECT) { side_again(); vid_again(); }
+  if (was == M_LAYERS || which == M_LAYERS) ui_chrome();
+  if (!which) { thing_put(&MENU.t, false, 0, 0); return; }
+  menu_w = which == M_PLACE ? 260 : 290; menu_x = x / K; menu_y = y / K;
+  if (which == M_LAYERS) { menu_x = SCREEN->w / K - 10; menu_y = 12 + 44 + 4; }
+  if (which != M_SELECT) ui_menu_again();
+}
+void ui_choices(int field, const Board *on, Box at) {
+  ui_menu(M_SELECT, (int)on->t.x + at.x, (int)on->t.y + at.y + at.h);
+  CHOOSING = field; menu_w = at.w / K; menu_top = (on->t.y + at.y) / K;
+  side_again(); vid_again(); ui_menu_again();
 }
 bool ui_wheel(int x, int y, double by) {
   if (board_hit(&MENU, x, y) >= 0) { menu_from = maxi(0, menu_from + (by < 0 ? 2 : -2)); ui_menu_again(); return true; }
@@ -490,7 +465,7 @@ void ui_label(const char *text, int x, int y) {
   static char lines[16][200];
   static Pic *ruler; pic_fit(&ruler, 4, 4);
   Page d = {ruler, K, 0, 0};
-  int n = wrap(&d, text, 300, lines, 16);
+  int n = wrap(&d, SANS, 12, text, 300, lines, 16);
   double w = 0;
   for (int i = 0; i < n; i++) w = fmax(w, pwide(&d, SANS, 12, lines[i]));
   board_start(&LABEL, w + 14, 16 * n + 8, &d);
