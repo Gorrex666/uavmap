@@ -163,7 +163,7 @@ class EndTest(unittest.TestCase):
 
     def left_behind(self, how):
         """The workers that draw map squares, after an app that ended like this -> those still there."""
-        with tempfile.TemporaryDirectory() as folder:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:   # (one left behind holds "said")
             f = Path(folder) / "small_app.py"
             f.write_text(f"""import os, sys
 sys.path[:0] = [{str(ROOT)!r}, {str(ROOT / "lib")!r}]
@@ -182,10 +182,10 @@ if __name__ == "__main__":
                 subprocess.run([sys.executable, "-W", "ignore", f], env={**os.environ, "UAVMAP_DATA": folder}, stdout=said, stderr=said, timeout=60, check=True)
                 said.seek(0)
                 pids = [int(p) for p in re.search(r"pids (.*)", said.read())[1].split()]
-        self.assertTrue(pids)
-        end = time.monotonic() + 8
-        while (left := [p for p in pids if alive(p)]) and time.monotonic() < end:
-            time.sleep(0.2)
+            self.assertTrue(pids)
+            end = time.monotonic() + 8
+            while (left := [p for p in pids if alive(p)]) and time.monotonic() < end:
+                time.sleep(0.2)
         return left
 
     def test_no_worker_stays_when_the_app_is_closed(self):
