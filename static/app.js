@@ -787,8 +787,8 @@ function linkMargins(homeEle) {
 // For every ray, the main knife edge of the Deygout calculation is the building that costs the
 // link the most there. Edges on one building (askShapes) are one obstacle; without building data,
 // edges of neighbouring rays within OBST_MERGE_M.
-// Each weak or lost part of the route belongs to one building (blockers()); the list shows every one
-// that has a part of its own, the one that ruins the most route (km) first.
+// Each weak or lost part of the route belongs to one building (blockers()). Buildings whose parts follow each other
+// without a break are one obstacle of the list (oneStretch(), 0.605): the one that ruins the most route (km) first.
 const OBST_MERGE_M = 30, OBST_STRIP_GAP_M = 40;   // strip: gaps up to this are joined
 function mainEdge(a) {   // of a ray's link, as a place on the map; null: no loss by an obstacle there
   if (a.edge === null) return null;
@@ -917,10 +917,37 @@ function blockers(groups, bad, ofRay, metres, lk, home, R) {
   picked.forEach(g => { g.db = 0; g.on.forEach(([q, db]) => { if (!q.by) q.by = g; if (q.by === g && db > g.db) g.db = db; }); });
   return Object.fromEntries(rays.filter(q => q.by).map(q => [q.j, q.by]));
 }
+// The buildings of the list -> its obstacles: {parts: the buildings, the one with the most route first, and what
+// they ruin together}. A building with parts of the route in two places joins what it touches in both.
+function joinRuns(runs) {
+  const out = [];
+  runs.sort((a, b) => a[0] - b[0]).forEach(r => {
+    const last = out[out.length - 1];
+    if (last && r[0] - last[1] <= OBST_STRIP_GAP_M) last[1] = Math.max(last[1], r[1]); else out.push([...r]);
+  });
+  return out;
+}
+function oneStretch(list) {
+  const of = new Map(list.map(g => [g, [g]]));   // building -> all of its obstacle
+  let last = null, end = 0;
+  list.flatMap(g => g.weakRuns.map(r => [r, g])).sort((a, b) => a[0][0] - b[0][0]).forEach(([r, g]) => {
+    const a = last && of.get(last), b = of.get(g);
+    if (a && a !== b && r[0] - end <= OBST_STRIP_GAP_M) b.forEach(o => { a.push(o); of.set(o, a); });
+    last = g; end = Math.max(end, r[1]);
+  });
+  const sum = (parts, f) => parts.reduce((t, g) => t + f(g), 0);
+  return [...new Set(list.map(g => of.get(g)))].map(all => {
+    const parts = list.filter(g => of.get(g) === all), { lat, lon, H, first, shape } = parts[0];
+    return { parts, lat, lon, H, first, shape, len: sum(parts, g => g.len), lost: sum(parts, g => g.lost),
+      db: Math.max(...parts.map(g => g.db)), fix: Math.max(...parts.map(g => g.fix)),
+      worst: parts.reduce((w, g) => (g.worst.link < w.link ? g.worst : w), parts[0].worst),
+      weakRuns: joinRuns(parts.flatMap(g => g.weakRuns)), lostRuns: joinRuns(parts.flatMap(g => g.lostRuns)) };
+  }).sort((a, b) => b.len - a.len || b.db - a.db);
+}
 function radioObstacles(home, lk) {
   chosenOb = obSel === null ? null : peaks[obSel] || chosenOb;   // none while the line of sight is worked out again
   peaks = [];
-  M.pts.forEach(p => { p.obk = undefined; });
+  M.pts.forEach(p => { p.obk = p.tower = undefined; });   // number of the obstacle, and its building
   if (!lk) return;
   const R = RADIOS[$('radio').selectedIndex], groups = [], ofRay = {}, unknown = new Map();
   // only the rays that decide a weak or lost sample: the others ruin nothing
@@ -982,38 +1009,54 @@ function radioObstacles(home, lk) {
     };
     add(g.weakRuns); if (a.st === 2) add(g.lostRuns);
   });
-  peaks = groups.filter(g => g.len > LEAST_M).sort((a, b) => b.len - a.len || b.db - a.db);   // all of them (3 at most until 0.585)
+  const list = groups.filter(g => g.len > LEAST_M).sort((a, b) => b.len - a.len || b.db - a.db);   // all of them (3 at most until 0.585)
   // a few metres at the edge of a part that a bigger one blocks are the same part, not one more building
   const beside = (r, o) => o.weakRuns.some(x => r[0] <= x[1] + OBST_STRIP_GAP_M && r[1] >= x[0] - OBST_STRIP_GAP_M);
-  for (let k = peaks.length - 1; k > 0; k--) {
-    const g = peaks[k];
-    if (g.len < SLIVER_M && g.weakRuns.every(r => peaks.some(o => o !== g && beside(r, o)))) peaks.splice(k, 1);
+  for (let k = list.length - 1; k > 0; k--) {
+    const g = list[k];
+    if (g.len < SLIVER_M && g.weakRuns.every(r => list.some(o => o !== g && beside(r, o)))) list.splice(k, 1);
   }
-  peaks.forEach((g, k) => { g.rank = k; g.on = g.marks = g.dbOn = null; });
-  P.forEach((p, j) => { const a = lk[j], g = a && a.st >= 1 && by[a.ray]; if (g && peaks[g.rank] === g) p.obk = g.rank; });
-  if (chosenOb) {   // the chosen building stays chosen, whatever its number is now
-    const c = chosenOb, same = peaks.findIndex(o => (o.shape && c.shape ? o.shape.top === c.shape.top
-      : map.distance(o.first, c.first) <= OBST_MERGE_M));
-    obSel = same < 0 ? null : same;
+  peaks = oneStretch(list);
+  peaks.forEach((o, k) => o.parts.forEach(g => { g.rank = k; g.on = g.marks = g.dbOn = null; }));
+  P.forEach((p, j) => { const a = lk[j], g = a && a.st >= 1 && by[a.ray]; if (g && g.rank !== undefined) { p.obk = g.rank; p.tower = g; } });
+  if (chosenOb) {   // the chosen obstacle stays chosen, whatever its number is now: the one with its biggest building that is left
+    const same = (a, b) => (a.shape && b.shape ? a.shape.top === b.shape.top : map.distance(a.first, b.first) <= OBST_MERGE_M);
+    const at = chosenOb.parts.map(c => peaks.findIndex(o => o.parts.some(g => same(g, c)))).find(k => k >= 0);
+    obSel = at === undefined ? null : at;
   }
 }
 
 // click a radio obstacle (list row or map triangle): draw the area it ruins. For every route
-// stretch it makes weak or lost, a fan from the building to that stretch (the radio shadow it
+// stretch it makes weak or lost, a fan from each building to its part (the radio shadow it
 // casts), and the stretch itself thick on the route: amber weak, red lost. Click again, ✕ or Esc
 // to remove it. Stays drawn through new route checks.
 const obLayer = L.layerGroup().addTo(map);
-let obSel = null, chosenOb = null;   // the number in the list, and that building
+let obSel = null, chosenOb = null;   // the number in the list, and that obstacle
 const SHADOW = 0.35;   // how solid the area between the building and the route is (the user chose it out of six sketches)
-function obStretches(k) {   // consecutive ruined samples of obstacle k: [[p, p, …], …]
+function obStretches(g) {   // consecutive samples ruined by a building: [[p, p, …], …]
   const out = [];
   let last = null;
   M.pts.forEach((p, j) => {
-    if (p.obk !== k) return;
+    if (p.tower !== g) return;
     if (last !== null && (j - last <= 1 || p.d - M.pts[last].d <= OBST_STRIP_GAP_M)) out[out.length - 1].push(p);
     else out.push([p]);
     last = j;
   });
+  return out;
+}
+// The fan from a building to a stretch, in pieces that all turn the same way: drawn together as one shape
+// (fillRule nonzero), so that where fans lie on each other it is not darker, and a leg flown back leaves no hole.
+function fanOf([y, x], pts) {
+  const out = [];
+  let from = 0, way = 0;
+  const cut = to => { const piece = pts.slice(from, to + 1); if (way < 0) piece.reverse(); out.push([[[y, x], ...piece]]); from = to; };
+  for (let i = 1; i < pts.length; i++) {
+    const [ay, ax] = pts[i - 1], [by, bx] = pts[i], turn = (ax - x) * (by - y) - (ay - y) * (bx - x);
+    if (Math.abs(turn) <= 1e-5 * Math.hypot(ax - x, ay - y) * Math.hypot(bx - x, by - y)) continue;   // straight away from it
+    if (way && turn > 0 !== way > 0) cut(i - 1);
+    way = turn;
+  }
+  cut(pts.length - 1);
   return out;
 }
 function shapeOutline(o, weight, fill) {   // the whole building, where the city data has it
@@ -1024,22 +1067,29 @@ function drawObstacle() {
   const o = obSel === null || !M ? null : peaks[obSel];
   osdMark();
   if (!o) return null;
-  const t = TH(), bld = [o.lat, o.lon], bounds = L.latLngBounds([bld, bld]);
-  const ll = p => [p.lat, p.lon];
-  obStretches(obSel).forEach(run => {
-    const pts = run.map(ll);
-    pts.forEach(q => bounds.extend(q));
-    const lost = run.some(p => p.lst === 2);
-    L.polygon([bld, ...pts], { stroke: false, fillColor: lost ? t.bad : t.caution, fillOpacity: SHADOW, interactive: false }).addTo(obLayer);
-    // the stretch on the route: weak parts amber, lost parts red on top
-    L.polyline(pts.length > 1 ? pts : [pts[0], pts[0]], { color: t.caution, weight: 7, opacity: 0.85, interactive: false }).addTo(obLayer);
-    let seg = [];
-    const flush = () => { if (seg.length) L.polyline(seg.length > 1 ? seg : [seg[0], seg[0]], { color: t.bad, weight: 7, opacity: 0.95, interactive: false }).addTo(obLayer); seg = []; };
-    run.forEach(p => { if (p.lst === 2) seg.push(ll(p)); else flush(); });
-    flush();
+  const t = TH(), bounds = L.latLngBounds([]), ll = p => [p.lat, p.lon];
+  const fans = { weak: [], lost: [] }, lines = { weak: [], lost: [] };   // weak parts amber, lost parts red on top
+  const line = pts => (pts.length > 1 ? pts : [pts[0], pts[0]]);
+  o.parts.forEach(g => {
+    bounds.extend([g.lat, g.lon]);
+    obStretches(g).forEach(run => {
+      const pts = run.map(ll);
+      pts.forEach(q => bounds.extend(q));
+      fans[run.some(p => p.lst === 2) ? 'lost' : 'weak'].push(...fanOf([g.lat, g.lon], pts));
+      lines.weak.push(line(pts));
+      let seg = [];
+      const flush = () => { if (seg.length) lines.lost.push(line(seg)); seg = []; };
+      run.forEach(p => { if (p.lst === 2) seg.push(ll(p)); else flush(); });
+      flush();
+    });
   });
-  if (o.shape) shapeOutline(o, 3, 0.35).addTo(obLayer);
-  else L.circle(bld, { radius: OBST_MERGE_M / 2, color: PEAK_COL, weight: 2, fillOpacity: 0.15, interactive: false }).addTo(obLayer);
+  const col = { weak: t.caution, lost: t.bad };
+  for (const k of ['weak', 'lost']) if (fans[k].length) L.polygon(fans[k], { stroke: false, fillColor: col[k], fillOpacity: SHADOW, fillRule: 'nonzero', interactive: false }).addTo(obLayer);
+  for (const k of ['weak', 'lost']) if (lines[k].length) L.polyline(lines[k], { color: col[k], weight: 7, opacity: k === 'weak' ? 0.85 : 0.95, interactive: false }).addTo(obLayer);
+  o.parts.forEach(g => {
+    if (g.shape) shapeOutline(g, 3, 0.35).addTo(obLayer);
+    else L.circle([g.lat, g.lon], { radius: OBST_MERGE_M / 2, color: PEAK_COL, weight: 2, fillOpacity: 0.15, interactive: false }).addTo(obLayer);
+  });
   return bounds;
 }
 function pickObstacle(k) {
@@ -1081,11 +1131,14 @@ function radioNow(home) {
 }
 function extras(home, line) {
   const lk = radioNow(home);
-  peaks.forEach(o => { if (o.shape) shapeOutline(o, 2, 0.2).addTo(routeLayer); });
-  peaks.forEach((o, k) => L.marker([o.lat, o.lon], { keyboard: false, zIndexOffset: 500 - Math.min(k, 300),
+  const km = m => (m / 1000).toFixed(2);
+  peaks.forEach(o => o.parts.forEach(g => { if (g.shape) shapeOutline(g, 2, 0.2).addTo(routeLayer); }));
+  // every building of an obstacle has its number
+  peaks.forEach((o, k) => o.parts.forEach(g => L.marker([g.lat, g.lon], { keyboard: false, zIndexOffset: 500 - Math.min(k, 300),
     icon: L.divIcon({ className: 'peakicon', iconSize: [22, 22], iconAnchor: [11, 13], html: peakSvg(k + 1) }) })
-    .bindTooltip(`Radio obstacle ${k + 1}: −${Math.round(o.db)} dB, roof ${Math.round(o.H)} m ASL, ruins ${(o.len / 1000).toFixed(2)} km of route`)
-    .on('click', () => pickObstacle(k)).addTo(routeLayer));
+    .bindTooltip(`Radio obstacle ${k + 1}${o.parts.length > 1 ? `, one of its ${o.parts.length} buildings` : ''}: −${Math.round(g.db)} dB, roof ${Math.round(g.H)} m ASL, `
+      + `ruins ${km(g.len)} km of route${o.parts.length > 1 ? ` (all of them ${km(o.len)} km)` : ''}`)
+    .on('click', () => pickObstacle(k)).addTo(routeLayer)));
   drawObstacle();   // keep the chosen area up to date
   const name = RADIOS[$('radio').selectedIndex].name;
   if (!lk) { line(losMsg); $('report').lastChild.id = 'losline'; return; }
@@ -1156,7 +1209,7 @@ function osd() {
     const seg = (runs, c) => runs.map(r => `<i style="left:${(100 * r[0] / total).toFixed(2)}%;width:${Math.max(0.6, 100 * (r[1] - r[0]) / total).toFixed(2)}%;`
       + `background:${c}"></i>`).join('');
     const strip = seg(o.weakRuns, t.caution) + seg(o.lostRuns, t.bad);   // weak (amber) under lost (red)
-    return `<div class="pk ob" data-k="${k}" title="Click: show the area it ruins on the map (click again or Esc to hide)"><span class="tri">${peakSvg(k + 1)}</span><span class="mid">`
+    return `<div class="pk ob" data-k="${k}" title="Click: show the area it ruins on the map (click again or Esc to hide)"><span class="tri">${peakSvg(k + 1)}${o.parts.length > 1 ? `<small title="${o.parts.length} buildings, one after the other: the route is weak or lost all along">×${o.parts.length}</small>` : ''}</span><span class="mid">`
       + `<span class="l1"><b style="color:${o.lost > 0 ? t.bad : t.caution}">−${Math.round(o.db)} dB</b>`
       + `<small><span class="w">${(o.len / 1000).toFixed(2)} km</span> · fly <span style="color:${t.ok}">${fix}</span></small></span>`
       + `<span class="ostrip">${strip}</span></span></div>`;
@@ -1842,7 +1895,7 @@ function drawFlight(g, W, X, Y, top) {
 }
 function drawMarks(g, H, X, Y, compare) {
   g.font = '11px sans-serif';
-  // numbered purple triangles on the plan line where that building's loss is worst; one that would lie on a
+  // numbered purple triangles on the plan line where the link is worst behind that obstacle; one that would lie on a
   // worse one is left out (the list and the map have them all)
   const taken = [];
   peaks.forEach((o, k) => {
@@ -1984,7 +2037,7 @@ class Sample {
     this.leg = leg; this.t = t; this.d = d; this.lat = lat; this.lon = lon;
     this.ob = ob; this.ground = ground; this.ob_line = ob_line; this.cov = cov; this.city_h = city_h; this.suspect = suspect;
     this.plan = this.obs = this.clr = this.st = this.lineTop = this.from = this.to = undefined;
-    this.link = this.lst = this.radio = this.obk = undefined;
+    this.link = this.lst = this.radio = this.obk = this.tower = undefined;
   }
 }
 function checkFile(buf) {
@@ -2456,7 +2509,7 @@ function tipLines(p) {
   } else rows.push(['Radio', LOS ? 'unknown (missing terrain)' : (losMsg || 'not calculated yet').replace(/^Line of sight: /, '')]);
   const home = M.homePt, km = map.distance([home.lat, home.lon], [p.lat, p.lon]) / 1000;
   rows.push(['Home', `${km.toFixed(2)} km`]);
-  if (p.obk !== undefined && peaks[p.obk]) rows.push(['Blocked by', `${p.obk + 1} (−${Math.round(peaks[p.obk].db)} dB)`, TH().peak]);
+  if (p.obk !== undefined && peaks[p.obk]) rows.push(['Blocked by', `${p.obk + 1} (−${Math.round(p.tower.db)} dB)`, TH().peak]);
   if (onRoute && Math.abs(onRoute.d - p.d) < 60) rows.push(['UAV now', `${Math.round(onRoute.asl)} m`, TH().uavHere]);
   if (p.suspect) rows.push(['Check', `${Math.round(p.suspect)} m structure?`, TH().caution]);
   return { head: `${(p.d / 1000).toFixed(2)} km · WP${wpNumber(p.leg)}→${wpNumber(p.leg + 1)}`, rows };

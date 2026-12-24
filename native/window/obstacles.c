@@ -225,6 +225,74 @@ static void stretch_of(Run **r, int *n, double d) {   // pieces of the route: ga
 }
 static bool beside(Run r, const Group *o) { for (int i = 0; i < o->weaks; i++) if (r.from <= o->weak[i].to + STRIP_GAP_M && r.to >= o->weak[i].from - STRIP_GAP_M) return true; return false; }
 
+// Buildings whose parts of the route follow each other without a break are one obstacle (oneStretch() of the page).
+typedef struct { Run r; int k; } Part;
+static int by_from(const void *a, const void *b) { const Part *p = a, *q = b; return p->r.from != q->r.from ? (p->r.from < q->r.from ? -1 : 1) : p->k - q->k; }
+static const Peak *P_;   // for the comparison below
+static int by_peak(const void *a, const void *b) {
+  const Peak *x = P_ + *(const int *)a, *y = P_ + *(const int *)b;
+  return x->len != y->len ? (x->len > y->len ? -1 : 1) : x->db != y->db ? (x->db > y->db ? -1 : 1) : *(const int *)a - *(const int *)b;
+}
+static void join_runs(Run **r, int *n, const Part *p, int parts, const int *of, int one) {   // the parts of obstacle one, in order
+  for (int i = 0; i < parts; i++) {
+    if (of[p[i].k] != one) continue;
+    Run q = p[i].r;
+    if (*n && q.from - (*r)[*n - 1].to <= STRIP_GAP_M) { (*r)[*n - 1].to = fmax((*r)[*n - 1].to, q.to); continue; }
+    if (!(*n & (*n - 1))) *r = grow(*r, (*n ? *n * 2 : 1) * sizeof **r);
+    (*r)[(*n)++] = q;
+  }
+}
+static void one_stretch(Work *w, const int *list, int n, int *rank) {   // list: the buildings, most route first; rank: group -> its place in tower[]
+  int weaks = 0, gones = 0, np = 0;
+  for (int k = 0; k < n; k++) { weaks += G[list[k]].weaks; gones += G[list[k]].gones; }
+  Part *weak = need((weaks + 1) * sizeof *weak), *gone = need((gones + 1) * sizeof *gone);
+  int *of = need((n + 1) * sizeof(int)), *order = need((n + 1) * sizeof(int)), a = 0, b = 0;   // of: building -> the first one of its obstacle
+  for (int k = 0; k < n; k++) {
+    const Group *g = G + list[k];
+    of[k] = k;
+    for (int i = 0; i < g->weaks; i++) weak[a++] = (Part){g->weak[i], k};
+    for (int i = 0; i < g->gones; i++) gone[b++] = (Part){g->gone[i], k};
+  }
+  qsort(weak, weaks, sizeof *weak, by_from); qsort(gone, gones, sizeof *gone, by_from);
+  double end = 0;
+  for (int i = 0; i < weaks; i++) {
+    if (i && weak[i].r.from - end <= STRIP_GAP_M) {
+      int x = of[weak[i - 1].k], y = of[weak[i].k], to = mini(x, y);
+      if (x != y) for (int k = 0; k < n; k++) if (of[k] == x || of[k] == y) of[k] = to;
+    }
+    end = fmax(end, weak[i].r.to);
+  }
+  Peak *peak = need((n + 1) * sizeof *peak);   // by its first building; the others stay empty
+  for (int k = 0; k < n; k++) {
+    const Group *g = G + list[k];
+    Peak *p = peak + of[k];
+    if (of[k] == k) { order[np++] = k; *p = (Peak){.db = g->db, .fix = g->fix, .worst = g->worst, .worst_link = g->worst_m}; }
+    p->towers++; p->len += g->len; p->lost += g->lost; p->db = fmax(p->db, g->db); p->fix = fmax(p->fix, g->fix);
+    if (g->worst_m < p->worst_link) { p->worst = g->worst; p->worst_link = g->worst_m; }
+  }
+  P_ = peak; qsort(order, np, sizeof *order, by_peak);
+  w->peak = need((np + 1) * sizeof *w->peak); w->peaks = np;
+  w->tower = need((n + 1) * sizeof *w->tower);
+  for (int i = 0; i < np; i++) {
+    Peak *p = w->peak + i;
+    *p = peak[order[i]]; p->first = w->towers;
+    join_runs(&p->weak, &p->weaks, weak, weaks, of, order[i]); join_runs(&p->gone, &p->gones, gone, gones, of, order[i]);
+    for (int k = 0; k < n; k++) {
+      if (of[k] != order[i]) continue;
+      const Group *g = G + list[k];
+      rank[list[k]] = w->towers;
+      Tower *t = w->tower + w->towers++;
+      *t = (Tower){.lat = g->lat, .lon = g->lon, .H = g->e.H, .db = g->db, .len = g->len, .peak = i};
+      if (g->shape < 0) continue;
+      const Shape *s = shapes + g->shape;
+      int c = s->rings ? s->ring[s->rings - 1] : 0;
+      t->rings = s->rings;
+      t->outline = memcpy(need((c + 1) * sizeof *t->outline), s->at, c * sizeof(Pt)); t->ring = memcpy(need((s->rings + 1) * sizeof(int)), s->ring, s->rings * sizeof(int));
+    }
+  }
+  free(weak); free(gone); free(of); free(order); free(peak);
+}
+
 typedef struct { int next, g; int64_t a, b; } Cell;   // groups by square of MERGE_M
 void obstacles_do(Work *w, bool (*old)(int)) {
   const Mission *M = w->M;
@@ -322,21 +390,7 @@ void obstacles_do(Work *w, bool (*old)(int)) {
     for (int i = 0; i < g->weaks && all; i++) { bool some = false; for (int o = 0; o < np && !some; o++) some = o != k && beside(g->weak[i], G + peak[o]); all = some; }
     if (all) { memmove(peak + k, peak + k + 1, (np - k - 1) * sizeof *peak); np--; }
   }
-  w->peak = need((np + 1) * sizeof *w->peak); w->peaks = np;
-  for (int k = 0; k < np; k++) {
-    Group *g = G + peak[k];
-    rank[peak[k]] = k;
-    Peak *p = w->peak + k;
-    *p = (Peak){.lat = g->lat, .lon = g->lon, .first_lat = g->first_lat, .first_lon = g->first_lon, .H = g->e.H, .db = g->db, .len = g->len, .lost = g->lost, .fix = g->fix, .high = g->high,
-                .worst = g->worst, .worst_link = g->worst_m, .weak = g->weak, .gone = g->gone, .weaks = g->weaks, .gones = g->gones, .top = -1};
-    g->weak = g->gone = NULL;
-    if (g->shape >= 0) {
-      const Shape *s = shapes + g->shape;
-      int c = s->rings ? s->ring[s->rings - 1] : 0;
-      p->top = s->top; p->rings = s->rings;
-      p->outline = memcpy(need((c + 1) * sizeof *p->outline), s->at, c * sizeof(Pt)); p->ring = memcpy(need((s->rings + 1) * sizeof(int)), s->ring, s->rings * sizeof(int));
-    }
-  }
+  one_stretch(w, peak, np, rank);
   for (int j = 0; j < n; j++) if (RUINED(j)) { int b = bad[at[w->link[j]] - 1].by; if (b >= 0) w->of[j] = (int16_t)rank[b]; }
   for (int i = 0; i < ng; i++) { free(G[i].mark); free(G[i].xy); free(G[i].on); free(G[i].weak); free(G[i].gone); }
   free(G); G = NULL; free(peak); free(rank); free(head); free(cell); free(at); free(bad); free(edge); free(of); free(order);

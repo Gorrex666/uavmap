@@ -175,7 +175,7 @@ static void route_line(plutovg_canvas_t *g, double ox, double oy, Box b, double 
   }
 }
 static void put(double lat, double lon, double z, double ox, double oy, float *x, float *y) { double a, b; world(lat, lon, z, &a, &b); *x = (float)(a - ox); *y = (float)(b - oy); }
-static void outline(plutovg_canvas_t *g, const Peak *p, double z, double ox, double oy, double wide, double fill, u32 line_) {
+static void outline(plutovg_canvas_t *g, const Tower *p, double z, double ox, double oy, double wide, double fill, u32 line_) {
   plutovg_canvas_new_path(g);
   for (int r = 0, i = 0; r < p->rings; r++) {
     for (bool first = true; i < p->ring[r]; i++, first = false) {
@@ -227,40 +227,65 @@ void draw_target(plutovg_canvas_t *g, double k) {   // round (0, 0), 30 x 30
   }
   plutovg_canvas_new_path(g); plutovg_canvas_circle(g, 0, 0, (float)(1.5 * k)); ink(g, 0xff9800, 1); plutovg_canvas_fill(g);
 }
-// The area that the chosen obstacle ruins: a fan from it to every stretch, and the stretch itself.
+// The area that the chosen obstacle ruins: a fan from each of its buildings to every stretch behind it, and the stretches.
+// All fans of a colour are one shape, in pieces that turn the same way (fanOf() of the page): not darker where they lie
+// on each other, no hole where a leg is flown back.
+static void fan(plutovg_canvas_t *g, float bx, float by, float (*at)[2], int n) {
+  int from = 0; double way = 0;
+  for (int i = 1; i <= n; i++) {
+    double turn = 0;
+    if (i < n) {
+      double ax = at[i - 1][0] - bx, ay = at[i - 1][1] - by, cx = at[i][0] - bx, cy = at[i][1] - by;
+      turn = ax * cy - ay * cx;
+      if (fabs(turn) <= 1e-5 * hypot(ax, ay) * hypot(cx, cy)) continue;   // straight away from it
+    }
+    if (i == n || (way != 0 && (turn > 0) != (way > 0))) {
+      plutovg_canvas_move_to(g, bx, by);
+      for (int k = 0; k < i - from; k++) { int q = way < 0 ? i - 1 - k : from + k; plutovg_canvas_line_to(g, at[q][0], at[q][1]); }
+      plutovg_canvas_close_path(g);
+      from = i - 1;
+    }
+    way = turn;
+  }
+}
 static void ruined(plutovg_canvas_t *g, const Work *w, int c, double z, double ox, double oy) {
   const Mission *m = w->M;
-  const Peak *p = w->peak + c;
-  float bx, by, x, y;
-  put(p->lat, p->lon, z, ox, oy, &bx, &by);
-  int last = -1;
-  for (int i = 0; i < m->n; i++) {
-    if (w->of[i] != c) continue;
-    int from = i, k = i; bool lost = false;
-    for (; k < m->n; k++) {   // one stretch: gaps up to 40 m are joined
-      if (w->of[k] != c) { if (m->d[k] - m->d[last] > 40) break; continue; }
-      last = k; lost |= w->lst[k] == 2;
-    }
-    for (int pass = 0; pass < 3; pass++) {   // the fan; weak amber; lost red on top
-      bool pen = false;
-      plutovg_canvas_new_path(g);
-      if (!pass) plutovg_canvas_move_to(g, bx, by);
-      for (int q = from; q <= last; q++) {
-        if (w->of[q] != c) continue;
-        if (pass == 2 && w->lst[q] != 2) { pen = false; continue; }
-        if (m->n > 2000 && q != from && q != last && (q - from) % 4 && pass < 2) continue;
-        put(m->lat[q], m->lon[q], z, ox, oy, &x, &y);
-        if (!pass || pen) plutovg_canvas_line_to(g, x, y); else { plutovg_canvas_move_to(g, x, y); plutovg_canvas_line_to(g, x + .1f, y); }
-        pen = true;
+  const Peak *o = w->peak + c;
+  float (*at)[2] = need((m->n + 1) * sizeof *at), bx, by, x, y;
+  for (int pass = 0; pass < 4; pass++) {   // the fans, weak and lost; the stretches: weak amber, lost red on top
+    plutovg_canvas_new_path(g);
+    for (int t = o->first; t < o->first + o->towers; t++) {
+      put(w->tower[t].lat, w->tower[t].lon, z, ox, oy, &bx, &by);
+      for (int i = 0, last = -1; i < m->n; i++) {
+        if (w->of[i] != t) continue;
+        int from = i, n = 0; bool lost = false, pen = false;
+        for (int k = i; k < m->n; k++) {   // one stretch: gaps up to 40 m are joined
+          if (w->of[k] != t) { if (m->d[k] - m->d[last] > 40) break; continue; }
+          last = k; lost |= w->lst[k] == 2;
+        }
+        i = last;
+        if (pass < 2 && lost != pass) continue;
+        for (int q = from; q <= last; q++) {
+          if (w->of[q] != t) continue;
+          if (pass == 3 && w->lst[q] != 2) { pen = false; continue; }
+          if (m->n > 2000 && q != from && q != last && (q - from) % 4 && pass < 3) continue;
+          put(m->lat[q], m->lon[q], z, ox, oy, &x, &y);
+          if (pass < 2) { at[n][0] = x; at[n++][1] = y; continue; }
+          if (pen) plutovg_canvas_line_to(g, x, y); else { plutovg_canvas_move_to(g, x, y); plutovg_canvas_line_to(g, x + .1f, y); }
+          pen = true;
+        }
+        if (pass < 2) fan(g, bx, by, at, n);
       }
-      if (!pass) { ink(g, lost ? T.bad : T.caution, .35); plutovg_canvas_fill(g); continue; }
-      plutovg_canvas_set_line_cap(g, PLUTOVG_LINE_CAP_ROUND); plutovg_canvas_set_line_width(g, (float)(7 * K));
-      ink(g, pass == 1 ? T.caution : T.bad, pass == 1 ? .85 : .95); plutovg_canvas_stroke(g);
     }
-    i = last;
+    if (pass < 2) { ink(g, pass ? T.bad : T.caution, .35); plutovg_canvas_fill(g); continue; }
+    plutovg_canvas_set_line_cap(g, PLUTOVG_LINE_CAP_ROUND); plutovg_canvas_set_line_width(g, (float)(7 * K));
+    ink(g, pass == 2 ? T.caution : T.bad, pass == 2 ? .85 : .95); plutovg_canvas_stroke(g);
   }
-  if (p->rings) outline(g, p, z, ox, oy, 3, .35, T.peak);
-  else {
+  free(at);
+  for (int t = o->first; t < o->first + o->towers; t++) {
+    const Tower *p = w->tower + t;
+    if (p->rings) { outline(g, p, z, ox, oy, 3, .35, T.peak); continue; }
+    put(p->lat, p->lon, z, ox, oy, &bx, &by);
     double r = 15 / (156543.034 * cos(p->lat * PI / 180) / exp2(z));
     plutovg_canvas_new_path(g); plutovg_canvas_circle(g, bx, by, (float)r);
     ink(g, PEAK, .15); plutovg_canvas_fill_preserve(g); ink(g, PEAK, 1); plutovg_canvas_set_line_width(g, (float)(2 * K)); plutovg_canvas_stroke(g);
@@ -306,17 +331,17 @@ void route_draw(Pic *p, double ox, double oy, double z, Box b) {
     if (legs_of != w->seq) { legs_of = w->seq; legs_make(w); }
     if (zoomed != z) legs_zoom(z);
     route_line(g, ox, oy, b, edit_on() ? .3 : 1);
-    for (int i = 0; i < w->peaks; i++) if (w->peak[i].rings) {
-      put(w->peak[i].lat, w->peak[i].lon, z, ox, oy, &x, &y);
-      if (near_box(b, x, y, 60 / (156543.034 * cos(w->peak[i].lat * PI / 180) / exp2(z)) + 10)) outline(g, w->peak + i, z, ox, oy, 2, .2, T.peak);
+    for (int i = 0; i < w->towers; i++) if (w->tower[i].rings) {
+      put(w->tower[i].lat, w->tower[i].lon, z, ox, oy, &x, &y);
+      if (near_box(b, x, y, 60 / (156543.034 * cos(w->tower[i].lat * PI / 180) / exp2(z)) + 10)) outline(g, w->tower + i, z, ox, oy, 2, .2, T.peak);
     }
     if (CHOSEN >= 0 && CHOSEN < w->peaks) ruined(g, w, CHOSEN, z, ox, oy);
     // text() does not know the clip: marks that reach out of the part are drawn whole, over themselves
     Pic *own = NULL;
     #define MARKS(px, py, r) (near_box(b, (float)(px), (float)(py), r) && (own || true))
-    for (int i = w->peaks - 1; i >= 0; i--) {
-      put(w->peak[i].lat, w->peak[i].lon, z, ox, oy, &x, &y);
-      if (MARKS(x, y, 14 * K)) { own = pic_new((int)(28 * K), (int)(28 * K)); draw_triangle(own, floor(x) - floor(x - 14 * K), floor(y) - floor(y - 14 * K), 22 * K, i + 1); blit(p, (int)floor(x - 14 * K), (int)floor(y - 14 * K), own, NULL, b, 256); pic_free(own); own = NULL; }
+    for (int i = w->towers - 1; i >= 0; i--) {   // every building of an obstacle has its number
+      put(w->tower[i].lat, w->tower[i].lon, z, ox, oy, &x, &y);
+      if (MARKS(x, y, 14 * K)) { own = pic_new((int)(28 * K), (int)(28 * K)); draw_triangle(own, floor(x) - floor(x - 14 * K), floor(y) - floor(y - 14 * K), 22 * K, w->tower[i].peak + 1); blit(p, (int)floor(x - 14 * K), (int)floor(y - 14 * K), own, NULL, b, 256); pic_free(own); own = NULL; }
     }
     if (edit_on()) { int n; const Wp *wp = edit_list(&n); thin_route(g, wp, n, z, ox, oy, 1, 0xffffff, .9); }   // the old route pale, the new one thin
     home_mark(p, m->home_lat, m->home_lon, z, ox, oy, b);

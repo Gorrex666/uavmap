@@ -497,8 +497,12 @@ act A_CALC 0\ntold {told[4]}\nact A_SECTION 0\nact A_SECTION 0\nwait 1\nact A_SA
 class ProgramTest(WithApp):
     @unittest.skipUnless(shutil.which("node"), "needs node")
     def test_numbers_are_the_pages(self):
-        for name in ("demo/demo_flight.mission", "test/close_waypoints.mission"):
-            body = {"mission": (ROOT / name).read_text(encoding="utf-8"), "preset": "AUTO", "mission_no": 1}
+        joined = 0   # obstacles of several buildings
+        low = "".join(f'<missionitem no="{k}" action="WAYPOINT" lat="{lat}" lon="{lon}" alt="25" parameter1="0" parameter2="0" parameter3="0" flag="{165 if k == 3 else 0}"/>'
+                      for k, (lat, lon) in enumerate(((-34.5690, -58.4180), (-34.5640, -58.4030), (-34.5735, -58.4030)), 1))
+        for name in ("demo/demo_flight.mission", "test/close_waypoints.mission", "low"):   # low: behind one tower after the other
+            text = f'<?xml version="1.0"?><mission>{low}</mission>' if name == "low" else (ROOT / name).read_text(encoding="utf-8")
+            body = {"mission": text, "preset": "AUTO", "mission_no": 1}
             check, los = self.folder / "a.check", self.folder / "a.los"
             check.write_bytes(self.post("/api/analyze", body))
             los.write_bytes(self.post("/api/los", {**body, "alt_mode": "auto", "home_alt": None, "home_ground": None, "page": "test"}))
@@ -511,6 +515,7 @@ class ProgramTest(WithApp):
                     here = subprocess.run([PROGRAM, "--numbers", *words], stdout=subprocess.PIPE, timeout=60, check=True)
                     page, here = json.loads(page.stdout), json.loads(here.stdout)
                     self.assertGreater(len(page["clr"]), 100)
+                    joined += len(page["tower_lat"]) - len(page["peak_len"])
                     for key, want in page.items():
                         got, near = here[key], 0.01 if key == "bars" else 1e-5   # bars: 4 byte numbers, only drawn
                         a, b = (want, got) if isinstance(want, list) else ([want], [got])
@@ -518,6 +523,7 @@ class ProgramTest(WithApp):
                         for i, (x, y) in enumerate(zip(a, b)):
                             if x != y:
                                 self.assertTrue(isinstance(x, (int, float)) and isinstance(y, (int, float)) and abs(x - y) <= near, f"{key}[{i}]: page {x}, window {y}")
+        self.assertGreater(joined, 0)
 
     def test_a_flight(self):
         env = self.screen()

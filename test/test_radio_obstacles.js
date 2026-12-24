@@ -42,6 +42,7 @@ function page(marks, answer) {
     ctx.out.set(place(marks));
     return { p: ctx.out, asked, place, settle: () => new Promise(r => setImmediate(r)) };
 }
+const GAP = Array(25).fill(null);   // 50 m of good route: what comes after it is another stretch
 const run = (n, m) => Array.from({ length: n }, () => m && { ...m });
 const tower = (x, y) => Math.hypot(x, y) < 30 ? { top: 7, seed: x < 0 ? 8 : 9, parts: [7, 8, 9], x: 0, y: 0 } : null;
 
@@ -62,7 +63,7 @@ test("two marks on one tower, 45 m apart, are one obstacle", async () => {
 
 test("the list is as long as it has to be", async () => {
     for (const n of [0, 1, 2, 3, 8, 40]) {
-        const marks = [null]; for (let k = 0; k < n; k++) marks.push(...run(40 - k % 7, { x: 100 * k, y: 0, H: 60, db: 10 + k }));
+        const marks = [null]; for (let k = 0; k < n; k++) marks.push(...run(40 - k % 7, { x: 100 * k, y: 0, H: 60, db: 10 + k }), ...GAP);
         const { p, settle } = page(marks, null); await settle();
         assert.equal(p.peaks.length, n);
         assert.ok(p.peaks.every((o, k) => !k || o.len <= p.peaks[k - 1].len));   // the worst first
@@ -70,8 +71,31 @@ test("the list is as long as it has to be", async () => {
     }
 });
 
+test("buildings whose parts follow each other without a break are one obstacle", async () => {
+    const A = { x: 0, y: 0, H: 60, db: 20 }, B = { x: 100, y: 0, H: 50, db: 30, st: 1 }, C = { x: 200, y: 0, H: 40, db: 15 };
+    const { p, settle } = page([...run(30, A), ...run(60, B), ...GAP, ...run(40, C), null], null); await settle();
+    assert.equal(p.peaks.length, 2);
+    const [o, c] = p.peaks;
+    assert.deepEqual(Array.from(o.parts, g => Math.round((g.lon - LON) * KX)), [100, 0]);   // the one with the most route first
+    assert.equal(o.len, 179); assert.equal(o.lost, 59); assert.equal(o.db, 30); assert.equal(c.parts.length, 1);
+    assert.deepEqual(JSON.parse(JSON.stringify([o.weakRuns, o.lostRuns])), [[[0, 178]], [[0, 58]]]);   // one bar, not two
+    const at = j => [p.M.pts[j].obk, p.M.pts[j].tower === o.parts[0], p.M.pts[j].tower === o.parts[1]];
+    assert.deepEqual([at(5), at(40), at(120)], [[0, false, true], [0, true, false], [1, false, false]]);
+});
+
+test("a short break is still the same stretch, and a building with two parts joins what it touches", async () => {
+    const A = { x: 0, y: 0, H: 60, db: 20 }, B = { x: 100, y: 0, H: 50, db: 22 }, C = { x: 200, y: 0, H: 40, db: 15 };
+    for (const [n, there] of [[10, 1], [19, 1], [20, 2]]) {   // up to 40 m, as in the bars of the list
+        const { p, settle } = page([...run(30, A), ...Array(n).fill(null), ...run(30, B)], null); await settle();
+        assert.equal(p.peaks.length, there, `${n} samples`);
+    }
+    const { p, settle } = page([...run(30, A), ...run(20, B), ...GAP, ...run(40, C), ...run(20, B)], null); await settle();
+    assert.equal(p.peaks.length, 1);
+    assert.equal(p.peaks[0].parts.length, 3); assert.equal(p.peaks[0].weakRuns.length, 2);
+});
+
 test("without building data: marks within 30 m are one obstacle, as before", async () => {
-    const { p, settle, asked } = page([...run(20, { x: 0, y: 0, H: 50, db: 20 }), ...run(20, { x: 25, y: 0, H: 50, db: 15 }), ...run(20, { x: 60, y: 0, H: 50, db: 12 })], null);
+    const { p, settle, asked } = page([...run(20, { x: 0, y: 0, H: 50, db: 20 }), ...run(20, { x: 25, y: 0, H: 50, db: 15 }), ...GAP, ...run(20, { x: 60, y: 0, H: 50, db: 12 })], null);
     await settle();
     assert.equal(p.peaks.length, 2); assert.equal(p.drawn, 2); assert.deepEqual(asked, [3]);   // asked once
 });
@@ -94,11 +118,13 @@ test("a building is in the list when it blocks more than 5 m of the route", asyn
 
 test("the chosen building stays chosen when its number changes, and is dropped when it is gone", async () => {
     const A = n => run(2 * n, { x: 0, y: 0, H: 60, db: 20 }), B = n => run(2 * n, { x: 300, y: 0, H: 60, db: 20 });
-    const { p, place, settle } = page([...A(20), ...B(10)], null); await settle();
+    const { p, place, settle } = page([...A(20), ...GAP, ...B(10)], null); await settle();
     p.choose(0);
-    p.set(place([...A(10), ...B(20)])); assert.equal(p.obSel, 1);
-    p.set(place([...A(30), ...B(20)])); assert.equal(p.obSel, 0);
-    p.set(place(B(20))); assert.equal(p.obSel, null);
+    p.set(place([...A(10), ...GAP, ...B(20)])); assert.equal(p.obSel, 1);
+    p.set(place([...A(30), ...GAP, ...B(20)])); assert.equal(p.obSel, 0);
+    p.set(place([...A(10), ...B(20)])); assert.equal(p.obSel, 0);                   // now one with the other
+    p.set(place([...A(20), ...GAP, ...B(10)])); assert.equal(p.obSel, 1);           // apart again: its biggest building was B
+    p.set(place(A(20))); assert.equal(p.obSel, null);
 });
 
 // ---- with the real radio maths: a route 2 km away, boxes {x0, x1, y0, y1, h} between it and home
@@ -136,8 +162,8 @@ async function flight(boxes, { alt = 60, from = -300, to = 300 } = {}) {
     // every weak sample has one building, and each listed one has some
     const weak = lk.filter(a => a.st >= 1).length, got = pts.filter(p => p.obk !== undefined);
     assert.ok(weak - got.length <= 10 * boxes.length, `${weak} weak, ${got.length} with a building`);
-    peaks.forEach((o, k) => assert.ok(got.some(p => p.obk === k)));
-    return Array.from(peaks, o => o.shape.top);
+    peaks.forEach((o, k) => o.parts.forEach(g => assert.ok(got.some(p => p.obk === k && p.tower === g))));
+    return Array.from(peaks, o => Array.from(o.parts, g => g.shape.top)).flat();
 }
 const wide = { x0: 1000, x1: 1020, y0: -60, y1: 60, h: 100 }, behind = { x0: 1500, x1: 1520, y0: -50, y1: 50, h: 100 };
 
@@ -172,4 +198,18 @@ test("a few metres beside a blocked part are the same part", async () => {
     assert.equal(p.peaks.length, 1); assert.equal(p.M.pts[52].obk, undefined);
     const alone = page([...run(50, { x: 0, y: 0, H: 50, db: 20 }), ...Array(40).fill(null), ...run(6, { x: 100, y: 0, H: 50, db: 15 })], null); await alone.settle();
     assert.equal(alone.p.peaks.length, 2);   // the same few metres on their own: listed
+});
+
+test("the fans of an obstacle all turn the same way, a leg flown back too", () => {
+    const ctx = vm.createContext({ Math });
+    vm.runInContext(part("function fanOf(", "function shapeOutline(") + "\nthis.fan = fanOf;", ctx);
+    const area = ring => ring.reduce((t, [y, x], i) => { const [v, u] = ring[(i + 1) % ring.length]; return t + x * v - u * y; }, 0) / 2;
+    const out = [], back = [];
+    for (let k = 0; k <= 10; k++) { out.push([10, k]); back.unshift([12, k]); }
+    const f = Array.from(ctx.fan([0, 0], [...out, ...back]), r => Array.from(r[0], p => Array.from(p)));
+    assert.equal(f.length, 2);
+    assert.ok(f.every(r => area(r) > 0));
+    assert.deepEqual(f.map(r => Math.round(area(r))), [50, 70]);   // both whole triangles (and the way between the legs), no hole between the two legs
+    assert.equal(ctx.fan([0, 0], [[1, 1], [2, 2], [3, 3]]).length, 1);   // straight away from it
+    assert.equal(ctx.fan([0, 0], [[1, 1]]).length, 1);
 });

@@ -165,11 +165,15 @@ int link_percent(double m);
 
 typedef struct { double from, to; } Run;
 typedef struct {                       // a building that ruins the radio link
-  double lat, lon, first_lat, first_lon, H, db, len, lost, fix, high;
+  double lat, lon, H, db, len;
+  int peak;                            // the obstacle it belongs to
+  double (*outline)[2]; int *ring; int rings;    // the whole building: lat, lon; ring[i] = end of ring i; rings 0: not known
+} Tower;
+typedef struct {                       // an obstacle of the list: buildings that ruin the route one after the other
+  double db, len, lost, fix;
   int worst; double worst_link;        // the sample where it is worst
   Run *weak, *gone; int weaks, gones;
-  double (*outline)[2]; int *ring; int rings;    // the whole building: lat, lon; ring[i] = end of ring i; rings 0: not known
-  int top;
+  int first, towers;                   // its buildings: tower[first ...], the one with the most route first
 } Peak;
 typedef enum { SRC_CITY, SRC_OB, SRC_MAX } Source;
 typedef struct {                       // what the results depend on
@@ -186,7 +190,7 @@ typedef struct {                       // everything the map and the graph show 
   float *bars; int bars_n;             // from, to, top: 3 numbers each
   Link *links; int *link; u8 *lst;     // per ray; per sample: its link (index, -1), 0 good 1 weak 2 lost
   bool floors;                         // lost / full of the links are ready
-  Peak *peak; int peaks; int16_t *of;  // of: the peak that blocks each sample, -1
+  Peak *peak; int peaks; Tower *tower; int towers; int16_t *of;  // of: the building (tower) that blocks each sample, -1
   double min; int missing, worst_legs, unsafe_legs; double suspect; int cov[3];
   int *leg_worst;                      // per leg: the sample with the least clearance, -1
   int unknown, weak, lost_at; double low;   // radio: samples not known, weak or lost; the first lost one, -1; the worst margin

@@ -249,8 +249,9 @@ Work *work_do(int seq, Mission *m, Los *l, const Choice *c, bool (*old)(int)) {
 }
 void work_drop(Work *w) {
   if (!w) return;
-  for (int i = 0; i < w->peaks; i++) { Peak *p = w->peak + i; free(p->weak); free(p->gone); free(p->outline); free(p->ring); }
-  free(w->peak); free(w->of); free(w->plan); free(w->obs); free(w->clr); free(w->top); free(w->from); free(w->to); free(w->st); free(w->bars);
+  for (int i = 0; i < w->peaks; i++) { free(w->peak[i].weak); free(w->peak[i].gone); }
+  for (int i = 0; i < w->towers; i++) { free(w->tower[i].outline); free(w->tower[i].ring); }
+  free(w->peak); free(w->tower); free(w->of); free(w->plan); free(w->obs); free(w->clr); free(w->top); free(w->from); free(w->to); free(w->st); free(w->bars);
   free(w->wp_asl); free(w->edit_asl); free(w->wp_d); free(w->leg_worst); free(w->links); free(w->link); free(w->lst);
   mission_drop(w->M); los_drop(w->L); free(w);
 }
