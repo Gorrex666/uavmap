@@ -288,8 +288,10 @@ def colours(f):
     return len({b[i:i + 3] for i in range(at, len(b) - n, n * 7)}), (w, abs(h)), zlib.crc32(b)
 
 
-@unittest.skipUnless(PROGRAM, "no window for this system (native/window/build.py)")
-class ProgramTest(unittest.TestCase):
+class WithApp(unittest.TestCase):
+    """uavmap runs behind these, with a small city."""
+    WAITS = ()   # some of its answers come this late (s), by chance but always the same
+
     @classmethod
     def setUpClass(cls):
         cls.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True) if sys.version_info >= (3, 10) else tempfile.TemporaryDirectory()
@@ -301,7 +303,24 @@ class ProgramTest(unittest.TestCase):
         with socket.socket() as s:
             s.bind(("127.0.0.1", 0))
             cls.port = s.getsockname()[1]
-        cls.app = subprocess.Popen([sys.executable, ROOT / "app.py", "--fake-obstacles", "--port", str(cls.port)],
+        program = [ROOT / "app.py"]
+        if cls.WAITS:
+            program = [cls.folder / "slow_app.py"]
+            program[0].write_text(f"""import random, sys, time
+sys.path[:0] = [{str(ROOT)!r}, {str(ROOT / "lib")!r}]
+if __name__ == "__main__":
+    import app
+    random.seed(15)
+    def late(answer):
+        def f(self):
+            if not self.path.startswith(("/stream", "/video", "/city", "/basemap")):
+                time.sleep(random.choice({cls.WAITS}))
+            answer(self)
+        return f
+    app.Handler.do_GET, app.Handler.do_POST = late(app.Handler.do_GET), late(app.Handler.do_POST)
+    app.main()
+""", encoding="utf-8")
+        cls.app = subprocess.Popen([sys.executable, *program, "--fake-obstacles", "--port", str(cls.port)],
                                    env={**os.environ, "UAVMAP_DATA": cls.tmp.name}, stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
         cls.addClassCleanup(cls.stop)
         for _ in range(120):
@@ -319,28 +338,6 @@ class ProgramTest(unittest.TestCase):
         r = urllib.request.Request(f"http://127.0.0.1:{self.port}{path}", json.dumps(body).encode(), {"Content-Type": "application/json"})
         with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(r, timeout=60) as a:
             return a.read()
-
-    @unittest.skipUnless(shutil.which("node"), "needs node")
-    def test_numbers_are_the_pages(self):
-        for name in ("demo/demo_flight.mission", "test/close_waypoints.mission"):
-            body = {"mission": (ROOT / name).read_text(encoding="utf-8"), "preset": "AUTO", "mission_no": 1}
-            check, los = self.folder / "a.check", self.folder / "a.los"
-            check.write_bytes(self.post("/api/analyze", body))
-            los.write_bytes(self.post("/api/los", {**body, "alt_mode": "auto", "home_alt": None, "home_ground": None, "page": "test"}))
-            for choice in (("city", 0, 10, "-", "auto"), ("ob", 1, 25, 31.5, "auto"), ("max", 2, 0, "-", "asl")):
-                with self.subTest(mission=name, choice=choice):
-                    words = [str(w) for w in (check, los, *choice, self.port)]
-                    page = subprocess.run(["node", ROOT / "test/window_page.js", *words], stdout=subprocess.PIPE, timeout=120, check=True)
-                    here = subprocess.run([PROGRAM, "--numbers", *words], stdout=subprocess.PIPE, timeout=60, check=True)
-                    page, here = json.loads(page.stdout), json.loads(here.stdout)
-                    self.assertGreater(len(page["clr"]), 100)
-                    for key, want in page.items():
-                        got, near = here[key], 0.01 if key == "bars" else 1e-5   # bars: 4 byte numbers, only drawn
-                        a, b = (want, got) if isinstance(want, list) else ([want], [got])
-                        self.assertEqual(len(a), len(b), key)
-                        for i, (x, y) in enumerate(zip(a, b)):
-                            if x != y:
-                                self.assertTrue(isinstance(x, (int, float)) and isinstance(y, (int, float)) and abs(x - y) <= near, f"{key}[{i}]: page {x}, window {y}")
 
     def screen(self):
         """A screen for the window: Xvfb where there is one, else SDL's own that shows nothing."""
@@ -366,6 +363,72 @@ class ProgramTest(unittest.TestCase):
                            stderr=subprocess.STDOUT, text=True, timeout=90)
         self.assertEqual(r.returncode, 0, r.stdout[-3000:])
         self.assertEqual(r.stdout, "")   # it says nothing when all is well
+
+    def missions(self):
+        """New mission, waypoints added, moved, changed, put in and deleted, a re-check and Save mission, all in the window."""
+        env = self.screen()
+        self.post("/api/view", {"window": {"side": 1, "open": 0, "lat": -34.57, "lon": -58.41, "zoom": 14, "scope": 0, "hud_folded": 1}})
+        start, new, changed = self.folder / "start.mission", self.folder / "new.mission", self.folder / "changed.mission"
+        self.steps(steps_text(f"""size 1280 800\nwait 3\nclick 700 420 3\npress A_NEW_AT 0\nwait .3\nkey Return\nwait 1\npress A_WP_FOLD 0\nkey Escape
+save {self.folder / "never.mission"}\nwait .3\ntwice 740 180\nwait .3\ntwice 860 350\nwait .3\nkey Escape\nsave {start}\nwait 3\nshot made.bmp
+wpdrag 1 40 60\nwait .3\nwp 1\nwait .2\npress A_WP_STEP 5\npress A_FIELD F_WP_SPEED\ntype 7.5\npress A_SELECT F_WP_TYPE\npress A_OPTION 1\nwait .2
+press A_FIELD F_WP_HOLD\nkey End\nkey Backspace\nkey Backspace\nkey Backspace\ntype 45\nkey Return\nwait .2\nsave {new}\nwait .5
+press A_WP_INS 1\nwait .3\npress A_FIELD F_WP_ALT\nkey End\nkey Backspace\nkey Backspace\nkey Backspace\ntype 90\npress A_WP_GO 3\nwait .3
+press A_WP_DEL 0\nwait .3\nkey Escape\nsave {changed}\nwait 1\nshot changed.bmp\nquit\n"""), env)
+
+        def points(f):
+            _, wps, _ = analysis.read_route(f.read_text(encoding="utf-8"))
+            items = [n for n in ElementTree.fromstring(f.read_text(encoding="utf-8")) if n.get("action")]
+            return wps, items
+        self.assertFalse((self.folder / "never.mission").exists())   # one waypoint is no route
+        one, _ = points(start)
+        two, items = points(new)
+        three, _ = points(changed)
+        self.assertEqual((len(one), len(two), len(three)), (3, 3, 3))
+        self.assertEqual({w["alt"] for w in one}, {one[0]["alt"]})   # new ones at the height of the one before
+        self.assertLess(two[1]["lat"], one[1]["lat"])                # dragged down and to the right
+        self.assertGreater(two[1]["lon"], one[1]["lon"])
+        self.assertEqual((two[0], two[2]), (one[0], one[2]))
+        self.assertEqual(two[1]["alt"], one[1]["alt"] + 5)
+        self.assertEqual((items[1].get("action"), items[1].get("parameter1"), items[1].get("parameter2")), ("POSHOLD_TIME", "45", "750"))
+        self.assertEqual((three[1], three[2]["alt"]), (two[1], 90))   # the last one is gone, the new one stays
+        made, after = (colours(self.folder / f"{n}.bmp") for n in ("made", "changed"))
+        self.assertGreater(made[0], 100)
+        self.assertNotEqual(made[2], after[2])
+
+
+@unittest.skipUnless(PROGRAM, "no window for this system (native/window/build.py)")
+class SlowTest(WithApp):
+    """A slow computer: an answer that comes late must not bring back what was there before the last change."""
+    WAITS = (0, 0, .1, .4, 1.2, 3)
+
+    def test_missions_are_made_and_changed(self):
+        self.missions()
+
+
+@unittest.skipUnless(PROGRAM, "no window for this system (native/window/build.py)")
+class ProgramTest(WithApp):
+    @unittest.skipUnless(shutil.which("node"), "needs node")
+    def test_numbers_are_the_pages(self):
+        for name in ("demo/demo_flight.mission", "test/close_waypoints.mission"):
+            body = {"mission": (ROOT / name).read_text(encoding="utf-8"), "preset": "AUTO", "mission_no": 1}
+            check, los = self.folder / "a.check", self.folder / "a.los"
+            check.write_bytes(self.post("/api/analyze", body))
+            los.write_bytes(self.post("/api/los", {**body, "alt_mode": "auto", "home_alt": None, "home_ground": None, "page": "test"}))
+            for choice in (("city", 0, 10, "-", "auto"), ("ob", 1, 25, 31.5, "auto"), ("max", 2, 0, "-", "asl")):
+                with self.subTest(mission=name, choice=choice):
+                    words = [str(w) for w in (check, los, *choice, self.port)]
+                    page = subprocess.run(["node", ROOT / "test/window_page.js", *words], stdout=subprocess.PIPE, timeout=120, check=True)
+                    here = subprocess.run([PROGRAM, "--numbers", *words], stdout=subprocess.PIPE, timeout=60, check=True)
+                    page, here = json.loads(page.stdout), json.loads(here.stdout)
+                    self.assertGreater(len(page["clr"]), 100)
+                    for key, want in page.items():
+                        got, near = here[key], 0.01 if key == "bars" else 1e-5   # bars: 4 byte numbers, only drawn
+                        a, b = (want, got) if isinstance(want, list) else ([want], [got])
+                        self.assertEqual(len(a), len(b), key)
+                        for i, (x, y) in enumerate(zip(a, b)):
+                            if x != y:
+                                self.assertTrue(isinstance(x, (int, float)) and isinstance(y, (int, float)) and abs(x - y) <= near, f"{key}[{i}]: page {x}, window {y}")
 
     def test_a_flight(self):
         env = self.screen()
@@ -415,36 +478,7 @@ shot open.bmp\npress A_SIDE 0\nwait .3\nshot hidden.bmp\nquit\n"""), env)
         self.assertEqual(len({colours(self.folder / f"{n}.bmp")[2] for n in ("folded", "open", "hidden")}), 3)
 
     def test_missions_are_made_and_changed(self):
-        """New mission, waypoints added, moved, changed, put in and deleted, a re-check and Save mission, all in the window."""
-        env = self.screen()
-        self.post("/api/view", {"window": {"side": 1, "open": 0, "lat": -34.57, "lon": -58.41, "zoom": 14, "scope": 0, "hud_folded": 1}})
-        start, new, changed = self.folder / "start.mission", self.folder / "new.mission", self.folder / "changed.mission"
-        self.steps(steps_text(f"""size 1280 800\nwait 3\nclick 700 420 3\npress A_NEW_AT 0\nwait .3\nkey Return\nwait 1\npress A_WP_FOLD 0\nkey Escape
-save {self.folder / "never.mission"}\nwait .3\ntwice 740 180\nwait .3\ntwice 860 350\nwait .3\nkey Escape\nsave {start}\nwait 3\nshot made.bmp
-wpdrag 1 40 60\nwait .3\nwp 1\nwait .2\npress A_WP_STEP 5\npress A_FIELD F_WP_SPEED\ntype 7.5\npress A_SELECT F_WP_TYPE\npress A_OPTION 1\nwait .2
-press A_FIELD F_WP_HOLD\nkey End\nkey Backspace\nkey Backspace\nkey Backspace\ntype 45\nkey Return\nwait .2\nsave {new}\nwait .5
-press A_WP_INS 1\nwait .3\npress A_FIELD F_WP_ALT\nkey End\nkey Backspace\nkey Backspace\nkey Backspace\ntype 90\npress A_WP_GO 3\nwait .3
-press A_WP_DEL 0\nwait .3\nkey Escape\nsave {changed}\nwait 1\nshot changed.bmp\nquit\n"""), env)
-
-        def points(f):
-            _, wps, _ = analysis.read_route(f.read_text(encoding="utf-8"))
-            items = [n for n in ElementTree.fromstring(f.read_text(encoding="utf-8")) if n.get("action")]
-            return wps, items
-        self.assertFalse((self.folder / "never.mission").exists())   # one waypoint is no route
-        one, _ = points(start)
-        two, items = points(new)
-        three, _ = points(changed)
-        self.assertEqual((len(one), len(two), len(three)), (3, 3, 3))
-        self.assertEqual({w["alt"] for w in one}, {one[0]["alt"]})   # new ones at the height of the one before
-        self.assertLess(two[1]["lat"], one[1]["lat"])                # dragged down and to the right
-        self.assertGreater(two[1]["lon"], one[1]["lon"])
-        self.assertEqual((two[0], two[2]), (one[0], one[2]))
-        self.assertEqual(two[1]["alt"], one[1]["alt"] + 5)
-        self.assertEqual((items[1].get("action"), items[1].get("parameter1"), items[1].get("parameter2")), ("POSHOLD_TIME", "45", "750"))
-        self.assertEqual((three[1], three[2]["alt"]), (two[1], 90))   # the last one is gone, the new one stays
-        made, after = (colours(self.folder / f"{n}.bmp") for n in ("made", "changed"))
-        self.assertGreater(made[0], 100)
-        self.assertNotEqual(made[2], after[2])
+        self.missions()
 
     def test_the_flight_panel_in_its_own_window(self):
         env = self.screen()

@@ -1,6 +1,6 @@
 # PyInstaller spec for uavmap.exe (the browser version: a console window like the Linux terminal) and
 # uavmap-standalone.exe (its own window, no console), in one folder: they share everything but the window's program.
-# uavmap.iss makes an installer of each.
+# uavmap.iss makes one installer of them.
 # Build from the repository root:  pyinstaller --noconfirm packaging/windows/uavmap.spec
 import glob
 import sys
