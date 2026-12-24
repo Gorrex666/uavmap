@@ -31,6 +31,7 @@ import subprocess
 import sys
 import threading
 import time
+import traceback
 from pathlib import Path
 
 import los_settings
@@ -92,11 +93,16 @@ def windows_program(p, folder):
         for n in names:
             if (d / n).is_file():
                 return d / n
+    if avx2 and NO_AVX2:   # not the AVX2 build again (it ended at once, and was started again, without end): not found
+        return p.with_name(stem + ".exe")
     return p if p.suffix else p.with_suffix(".exe")
 
 
 BUNDLED = APP / "kepyur"   # Windows installer: packaging/windows/kepyur (kp_live-avx2.exe, kp_live.exe)
 NO_AVX2 = False   # kp_live-avx2.exe said this processor has no AVX2: kp_live.exe from then on
+# how kp_live-avx2.exe ends there: code 3, or (one built before 0.604, on a processor without AVX at all) an illegal
+# instruction, 0xC000001D, before it could say anything
+NO_AVX2_CODES = (3, 0xC000001D, 0xC000001D - (1 << 32))
 
 
 def command(s=None):
@@ -313,6 +319,14 @@ class Video:
             with self.lock:
                 if self.on is mark:
                     self._failed(f"{getattr(e, 'strerror', None) or e}")
+        except Exception as e:   # a mistake here: said, and kp_live stopped (it would wait for ever with a full pipe)
+            session_log.error("Video receiver: " + traceback.format_exc())
+            with self.lock:
+                if self.on is mark:
+                    proc = self.proc
+                    self._failed(f"{type(e).__name__}: {e}")
+                    if proc and proc.poll() is None:
+                        proc.kill()
 
     def _open(self, mark, s):
         """(kp_live started, whether it sends the pictures as the page gets them), or None: turned off meanwhile."""
@@ -397,8 +411,8 @@ class Video:
                 self.frame = (HEADER.pack(MAGIC, pw, ph, 1 if grey else 4, 0, 0, self.number), pixels) \
                     if pixels is not None else None
                 self._times = [t for t in self._times if now - t < 2] + [now]
-                self.fps = round((len(self._times) - 1) / (self._times[-1] - self._times[0]), 1) \
-                    if len(self._times) > 2 else None
+                span = self._times[-1] - self._times[0]   # 0: all came within one tick of the clock (Windows: 15.6 ms)
+                self.fps = round((len(self._times) - 1) / span, 1) if len(self._times) > 2 and span > 0 else None
                 self.lock.notify_all()
         code = proc.wait()
         proc.stdout.close()
@@ -407,7 +421,7 @@ class Video:
         with self.lock:
             if self.on is not mark:
                 return   # stopped by hand
-            if code == 3 and Path(proc.args[0]).name.endswith("-avx2.exe"):
+            if code in NO_AVX2_CODES and Path(proc.args[0]).name.endswith("-avx2.exe"):
                 NO_AVX2 = True   # no AVX2 here: the build for any processor, at once
                 session_log.note("Video receiver: this processor has no AVX2, using kp_live.exe")
                 self.on = self.proc = None

@@ -29,11 +29,7 @@ function traceSend(bye) {
     .catch(() => { /* app stopped */ });
 }
 setInterval(() => {
-  if (typeof wpDragging !== 'undefined' && wpDragging && performance.now() - lastDragEvent > 10000) {
-    trace('drag_stuck', { since_s: Math.round((performance.now() - lastDragEvent) / 1000), from: 'watchdog' });
-    dragFinished();
-    if (M) render();
-  }
+  if (unstick('watchdog')) render();
   traceSend(false);
 }, 2000);
 window.addEventListener('pagehide', () => traceSend(true));
@@ -59,9 +55,27 @@ let wpPopupRefresh = null;   // the open waypoint popup's clearance update (set 
 let missionName = null;   // file name for Save
 let viewSent = '', viewTimer = null, viewDraft = false, targetSet = false;   // shareView()
 let wpDragging = false, renderAfterDrag = false, lastDragEvent = -1e9;
-let dragWaiters = [];
+let dragWaiters = [], dragLine = null;   // dragLine: the dragged waypoint's legs, thin
 function dragEnded() { return wpDragging ? new Promise(r => dragWaiters.push(r)) : Promise.resolve(); }
-function dragFinished() { wpDragging = false; dragWaiters.splice(0).forEach(f => f()); }
+function dragFinished() {
+  wpDragging = false;
+  if (dragLine) { dragLine.remove(); dragLine = null; }
+  dragWaiters.splice(0).forEach(f => f());
+}
+// A drag whose end never came (the marker would stay on the mouse) is ended 10 s after its last move, but never while
+// a button or a finger is still down: a waypoint held still is not stuck. A release the page did not see (outside
+// the window) shows in the next move without a button, or when the window loses the focus.
+const held = new Set();
+addEventListener('pointerdown', e => held.add(e.pointerId), true);
+for (const k of ['pointerup', 'pointercancel']) addEventListener(k, e => held.delete(e.pointerId), true);
+addEventListener('pointermove', e => { if (!e.buttons) held.delete(e.pointerId); }, true);
+addEventListener('blur', () => held.clear());
+function unstick(from) {
+  if (!wpDragging || held.size || performance.now() - lastDragEvent <= 10000) return false;
+  trace('drag_stuck', { since_s: Math.round((performance.now() - lastDragEvent) / 1000), from });
+  dragFinished();
+  return true;
+}
 let recheckDelayMs = 3000;   // config.ini [waypoints] recheck_delay_s
 let onGraph = null;   // where the UAV is drawn on the graph: {d, asl, forward, inCorridor}
 const GRAPH_NEAR_M = 30;   // shown on the graph within this distance of the route
@@ -303,10 +317,7 @@ function exactProfile() {
 }
 
 function render() {
-  if (wpDragging && performance.now() - lastDragEvent > 10000) {   // drag end never arrived
-    trace('drag_stuck', { since_s: Math.round((performance.now() - lastDragEvent) / 1000), from: 'render' });
-    dragFinished();
-  }
+  unstick('render');
   const t0 = performance.now();
   try { renderNow(); } finally {
     const took = Math.round(performance.now() - t0);
@@ -1604,7 +1615,7 @@ function graphLayer(name, key, W, H, r, paint) {   // key: a list of what it sho
   const old = graphLayers[name];
   if (old && old.key.length === key.length && old.key.every((v, i) => v === key[i])) return old;
   const canvas = old?.canvas || document.createElement('canvas');
-  canvas.width = W * r; canvas.height = H * r;   // empties it too
+  canvas.width = Math.round(W * r); canvas.height = Math.round(H * r);   // empties it too (as the graph's: draw())
   const g = canvas.getContext('2d');
   g.setTransform(r, 0, 0, r, 0, 0);
   paint(g);
@@ -1851,7 +1862,9 @@ if ('ResizeObserver' in window) new ResizeObserver(() => { chartSize = null; dra
 function draw() {
   const c = $('chart'), g = c.getContext('2d'), r = window.devicePixelRatio || 1;
   const { W, H } = chartSize ||= { W: c.clientWidth, H: c.clientHeight };
-  if (c.width !== Math.round(W * r) || c.height !== Math.round(H * r)) { c.width = W * r; c.height = H * r; drawn = null; }
+  // whole dots, compared as they are set (a canvas takes W * r cut down: at 125 or 150 % it was made anew at every draw)
+  const cw = Math.round(W * r), ch = Math.round(H * r);
+  if (c.width !== cw || c.height !== ch) { c.width = cw; c.height = ch; drawn = null; }
   if (!M || M.pts[0].plan === undefined) {
     if (drawn === '') return;
     drawn = '';
@@ -3154,15 +3167,16 @@ $('bldfile').onchange = () => {
   const x = new XMLHttpRequest();   // XMLHttpRequest, not fetch: it reports upload progress
   x.open('POST', '/api/buildings/import?name=' + encodeURIComponent(f.name));
   x.setRequestHeader('Content-Type', 'application/octet-stream');
-  x.upload.onprogress = e => { $('bldjob').textContent = `Sending ${f.name}: ${Math.round(100 * e.loaded / e.total)} %`; };
+  x.upload.onprogress = e => { $('bldjob').textContent = `Sending ${f.name}: ${Math.round(100 * e.loaded / (e.total || f.size || 1))} %`; };
   x.onload = () => {
     let r = {};
     try { r = JSON.parse(x.responseText); } catch (e) { /* not JSON */ }
-    for (const id of ['bldimp', 'bldrm']) $(id).disabled = false;
     if (x.status !== 200) { $('bldjob').textContent = 'Not imported: ' + (r.error || x.status); return; }
     bldShowForm(r);
   };
   x.onerror = () => { $('bldjob').textContent = 'Not imported: the app did not answer'; };
+  x.onabort = () => { $('bldjob').textContent = 'Not imported: the sending was stopped'; };
+  x.onloadend = () => { for (const id of ['bldimp', 'bldrm']) $(id).disabled = false; };   // answered, failed or stopped
   for (const id of ['bldimp', 'bldrm']) $(id).disabled = true;
   x.send(f);
 };
@@ -3611,6 +3625,7 @@ async function telLoad() {
 // ---- replay of recorded flights ----
 const fmtT = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 let replayActive = false, replayFile = null, replayNotice = '', rDragging = false, recList = '', recAsked = null, recAskedAt = -1e9;
+let replayOpened = null;   // the recording whose mission was opened last: not again (and over changes) when the source comes back to it
 async function refreshRecordings(selected) {
   // called on every step of the timeline: the app opens every recording for this list
   if (selected === recAsked && performance.now() - recAskedAt < 5000) return;
@@ -3651,8 +3666,9 @@ function replayShow(t) {
       return `<i class="${k}" style="left:${x}%"></i><span style="left:${x}%;color:${k === 'arm' ? '#ff8a80' : '#c5e1a5'}">${k}</span>`;
     }).join('');
     const requested = documentId;
-    if (r.mission) fetch('/api/recording_mission?name=' + encodeURIComponent(r.file)).then(x => x.json()).then(m => {
+    if (r.mission && r.file !== replayOpened) fetch('/api/recording_mission?name=' + encodeURIComponent(r.file)).then(x => x.json()).then(m => {
       if (!m.mission || replayFile !== r.file || requested !== documentId) return;
+      replayOpened = r.file;
       const segment = m.mission_no || 1;
       if (!m.mission_no && /flag\s*=\s*["']165["'][\s\S]*<missionitem\b/i.test(m.mission))
         replayNotice = ' · Original mission number unknown. Opened mission 1.';
@@ -3772,12 +3788,12 @@ function drawWps(wps) {
     // above the home marker (800): with home on WP1, WP1 must still be draggable
     const mk = L.marker([w.lat, w.lon], { icon: WP_ICON, draggable: true, keyboard: false, zIndexOffset: 850 })
       .bindTooltip('WP' + (i + 1) + (w.at_home ? ' (flown to home)' : ''), { direction: 'top', offset: [0, -8] }).addTo(routeLayer);
-    let line = null;
     mk.on('dragstart', () => {
       wpDragging = true; lastDragEvent = performance.now();
       trace('drag_start', { wp: i + 1 });
       map.closePopup();
-      line = L.polyline([], UNCHECKED).addTo(map);
+      if (dragLine) dragLine.remove();
+      dragLine = L.polyline([], UNCHECKED).addTo(map);
     });
     mk.on('drag', e => {
       lastDragEvent = performance.now();
@@ -3785,12 +3801,11 @@ function drawWps(wps) {
       if (i > 0) p.push([wps[i - 1].lat, wps[i - 1].lon]);
       p.push(e.latlng);
       if (i < wps.length - 1) p.push([wps[i + 1].lat, wps[i + 1].lon]);
-      line.setLatLngs(p);
+      if (dragLine) dragLine.setLatLngs(p);
     });
     mk.on('dragend', e => {
-      dragFinished();
+      dragFinished();   // and its line
       trace('drag_end', { wp: i + 1, px: Math.round(e.distance) });
-      if (line) { line.remove(); line = null; }
       const ll = mk.getLatLng();
       if (e.distance < 4) mk.setLatLng([w.lat, w.lon]);   // a click, not a move
       else { holdIfFlying(i, ll); editOp({ op: 'move', index: i, lat: ll.lat, lon: ll.lng }); }
@@ -4063,7 +4078,7 @@ function wpPopup(wps, i, mk, jumped = false) {
   showRel();
   // the route check comes back while the popup is open: new clearance. The ground at home is known
   // now (or the altitude mode changed): the same popup in the other unit, unless it is being used
-  wpPopupRefresh = () => {
+  const refresh = () => {
     if ((!absAlt(w) && homeGround() === null) === overHome || wrap.contains(document.activeElement)) return showRel();
     map.closePopup();
     if (wpMarkers[i]) wpPopup(editorWps(), i, wpMarkers[i], true);
@@ -4080,9 +4095,11 @@ function wpPopup(wps, i, mk, jumped = false) {
     more.title = menu.hidden ? 'Settings' : 'Settings (click to close)';
     pop.update();
   };
+  // set once it is open: opening it closed the one before, whose end clears them
   const flush = () => { send(); sendSet(); };
+  wpPopupRefresh = refresh;
   flushPopup = flush;
-  map.once('popupclose', () => {
+  pop.once('remove', () => {   // this popup only: a roof popup closed meanwhile is another one
     if (flushPopup === flush) { wpPopupRefresh = null; flushPopup = null; }
     flush();
   });   // closing the popup keeps typed values

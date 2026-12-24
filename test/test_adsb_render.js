@@ -4,7 +4,7 @@ const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
 
-function setup() {
+function setup({ frames = false } = {}) {
     const markers = new Set();
     const calls = { icon: 0, move: 0, opacity: 0 };
     // the status box parts, by class: adsb-status, adsb-dot, adsb-place, adsb-range, adsb-anim
@@ -47,12 +47,17 @@ function setup() {
     };
     const window = {};
     let now = 0;
-    const timers = new Map();
+    const timers = new Map(), cleared = [];
     const clock = {
         performance: { now: () => now },
         setTimeout(fn, delay) { timers.set(fn, now + delay); return fn; },
-        clearTimeout(fn) { timers.delete(fn); }
+        clearTimeout(fn) { cleared.push(fn); timers.delete(fn); }
     };
+    if (frames) {   // a browser's screen frames, numbered from 1001
+        let id = 1000;
+        clock.requestAnimationFrame = () => ++id;
+        clock.cancelAnimationFrame = () => {};
+    }
     function advance(ms) {
         now += ms;
         for (const [fn, due] of [...timers]) {
@@ -75,7 +80,7 @@ function setup() {
     }
     const { ADSB } = window;
     ADSB.init(map);
-    return { ADSB, markers, calls, status, ui, map, advance, context };
+    return { ADSB, markers, calls, status, ui, map, advance, context, cleared };
 }
 
 test("demo markers update only on change, dim when stale and disappear on expiry", () => {
@@ -425,4 +430,14 @@ test("the status box says why a network refuses and how adsb.lol is paced", () =
     });
     assert.match(status.title, /airplanes.live: refused \(403\) \(only answers feeders' IPs/);
     assert.match(status.title, /adsb.lol: limiting requests \(500 requests a day used up, next try in 83 min/);
+});
+
+test("stopping the gliding clears its screen frame, not a timer with the same number", () => {
+    const { ADSB, cleared } = setup({ frames: true });
+    const plane = { id: "a1", lat: 0, lon: 0, altitude_m: 300, track: 90, speed_mps: 100, age_ms: 0,
+                    quality: "fresh", stale_in_ms: 8000, expire_in_ms: 15000 };
+    const data = { source: "adsb.fi", active: true, status: "connected", center: [0, 0], settings: {}, aircraft: [plane] };
+    ADSB.render(data, 0);   // gliding: screen frame 1001
+    ADSB.render(data, 10);  // stopped and started again
+    assert.deepEqual(cleared.filter(x => typeof x === "number"), []);
 });

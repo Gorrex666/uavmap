@@ -24,8 +24,10 @@ import sys
 import tempfile
 import threading
 import time
+import traceback
 
 PORT = 8766
+DROPPED = (".shp", ".zip", ".geojson", ".json", ".geojsonl", ".geojsonseq")   # files uavmap takes on its icon (areas: .zip)
 STANDALONE = getattr(sys, "frozen", False) and os.path.basename(sys.executable).lower().startswith("uavmap-standalone")
 
 
@@ -58,34 +60,52 @@ def pause():
 
 
 def sign_in():
-    import ee
-    print("A browser window opens: sign in with the Google account of your Earth Engine project.")
-    ee.Authenticate(auth_mode="localhost")
-    print("Signed in.")
-    import ee_setup
-    ee_setup.ask()   # project ID, if not set yet
-    p = ee_setup.project()[0]
-    if p:
-        print("\nChecking Earth Engine with your project...")
-        ee_setup.check(p)
-    print("Start uavmap again.")
-    pause()
+    try:
+        import ee
+        print("A browser window opens: sign in with the Google account of your Earth Engine project.")
+        ee.Authenticate(auth_mode="localhost")
+        print("Signed in.")
+        import ee_setup
+        ee_setup.ask()   # project ID, if not set yet
+        p = ee_setup.project()[0]
+        if p:
+            print("\nChecking Earth Engine with your project...")
+            ee_setup.check(p)
+        print("Start uavmap again.")
+    except Exception:   # readable before the window closes
+        traceback.print_exc()
+        print("\nNot signed in (above: why).")
+    finally:
+        pause()
 
 
 def build_city(path):
+    if up(PORT):   # it has the building data open, and Windows does not replace an open file
+        print("uavmap is running: import the file in its page (Building data > Import file),")
+        print("or close uavmap and drop the file on the icon again.")
+        return pause()
     import build_city as bc
     print(f"Installing building data from {path} (takes a few minutes)...")
     try:
         bc.build(path)
     except bc.ImportError_ as e:
         print("Not imported:", e)
-    pause()
+    except Exception:   # readable before the window closes
+        traceback.print_exc()
+        print("\nNot imported (above: why).")
+    finally:
+        pause()
 
 
 def share(args):
     import share_areas
-    code = share_areas.main(args)
-    pause()
+    code = 1
+    try:
+        code = share_areas.main(args)
+    except Exception:   # readable before the window closes
+        traceback.print_exc()
+    finally:
+        pause()
     sys.exit(code)
 
 
@@ -214,8 +234,10 @@ def main():
     args = sys.argv[1:]
     if args[:1] == ["--selftest"]:
         return selftest()
-    talks = args and (args[0] in ("--sign-in", "--share-areas") or not args[0].startswith("--"))
-    if STANDALONE and not talks:
+    if args and not args[0].startswith("-") and not args[0].lower().endswith(DROPPED):
+        args = args[1:]   # another file dropped on the icon (a mission...): uavmap starts as if it was not there
+    talks = args and (args[0] in ("--sign-in", "--share-areas") or not args[0].startswith("-"))
+    if STANDALONE and not talks:   # (its own window: never the browser's, the user's choice)
         return standalone(args)
     console()
     if args[:1] == ["--sign-in"]:
@@ -226,7 +248,7 @@ def main():
         import share_areas
         if share_areas.is_export(args[0]):
             return share(["import", args[0]])
-    if args and args[0].lower().endswith((".shp", ".zip", ".geojson", ".json", ".geojsonl", ".geojsonseq")):
+    if args and args[0].lower().endswith(DROPPED):
         return build_city(args[0])
     browser = "--no-browser" not in args
     args = [a for a in args if a != "--no-browser"]

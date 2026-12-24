@@ -8,6 +8,7 @@ import struct
 import sys
 import tempfile
 import time
+import types
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -122,6 +123,11 @@ class VideoSettingsSaveTest(unittest.TestCase):
                 self.assertEqual(video_feed.program(values(kepyur_folder=d, program="kp_live")).name, "kp_live-avx2.exe")
                 with patch.object(video_feed, "NO_AVX2", True):   # it exited with code 3 once
                     self.assertEqual(video_feed.program(values(kepyur_folder=d, program="kp_live")).name, "kp_live.exe")
+                    (Path(d) / "kp_live.exe").unlink()   # none: not the AVX2 one again (started again and again)
+                    with patch.object(video_feed, "BUNDLED", Path(d) / "none"):
+                        p = video_feed.program(values(kepyur_folder=d, program="kp_live-avx2.exe"))
+                    self.assertEqual((p.name, p.is_file()), ("kp_live.exe", False))
+                    (Path(d) / "kp_live.exe").write_bytes(b"")
                 self.assertEqual(video_feed.command(values(raw_io=True))[1].get("KP_RAW_IO"), "1")
             with patch.object(video_feed, "WINDOWS", False):   # Windows only
                 self.assertNotIn("KP_RAW_IO", video_feed.command(values(raw_io=True))[1])
@@ -146,6 +152,12 @@ class VideoSettingsSaveTest(unittest.TestCase):
         for f in ("kp_live-avx2.exe", "kp_live.exe", "COPYING.kepyur.txt", "kepyur-windows.patch"):
             self.assertTrue((kp / f).is_file(), f)
         self.assertEqual((kp / "kp_live.exe").read_bytes()[:2], b"MZ")
+        # built from the patches as they are (a patch changed, the programs not built again: the release would not
+        # have the change on Windows). Lines with Windows' ends are the same file.
+        built = dict(line.split(None, 1) for line in (kp / "built-from.txt").read_text().splitlines() if line.strip() and line[0] != "#")
+        for f in ("kepyur-windows.patch", "libusb-raw-io.patch"):
+            self.assertEqual(built.get(f), video_feed.cksum((kp / f).read_bytes().replace(b"\r\n", b"\n")),
+                             f"{f} changed: build kp_live-avx2.exe and kp_live.exe again (README.txt there)")
 
     def test_windows_looks_in_the_usual_places(self):
         with tempfile.TemporaryDirectory() as home, patch.object(video_feed, "WINDOWS", True), \
@@ -441,6 +453,39 @@ class VideoMessagesTest(unittest.TestCase):
         self.fail(v)
         self.assertIn("extra_options", v.status()["error"])
         self.assertEqual(len(self.lines()), 1)
+
+    def test_pictures_within_one_tick_of_the_clock(self):
+        """Windows' clock moves in steps of 15.6 ms: three pictures after a pause can come within one. That was a
+        division by nothing: the reading ended, and kp_live waited for ever with the pipe full."""
+        v = self.receiver("import sys\nsys.stdout.buffer.write(bytes(64 * 48 * 4 * 5)); sys.stdout.flush()\nsys.exit(0)\n")
+        clock = types.SimpleNamespace(monotonic=lambda: 1000.0, sleep=time.sleep, time=time.time)
+        with patch.object(video_feed, "time", clock):
+            self.fail(v)
+        self.assertEqual(v.number, 5)
+        self.assertEqual(self.lines()[0], "Video receiver on, 5865 MHz")
+        self.assertNotIn("ZeroDivision", "".join(self.log))
+
+    def test_a_mistake_while_reading_stops_kp_live(self):
+        v = self.receiver("import sys, time\nsys.stdout.buffer.write(bytes(64 * 48 * 4 * 3)); sys.stdout.flush()\ntime.sleep(30)\n")
+        with patch.object(video_feed, "shrink", side_effect=RuntimeError("made up")):
+            v.watchers = 1
+            t = time.monotonic()
+            self.fail(v)
+        self.assertLess(time.monotonic() - t, 5)
+        self.assertIn("RuntimeError: made up", v.status()["error"])
+        self.assertIsNone(v.proc)
+
+    def test_the_avx2_build_on_a_processor_without_avx(self):
+        """kp_live-avx2.exe built before 0.604 ended with an illegal instruction there, not with code 3."""
+        for code in (3, 0xC000001D):
+            v, mark, again = video_feed.Video(), object(), []
+            v.on = mark
+            proc = types.SimpleNamespace(args=[r"C:\uavmap\kepyur\kp_live-avx2.exe"], wait=lambda: code,
+                                         stdout=types.SimpleNamespace(readinto=lambda b: 0, close=lambda: None))
+            with patch.object(video_feed, "NO_AVX2", False), patch.object(v, "_start", lambda: again.append(1)):
+                v._read(mark, proc, (64, 48), False, False, False, 5865, types.SimpleNamespace(join=lambda t: None))
+                self.assertTrue(video_feed.NO_AVX2, hex(code))
+            self.assertEqual(again, [1])
 
     def test_pages_are_answered_while_the_card_is_made_ready(self):
         v = self.receiver("import time\ntime.sleep(30)\n")

@@ -6,11 +6,12 @@ int MENU_OPEN, CHOOSING; double PLACE_LAT, PLACE_LON;
 static double wide(void) { return MAPBOX.w / K; }
 static double high(void) { return MAPBOX.h / K; }
 static void place(Board *b, bool on, double x, double y) { b->t.clip = MAPBOX; thing_put(&b->t, on, MAPBOX.x + x * K, MAPBOX.y + y * K); if (on) thing_new(&b->t); }
-void shorten(Page *d, Font f, float size, char *t, double room) {   // … at its end when it is too long
+void shorten(Page *d, Font f, float size, char *t, size_t cap, double room) {   // … at its end when it is too long (cap: the bytes of t)
   if (pwide(d, f, size, t) <= room) return;
   size_t n = strlen(t);
   while (n > 1) {
     do n--; while (n && (t[n] & 0xc0) == 0x80);
+    if (n + 4 > cap) continue;   // "…" is 3 bytes, and the end
     memcpy(t + n, "…", 4);
     if (pwide(d, f, size, t) <= room) return;
   }
@@ -87,7 +88,7 @@ void ui_list(void) {
     int c = snprintf(t, sizeof t, "%.2f km · WP%d→%d", M->d[i] / 1000, wp_number(M->leg[i]), wp_number(M->leg[i] + 1));
     if (known(W->obs[i])) c += snprintf(t + c, sizeof t - c, " · obst. %.0f m", floor(W->obs[i] + .5));
     if (W->L && W->link[i] >= 0 && known(W->links[W->link[i]].m)) snprintf(t + c, sizeof t - c, " · radio %d%% %s", link_percent(W->links[W->link[i]].m), link_words[W->lst[i]]);
-    shorten(&d, SANS, 11, t, 204); ptext(&d, SANS, 11, 39, y + 31, T.soft, LEFT, t);
+    shorten(&d, SANS, 11, t, sizeof t, 204); ptext(&d, SANS, 11, 39, y + 31, T.soft, LEFT, t);
     board_zone(&LIST, 7, y, 236, 36, A_SEL, 0, NULL);
   }
   LIST.t.on = true; left_place();
@@ -177,7 +178,7 @@ void ui_notes(void) {
   if (map_layer_shown(L_ROOFS) || map_layer_shown(L_OUTLINES)) { size_t n = strlen(t); snprintf(t + n, sizeof t - n, "%sOpen Buildings (Google)", n ? " | " : ""); }
   if (!*t) { place(&NOTES, false, 0, 0); return; }
   board_start(&NOTES, 10, 10, &d);
-  shorten(&d, SANS, 11, t, wide() - 280);
+  shorten(&d, SANS, 11, t, sizeof t, wide() - 280);
   double w = pwide(&d, SANS, 11, t) + 10;
   board_start(&NOTES, w, 17, &d);
   prect(&d, 0, 0, w, 17, LIGHT ? 0xffffff : 0x181818, .8);
@@ -434,7 +435,7 @@ void ui_menu_again(void) {
     }
     char t[600]; snprintf(t, sizeof t, "%s", r->text);
     double vw = *r->value ? pwide(&d, SANS, 12, r->value) : 0;
-    shorten(&d, SANS, 13, t, w - x - 12 - (vw ? vw + 8 : 0)); ptext(&d, SANS, 13, x, base, T.ink, LEFT, t);
+    shorten(&d, SANS, 13, t, sizeof t, w - x - 12 - (vw ? vw + 8 : 0)); ptext(&d, SANS, 13, x, base, T.ink, LEFT, t);
     if (vw) ptext(&d, SANS, 12, w - 12, base, T.soft, RIGHT, r->value);
     board_zone(&MENU, 4, y, w - 8, each, r->act, r->arg, NULL);
     y += each;

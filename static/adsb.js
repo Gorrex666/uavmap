@@ -414,8 +414,9 @@ window.ADSB = (() => {
 
     function stopAnimation() {
         if (animation === null) return;
-        if (typeof cancelAnimationFrame === "function") cancelAnimationFrame(animation);
-        clearTimeout(animation);
+        // the one it is (a screen frame and a timer may have the same number: clearing both could stop another timer)
+        if (typeof requestAnimationFrame === "function") cancelAnimationFrame(animation);
+        else clearTimeout(animation);
         animation = null;
     }
 

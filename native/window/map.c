@@ -29,6 +29,8 @@ typedef struct { int layer, z, x, y, gen; bool ok; Pic *p; } Got;
 static SDL_mutex *lock; static SDL_cond *more; static bool ending;
 static Want *wants; static int want_n, want_room;
 static Got got[256]; static int got_n; static bool told;
+typedef struct { int layer, z, x, y, gen; } Taken;
+static Taken taken[256]; static int taken_n;   // taken from the list by a thread: COMING, not asked for again (coming())
 static int gen[LAYERS]; static char path_now[LAYERS][400];
 static SDL_Thread *thread[5];
 
@@ -107,6 +109,7 @@ static int fetching(void *kind) {   // kind 0: the app draws them (3 at a time, 
     if (i == want_n || got_n >= countof(got) - 8) { SDL_CondWaitTimeout(more, lock, 1000); continue; }
     Want w = wants[i];
     memmove(wants + i, wants + i + 1, (want_n - i - 1) * sizeof *wants); want_n--;
+    if (taken_n < countof(taken)) taken[taken_n++] = (Taken){w.layer, w.z, w.x, w.y, gen[w.layer]};
     Got g = {w.layer, w.z, w.x, w.y, gen[w.layer], false, NULL};
     char ask_[500];
     snprintf(ask_, sizeof ask_, path_now[w.layer], w.z, w.x, w.y);
@@ -173,8 +176,21 @@ static void extent(int layer, int z, Box part, int *x0, int *y0, int *x1, int *y
   *x1 = mini(last, (int)floor((double)(BX + part.x + part.w - 1) / s)); *y1 = mini(last, (int)floor((double)(BY + part.y + part.h - 1) / s));
 }
 static int nearer(const void *a, const void *b) { double x = ((const Want *)a)->far, y = ((const Want *)b)->far; return x < y ? -1 : x > y; }
+static void coming(void) {   // what the threads took since: on its way (a new list would send it to a second thread)
+  static Taken mine[countof(taken)];
+  SDL_LockMutex(lock);
+  int n = taken_n;
+  memcpy(mine, taken, n * sizeof *mine); taken_n = 0;
+  SDL_UnlockMutex(lock);
+  for (int i = 0; i < n; i++) {
+    Taken *t = mine + i;
+    Square *q = t->gen == gen[t->layer] ? find(t->layer, t->z, t->x, t->y, false) : NULL;
+    if (q && q->state == WANTED) q->state = COMING;
+  }
+}
 static void want(void) {   // what the picture needs and has not: asked for, nearest first; everything else is let go
   dirty_wants = false; now_used++;
+  coming();
   static Want list[2048]; int n = 0;
   Box view = box((base->w - MAPBOX.w) / 2, (base->h - MAPBOX.h) / 2, MAPBOX.w, MAPBOX.h);
   double x, y;
@@ -209,6 +225,7 @@ static void want(void) {   // what the picture needs and has not: asked for, nea
 }
 void map_tiles(void) {
   static Got mine[countof(got)];
+  coming();   // first: a square that came is not made COMING again by what was taken before
   SDL_LockMutex(lock);
   int n = got_n;
   memcpy(mine, got, n * sizeof *mine); got_n = 0; told = false;

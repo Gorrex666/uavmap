@@ -63,7 +63,8 @@ FPV video on Linux, once, with the card plugged in (see 13):
   sh packaging/linux/2video_setup.sh update   build kp_live again if this uavmap has newer changes to it
 The installer offers it too (step 6/7), and after an update it builds kp_live again
 by itself. A kp_live from an older uavmap gives no picture at 5 MS/s: the terminal
-and Video receiver… say so.
+and Video receiver… say so. Another folder for Kepyur: KEPYUR_DIR=~/other sh ... ;
+config.ini [video] kepyur_folder then says where, and check and update look there.
 
 Start options (./run.sh OPTION, or uavmap.exe OPTION):
   --window                      the standalone version: its own window (see 21)
@@ -575,7 +576,8 @@ with kp_live.exe):
   - kp_live draws only the pictures and dots that are shown (Receiver FPS, half
     size), since 0.602. One built before still works, with half as much work again:
     1install.sh builds it again by itself.
-  - Linux: sh packaging/linux/2video_setup.sh builds kp_live in ~/kepyur and gives
+  - Linux: sh packaging/linux/2video_setup.sh builds kp_live in ~/kepyur (or the
+    kepyur_folder of config.ini) and gives
     you the card (see 1). For TP-Link Archer T4U v3, T3U, T3U Plus and other
     RTL8812BU cards. The card then works only for video, until "undo".
   - If the receiver stops with an error, the terminal says why in one short line

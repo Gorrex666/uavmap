@@ -1142,40 +1142,50 @@ def compute_result(path, body, progress=None):
 
 def demo_flight():
     """Simulated UAV flying the loaded mission (relative-to-home altitudes)."""
-    d = 0.0
+    d, skip = 0.0, None
     while True:
         time.sleep(0.2)
         m = current
-        if not m:
+        if not m or m is skip:
             continue
-        pts, wps = m["pts"], m["wps"]
-        d = (d + 40) % m["total"] if m["total"] else 0
-        if isinstance(pts, list):   # a check of an old version
-            pts = m["pts"] = route_file.Points.of(pts)
-        i = min(int(pts.d.searchsorted(d)), len(pts) - 1)
-        p, q = pts[max(i - 1, 0)], pts[i]
-        t = (d - p["d"]) / (q["d"] - p["d"]) if q["d"] > p["d"] else 0
-        a, b = wps[q["leg"]], wps[q["leg"] + 1]
-        home = m["home"] or 0   # ground height at home
-        asl = [w["alt"] if w["p3"] & 1 else home + w["alt"] for w in (a, b)]
-        alt = asl[0] + (asl[1] - asl[0]) * q["t"]
-        lat, lon = p["lat"] + (q["lat"] - p["lat"]) * t, p["lon"] + (q["lon"] - p["lon"]) * t
-        course = math.degrees(math.atan2(b["lon"] - a["lon"], b["lat"] - a["lat"])) % 360
-        hp = m.get("home_pt") or wps[0]
-        demo_t = time.time()
-        mwp_feed.position(lat, lon, round(alt),   # one update, like one radio message
-                          speed_ms=200, course_deg=int(course), sats=14, fix=3,
-                          home_lat=args.demo_home[0] if args.demo_home else hp["lat"],
-                          home_lon=args.demo_home[1] if args.demo_home else hp["lon"],
-                          # made-up values so the telemetry panel can be tried
-                          armed=True, flight_mode="WP", home_note="simulated",
-                          pitch_deg=round(5 * math.sin(demo_t / 3), 1),
-                          roll_deg=round(20 * math.sin(demo_t / 5), 1),
-                          heading_deg=int(course), vario_ms=round(2 * math.sin(demo_t / 4), 1),
-                          volt_v=round(22.4 - (demo_t % 600) / 300, 1), amp_a=8.5, mah=int(demo_t % 600 * 3),
-                          batt_pct=None, lq_up=100 - int(demo_t) % 7, lq_down=98,
-                          rssi_up_dbm=-62, snr_up=9, rssi_down_dbm=-65, snr_down=7, tx_mw=100,
-                          rf_mode=None, link_time=demo_t)
+        try:
+            d = demo_step(m, d)
+        except Exception as e:   # a check it cannot fly (one of an old version): said once, and uavmap goes on
+            skip = m
+            print(f"Demo flight: this mission cannot be flown ({type(e).__name__}: {e})")
+
+
+def demo_step(m, d):
+    """The demo UAV one step further along the check m: d m along it before, returned after. One radio message."""
+    pts, wps = m["pts"], m["wps"]
+    d = (d + 40) % m["total"] if m["total"] else 0
+    if isinstance(pts, list):   # a check of an old version
+        pts = m["pts"] = route_file.Points.of(pts)
+    i = min(int(pts.d.searchsorted(d)), len(pts) - 1)
+    p, q = pts[max(i - 1, 0)], pts[i]
+    t = (d - p["d"]) / (q["d"] - p["d"]) if q["d"] > p["d"] else 0
+    a, b = wps[q["leg"]], wps[q["leg"] + 1]
+    home = m["home"] or 0   # ground height at home
+    asl = [w["alt"] if w["p3"] & 1 else home + w["alt"] for w in (a, b)]
+    alt = asl[0] + (asl[1] - asl[0]) * q["t"]
+    lat, lon = p["lat"] + (q["lat"] - p["lat"]) * t, p["lon"] + (q["lon"] - p["lon"]) * t
+    course = math.degrees(math.atan2(b["lon"] - a["lon"], b["lat"] - a["lat"])) % 360
+    hp = m.get("home_pt") or wps[0]
+    demo_t = time.time()
+    mwp_feed.position(lat, lon, round(alt),   # one update, like one radio message
+                      speed_ms=200, course_deg=int(course), sats=14, fix=3,
+                      home_lat=args.demo_home[0] if args.demo_home else hp["lat"],
+                      home_lon=args.demo_home[1] if args.demo_home else hp["lon"],
+                      # made-up values so the telemetry panel can be tried
+                      armed=True, flight_mode="WP", home_note="simulated",
+                      pitch_deg=round(5 * math.sin(demo_t / 3), 1),
+                      roll_deg=round(20 * math.sin(demo_t / 5), 1),
+                      heading_deg=int(course), vario_ms=round(2 * math.sin(demo_t / 4), 1),
+                      volt_v=round(22.4 - (demo_t % 600) / 300, 1), amp_a=8.5, mah=int(demo_t % 600 * 3),
+                      batt_pct=None, lq_up=100 - int(demo_t) % 7, lq_down=98,
+                      rssi_up_dbm=-62, snr_up=9, rssi_down_dbm=-65, snr_down=7, tx_mw=100,
+                      rf_mode=None, link_time=demo_t)
+    return d
 
 
 def tile_key():
@@ -1882,6 +1892,8 @@ def main():
             threading.Event().wait()   # the radio reader runs in its own thread
     except KeyboardInterrupt:
         pass
+    except Exception:   # said before it ends (os._exit below ends it without a word)
+        traceback.print_exc()
     finally:   # nothing of uavmap may stay behind
         last = threading.Timer(END_S, os._exit, (0,))   # whatever still waits then (a network that does not answer)
         last.daemon = True

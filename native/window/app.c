@@ -360,11 +360,13 @@ static void take_view(J *v) {
 // ---- what uavmap says every second (every half second while a recording plays)
 static char preset_says[2][120];
 static bool polling; static char city_key[200] = "?", replay_file[120]; static bool first = true;
+static char replay_opened[120];   // the recording whose mission was opened last: not again (over changes) when the source comes back to it
 static void cover_here(Reply r, J *j, void *with) { (void)with; if (r.status == 200) map_cover(j); }
 static void flown_here(Reply r, J *j, void *with) {   // the mission flown in a recording
   (void)r;
   char *file = with;
   const char *t = jstr(j, "mission", NULL); int no = (int)jnum(j, "mission_no", 1);
+  if (t && !strcmp(file, replay_file)) snprintf(replay_opened, sizeof replay_opened, "%s", file);
   if (t && !strcmp(file, replay_file) && !(R.text && !strcmp(R.text, t) && R.no == no)) { new_text(copy_text(t), no); snprintf(NAME, sizeof NAME, "%s", file); check(false); }
   free(file);
 }
@@ -412,7 +414,8 @@ static void telemetry(J *t) {
   if (!on) *replay_file = 0;
   else if (ST.rec.on && ST.rec.dur > 0 && strcmp(file, replay_file)) {   // a new recording: the mission flown with it
     snprintf(replay_file, sizeof replay_file, "%s", file);
-    if (jbool(r, "mission", false) && !first) {
+    if (first) snprintf(replay_opened, sizeof replay_opened, "%s", file);   // what the window opens with stays
+    else if (jbool(r, "mission", false) && strcmp(file, replay_opened)) {
       Str p = {0}; add(&p, "/api/recording_mission?name=");
       for (const char *q = file; *q; q++) if (SDL_isalnum((unsigned char)*q) || strchr("-_.", *q)) add(&p, "%c", *q); else add(&p, "%%%02X", (unsigned char)*q);
       ask("GET", p.s, NULL, flown_here, copy_text(file)); free(p.s);
@@ -462,7 +465,7 @@ static void polled(Reply r, J *j, void *with) {
   int now = (int)jnum(j, "rev", rev);
   if (shares != shares_then) poll_at = now_s() + .2;   // what this window sent since then: the answer may hold what it had before, not a change of the page
   else if (view_ && !(share_due || sharing)) { rev = now; take_view(view_); }
-  if (first) { first = false; if (!R.text) *replay_file = 0; }   // nothing was open: the mission of the recording, with the next answer
+  if (first) { first = false; if (!R.text) *replay_file = *replay_opened = 0; }   // nothing was open: the mission of the recording, with the next answer
   if (!was) { banner(); lists_ask(); act(A_CFG_LOAD, 0); estimate_ask(); }
   snprintf(now_, sizeof now_, "%s|%s|%s|%s|%s|%s|%d %d %d %d %d %d|%g|%s|%s|%s", ST.state, ST.source, ST.recording, TS.dev, TS.rule, ST.layers, TS.port, TS.mwp, TS.mwp_port, ST.show_areas, ST.fake * 2 + ST.adsb, S.los, ST.recheck, ST.ee, ST.version, U.source);
   if (strcmp(key_was, now_)) {

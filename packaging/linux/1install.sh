@@ -12,6 +12,12 @@
 set -e
 step() { echo; echo "== $*"; }
 DIR="$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)"   # the app folder (this file is in packaging/linux)
+if [ -n "$1" ]; then   # a building data file: by its full path, so it is still found after the cd below
+    [ -f "$1" ] || { echo "$1: there is no such file (building data: .zip, .shp or .geojson)"; exit 1; }
+    f="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
+    shift
+    set -- "$f" "$@"
+fi
 
 # ---- run from the internet (wget ... | sh): get the app first, then install it
 if [ ! -f "$0" ] || [ ! -f "$DIR/app.py" ]; then   # piped: $0 is just "sh"

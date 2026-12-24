@@ -13,8 +13,10 @@ new details go here), FIELD_INSTALL.txt, EARTH_ENGINE.md, BUILDING_DATA.md, ADAP
 ## Run and test
 
 - Install from nothing (users): `wget -qO- https://raw.githubusercontent.com/Gorrex666/uavmap/main/packaging/linux/1install.sh | sh`
-  (clones or updates ~/uavmap, then runs it; `packaging/linux/1install.sh`: keep it working both piped and inside a folder; it finds the app two folders up. `1pack.sh`, `install_launcher.sh` and the CI's `check-install.sh` are there too; `2video_setup.sh` (0.600: setup, `check`,
-  `undo`, `update`; builds kp_live in ~/kepyur and gives the user the RTL8812BU card; offered by 1install.sh step 6/7, which first runs
+  (clones or updates ~/uavmap, then runs it; `packaging/linux/1install.sh`: keep it working both piped and inside a folder; it finds the app two folders up;
+  a building file given to it is taken by its full path before anything else. `1pack.sh` (refuses while uavmap answers on 8766: its files change;
+  writes `.part` first), `install_launcher.sh` and the CI's `check-install.sh` are there too; test/test_linux_scripts.py; `2video_setup.sh` (0.600: setup, `check`,
+  `undo`, `update`; builds kp_live in ~/kepyur (or where `config.ini [video] kepyur_folder` says; `KEPYUR_DIR` sets both) and gives the user the RTL8812BU card; offered by 1install.sh step 6/7, which first runs
   `update`: a kp_live it made from an older patch (`.made-by-uavmap` = commit + cksum of the patch) is built again; the app says so too,
   `video_feed.outdated()`; test/test_video_setup.py).
   The Earth Engine project ID lives in `config.ini [earthengine] project`, picked up without restart.
@@ -274,9 +276,21 @@ All Python files except `app.py` (which starts the program and puts `lib/` on th
   reads the stream without the mixer, four samples at a time, and the Viterbi keeps the three folds in one vector; no
   division and no blend there (a Goldmont runs a blend from microcode): less than half the instructions. Where two
   folds cost about the same, rounding picks another than before; the lock is the same (140 + 16 made-up signals).
-  10 MS/s and more: unchanged, the same output.
+  0.604, the other rates: without the channel filter (`light_decoder`) 10 and 20 MS/s read the stream without the mixer
+  too (`demod_plain()`: each sample's product with the one before is turned back by the mixer's step), the discriminator
+  works four samples at a time (`atan2_4()`, every rate) and the halfband of 40 MS/s four outputs at a time: about 5 % less
+  work in all (callgrind, whole kp_replay); with the channel filter 10 and 20 cost what they did (the next thing to make
+  lighter: the filter out still mixes and delays 11 samples, `ChannelFilter::run()`). The same lock; pictures differ
+  in rounding only. At 5 MS/s the unwrap is told the receiver's gain (`FrontEnd::gain()` -> `Unwrap::gain()`): after a
+  15 dB step half the samples were put in the wrong fold for 40 ms. Below 7.5 MS/s `measure_snr()` means nothing: the
+  signal bar comes from the sync (`snr_from_sync()`, watch_analog.cpp). The comb filter's edge stays under the rate
+  (`line_separator.cpp`). The "pictures WxH N" line at kp_live's end counts every whole picture, also those KP_FRAME_H
+  leaves out (config_layout's picture_size note). kp_live-avx2.exe starts without AVX (`main()` with `target("no-avx")`,
+  the program in `run()`): without AVX2 it says so and ends with 3, no crash; `video_feed` changes to kp_live.exe for
+  both (`NO_AVX2_CODES`). `packaging/windows/kepyur/built-from.txt` = the cksum of each patch the .exe were built from
+  (test_video.py fails when a patch changed and they were not built again).
   `test/fake_vtx.py` makes a VTX as the card streams it, for Kepyur's kp_replay. After a patch change: rebuild both .exe
-  (MinGW-w64 GCC 13, packaging/windows/kepyur/README.txt) and run 2video_setup.sh again on Linux
+  (MinGW-w64 GCC 13, packaging/windows/kepyur/README.txt), write built-from.txt, and run 2video_setup.sh again on Linux
   (1install.sh does it by itself after an update).
 - `trace_log.py`: optional freeze/bug tracing to `logs/` (`config.ini [debug] trace`)
 - `session_log.py` (0.600): `logs/uavmap.log`, written again at each start (`start()` only after the port is taken: a
@@ -340,7 +354,9 @@ All Python files except `app.py` (which starts the program and puts `lib/` on th
   all layers (`job.rank`), what is beside the map (`TILES_AHEAD`) last; `_abortLoading()` lets go of the zoom before (Leaflet does that only for its
   own TileLayer); no city square where the city has none (`noCity()`, `edge` of /api/city_cover; `City.nothing_in()` in the app, `hidden()` in
   map.c); outlines are drawn by one thread (`outlines._drawing`: several fight over Python's lock at every database row); `png_of()` writes a
-  list of colours (`uf_colours`) when there are at most 256. `warm()` and `predraw()` wait while the map is used.
+  list of colours (`uf_colours`) when there are at most 256. `warm()` and `predraw()` wait while the map is used. The window asks
+  for a square once: one its threads took is COMING (`coming()` in map.c; before 0.604 every answer put the others on their way back
+  in the list, and a slow connection got them two or three times; test_window.py `test_a_map_square_is_asked_for_once`).
   `loadRoofs()`: the Earth Engine picture's address is good for a few hours; when its squares fail the page asks for a new one.
   Radio obstacles (`radioObstacles()`, 0.586): the main edges of the rays that decide a weak or lost sample are the marks; marks on one
   building are one (`askShapes()` -> `/api/building_shapes`, `city.Shapes`: the highest part, and what touches it, at least half as

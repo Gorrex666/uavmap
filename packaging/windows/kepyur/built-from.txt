@@ -1,0 +1,4 @@
+# kp_live.exe and kp_live-avx2.exe were built from these patches (cksum of each: CRC SIZE).
+# test/test_video.py says when a patch changed and the programs were not built again.
+kepyur-windows.patch 1865810789 61209
+libusb-raw-io.patch 855179753 1102

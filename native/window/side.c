@@ -122,7 +122,7 @@ static void mission_body(Form *f) {
     bool lit = f->ha == A_OPEN;
     pround(&f->d, f->x + 3, f->y + 3, 87, 21, 3, LIGHT ? (lit ? 0xe0e0e0 : 0xefefef) : lit ? 0x7a7a7a : 0x6b6b6b, 1, LIGHT ? 0x9e9e9e : 0x6b6b6b, 1);
     ptext(&f->d, SANS, 13, f->x + 46.5, f->y + 18, LIGHT ? 0x111111 : 0xffffff, MIDDLE, "Choose File");
-    char t[200]; snprintf(t, sizeof t, "%s", *NAME ? NAME : "No file chosen"); shorten(&f->d, SANS, 13, t, f->w - 102); ptext(&f->d, SANS, 13, f->x + 95, f->y + 18, T.ink, LEFT, t);
+    char t[200]; snprintf(t, sizeof t, "%s", *NAME ? NAME : "No file chosen"); shorten(&f->d, SANS, 13, t, sizeof t, f->w - 102); ptext(&f->d, SANS, 13, f->x + 95, f->y + 18, T.ink, LEFT, t);
     board_zone(f->b, f->x, f->y, f->w, 27, A_OPEN, 0, "Open a .mission file: it is checked by itself. You can also drop one on the window");
   }
   f->y += 27 + f->gap;
@@ -168,7 +168,7 @@ static void records(Form *f) {         // the recorded flights: a list of four r
     for (int i = records_from; i < n && i < records_from + 4; i++) {
       double y = f->y + 3 + 18 * (i - records_from); char t[200];
       if (i == at) prect(&f->d, f->x + 2, y, f->w - 4, 18, LIGHT ? 0x9fd8d1 : 0x1f6f67, 1); else if (f->ha == A_RECORDING && f->hg == i) prect(&f->d, f->x + 2, y, f->w - 4, 18, LIGHT ? 0xf0f0f0 : 0x2f2f2f, 1);
-      snprintf(t, sizeof t, "%s", RECORDSS ? RECORDS[i].name : "no recorded flights yet"); shorten(&f->d, SANS, 13, t, f->w - 20); ptext(&f->d, SANS, 13, f->x + 6, y + 13.5, T.ink, LEFT, t);
+      snprintf(t, sizeof t, "%s", RECORDSS ? RECORDS[i].name : "no recorded flights yet"); shorten(&f->d, SANS, 13, t, sizeof t, f->w - 20); ptext(&f->d, SANS, 13, f->x + 6, y + 13.5, T.ink, LEFT, t);
       if (RECORDSS) board_zone(f->b, f->x + 2, y, f->w - 4, 18, A_RECORDING, i, NULL);
     }
     if (n > 4) { double all = h - 6, bar = fmax(14, all * 4 / n); pround(&f->d, f->x + f->w - 7, f->y + 3 + (all - bar) * records_from / (n - 4), 4, bar, 2, 0x888888, 1, 0, 0); }
@@ -241,7 +241,7 @@ static void section(Form *f, int bit, const char *title, const char *hint, bool 
   ptext(&f->d, SANSB, 13, f->x + 22, y + 19.7, LIGHT ? 0x111111 : 0xffffff, LEFT, title);
   if (hint && *hint && (!open || always)) {
     char t[300]; double from = 22 + pwide(&f->d, SANSB, 13, title) + 7;
-    snprintf(t, sizeof t, "%s", hint); t[strcspn(t, "\n")] = 0; shorten(&f->d, SANS, 12, t, f->w - from - 9); ptext(&f->d, SANS, 12, f->x + f->w - 9, y + 19.5, T.soft, RIGHT, t);
+    snprintf(t, sizeof t, "%s", hint); t[strcspn(t, "\n")] = 0; shorten(&f->d, SANS, 12, t, sizeof t, f->w - from - 9); ptext(&f->d, SANS, 12, f->x + f->w - 9, y + 19.5, T.soft, RIGHT, t);
   }
   board_zone(f->b, f->x, y, f->w, 30, A_SECTION, bit, NULL);
   if (open) { Form g = *f; g.x = f->x + 9; g.w = f->w - 18; g.y = y + 32; g.bx = 0; body(&g); }

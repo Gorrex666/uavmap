@@ -13,12 +13,19 @@
 #   2. Gives you the card (a udev rule) and keeps Linux's own Wi-Fi driver off it: while that driver has the card,
 #      kp_live cannot. This is for every USB Wi-Fi card with this chip; other Wi-Fi is not touched.
 # The card then no longer works for Wi-Fi, until "undo". Other folder for Kepyur: KEPYUR_DIR=~/other sh ...
+# (written to config.ini [video] kepyur_folder; without KEPYUR_DIR the script looks where that setting says).
 set -e
 DIR="$(cd "$(dirname "$0")/../.." && pwd)"   # the app folder (this file is in packaging/linux)
 KEPYUR_URL="${KEPYUR_URL:-https://github.com/gilankpam/kepyur}"
 KEPYUR_COMMIT=aa1d4ef9c52c40589cb1e29ce98d954dcafedbb0   # v0.1.0, the version of the Windows kp_live too
 PATCH="$DIR/packaging/windows/kepyur/kepyur-windows.patch"
-KEPYUR="${KEPYUR_DIR:-$HOME/kepyur}"
+PY="$DIR/.venv/bin/python"; [ -x "$PY" ] || PY=python3
+configured() {   # config.ini [video] kepyur_folder: where the app looks for kp_live (nothing when it cannot be read)
+    (cd "$DIR" && "$PY" -c "import os, sys; sys.path.insert(0, 'lib'); import los_settings
+print(os.path.expanduser(los_settings.value('video', 'kepyur_folder')))" 2>/dev/null | tail -n 1) || true
+}
+KEPYUR="${KEPYUR_DIR:-$(configured)}"
+KEPYUR="${KEPYUR:-$HOME/kepyur}"
 KP="$KEPYUR/build/desktop/kp_live"
 MARK="$KEPYUR/.made-by-uavmap"   # in a folder this script made: what it was built from
 ETC="${UAVMAP_ETC:-/etc}" SYS="${UAVMAP_SYS:-/sys/bus/usb/devices}" NET="${UAVMAP_NET:-/sys/class/net}"   # others: for the tests
@@ -188,9 +195,12 @@ setup)
     build
     step "2/3 The card"
     give_card
-    if [ "$KEPYUR" != "$HOME/kepyur" ] && [ -x "$DIR/.venv/bin/python" ]; then   # where the app looks for it
-        (cd "$DIR" && .venv/bin/python -c "import sys; sys.path.insert(0, 'lib'); import los_settings; los_settings.set_option('video', 'kepyur_folder', sys.argv[1])" "$KEPYUR")
-        echo "config.ini [video] kepyur_folder = $KEPYUR"
+    if [ "$KEPYUR" != "$(configured)" ]; then   # where the app (and the next "update") looks for it
+        if (cd "$DIR" && "$PY" -c "import sys; sys.path.insert(0, 'lib'); import los_settings; los_settings.set_option('video', 'kepyur_folder', sys.argv[1])" "$KEPYUR"); then
+            echo "config.ini [video] kepyur_folder = $KEPYUR"
+        else
+            echo "Put this in config.ini, section [video]: kepyur_folder = $KEPYUR"
+        fi
     fi
     step "3/3 Check"
     if check; then

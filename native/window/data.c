@@ -192,8 +192,8 @@ static void mission_box(void) {
 static void show(const double *b) { const double p[2][2] = {{b[1], b[0]}, {b[3], b[2]}}; map_fit(p, 2, 20, 20, 20, 20, ZOOM_MAX); map_seen(); }
 static void area_op(const char *op, const char *id, bool runs) { Str s = {0}; add(&s, "{\"op\":\"%s\"", op); if (id) { add(&s, ",\"id\":"); add_json(&s, id); } add(&s, "}"); ask("POST", "/api/areas", s.s, area_changed, runs ? (void *)1 : NULL); free(s.s); }
 static void remove_buildings(int i) { (void)i; ask("POST", "/api/buildings/remove", "{}", changed, (void *)1); }
-static void drop_area(int i) { if (i < areas_) area_op("remove", area[i].id, false); }
-static void drop_part(int i) { if (i < parts) area_op("remove", part[i].id, false); }
+static char dropping[80];   // what the question is about, by its id: the lists may change while it is open
+static void drop_it(int unused) { (void)unused; if (*dropping) area_op("remove", dropping, false); *dropping = 0; }
 void data_act(int a, int i) {
   char q[400];
   switch (a) {
@@ -206,10 +206,10 @@ void data_act(int a, int i) {
     case A_BLD_CANCEL: { Str s = {0}; add(&s, "{\"token\":"); add_json(&s, form.token); add(&s, "}"); ask("POST", "/api/buildings/cancel", s.s, NULL, NULL); free(s.s); form.on = false; say(false, "%s", ""); break; }
     case A_AREA_OUTLINES: if (i < areas_) area_op("outlines", area[i].id, true); break;
     case A_AREA_FIT: if (i < areas_) show(area[i].box); break;
-    case A_AREA_DROP: if (i < areas_) dialog(say_to(q, sizeof q, "Remove the downloaded area \"%s\"? Checks there ask Earth Engine again.", area[i].name), "Remove", drop_area, i); break;
+    case A_AREA_DROP: if (i < areas_) { snprintf(dropping, sizeof dropping, "%s", area[i].id); dialog(say_to(q, sizeof q, "Remove the downloaded area \"%s\"? Checks there ask Earth Engine again.", area[i].name), "Remove", drop_it, 0); } break;
     case A_PART_GO: if (i < parts) area_op("resume", part[i].id, true); break;
     case A_PART_FIT: if (i < parts) show(part[i].box); break;
-    case A_PART_DROP: if (i < parts) dialog(say_to(q, sizeof q, "Remove the unfinished download \"%s\"?", part[i].name), "Remove", drop_part, i); break;
+    case A_PART_DROP: if (i < parts) { snprintf(dropping, sizeof dropping, "%s", part[i].id); dialog(say_to(q, sizeof q, "Remove the unfinished download \"%s\"?", part[i].name), "Remove", drop_it, 0); } break;
     case A_AREA_MISSION: box_away(); mission_box(); break;
     case A_AREA_DRAW: if (BOXING) { box_cancel(); break; } box_away(); PICKING = false; BOXING = true; say_area(false, "Drag a box on the map (Esc: cancel)."); data_areas_changed(); break;
     case A_AREA_GO: if (fresh.asked) { send_box("download", fresh.name, area_changed, (void *)1); box_away(); } break;
@@ -246,7 +246,7 @@ static void entry(Form *f, const char *name, int act, int i, const char *tip, bo
         line(g, x - 6 * K, y, x - 1.6 * K, y, 1.2 * K); line(g, x + 1.6 * K, y, x + 6 * K, y, 1.2 * K); line(g, x, y - 6 * K, x, y - 1.6 * K, 1.2 * K); line(g, x, y + 1.6 * K, x, y + 6 * K, 1.2 * K); }
       right -= 4;
     }
-    snprintf(t, sizeof t, "%s", name); shorten(&f->d, SANS, 12, t, right - f->x);
+    snprintf(t, sizeof t, "%s", name); shorten(&f->d, SANS, 12, t, sizeof t, right - f->x);
     ptext(&f->d, SANS, 12, f->x, f->y + 14, on || (over && act == A_AREA_ROW) ? 0x26a69a : T.soft, LEFT, t);
     board_zone(f->b, f->x, f->y, right - f->x, 19, act, i, tip);
   }
