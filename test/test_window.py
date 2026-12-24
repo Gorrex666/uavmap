@@ -22,8 +22,11 @@ from pathlib import Path
 from unittest.mock import patch
 from xml.etree import ElementTree
 
+import numpy as np
+
 import libpath
 import analysis
+import los_profiles
 import window_app
 
 ROOT = libpath.ROOT
@@ -280,6 +283,16 @@ def city(folder):
                    stdout=subprocess.DEVNULL, timeout=120)
 
 
+def as_after_an_edit(data):
+    """A line of sight with its rays in another order: those of the check before come first, then the new ones."""
+    r = los_profiles.unpack(data)
+    [(ids, block)] = r["prof"].parts
+    n = len(ids)
+    rows = [np.arange(n)[k] for k in (slice(n // 3, None, 2), slice(0, n // 3), slice(n // 3 + 1, None, 2))]
+    r["prof"] = los_profiles.Profiles(r["prof"].bin_m, [(ids[k], block.take(k)) for k in rows])
+    return b"".join(bytes(b) for b in los_profiles.pack(r))
+
+
 def colours(f):
     """How many colours a BMP of the window has, and its size."""
     b = f.read_bytes()
@@ -290,7 +303,8 @@ def colours(f):
 
 class WithApp(unittest.TestCase):
     """uavmap runs behind these, with a small city."""
-    WAITS = ()   # some of its answers come this late (s), by chance but always the same
+    FAKE = True  # made-up heights; no: everything as with Earth Engine (pretend_ee.py)
+    WAITS = ()   # some of its answers come this late (s), by chance but always the same (pretend_ee.py)
 
     @classmethod
     def setUpClass(cls):
@@ -303,25 +317,9 @@ class WithApp(unittest.TestCase):
         with socket.socket() as s:
             s.bind(("127.0.0.1", 0))
             cls.port = s.getsockname()[1]
-        program = [ROOT / "app.py"]
-        if cls.WAITS:
-            program = [cls.folder / "slow_app.py"]
-            program[0].write_text(f"""import random, sys, time
-sys.path[:0] = [{str(ROOT)!r}, {str(ROOT / "lib")!r}]
-if __name__ == "__main__":
-    import app
-    random.seed(15)
-    def late(answer):
-        def f(self):
-            if not self.path.startswith(("/stream", "/video", "/city", "/basemap")):
-                time.sleep(random.choice({cls.WAITS}))
-            answer(self)
-        return f
-    app.Handler.do_GET, app.Handler.do_POST = late(app.Handler.do_GET), late(app.Handler.do_POST)
-    app.main()
-""", encoding="utf-8")
-        cls.app = subprocess.Popen([sys.executable, *program, "--fake-obstacles", "--port", str(cls.port)],
-                                   env={**os.environ, "UAVMAP_DATA": cls.tmp.name}, stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
+        program = [ROOT / "app.py", "--fake-obstacles"] if cls.FAKE else [ROOT / "test" / "pretend_ee.py"]
+        cls.app = subprocess.Popen([sys.executable, *program, "--port", str(cls.port)], stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT,
+                                   env={**os.environ, "UAVMAP_DATA": cls.tmp.name, "UAVMAP_LATE": " ".join(map(str, cls.WAITS))})
         cls.addClassCleanup(cls.stop)
         for _ in range(120):
             if window_app.running(cls.port):
@@ -400,10 +398,32 @@ press A_WP_DEL 0\nwait .3\nkey Escape\nsave {changed}\nwait 1\nshot changed.bmp\
 @unittest.skipUnless(PROGRAM, "no window for this system (native/window/build.py)")
 class SlowTest(WithApp):
     """A slow computer: an answer that comes late must not bring back what was there before the last change."""
-    WAITS = (0, 0, .1, .4, 1.2, 3)
+    FAKE, WAITS = False, (0, 0, .1, .4, 1.2, 3)
 
     def test_missions_are_made_and_changed(self):
         self.missions()
+
+
+@unittest.skipUnless(PROGRAM, "no window for this system (native/window/build.py)")
+class RealTest(WithApp):
+    """As with real data: a check after an edit reuses the rays of the one before, and what was checked is saved."""
+    FAKE = False
+
+    def test_line_of_sight_after_an_edit(self):
+        told = [self.folder / f"told{i}.txt" for i in range(6)]
+        self.post("/api/view", {"window": {"open": 0, "scope": 0, "hud_folded": 1, "list": 0, "card": 0}})
+        self.steps(steps_text(f"""size 1280 800\nopen {ROOT / "demo" / "demo_flight.mission"}\ntold {told[0]}
+wpdrag 1 30 20\ntold {told[1]}\nwp 2\npress A_WP_INS 1\ntold {told[2]}\npress A_WP_DEL 0\ntold {told[3]}\nkey Escape
+act A_CALC 0\ntold {told[4]}\nact A_SECTION 0\nact A_SECTION 0\nwait 1\nact A_SAVED 0\ntold {told[5]}\nquit\n"""), self.screen())
+        rays = []
+        for i, f in enumerate(told):
+            with self.subTest(step=i):
+                banner, line_of_sight, n = f.read_text(encoding="utf-8").splitlines()
+                self.assertRegex(banner, "^(CLEAR|CAUTION|UNSAFE)")
+                self.assertEqual(line_of_sight, "")
+                self.assertGreater(int(n), 100)
+                rays.append(int(n))
+        self.assertGreater(len(set(rays)), 1)
 
 
 @unittest.skipUnless(PROGRAM, "no window for this system (native/window/build.py)")
@@ -415,9 +435,11 @@ class ProgramTest(WithApp):
             check, los = self.folder / "a.check", self.folder / "a.los"
             check.write_bytes(self.post("/api/analyze", body))
             los.write_bytes(self.post("/api/los", {**body, "alt_mode": "auto", "home_alt": None, "home_ground": None, "page": "test"}))
-            for choice in (("city", 0, 10, "-", "auto"), ("ob", 1, 25, 31.5, "auto"), ("max", 2, 0, "-", "asl")):
-                with self.subTest(mission=name, choice=choice):
-                    words = [str(w) for w in (check, los, *choice, self.port)]
+            mixed = self.folder / "mixed.los"
+            mixed.write_bytes(as_after_an_edit(los.read_bytes()))
+            for file, *choice in ((los, "city", 0, 10, "-", "auto"), (los, "ob", 1, 25, 31.5, "auto"), (los, "max", 2, 0, "-", "asl"), (mixed, "max", 0, 10, "-", "auto")):
+                with self.subTest(mission=name, file=file.name, choice=choice):
+                    words = [str(w) for w in (check, file, *choice, self.port)]
                     page = subprocess.run(["node", ROOT / "test/window_page.js", *words], stdout=subprocess.PIPE, timeout=120, check=True)
                     here = subprocess.run([PROGRAM, "--numbers", *words], stdout=subprocess.PIPE, timeout=60, check=True)
                     page, here = json.loads(page.stdout), json.loads(here.stdout)

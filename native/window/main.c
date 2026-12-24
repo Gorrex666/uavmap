@@ -278,7 +278,7 @@ static void event(const SDL_Event *e) {
   }
 }
 
-// ---- tests: a list of steps (--steps FILE): wait S, move X Y, click X Y [button], drag X Y X2 Y2, wheel N, key NAME, type TEXT, open FILE, import FILE, save FILE (Save mission, to that file), twice X Y (a double click), wp N (click waypoint N, from 0), wpdrag N DX DY, wptwice N DX DY, shot FILE, video FILE (the video's own window), panel FILE (the flight panel's), panelsize W H, size W H, quit
+// ---- tests: a list of steps (--steps FILE): wait S, move X Y, click X Y [button], drag X Y X2 Y2, wheel N, key NAME, type TEXT, open FILE, import FILE, save FILE (Save mission, to that file), twice X Y (a double click), wp N (click waypoint N, from 0), wpdrag N DX DY, wptwice N DX DY, told FILE (what it says, once all is worked out), shot FILE, video FILE (the video's own window), panel FILE (the flight panel's), panelsize W H, size W H, quit
 static char **step; static int steps, step_at; static double step_due;
 static void steps_read(const char *f) {
   size_t n; char *t = SDL_LoadFile(f, &n);
@@ -304,7 +304,7 @@ static void press_on(int act_, int arg) {   // a click in the middle of a button
 }
 static double steps_do(void) {   // -> when to go on
   while (step_at < steps && now_s() >= step_due) {
-    if ((edit_busy() || !app_ready()) && now_s() < step_due + 20) return now_s() + .02;   // the next step comes when the one before has worked, also on a slow computer
+    if ((edit_busy() || !app_ready() || (!strncmp(step[step_at], "told", 4) && app_busy())) && now_s() < step_due + 20) return now_s() + .02;   // the next step comes when the one before has worked, also on a slow computer
     side_flush(); vid_flush(); edit_flush();
     char what[20] = "", file[300] = ""; double a = 0, b = 0, c = 0, d = 0;
     const char *r = step[step_at++];
@@ -345,6 +345,12 @@ static double steps_do(void) {   // -> when to go on
       SDL_Surface *s = SDL_CreateRGBSurfaceFrom(SCREEN->px, SCREEN->w, SCREEN->h, 32, SCREEN->w * 4, 0xff0000, 0xff00, 0xff, 0);
       if (SDL_SaveBMP(s, file)) logf_("no picture written: %s", SDL_GetError());
       SDL_FreeSurface(s);
+    }
+    if (!strcmp(what, "told")) {       // what it says now: the banner, the line of sight and its rays
+      SDL_RWops *f = SDL_RWFromFile(file, "wb"); Str s = {0};
+      add(&s, "%s\n%s\n%d\n", BANNER, LOS_SAYS, W && W->L ? W->L->rays : -1);
+      if (f) { SDL_RWwrite(f, s.s, 1, s.n); SDL_RWclose(f); }
+      free(s.s);
     }
     if (!strcmp(what, "video")) video_shot(file);
     if (!strcmp(what, "panel")) panel_shot(file);
