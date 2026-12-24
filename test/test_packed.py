@@ -134,7 +134,7 @@ class PackedTest(unittest.TestCase):
                 self.assertEqual(a, b, t)
                 with patch.object(city, "flat_ok", lambda: False):   # another Pillow
                     self.assertEqual(city.tile_png.__wrapped__(self.c, *t), a, t)
-        self.assertTrue(np.asarray(Image.open(io.BytesIO(a))).any() or len(squares) > 1)
+        self.assertTrue(np.asarray(Image.open(io.BytesIO(a)).convert("RGBA")).any() or len(squares) > 1)
 
     def test_shapes_filled_in_c_and_by_pillow(self):
         L = fast.lib()
@@ -156,6 +156,33 @@ class PackedTest(unittest.TestCase):
             for p, colour in zip(shapes, colours.tolist()):
                 d.polygon(p.ravel().tolist(), fill=tuple(colour.to_bytes(4, "little")))
             self.assertTrue(np.array_equal(mine, np.asarray(img)), [p.tolist() for p in shapes])
+
+    def test_a_picture_with_a_list_of_its_colours_is_the_same_picture(self):
+        rnd = np.random.default_rng(6)
+        for n, kind in ((1, 3), (2, 3), (255, 3), (256, 3), (257, 6), (5000, 6)):
+            some = np.unique(rnd.integers(0, 256, (2 * n, 4), np.uint8), axis=0)
+            some = some[rnd.permutation(len(some))[:n]]
+            at = rnd.integers(0, n, 256 * 256)
+            at[:n] = np.arange(n)   # each at least once
+            a = some[at].reshape(256, 256, 4)
+            for off in ("0", "1"):
+                with patch.dict(os.environ, {"UAVMAP_NO_FAST": off}):
+                    png, want = city.png_of(Image.fromarray(a, "RGBA")), kind if fast.lib() else 6
+                self.assertEqual(png[25], want, n)   # 3: a list of colours, 6: RGBA
+                self.assertTrue(np.array_equal(np.asarray(Image.open(io.BytesIO(png)).convert("RGBA")), a), n)
+
+    def test_no_city_square_where_nothing_is(self):
+        self.pack()
+        empty = drawn = 0
+        for z in (13, 15, 17):
+            for x, y in {next(city.tiles_covering((lon, lat, lon, lat), (z,)))[1:]
+                         for lon, lat in (ll(self.rnd.uniform(-3000, 3600), self.rnd.uniform(-3000, 3700)) for _ in range(80))}:
+                got = np.asarray(Image.open(io.BytesIO(city.tile_png.__wrapped__(self.c, z, x, y))).convert("RGBA")).any()
+                if self.c.nothing_in(*city.tile_bounds(z, x, y)):
+                    self.assertFalse(got, (z, x, y)); empty += 1
+                drawn += bool(got)
+        self.assertGreater(empty, 20)
+        self.assertGreater(drawn, 2)
 
     def test_the_same_route_lines(self):
         if not fast.lib():

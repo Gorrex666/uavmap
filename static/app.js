@@ -2774,6 +2774,7 @@ function buildingText(r) {
 // switched on has data are cut out, so overlapping data is never drawn twice.
 let buildingOrder = ['city', 'openbuildings'];   // config.ini [map] building_layers ('all' = no cutting)
 let cityCells = null, cityCell = 0, cityBox = null;   // squares fully inside the city data (/api/city_cover)
+let cityAll = null;   // those and the ones at its edge: outside them there is nothing of the city to draw
 let cityKey = '';   // the city data and its drawing (/api/info tiles)
 const buildingLayers = {};   // name -> map layer, once it exists
 function coverOf(name) {     // where a layer has data: 'all', or a Set of "cx,cy" squares
@@ -2792,21 +2793,24 @@ function masksFor(name, z) {   // data of the switched-on layers that win over t
 // The building outlines (downloaded areas) under the city data: the app leaves out those it stands for, also
 // at the edge of its squares, where whole squares cannot be cut out (outlines.under_city()).
 function underCity(masks) { return !!cityCells && masks.includes(cityCells); }
-function hiddenTile(coords, size, masks) {   // true: every part of the tile is cut out, so don't load it
-  if (!masks.length) return false;
-  if (masks.includes('all')) return true;
-  if (!cityBox) return false;
+function everyCell(coords, size, ok) {   // is ok("cx,cy") true for all coverage squares a tile touches?
   const z = coords.z, ox = coords.x * size.x, oy = coords.y * size.y;
   const nw = map.unproject([ox, oy], z), se = map.unproject([ox + size.x, oy + size.y], z);
   const x0 = Math.floor(nw.lng / cityCell), x1 = Math.floor(se.lng / cityCell);
   const y0 = Math.floor(se.lat / cityCell), y1 = Math.floor(nw.lat / cityCell);
   if ((x1 - x0 + 1) * (y1 - y0 + 1) > 4096) return false;   // zoomed far out: just draw it
   for (let cx = x0; cx <= x1; cx++) {
-    for (let cy = y0; cy <= y1; cy++) {
-      if (!masks.some(cells => cells.has(cx + ',' + cy))) return false;
-    }
+    for (let cy = y0; cy <= y1; cy++) if (!ok(cx + ',' + cy)) return false;
   }
   return true;
+}
+function hiddenTile(coords, size, masks) {   // true: every part of the tile is cut out, so don't load it
+  if (!masks.length) return false;
+  if (masks.includes('all')) return true;
+  return !!cityBox && everyCell(coords, size, c => masks.some(cells => cells.has(c)));
+}
+function noCity(coords, size) {   // true: the city data has nothing there (most squares of an area outside the city)
+  return !!cityAll && everyCell(coords, size, c => !cityAll.has(c));
 }
 function cutsOf(coords, size, masks) {   // the parts of a tile that are cut out: [x, y, width, height] in its pixels
   if (!masks.length) return [];
@@ -2833,12 +2837,16 @@ function cutsOf(coords, size, masks) {   // the parts of a tile that are cut out
 // APP_TILES_AT_ONCE city tiles are asked for at a time (the rest wait here, nearest first, as
 // Leaflet asks), leaving connections free for the rest of the page. A tile that leaves the
 // screen before it arrives is dropped or cancelled, so the app does not draw it for nothing.
-const APP_TILES_AT_ONCE = 3;
+// 0.603: nearest first over all layers together (job.rank): the outlines waited behind every square of the city.
+const APP_TILES_AT_ONCE = 3, TILES_AHEAD = 256;   // px around the map that are drawn too, after all that is seen
 const appTiles = { running: 0, queue: [] };
 function appTileNext() {
   while (appTiles.running < APP_TILES_AT_ONCE && appTiles.queue.length) {
-    const job = appTiles.queue.shift();
-    if (job.cancelled) continue;
+    let k = 0;
+    appTiles.queue = appTiles.queue.filter(j => !j.cancelled);
+    appTiles.queue.forEach((j, i) => { if (j.rank < appTiles.queue[k].rank) k = i; });
+    const [job] = appTiles.queue.splice(k, 1);
+    if (!job) return;
     appTiles.running++;
     (job.img ? loadImage(job) : loadBitmap(job))
       .then(img => { if (!job.cancelled) job.ok(img); }, e => { if (!job.cancelled) job.fail(e); })
@@ -2893,6 +2901,29 @@ const BuildingTiles = L.GridLayer.extend({
     this._url = url;
     if (this._map) this.redraw();
   },
+  // Zooming on: the squares of the zoom before that are not here yet are let go. Leaflet does this for its own
+  // picture layers only; here they stayed in front in the queue, and the sharp ones came after all of them (0.603).
+  _abortLoading() {
+    for (const [key, t] of Object.entries(this._tiles)) {
+      if (t.coords.z === this._tileZoom || t.loaded) continue;
+      this._cancelTile(t);
+      t.el.remove();
+      delete this._tiles[key];
+    }
+  },
+  _update(center) {   // Leaflet asks for the missing squares from here, nearest first
+    this._nth = 0;
+    L.GridLayer.prototype._update.call(this, center);
+  },
+  _getTiledPixelBounds(center) {   // also some around the map, so that dragging it does not show black
+    const b = this._seen = L.GridLayer.prototype._getTiledPixelBounds.call(this, center);
+    return this._url.startsWith('/') ? L.bounds(b.min.subtract([TILES_AHEAD, TILES_AHEAD]), b.max.add([TILES_AHEAD, TILES_AHEAD])) : b;
+  },
+  _tileReady(coords, err, tile) {   // shown at once: Leaflet lets each square come up in 0.2 s, a picture of the screen at a time
+    L.GridLayer.prototype._tileReady.call(this, coords, err, tile);
+    const t = this._tiles[this._tileCoordsToKey(coords)];
+    if (t && t.loaded) t.loaded -= 200;
+  },
   _cancelTile(e) {
     const job = (e.tile || e.el || {})._load;
     if (!job) return;
@@ -2901,7 +2932,7 @@ const BuildingTiles = L.GridLayer.extend({
   },
   createTile(coords, done) {
     const size = this.getTileSize(), masks = masksFor(this._name, coords.z);
-    if (hiddenTile(coords, size, masks)) {   // nothing would show
+    if (hiddenTile(coords, size, masks) || (this._name === 'city' && noCity(coords, size))) {   // nothing would show
       const none = document.createElement('div');
       setTimeout(() => done(null, none), 0);
       return none;
@@ -2921,7 +2952,9 @@ const BuildingTiles = L.GridLayer.extend({
     };
     let url = L.Util.template(this._url, { x: coords.x, y: coords.y, z: coords.z });
     if (this._name === 'outlines' && underCity(masks)) url += (url.includes('?') ? '&' : '?') + 'city=' + encodeURIComponent(cityKey);
-    const job = tile._load = { cancelled: false, url, img: cut ? null : tile };
+    const job = tile._load = { cancelled: false, url, img: cut ? null : tile, rank: this._nth = (this._nth || 0) + 1 };
+    const s = this._seen;
+    if (s && !s.overlaps([[coords.x * size.x, coords.y * size.y], [(coords.x + 1) * size.x, (coords.y + 1) * size.y]])) job.rank += 1e6;   // beside the map
     if (url.startsWith('/')) {   // this app: queued, see APP_TILES_AT_ONCE
       Object.assign(job, { ok: show, fail: e => done(e, tile) });
       appTiles.queue.push(job);
@@ -3013,7 +3046,7 @@ function applyCityInfo(i) {   // at start, and after building data is installed 
   if (i.city && $('src').disabled) $('src').value = 'city';   // new data: the route check uses it
   $('src').disabled = !i.city;
   if (!i.city) $('src').value = 'ob';
-  cityCells = null; cityBox = null;
+  cityCells = null; cityBox = null; cityAll = null;
   if (hasCity) {
     cityLayer.options.attribution = String(i.city).replace(/[<>&]/g, '');
     if (i.tiles !== shapesOf) { SHAPES.clear(); shapesOf = i.tiles; shapesVer++; }
@@ -3029,6 +3062,7 @@ function applyCityInfo(i) {   // at start, and after building data is installed 
       if (!c.cell || !c.cells.length) return;
       cityCell = c.cell;
       cityCells = new Set(c.cells.map(([x, y]) => x + ',' + y));
+      cityAll = new Set([...cityCells, ...(c.edge || []).map(([x, y]) => x + ',' + y)]);
       const xs = c.cells.map(v => v[0]), ys = c.cells.map(v => v[1]);
       cityBox = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
       redrawBuildings();

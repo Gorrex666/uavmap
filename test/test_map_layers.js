@@ -124,3 +124,46 @@ test("a square is a plain picture, a canvas only when something is cut out of it
     assert.equal(gone.src, "empty");
     assert.equal((await square(outlines, at(7, 7))).src, "/outlines/14/7/7.png?v=1&city=k");
 });
+
+test("squares come nearest first over all layers, what is beside the map last; no city square where the city has nothing", async () => {
+    const asked = [], started = [];
+    const element = kind => { const e = { kind, style: {}, remove() { e.gone = true; } };
+        if (kind === "img") Object.defineProperty(e, "src", { set(u) { if (u !== "empty") { asked.push(u); started.push(e); } }, get() { return ""; } });
+        return e; };
+    const box = (a, b) => ({ min: { subtract: () => a, ...a }, max: { add: () => b, ...b }, overlaps: ([p, q]) => q[0] > a.x && p[0] < b.x && q[1] > a.y && p[1] < b.y });
+    const grid = { _update() {}, _getTiledPixelBounds: () => box({ x: 0, y: 0 }, { x: 512, y: 512 }),
+        _tileReady(coords) { this._tiles[this._tileCoordsToKey(coords)].loaded = 1000; } };
+    const ctx = vm.createContext({ Set, Math, Promise, Error, setTimeout, encodeURIComponent, console,
+        map: { hasLayer: () => true, unproject: ([x, y]) => ({ lng: x / 256, lat: -y / 256 }) }, document: { createElement: element },
+        L: { bounds: (a, b) => ({ wide: [a, b] }), GridLayer: { extend: o => o, prototype: grid },
+            Util: { template: (u, c) => u.replace("{z}/{x}/{y}", `${c.z}/${c.x}/${c.y}`), emptyImageUrl: "empty" } } });
+    vm.runInContext(part("let buildingOrder", "// several changes come together at start")
+        + ";cityCell = 1; buildingLayers.city = { options: {} };"
+        + "this.out = { layer: (name, url) => Object.assign(Object.create(BuildingTiles), { _name: name, _url: url, _tiles: {}, getTileSize: () => ({ x: 256, y: 256 }) }),"
+        + " city: c => { cityAll = new Set(c); }, appTiles };", ctx);
+    const { layer, city, appTiles } = ctx.out, at = (x, y, z = 14) => ({ x, y, z });
+    city(["0,-1", "1,-1", "0,-2", "1,-2", "2,-1", "2,-2", "0,0", "1,0", "2,0"]);
+    const both = [layer("city", "/city/{z}/{x}/{y}.png"), layer("outlines", "/outlines/{z}/{x}/{y}.png")];
+    for (const l of both) {
+        l._update(null);
+        assert.ok(l._getTiledPixelBounds(null).wide);                            // some around the map too
+        for (const c of [at(2, 1), at(0, 0), at(1, 0), at(1, 1)]) l.createTile(c, () => {});   // 2/1 is beside the map
+    }
+    assert.ok(!layer("openbuildings", "https://example.org/{z}/{x}/{y}")._getTiledPixelBounds(null).wide);   // from the internet: only what is seen
+    assert.equal(layer("city", "/city/{z}/{x}/{y}.png").createTile(at(9, 9), () => {}).kind, "div");
+    for (let i = 0; i < started.length; i++) { started[i].onload(); await new Promise(r => setTimeout(r)); }
+    // three were on their way at once, before the others were known
+    assert.deepEqual(asked.slice(3), ["/outlines/14/0/0.png", "/outlines/14/1/0.png", "/city/14/1/1.png", "/outlines/14/1/1.png", "/outlines/14/2/1.png"]);
+    assert.equal(asked.length, 8);
+    // zooming on: what is not here yet of the zoom before is let go, what is here stays until the new ones are
+    const l = both[1], old = () => ({ coords: at(3, 3, 13), el: Object.assign(element("img"), { _load: { cancelled: false } }) });
+    const late = old(), here = { ...old(), loaded: 5 };
+    l._tileZoom = 14; l._tiles = { late, here, now: { coords: at(3, 3), el: element("img") } };
+    l._abortLoading();
+    assert.deepEqual(Object.keys(l._tiles), ["here", "now"]);
+    assert.ok(late.el._load.cancelled && late.el.gone);
+    // shown at once, without coming up in 0.2 s
+    l._tileCoordsToKey = () => "now"; l._tileReady(at(3, 3));
+    assert.equal(l._tiles.now.loaded, 800);
+    assert.equal(appTiles.running, 0);
+});

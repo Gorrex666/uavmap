@@ -21,6 +21,7 @@ The 32-bit version can use at most 2 GB of memory on 32-bit Windows (4 GB on 64-
 
 - **One installer for both versions**, with two icons. It takes the place of the two installers of 0.602: a standalone version of that one is replaced. If you pinned it to the taskbar, pin it again.
 - **Standalone window, on a slow computer:** the mission from before your last change could come back when an answer came late. Fixed.
+- **Zooming in, the buildings are sharp about three times sooner** (both versions). A slow notebook, a large downloaded area: about 1 s instead of 3 s. The middle comes first, and dragging the map shows less black: a strip around it is drawn ahead.
 
 ### New in 0.602
 

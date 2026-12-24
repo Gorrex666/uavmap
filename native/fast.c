@@ -1565,6 +1565,33 @@ API int uf_fill(uint32_t *picture, int32_t width, int32_t height, int32_t rings,
     return k;
 }
 
+/* A picture of n pixels of 4 bytes, width in a row, as a PNG with a list of colours has it: out: per row a 0 (no filter) and a
+ * byte per pixel, its place in colours (room for 256). Returns how many colours, 0: more than 256, nothing useful written. */
+API int32_t uf_colours(const uint32_t *picture, int32_t width, int32_t height, uint8_t *out, uint32_t *colours)
+{
+    int16_t place[1024];
+    int32_t x, y, n = 0, k = 0;
+    uint32_t last = 0;
+    memset(place, -1, sizeof place);
+    for (y = 0; y < height; y++) {
+        *out++ = 0;
+        for (x = 0; x < width; x++) {
+            const uint32_t c = *picture++;
+            if (!n || c != last) {
+                uint32_t at = (c * 2654435761u) >> 22;
+                while (place[at] >= 0 && colours[place[at]] != c) at = (at + 1) & 1023;
+                if (place[at] < 0) {
+                    if (n == 256) return 0;
+                    colours[n] = c; place[at] = (int16_t)n++;
+                }
+                k = place[at]; last = c;
+            }
+            *out++ = (uint8_t)k;
+        }
+    }
+    return n;
+}
+
 /* ------------------------------------------------------------------ reading building files (build_city.py) */
 /* A decimal number from *at on, exactly as Python's float() reads it. 1 = read (then *at is behind it), 0 = none there,
  * -1 = one this does not read exactly: Python has to. Digits, a point or (comma = 1) a comma, and an exponent if

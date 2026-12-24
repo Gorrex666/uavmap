@@ -328,6 +328,11 @@ All Python files except `app.py` (which starts the program and puts `lib/` on th
   rounded (12.5 -> 13), also in `BuildingTiles.redraw()` (Leaflet's own asks for 15.5). City and outlines have squares at every
   zoom (0.586): drawn from the buildings from `city.MIN_ZOOM` (page: `SHAPES_ZOOM`) on, below it four of the next zoom made smaller
   (`city.low_tile()`, `smaller()`); no `minZoom` on these layers (test/test_low_zoom.py, test_map_layers.js).
+  How soon squares are sharp (0.603, measured on a processor slowed to a 2008 one: 3.4 s -> 1 s): `appTiles` takes the nearest first over
+  all layers (`job.rank`), what is beside the map (`TILES_AHEAD`) last; `_abortLoading()` lets go of the zoom before (Leaflet does that only for its
+  own TileLayer); no city square where the city has none (`noCity()`, `edge` of /api/city_cover; `City.nothing_in()` in the app, `hidden()` in
+  map.c); outlines are drawn by one thread (`outlines._drawing`: several fight over Python's lock at every database row); `png_of()` writes a
+  list of colours (`uf_colours`) when there are at most 256. `warm()` and `predraw()` wait while the map is used.
   `loadRoofs()`: the Earth Engine picture's address is good for a few hours; when its squares fail the page asks for a new one.
   Radio obstacles (`radioObstacles()`, 0.586): the main edges of the rays that decide a weak or lost sample are the marks; marks on one
   building are one (`askShapes()` -> `/api/building_shapes`, `city.Shapes`: the highest part, and what touches it, at least half as
