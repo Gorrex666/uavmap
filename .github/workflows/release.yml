@@ -1,6 +1,6 @@
 # Push v<version> to build and test Linux and Windows (64-bit and 32-bit), then publish the
-# six files together in one release: the browser version and the standalone version (its own window)
-# for each system. Manual runs build artifacts for inspection.
+# three files together in one release, each with the browser version and the standalone version (its own window).
+# Manual runs build artifacts for inspection.
 name: release
 
 on:
@@ -55,16 +55,12 @@ jobs:
             echo "Tag $GITHUB_REF_NAME does not match version.py ($VER)"; exit 1
           fi
       - name: Package
-        # The standalone version is everything; the browser version is the same without the window
         run: |
-          NOT=":!native/window :!native/uavmap-window-linux-x86_64 :!test/test_window.py :!test/window_page.js"
-          git archive --format=tar.gz --prefix=uavmap/ -o "uavmap-$VER-browser-linux.tar.gz" HEAD -- . $NOT
-          git archive --format=tar.gz --prefix=uavmap/ -o "uavmap-$VER-standalone-linux.tar.gz" HEAD
-          for kind in browser standalone; do
+          git archive --format=tar.gz --prefix=uavmap/ -o "uavmap-$VER-linux.tar.gz" HEAD
+          for kind in browser standalone; do   # each tried in a folder of its own
             mkdir "$RUNNER_TEMP/$kind"
-            tar -xzf "uavmap-$VER-$kind-linux.tar.gz" -C "$RUNNER_TEMP/$kind"
+            tar -xzf "uavmap-$VER-linux.tar.gz" -C "$RUNNER_TEMP/$kind"
           done
-          test ! -e "$RUNNER_TEMP/browser/uavmap/native/window"
       - name: Smoke test packaged app (demo mode)
         run: |
           cd "$RUNNER_TEMP/browser/uavmap"
@@ -238,51 +234,50 @@ jobs:
           if (Get-Process uavmap-standalone -ErrorAction SilentlyContinue) { throw "uavmap stays in the background after its window is closed" }
           "all ended after $i s"
           Get-ChildItem $env:UAVMAP_DATA
-      - name: Build installers
+      - name: Build the installer
         run: |
-          foreach ($kind in "browser", "standalone") {
-            & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=$env:VER" "/DArch=$env:ARCH" "/DKind=$kind" packaging\windows\uavmap.iss
-            if ($LASTEXITCODE -ne 0) { throw "ISCC failed" }
-            if (-not (Test-Path "Output\uavmap-$env:VER-$kind-windows-$env:BITS-setup.exe")) { throw "installer name" }
-          }
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=$env:VER" "/DArch=$env:ARCH" packaging\windows\uavmap.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed" }
+          if (-not (Test-Path "Output\uavmap-$env:VER-windows-$env:BITS-setup.exe")) { throw "installer name" }
           Get-ChildItem Output
-      - name: Install test (silent, both versions)
+      - name: "Install test: both versions, an icon for each, in place of the two of 0.602"
         run: |
-          foreach ($kind in "browser", "standalone") {
-            $setup = Get-Item "Output\uavmap-$env:VER-$kind-windows-$env:BITS-setup.exe"
-            Start-Process -FilePath $setup.FullName -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/CURRENTUSER","/NORESTART" -Wait
-          }
           $programs = "$env:LOCALAPPDATA\Programs"
-          $exe = "$programs\uavmap\uavmap.exe"
-          if (-not (Test-Path $exe)) { throw "not installed at $exe" }
-          if (Test-Path "$programs\uavmap\uavmap-standalone.exe") { throw "the browser version holds the standalone one" }
-          & $exe --selftest
+          $desk = [Environment]::GetFolderPath("Desktop"); $menu = [Environment]::GetFolderPath("Programs")
+          # the standalone version of 0.602 was installed alone, with its own installer: that one goes, the data stays
+          Invoke-WebRequest "https://github.com/$env:GITHUB_REPOSITORY/releases/download/v0.602/uavmap-0.602-standalone-windows-$env:BITS-setup.exe" -OutFile old.exe -UseBasicParsing
+          Start-Process -FilePath .\old.exe -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/CURRENTUSER","/NORESTART" -Wait
+          $old = "$programs\uavmap-standalone"
+          if (-not (Test-Path "$old\uavmap-standalone.exe")) { throw "0.602 not installed at $old" }
+          if (-not (Test-Path "$menu\uavmap standalone")) { throw "0.602 is not in the Start menu" }
+          Set-Content "$env:LOCALAPPDATA\uavmap\users_file.txt" "keep"
+          $setup = Get-Item "Output\uavmap-$env:VER-windows-$env:BITS-setup.exe"
+          Start-Process -FilePath $setup.FullName -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/CURRENTUSER","/NORESTART" -Wait
+          foreach ($f in $old, "$menu\uavmap standalone", "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{B3A1F0D2-7C59-4E0E-8D36-2A9E51C7F604}_is1") {
+            if (Test-Path $f) { Get-ChildItem -Recurse $f | Out-Host; throw "left of the old standalone version: $f" }
+          }
+          if (-not (Test-Path "$env:LOCALAPPDATA\uavmap\users_file.txt")) { throw "the data of the old version was removed" }
+          foreach ($name in "uavmap", "uavmap standalone") {
+            foreach ($f in "$desk\$name.lnk", "$menu\uavmap\$name.lnk") {
+              if (-not (Test-Path $f)) { throw "no icon $f" }
+              $to = (New-Object -ComObject WScript.Shell).CreateShortcut($f).TargetPath
+              if ($to -ne "$programs\uavmap\$($name -replace ' ', '-').exe") { throw "$f starts $to" }
+            }
+          }
+          & "$programs\uavmap\uavmap.exe" --selftest
           if ($LASTEXITCODE -ne 0) { throw "installed selftest failed" }
-          $exe = "$programs\uavmap-standalone\uavmap-standalone.exe"
-          if (-not (Test-Path $exe)) { throw "not installed at $exe" }
-          if (Test-Path "$programs\uavmap-standalone\uavmap.exe") { throw "the standalone version holds the browser one" }
-          $p = Start-Process -FilePath $exe -ArgumentList "--selftest" -PassThru -Wait
+          $p = Start-Process -FilePath "$programs\uavmap\uavmap-standalone.exe" -ArgumentList "--selftest" -PassThru -Wait
           if ($p.ExitCode -ne 0) { throw "installed selftest of the standalone version failed" }
       - name: "Update test: old program libraries go, data stays"
         run: |
-          $setup = Get-Item "Output\uavmap-$env:VER-browser-windows-$env:BITS-setup.exe"
+          $setup = Get-Item "Output\uavmap-$env:VER-windows-$env:BITS-setup.exe"
           $app = "$env:LOCALAPPDATA\Programs\uavmap"
           Set-Content "$app\_internal\from_an_older_version.pyd" "x"
-          Set-Content "$env:LOCALAPPDATA\uavmap\users_file.txt" "keep"
           Start-Process -FilePath $setup.FullName -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/CURRENTUSER","/NORESTART" -Wait
           if (Test-Path "$app\_internal\from_an_older_version.pyd") { throw "old library left in _internal" }
           if (-not (Test-Path "$env:LOCALAPPDATA\uavmap\users_file.txt")) { throw "an update removed user data" }
           & "$app\uavmap.exe" --selftest
           if ($LASTEXITCODE -ne 0) { throw "selftest after update failed" }
-      - name: "Uninstalling one version keeps the data for the other"
-        run: |
-          $app = "$env:LOCALAPPDATA\Programs\uavmap-standalone"
-          Start-Process -FilePath "$app\unins000.exe" -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -Wait
-          for ($i = 0; $i -lt 90 -and (Test-Path $app); $i++) { Start-Sleep 1 }
-          Start-Sleep 3
-          if (Test-Path $app) { throw "not removed: $app" }
-          if (-not (Test-Path "$env:LOCALAPPDATA\uavmap\users_file.txt")) { throw "the data of the other version was removed" }
-          if (-not (Test-Path "$env:LOCALAPPDATA\Programs\uavmap\uavmap.exe")) { throw "the other version was removed" }
       - name: "Silent uninstall removes app data and preserves shared Earth Engine settings"
         run: |
           $data = "$env:LOCALAPPDATA\uavmap"
@@ -299,6 +294,7 @@ jobs:
           # the uninstaller copies itself to a temporary folder and runs from there: wait for it
           $all = @($app, $data, "$env:TEMP\uavmap-import-test")
           for ($i = 0; $i -lt 90 -and @($all | Where-Object { Test-Path $_ }).Count -gt 0; $i++) { Start-Sleep 1 }
+          $all += foreach ($d in "Desktop", "Programs") { foreach ($n in "uavmap.lnk", "uavmap standalone.lnk", "uavmap") { "$([Environment]::GetFolderPath($d))\$n" } }
           foreach ($p in $all) {
             if (Test-Path $p) { Get-ChildItem -Recurse $p | Out-Host; throw "not removed: $p" }
           }
@@ -307,7 +303,7 @@ jobs:
           }
       - name: "Uninstall test: a folder the user picked keeps their other files"
         run: |
-          $setup = Get-Item "Output\uavmap-$env:VER-browser-windows-$env:BITS-setup.exe"
+          $setup = Get-Item "Output\uavmap-$env:VER-windows-$env:BITS-setup.exe"
           $dir = "$env:TEMP\pickedfolder\uavmap"
           New-Item -ItemType Directory -Force $dir | Out-Null
           Set-Content "$dir\keep.txt" "not uavmap's"
@@ -342,9 +338,7 @@ jobs:
         run: |
           ver=${GITHUB_REF_NAME#v}
           files=""
-          for kind in browser standalone; do
-            for system in linux.tar.gz windows-64bit-setup.exe windows-32bit-setup.exe; do files="$files packages/uavmap-$ver-$kind-$system"; done
-          done
+          for system in linux.tar.gz windows-64bit-setup.exe windows-32bit-setup.exe; do files="$files packages/uavmap-$ver-$system"; done
           ls -l packages
           for f in $files; do test -s "$f" || { echo "missing: $f"; exit 1; }; done
           sed "s/VERSION/$ver/g" packaging/release-notes.md > notes.md

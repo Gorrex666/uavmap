@@ -28,8 +28,8 @@ wget -qO- https://raw.githubusercontent.com/Gorrex666/uavmap/main/packaging/linu
 
 **Windows 10 / 11:** download the setup file from
 [Releases](https://github.com/Gorrex666/uavmap/releases/latest) (64-bit for most computers) and
-run it: `browser` or `standalone` in its name says which version. You can install both, they share
-missions and settings. It is not signed: click *More info*, then *Run anyway*.
+run it. It installs both versions, with an icon for each. It is not signed: click *More info*,
+then *Run anyway*.
 
 ## Earth Engine ID
 

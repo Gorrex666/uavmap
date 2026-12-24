@@ -73,6 +73,8 @@ All Python files except `app.py` (which starts the program and puts `lib/` on th
   possible): a new feature of the page goes into the window in the same release.
   Missions (0.602): `edit.c` = the page's editor: every edit goes to `/api/mission_edit` (one at a time, a queue; `op: read` gives the waypoints of
   a mission that is opened, with `action`, `p1`, `p2`), re-check, `/api/mission_export` for Save. `UNSAVED` = changed and not saved: a mission of the page is asked about first.
+  What a poll brings is not taken when this window sent its own view since it was asked (`shares`): an older mission of its own came back (0.603).
+  A steps file waits for the answers by itself (`edit_busy()`); test_window.py `SlowTest`: a slow computer.
   Steps for it: `wp N`, `wpdrag N DX DY`, `twice X Y`, `wptwice N DX DY`, `save FILE`.
   `own.c` = the extra windows: video (`video.c`), flight panel (`panel.c`: two `Face`s, on the map and in its window, as static/panel.html; steps `panel FILE`, `panelsize W H`).
   Left panel (0.602, the user's choice: the same menu in both): `side.c` + `form.c`, `data.c` (building data, areas), `vidset.c` (video receiver):
@@ -340,8 +342,8 @@ All Python files except `app.py` (which starts the program and puts `lib/` on th
   the Windows build keeps data in `%LOCALAPPDATA%\uavmap`. `version.py`: the version number.
 - `packaging/windows/`: `uavmap_win.py` (entry of uavmap.exe: browser, project ID, `--sign-in`,
   `--selftest`, building file drop; and of uavmap-standalone.exe: no console, `STANDALONE`), PyInstaller spec (both programs in one
-  folder), Inno Setup script (`/DKind=browser|standalone`: own AppId and folder each, data shared, uninstalling one keeps it for the
-  other), icons. Uninstalling removes everything
+  folder), Inno Setup script (one installer with both programs and an icon for each, the user's choice, 0.603; `RemoveOldStandalone`: the
+  standalone version of 0.602 had an installer, folder and AppId of its own and goes, without its uninstaller, which could remove the data), icons. Uninstalling removes everything
   uavmap made (the user's choice): stops uavmap.exe, deletes `%LOCALAPPDATA%\uavmap` and `%TEMP%\uavmap-*`, the
   program folder only at the default install path. Silent uninstalls preserve the shared Earth Engine
   directory. Interactive uninstall offers to remove its credentials file. Updates keep the data.
@@ -379,6 +381,6 @@ All Python files except `app.py` (which starts the program and puts `lib/` on th
 
 ## Releases
 
-Update `version.py`, `packaging/release-notes.md` and `CHANGELOG.md` (every version: a line in the table, a section above the last one, and "Current version" at the top; short, what changed for the user), merge, and push one tag `vX.Y` matching the version. The Linux job and both Windows jobs (matrix: x64 = `windows-64bit`, x86 = `windows-32bit`, each built with a Python of its own bits) must pass before the publish job creates one GitHub release with six files, the browser version and the standalone one for each system (the user's choice, 0.602): `uavmap-X.Y-browser-linux.tar.gz`, `uavmap-X.Y-browser-windows-64bit-setup.exe`, `uavmap-X.Y-browser-windows-32bit-setup.exe` and the same three with `standalone` (on Linux that one has both). The `window` job builds the standalone window for all systems first. `uavmap.iss` takes `/DArch=x64|x86` and `/DKind`; both bits share the AppId, so one replaces the other, and every install first removes `{app}\_internal` where uavmap.exe already is (old libraries). Manual workflow runs build artifacts for inspection. NumPy is held at 2.3.x (build-constraints.txt; 1install.sh adds `numpy<2.4` through `PIP_CONSTRAINT` only when /proc/cpuinfo lacks sse4_2 or popcnt): 2.4+ needs x86-64-v2 and crashed on the user's pre-2009 Sony Vaio. Do not raise it without keeping old processors working. Platform differences in code go through `paths.WINDOWS`; the USB radio uses pyserial
+Update `version.py`, `packaging/release-notes.md` and `CHANGELOG.md` (every version: a line in the table, a section above the last one, and "Current version" at the top; short, what changed for the user), merge, and push one tag `vX.Y` matching the version. The Linux job and both Windows jobs (matrix: x64 = `windows-64bit`, x86 = `windows-32bit`, each built with a Python of its own bits) must pass before the publish job creates one GitHub release with three files, each with both versions (the user's choice, 0.603): `uavmap-X.Y-linux.tar.gz`, `uavmap-X.Y-windows-64bit-setup.exe`, `uavmap-X.Y-windows-32bit-setup.exe`. The `window` job builds the standalone window for all systems first. `uavmap.iss` takes `/DArch=x64|x86`; both bits share the AppId, so one replaces the other, and every install first removes `{app}\_internal` where uavmap.exe already is (old libraries). Manual workflow runs build artifacts for inspection. NumPy is held at 2.3.x (build-constraints.txt; 1install.sh adds `numpy<2.4` through `PIP_CONSTRAINT` only when /proc/cpuinfo lacks sse4_2 or popcnt): 2.4+ needs x86-64-v2 and crashed on the user's pre-2009 Sony Vaio. Do not raise it without keeping old processors working. Platform differences in code go through `paths.WINDOWS`; the USB radio uses pyserial
 on Windows only.
 

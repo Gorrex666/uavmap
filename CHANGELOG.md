@@ -1,6 +1,6 @@
 # uavmap version history
 
-Every version, newest first, and what it changed. Current version: **0.602** (24 Dec 2026).
+Every version, newest first, and what it changed. Current version: **0.603** (24 Dec 2026).
 
 Made on 16 Dec 2026 from the git tags, commits and release notes of this repository, and the author's development notes. Dates are Buenos Aires time. "PR" is the pull request on GitHub. For a new version: add a line to the table and a section above the last one.
 
@@ -8,7 +8,8 @@ Made on 16 Dec 2026 from the git tags, commits and release notes of this reposit
 
 | Version | Date | Main change |
 |---|---|---|
-| **0.602** | 23 Dec, 24 Dec | **Standalone version**: everything the browser version does, in its own window without a browser, for about a tenth to a quarter of its work in flight. Map in flight and FPV video lighter in the browser too |
+| **0.603** | 24 Dec | **One installer for both versions**, with an icon for each |
+| 0.602 | 23 Dec, 24 Dec | **Standalone version**: everything the browser version does, in its own window without a browser, for about a tenth to a quarter of its work in flight. Map in flight and FPV video lighter in the browser too |
 | 0.601 | 22 Dec, 23 Dec | City map, building import and waypoint edits faster, 10 bugs fixed, video window can be maximized |
 | 0.600 | 19 Dec, 21 Dec | Clearer left panel, HUD resizes either way, session log, Linux video setup, video signal bar, install as app; starts without Earth Engine |
 | 0.599 | 18 Dec | Tidier program folder, one launcher, manuals rewritten |
@@ -63,6 +64,12 @@ Made on 16 Dec 2026 from the git tags, commits and release notes of this reposit
 ---
 
 ## December 14 to 24: speed, fixes, mission making
+
+### 0.603 (24 Dec 2026)
+
+- **One Windows installer for both versions**, with two icons: uavmap (in the browser) and uavmap standalone (its own window). Missions, settings and downloaded areas stay. It takes the place of the two installers of 0.602: a standalone version of that one is replaced. If you pinned it to the taskbar, pin it again.
+- A release has three files instead of six: Windows 64-bit, Windows 32-bit and Linux. Each has both versions.
+- Standalone window, on a slow computer: when an answer came late, the mission from before your last change could come back, or the window asked about "another mission" in the browser without a browser. Fixed.
 
 ### 0.602 (23 and 24 Dec 2026, PRs #144 to #149)
 
