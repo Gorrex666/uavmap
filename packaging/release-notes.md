@@ -19,6 +19,11 @@ The 32-bit version can use at most 2 GB of memory on 32-bit Windows (4 GB on 64-
 
 ### New in VERSION
 
+- **"Worst for radio": buildings one after the other are one entry.** Before, seven towers in a row were seven lines. Now one line gives the worst loss, the whole length and the height with full signal behind all of them. "×7" under the triangle = 7 buildings. A click shows their shadow as one shape. The check results are the same.
+- **Standalone version:** after closing the video window, the flight panel showed no video, also not after pressing the camera button. Fixed.
+
+### New in 0.604
+
 - **FPV video lighter:** 5 MS/s (quality lowest) takes about half the processor work it did, and is the lightest quality again. 10 and 20 MS/s with the light decoder, and 40 MS/s: about 5 % less. The same lock.
 - 5 MS/s: the picture no longer breaks up for a moment when the receiver changes its gain, and the signal bar shows the real signal.
 - Windows, an older processor without AVX2: the fast video receiver crashed. It now steps aside for the plain one at once.
