@@ -82,6 +82,7 @@ All Python files except `app.py` (which starts the program and puts `lib/` on th
   linked or reused): `test/pretend_ee.py` = the app with made-up answers of Earth Engine behind the real code; test_window.py `RealTest`, `SlowTest`.
   Steps for it: `told FILE` (what it says, once all is worked out), `wp N`, `wpdrag N DX DY`, `twice X Y`, `wptwice N DX DY`, `save FILE`.
   `own.c` = the extra windows: video (`video.c`), flight panel (`panel.c`: two `Face`s, on the map and in its window, as static/panel.html; steps `panel FILE`, `panelsize W H`).
+  A closed one still says "hidden" after it is gone: main.c takes only events of the main window's own number (else its panel had no video).
   Left panel (0.602, the user's choice: the same menu in both): `side.c` + `form.c`, `data.c` (building data, areas), `vidset.c` (video receiver):
   the page's sections, names, order and looks. **A change in the page's left panel goes there too**; the test looks for every name of
   index.html in the C files. `press A_NAME ARG` in a steps file clicks a button wherever it is.

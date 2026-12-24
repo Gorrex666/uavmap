@@ -642,6 +642,21 @@ shot open.bmp\npress A_SIDE 0\nwait .3\nshot hidden.bmp\nquit\n"""), env)
         self.assertGreater(own[0], 5)
         self.assertNotEqual(panel[2], without[2])   # one picture at a time: the panel has none meanwhile
 
+    @unittest.skipIf(window_app.WINDOWS, "the made-up video is a Python file")
+    def test_the_video_comes_back_to_the_panel(self):
+        """A window that closes says "hidden" once it is gone: the main window took that for itself, and its panel had no video any more."""
+        env = {**self.screen(), "SDL_VIDEODRIVER": "dummy"}   # no "exposed" from the screen, which hid the mistake (Windows sends none either)
+        self.addCleanup(self.post, "/api/video", {"on": False})
+        for window in ("A_VIDEO_WINDOW", "A_PANEL_WINDOW"):
+            with self.subTest(window):
+                self.post("/api/video", {"on": True})
+                self.steps(steps_text(f"size 1280 800\nwait 2.5\nact {window} 0\nwait 1\nact {window} 0\nwait 1.5\nshot back1.bmp\nwait .5\nshot back2.bmp\n"
+                                      "act A_VIDEO 0\nwait 1.5\nshot off1.bmp\nwait .5\nshot off2.bmp\nact A_VIDEO 0\nwait 3\nshot on1.bmp\nwait .5\nshot on2.bmp\nquit\n"), env)
+                crc = {n: colours(self.folder / f"{n}.bmp")[2] for n in ("back1", "back2", "off1", "off2", "on1", "on2")}
+                self.assertNotEqual(crc["back1"], crc["back2"], "no moving picture after the window closed")
+                self.assertEqual(crc["off1"], crc["off2"])        # nothing else moves on the screen
+                self.assertNotEqual(crc["on1"], crc["on2"], "no moving picture after the camera button")
+
 
 if __name__ == "__main__":
     unittest.main()
