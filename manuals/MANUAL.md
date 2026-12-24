@@ -143,7 +143,7 @@ Only here: **Map and graph** also has the height graph on or off, full screen, a
 | Start it | |
 |---|---|
 | Linux | The **uavmap standalone** icon, or `./run.sh --window` in the app folder |
-| Windows | Start menu > **uavmap standalone** (its own setup file: `...-standalone-windows-...`) |
+| Windows | The **uavmap standalone** icon, on the desktop or in the Start menu |
 
 - Missions: as in the browser. Double click = add a waypoint, drag it to move it, click it for its height, speed and type.
 - Mouse: as in the browser (drag, right click = menu, middle click = target).

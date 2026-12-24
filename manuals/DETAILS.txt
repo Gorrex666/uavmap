@@ -36,19 +36,19 @@ Linux
   - Start: the icon, or ./run.sh. Stop: Ctrl+C in the terminal.
   - Start the standalone version (see 21): its icon, or ./run.sh --window. Stop:
     close its window.
-  - Two downloads: uavmap-X-browser-linux.tar.gz and uavmap-X-standalone-linux.tar.gz.
-    The standalone one has both versions, the other only the browser one. The
-    install line above gives you both.
+  - The download uavmap-X-linux.tar.gz has both versions too, as the install line
+    above.
 
 Windows
-  - Two setup files: "browser" and "standalone" (see 21). Install one or both:
-    they share the settings and the data.
+  - One setup file installs both versions, with an icon for each: uavmap (in the
+    browser) and uavmap standalone (its own window, see 21). They share the settings
+    and the data. The separate standalone version of 0.602 is replaced; pinned to the
+    taskbar, it must be pinned again.
   - Run the setup file. Run a newer one to update: settings and data stay.
   - The Start menu has uavmap, the Earth Engine sign-in, Share areas and the
     data folder.
   - Uninstalling deletes everything uavmap made: settings, city data, missions,
-    recordings and downloaded areas. If the other version is still installed, all
-    that stays for it (0.602 on: update an older one before you remove it).
+    recordings and downloaded areas. Both versions go.
 
 Computer: Linux 64-bit or Windows 10/11, processor from about 2006 on (SSE3),
 2 GB of memory (4 GB for long line of sight checks). No graphics card needed.

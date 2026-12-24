@@ -1,25 +1,28 @@
 # UAVMap VERSION
 
-**Two versions of uavmap, for each system:**
+**One download for your computer. It has both versions of uavmap, with an icon for each:**
 
-- **browser**: plan, check and fly in the browser, as before.
-- **standalone**: the same in its own window, without a browser. About a quarter of the work in flight: for an old notebook.
+- **uavmap**: plan, check and fly in the browser, as before.
+- **uavmap standalone**: the same in its own window, without a browser. About a quarter of the work in flight: for an old notebook.
 
-| Your computer | Browser version | Standalone version |
-|---|---|---|
-| **Windows 10 or 11, 64-bit** (most computers) | `uavmap-VERSION-browser-windows-64bit-setup.exe` | `uavmap-VERSION-standalone-windows-64bit-setup.exe` |
-| **Windows 10 or 11, 32-bit** | `uavmap-VERSION-browser-windows-32bit-setup.exe` | `uavmap-VERSION-standalone-windows-32bit-setup.exe` |
-| **Linux Mint or Ubuntu** | `uavmap-VERSION-browser-linux.tar.gz` | `uavmap-VERSION-standalone-linux.tar.gz` (has both) |
+| Your computer | Download |
+|---|---|
+| **Windows 10 or 11, 64-bit** (most computers) | `uavmap-VERSION-windows-64bit-setup.exe` |
+| **Windows 10 or 11, 32-bit** | `uavmap-VERSION-windows-32bit-setup.exe` |
+| **Linux Mint or Ubuntu** | `uavmap-VERSION-linux.tar.gz` |
 
-Linux: extract it, enter the `uavmap` folder and run `sh packaging/linux/1install.sh`. The standalone download gives you an icon for each version. Windows: 32 or 64-bit? Settings > System > About > System type.
+Linux: extract it, enter the `uavmap` folder and run `sh packaging/linux/1install.sh`. Windows: 32 or 64-bit? Settings > System > About > System type.
 
-You can install both: they share your missions and settings. Installing over an existing copy keeps them, and the 32-bit one can replace the 64-bit one (or the other way round).
+Installing over an existing copy keeps your missions and settings, and the 32-bit one can replace the 64-bit one (or the other way round).
 
 The 32-bit version can use at most 2 GB of memory on 32-bit Windows (4 GB on 64-bit Windows). Use the 64-bit version when the computer can run it.
 
 ### New in VERSION
 
-**You installed 0.602 before 24 December? Install it again:** this one replaces it.
+- **One installer for both versions**, with two icons. It takes the place of the two installers of 0.602: a standalone version of that one is replaced. If you pinned it to the taskbar, pin it again.
+- **Standalone window, on a slow computer:** the mission from before your last change could come back when an answer came late. Fixed.
+
+### New in 0.602
 
 - **The standalone version now does everything the browser version does.** Make and change missions in it: double click to add a waypoint, drag to move it, click it for its height, speed and type, then Save mission. The browser is not needed any more.
 - **The flight panel in its own window** (standalone), for a second screen: the arrow ↗ in its top bar.
