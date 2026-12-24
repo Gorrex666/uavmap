@@ -34,7 +34,7 @@ static SDL_Thread *thread[5];
 
 // ---- which data wins where (config.ini [map] building_layers)
 static char order[4][24]; static int orders; static bool all_layers;
-static double cell; static int cell_x0, cell_y0, cell_w, cell_h; static u8 *cells;     // squares fully inside the city data
+static double cell; static int cell_x0, cell_y0, cell_w, cell_h; static u8 *cells;     // coverage squares: 1 = fully inside the city data, 2 = at its edge
 static char city_key[200];
 
 static int place_in_order(int layer) {
@@ -48,7 +48,8 @@ static bool city_above(int layer) {   // the city layer is shown and wins over t
   return c >= 0 && (i < 0 || c < i);
 }
 static bool roofs_above_city(void) { int c = place_in_order(L_CITY), o = place_in_order(L_ROOFS); return !all_layers && on[L_ROOFS] && o >= 0 && (c < 0 || o < c); }
-static bool has_cell(int x, int y) { x -= cell_x0; y -= cell_y0; return cells && x >= 0 && y >= 0 && x < cell_w && y < cell_h && cells[y * cell_w + x]; }
+static int cell_at(int x, int y) { x -= cell_x0; y -= cell_y0; return cells && x >= 0 && y >= 0 && x < cell_w && y < cell_h ? cells[y * cell_w + x] : 0; }
+static bool has_cell(int x, int y) { return cell_at(x, y) == 1; }
 bool map_in_city(double lat, double lon) { return has_cell((int)floor(lon / cell), (int)floor(lat / cell)); }
 static void cells_of(int z, int x, int y, int *x0, int *y0, int *x1, int *y1) {
   double la, lo, lb, mo;
@@ -57,11 +58,12 @@ static void cells_of(int z, int x, int y, int *x0, int *y0, int *x1, int *y1) {
 }
 static bool hidden(int layer, int z, int x, int y) {   // nothing of it would show: not asked for
   if (layer == L_CITY && roofs_above_city()) return true;
-  if (!city_above(layer)) return false;
+  bool city = layer == L_CITY && cells;   // no square of the city where it has no buildings (the page's noCity())
+  if (!city && !city_above(layer)) return false;
   int x0, y0, x1, y1;
   cells_of(z, x, y, &x0, &y0, &x1, &y1);
   if ((int64_t)(x1 - x0 + 1) * (y1 - y0 + 1) > 4096) return false;
-  for (int a = x0; a <= x1; a++) for (int b = y0; b <= y1; b++) if (!has_cell(a, b)) return false;
+  for (int a = x0; a <= x1; a++) for (int b = y0; b <= y1; b++) if (city ? cell_at(a, b) : !has_cell(a, b)) return false;
   return true;
 }
 static void cut_out(Pic *p, int layer, int z, int x, int y) {
@@ -389,18 +391,18 @@ void map_order(const J *list) {
 }
 void map_cover(const J *c) {
   free(cells); cells = NULL;
-  J *list = jget(c, "cells");
+  J *lists[2] = {jget(c, "cells"), jget(c, "edge")};
   cell = jnum(c, "cell", 0);
-  if (cell > 0 && jcount(list)) {
+  if (cell > 0 && jcount(lists[0])) {
     int x0 = 1 << 30, y0 = 1 << 30, x1 = -(1 << 30), y1 = -(1 << 30);
-    for (J *k = list->kids; k; k = k->next) if (jcount(k) == 2) {
+    for (int l = 0; l < 2; l++) for (J *k = lists[l] ? lists[l]->kids : NULL; k; k = k->next) if (jcount(k) == 2) {
       int x = (int)k->kids->num, y = (int)k->kids->next->num;
       x0 = mini(x0, x); x1 = maxi(x1, x); y0 = mini(y0, y); y1 = maxi(y1, y);
     }
     if ((int64_t)(x1 - x0 + 1) * (y1 - y0 + 1) < 64 << 20) {
       cell_x0 = x0; cell_y0 = y0; cell_w = x1 - x0 + 1; cell_h = y1 - y0 + 1;
       cells = need((size_t)cell_w * cell_h);
-      for (J *k = list->kids; k; k = k->next) if (jcount(k) == 2) cells[((int)k->kids->next->num - y0) * cell_w + (int)k->kids->num - x0] = 1;
+      for (int l = 0; l < 2; l++) for (J *k = lists[l] ? lists[l]->kids : NULL; k; k = k->next) if (jcount(k) == 2) cells[((int)k->kids->next->num - y0) * cell_w + (int)k->kids->num - x0] = (u8)(l + 1);
     }
   }
   show_layers();

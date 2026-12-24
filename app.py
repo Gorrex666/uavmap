@@ -269,9 +269,11 @@ class Handler(mwp_feed.Handler):
                     raise ValueError
                 q = parse_qs(self.path.split("?", 1)[1], keep_blank_values=True) if "?" in self.path else {}
                 # ?city=<its squares' key>: the page shows the city data above them (outlines.under_city())
-                body = outlines.tile(z, x, y, analysis.CITY if "city" in q else None)
+                body = outlines.tile(z, x, y, analysis.CITY if "city" in q else None, lambda: client_gone(self.connection))
             except (ValueError, OSError, sqlite3.Error):   # or the area was removed just now
                 return self.send_error(404)
+            if body is None:
+                return   # cancelled: not drawn
             self.send_response(200)
             self.send_header("Content-Type", "image/png")
             self.send_header("Cache-Control", "max-age=31536000, immutable")   # ?v=<outlines.stamp()>
@@ -678,14 +680,14 @@ def city_cover():
     """Map squares (about 250 m) fully inside the city data: the square and all 8
     neighbours have city buildings. The page hides lower-priority building layers there
     (config.ini [map] building_layers). Squares at the edge of the data are not listed,
-    so other data still shows along the border."""
+    so other data still shows along the border. Those are in `edge`: outside both there is no city square to ask for."""
     c = analysis.CITY
     if not c:
         return {"cell": None, "cells": []}
     if "v" not in _cover:
-        cells = sorted(xy for xy in c.cover
-                       if all((xy[0] + i, xy[1] + j) in c.cover for i in (-1, 0, 1) for j in (-1, 0, 1)))
-        _cover["v"] = {"cell": c.cell, "cells": cells}
+        cells = {xy for xy in c.cover
+                 if all((xy[0] + i, xy[1] + j) in c.cover for i in (-1, 0, 1) for j in (-1, 0, 1))}
+        _cover["v"] = {"cell": c.cell, "cells": sorted(cells), "edge": sorted(c.cover - cells)}
     return _cover["v"]
 
 
@@ -1211,6 +1213,8 @@ def tile(z, x, y, sock=None):
     (None, False): the page cancelled it while it waited for a worker."""
     import city
     LAST_TILE[0] = time.monotonic()
+    if analysis.CITY.nothing_in(*city.tile_bounds(z, x, y)):   # outside the data: no worker, no file
+        return outlines._empty(), True
     kind = tile_kind()
     key = tile_key()
     f = city.tile_dir(key) / str(z) / str(x) / f"{y}.png" if kind else None
@@ -1289,7 +1293,7 @@ def predraw():
     for z, x, y in todo:
         if analysis.CITY is not c or tile_key() != key:
             return   # the data changed meanwhile: the new data draws its own
-        while time.monotonic() - LAST_TILE[0] < PREDRAW_PAUSE_S:   # the map is being used: it goes first
+        while time.monotonic() - max(LAST_TILE[0], outlines.USED[0]) < PREDRAW_PAUSE_S:   # the map is being used: it goes first
             time.sleep(0.5)
             if analysis.CITY is not c:
                 return

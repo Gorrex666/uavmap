@@ -194,6 +194,13 @@ class City:
             self._covgrid = (np.ascontiguousarray(grid), x0, y0, self.cell)
         return self._covgrid
 
+    def nothing_in(self, w, s, e, n):
+        """True: no building touches this box (a building's coverage squares are all those its box touches)."""
+        grid, x0, y0, cell = self.cover_grid()
+        a, b = math.floor(w / cell) - x0, math.floor(s / cell) - y0
+        c, d = math.floor(e / cell) - x0, math.floor(n / cell) - y0
+        return not grid[max(b, 0):max(d + 1, 0), max(a, 0):max(c + 1, 0)].any()
+
     def coverage_many(self, lons, lats):
         """coverage() for many points at once (numpy arrays)."""
         grid, x0, y0, _ = self.cover_grid()
@@ -595,12 +602,21 @@ def tile_png(city, z, x, y, hide=None):
 
 def png_of(img):
     """A map square as PNG bytes. Pillow looks for the best filter of every line, which takes longer than all the rest
-    and makes squares of few colours larger: without it, a third of the time."""
+    and makes squares of few colours larger: without it, a third of the time. With a list of its colours (nearly all
+    squares have less than 256; 0.603) half of that again, and the browser has it on the screen sooner."""
     w, h = img.size
-    rows = np.zeros((h, 1 + 4 * w), np.uint8)   # 0 in front of every line: no filter
-    rows[:, 1:] = np.asarray(img).reshape(h, 4 * w)
+    a = np.ascontiguousarray(img)
+    few = fast.colours(L, a) if a.shape == (h, w, 4) and (L := fast.lib()) else None
+    if few:
+        rows, seen = few
+        head = [(b"PLTE", seen[:, :3].tobytes()), (b"tRNS", seen[:, 3].tobytes())]
+    else:
+        rows = np.zeros((h, 1 + 4 * w), np.uint8)   # 0 in front of every line: no filter
+        rows[:, 1:] = a.reshape(h, 4 * w)
+        head = []
     out = b"\x89PNG\r\n\x1a\n"
-    for kind, data in ((b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0)), (b"IDAT", zlib.compress(rows, 2)), (b"IEND", b"")):
+    for kind, data in ((b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 3 if few else 6, 0, 0, 0)), *head,
+                       (b"IDAT", zlib.compress(rows, 2)), (b"IEND", b"")):
         out += struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
     return out
 

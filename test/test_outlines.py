@@ -322,6 +322,22 @@ class OutlineTest(test_areas.AreaTest):   # its setUp(): a data folder of its ow
             if any(poly.intersection(t).area > 0 for t in theirs):
                 self.assertIn(i, hidden)
 
+    def test_hidden_ones_by_their_number(self):
+        ids = np.array([2, 3, 7, 40])
+        for ask in (np.arange(1, 60), np.array([], int), np.array([40, 41, 10 ** 6]), [7]):
+            self.assertEqual(outlines.Hidden(ids, "x").has(ask).tolist(), np.isin(np.asarray(ask, int), ids).tolist())
+        self.assertEqual(outlines.Hidden(ids[:0], "x").has([1, 2]).tolist(), [False, False])
+
+    def test_a_square_nobody_wants_any_more_is_not_drawn(self):
+        aid = self.area([(LON0, LAT0, 40, 30.0)])
+        self.put(aid, [square(LON0, LAT0, 20)])
+        (z, x, y), = city.tiles_covering((LON0, LAT0, LON0, LAT0), (17,))
+        with patch.object(outlines, "_area_tile", side_effect=AssertionError("drawn")):
+            self.assertIsNone(outlines.tile(z, x, y, gone=lambda: True))
+            self.assertEqual(outlines.tile(z, x + 500, y), outlines._empty())   # no area there
+        self.assertTrue(np.asarray(Image.open(io.BytesIO(outlines.tile(z, x, y))).convert("RGBA")).any())
+        self.assertGreater(outlines.USED[0], time.monotonic() - 5)   # warm() waits
+
     def test_other_city_data_other_kept_squares(self):
         at = (LON0 + 2 / KX, LAT0 + 50 / areas.KY)
         aid = self.area([(*at, 16, 20.0)])

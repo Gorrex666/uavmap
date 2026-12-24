@@ -27,6 +27,7 @@ import zlib
 from collections import deque
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextlib import closing, contextmanager
+from functools import lru_cache
 from typing import NamedTuple
 
 import numpy as np
@@ -663,9 +664,11 @@ class Hidden:
     """The outlines left out: database ids (sorted), for the city data `tag` names (its own map squares)."""
     def __init__(self, ids, tag):
         self.ids, self.tag = ids, tag
+        self._is = np.zeros(int(ids.max()) + 2 if len(ids) else 1, bool)   # by id: asked for every map square; the last: beyond
+        self._is[ids] = True
 
     def has(self, ids):
-        return np.isin(np.asarray(ids, np.int64), self.ids)
+        return self._is[np.minimum(np.asarray(ids, np.int64), len(self._is) - 1)]
 
 
 _under, _under_lock = {}, threading.Lock()
@@ -820,6 +823,8 @@ def warm():
                     pass
                 for at in todo:
                     if at not in have:
+                        while time.monotonic() - USED[0] < QUIET_S:
+                            time.sleep(0.3)
                         t0 = time.monotonic()
                         _area_tile(m, *at, hide)
                         time.sleep(min(1.0, time.monotonic() - t0))   # half of the time for the rest of the app
@@ -827,9 +832,28 @@ def warm():
             continue
 
 
-def tile(z, x, y, under=None):
+# One map square at a time, by one thread (0.603). Reading the buildings, every row of the database lets Python's other
+# threads run: three squares at once spent more time on taking turns than on drawing (zoom 15: 3 times slower). The
+# thread also keeps its connection, so what it read before is at hand.
+_drawing = ThreadPoolExecutor(1, thread_name_prefix="outlines")
+USED = [float("-inf")]   # time.monotonic() when a square was last asked for: warm() waits while the map is used
+QUIET_S = 2
+
+
+def tile(z, x, y, under=None, gone=lambda: False):
     """One map square (PNG): the outlines of every area there, the newest area on top. under: the city data
-    (city.City) the page shows above them: what it stands for is left out (under_city())."""
+    (city.City) the page shows above them: what it stands for is left out (under_city()). None: gone() said that
+    nobody wants it any more when its turn came."""
+    USED[0] = time.monotonic()
+    if not having(*city.tile_bounds(z, x, y)):
+        return _empty()
+    try:
+        return _drawing.submit(lambda: None if gone() else _tile(z, x, y, under)).result()
+    finally:
+        USED[0] = time.monotonic()
+
+
+def _tile(z, x, y, under):
     from PIL import Image
     png = None
     for m in reversed(having(*city.tile_bounds(z, x, y))):
@@ -843,6 +867,7 @@ def tile(z, x, y, under=None):
     return png or _empty()
 
 
+@lru_cache(maxsize=1)
 def _empty():
     from PIL import Image
     buf = io.BytesIO()

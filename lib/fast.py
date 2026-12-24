@@ -87,6 +87,7 @@ def _open(path):
             ("uf_outline_make", [POINTER(AreaC), D, D, D, D, D, I, P, P, P, P, P, P, P], L),
             ("uf_rings", [POINTER(CityC), I, P, P, P, P], I),
             ("uf_fill", [P, I, I, I, P, P, P, P], c_int),
+            ("uf_colours", [P, I, I, P, P], I),
             ("uf_geojson", [P, L, I, I, c_char_p, I, c_char_p, I, D, I, P, P, P, P, P, P, P], I),
             ("uf_shp", [P, L, I, P, I, P, L, P, P, P, P], I),
             ("uf_column", [P, I, I, I, I, I, P, P], None),
@@ -314,6 +315,15 @@ def fill(L, canvas, xy, start, end, colours):
     colours = np.ascontiguousarray(colours, np.uint32)
     if L.uf_fill(ptr(canvas), canvas.shape[1], canvas.shape[0], len(start), ptr(start), ptr(end), ptr(xy), ptr(colours)):
         raise MemoryError("not enough memory for the map")
+
+
+def colours(L, picture):
+    """picture (rows, columns, 4 bytes) with a list of its colours: (the rows of a PNG, a 0 and a byte per pixel each;
+    the colours, 4 bytes each), or None: more than 256."""
+    h, w = picture.shape[:2]
+    out, found = np.empty((h, w + 1), np.uint8), np.empty((256, 4), np.uint8)
+    n = L.uf_colours(ptr(picture), w, h, ptr(out), ptr(found))
+    return (out, found[:n]) if n else None
 
 
 def area_c(area, nodata):
