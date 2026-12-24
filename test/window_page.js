@@ -42,11 +42,13 @@ async function numbers(check, los, { src, radio, margin, homeAlt, mode }, shapes
     const col = f => Array.from(M.pts, f), worst = Object.values(clear.legs).filter(p => p.st > 0);
     const out = { plan: col(p => p.plan), obs: col(p => p.obs), clr: col(p => p.clr), top: col(p => p.lineTop), st: col(p => p.st), bars: Array.from(M.bars) };
     if (LOS) {
-        const k = new Map(Array.from(LOS.rays, (j, i) => [j, i])), inf = v => (v === null ? "inf" : v);
+        const k = new Map(Array.from(LOS.rays, (j, i) => [j, i])), inf = v => (v === null ? "inf" : v), towers = r.peaks.flatMap(p => p.parts);
         Object.assign(out, { m: r.links.map(a => a.m), edge: r.links.map(a => a.edge), H: r.links.map(a => a.H), lost: r.links.map(a => (a.m === null ? null : inf(a.lostBelow))),
-            full: r.links.map(a => (a.m === null ? null : inf(a.fullFrom))), link: col(p => k.get(p.radio.ray)), of: col(p => p.obk ?? -1),
-            peak_lat: r.peaks.map(p => p.lat), peak_lon: r.peaks.map(p => p.lon), peak_db: r.peaks.map(p => p.db), peak_len: r.peaks.map(p => p.len),
-            peak_lost: r.peaks.map(p => p.lost), peak_fix: r.peaks.map(p => (p.fix === Infinity ? "inf" : p.fix)), peak_weak: r.peaks.map(p => p.weakRuns.length) });
+            full: r.links.map(a => (a.m === null ? null : inf(a.fullFrom))), link: col(p => k.get(p.radio.ray)), of: col(p => towers.indexOf(p.tower)),
+            tower_lat: towers.map(g => g.lat), tower_lon: towers.map(g => g.lon), tower_db: towers.map(g => g.db), tower_len: towers.map(g => g.len), tower_peak: towers.map(g => g.rank),
+            peak_db: r.peaks.map(p => p.db), peak_len: r.peaks.map(p => p.len),
+            peak_lost: r.peaks.map(p => p.lost), peak_fix: r.peaks.map(p => (p.fix === Infinity ? "inf" : p.fix)), peak_weak: r.peaks.map(p => p.weakRuns.length),
+            peak_gone: r.peaks.map(p => p.lostRuns.length), peak_worst: r.peaks.map(p => M.pts.indexOf(p.worst)) });
     }
     const sum = M.radio.sum;
     return { ...out, min: clear.min === Infinity ? -1 : clear.min, missing: clear.missing, unsafe: worst.filter(p => p.st === 2).length, worst: worst.length,

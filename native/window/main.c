@@ -120,7 +120,7 @@ static void hovering(Board *on, int x, int y) {
 static bool target_there(int x, int y) { return S.have_target && TARGET_T.on && TARGET_T.p && hypot(x - TARGET_T.x - TARGET_T.p->w / 2., y - TARGET_T.y - TARGET_T.p->h / 2.) < 15 * K; }
 static int peak_there(int x, int y) {
   if (!SHOWN) return -1;
-  for (int k = 0; k < W->peaks; k++) { double px, py; map_xy(W->peak[k].lat, W->peak[k].lon, &px, &py); if (fabs(px - x) < 11 * K && fabs(py - y) < 12 * K) return k; }
+  for (int k = 0; k < W->towers; k++) { double px, py; map_xy(W->tower[k].lat, W->tower[k].lon, &px, &py); if (fabs(px - x) < 11 * K && fabs(py - y) < 12 * K) return W->tower[k].peak; }
   return -1;
 }
 static bool in(Box b, int x, int y) { return x >= b.x && y >= b.y && x < b.x + b.w && y < b.y + b.h; }

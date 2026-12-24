@@ -303,6 +303,11 @@ link, the worst first: as many as there are. For example
   0.95 km       how much of the route is weak or lost because of it
   fly >= 658 m  the height with full signal everywhere behind it
 Click one to see its shadow on the map. Esc hides it.
+Buildings that ruin the route one after the other, without a break (up to 40 m),
+are one line of the list: "x7" under its triangle = 7 buildings, all with the
+same number on the map. Its numbers are for all of them together: the worst
+loss, the whole length, and the height with full signal behind every one. Hold
+the mouse on a triangle (browser version) to see what that building does alone.
 Each part of the route is counted for one building. A building that only blocks
 what others in the list already block is left out, and so is one that adds less
 than 20 m to such a part. A building that blocks 5 m of the route or less is

@@ -65,7 +65,8 @@ void ui_list(void) {
     if (CHOSEN == k) pround(&d, 7, y, 236, 36, 0, LIGHT ? 0xf3e5f5 : 0x3a2a40, 1, PEAK, 1);
     else if (hot(&LIST, A_PEAK, k)) prect(&d, 7, y, 236, 36, LIGHT ? 0xf0f0f0 : 0x2a2a2a, 1);
     if (r) prect(&d, 7, y, 236, 1, T.row_line, 1);
-    draw_triangle(d.p, 20 * K, (y + 17) * K, 22 * K, k + 1);
+    draw_triangle(d.p, 20 * K, (y + (o->towers > 1 ? 13 : 17)) * K, 22 * K, k + 1);
+    if (o->towers > 1) ptext(&d, SANS, 10, 20, y + 32, T.soft, MIDDLE, say_to(t, sizeof t, "×%d", o->towers));   // its buildings
     ptext(&d, MONO, 16, 39, y + 19, o->lost > 0 ? T.bad : T.caution, LEFT, say_to(t, sizeof t, "−%.0f dB", floor(o->db + .5)));
     double x = 39 + pwide(&d, MONO, 16, t) + 8;
     ptext(&d, MONO, 11, x, y + 19, T.ink, LEFT, say_to(t, sizeof t, "%.2f km", o->len / 1000)); x += pwide(&d, MONO, 11, t);
@@ -111,9 +112,9 @@ void pick_peak(int k) {
   CHOSEN = CHOSEN == k ? -1 : k;
   map_stale(); ui_list();
   if (CHOSEN < 0) return;
-  double (*p)[2] = need((M->n + 1) * sizeof *p); int n = 0;
-  p[n][0] = W->peak[k].lat; p[n++][1] = W->peak[k].lon;
-  for (int i = 0; i < M->n; i++) if (W->of[i] == k) { p[n][0] = M->lat[i]; p[n++][1] = M->lon[i]; }
+  double (*p)[2] = need((M->n + W->towers) * sizeof *p); int n = 0;
+  for (int i = 0; i < W->towers; i++) if (W->tower[i].peak == k) { p[n][0] = W->tower[i].lat; p[n++][1] = W->tower[i].lon; }
+  for (int i = 0; i < M->n; i++) if (W->of[i] >= 0 && W->tower[W->of[i]].peak == k) { p[n][0] = M->lat[i]; p[n++][1] = M->lon[i]; }
   // beside the list and the flight panel, not under them, where the map is wide enough
   bool at_right = !S.hud_folded && HUD.t.on && HUD.t.x > MAPBOX.w / 2.;
   double left = 300, right = at_right ? wide() - (HUD.t.x - MAPBOX.x) / K + 40 : 60; bool room = wide() - left - right > 250;

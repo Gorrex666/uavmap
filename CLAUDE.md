@@ -363,7 +363,9 @@ All Python files except `app.py` (which starts the program and puts `lib/` on th
   building are one (`askShapes()` -> `/api/building_shapes`, `city.Shapes`: the highest part, and what touches it, at least half as
   high, within `SHAPE_M`; without city data: within `OBST_MERGE_M`). `blockers()`: what each building blocks alone, then the one
   with the most route first and only what is left for the others; spare ones, slivers (`SLIVER_M`) and those of 5 m or less (`LEAST_M`, the user's choice) go. All the others are listed, no
-  fixed number (the user's choice). The list is made when the buildings under all marks are known (0.587). Only for showing. test/test_radio_obstacles.js, test/test_building_shapes.py.
+  fixed number (the user's choice). Buildings whose parts of the route follow each other without a break (`OBST_STRIP_GAP_M`) are one obstacle
+  (0.605, the user's choice; `oneStretch()`: `peaks[k].parts`, `p.obk` = its number, `p.tower` = the building (`p.ob` is the Open Buildings height);
+  in obstacles.c `one_stretch()`: `Peak`, `Tower`, `of` = the tower). The list is made when the buildings under all marks are known (0.587). Only for showing. test/test_radio_obstacles.js, test/test_building_shapes.py.
   A re-check of the same mission after an edit keeps the progress (`_sameWps`, `syncProgress()`). Waypoint markers
   sit above the home marker (zIndexOffset 850 > 800). Re-check box = `[waypoints] recheck_delay_s` (`/api/recheck_delay`).
 - `test/`: the unit tests (`test_*.py`, `test_*.js`), and hand-run tools that are not tests (fake flight, fake video, fake VTX,

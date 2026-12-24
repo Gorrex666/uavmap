@@ -181,7 +181,7 @@ static void paint(void) {
   for (int i = 0; i < M->n; i++) if (leg_end(i)) { ink(g, T.tick, 1); line(g, X(M->d[i]) * K, (Y(W->plan[i]) - 6) * K, X(M->d[i]) * K, (Y(W->plan[i]) + 6) * K, 1.2 * K); }
   for (int i = 0; i < M->n; i++) if (leg_end(i))
     text_edge(pic, SANSB, (float)(15 * K), (float)(fmax(GX + 8, fmin(X(M->d[i]), W_ - 18)) * K), (float)((fmax(18, Y(W->plan[i]) - 6) - 3) * K), T.plan, T.num_edge, (float)(4 * K), MIDDLE, say_to(t, sizeof t, "%d", wp_number(M->t[i] == 0 ? 0 : M->leg[i] + 1)));
-  // numbered triangles where each building's loss is worst; one that would lie on a worse one is left out
+  // numbered triangles where the link is worst behind each obstacle; one that would lie on a worse one is left out
   double *taken = need((W->peaks + 1) * sizeof *taken); int n = 0;
   for (int k = 0; k < W->peaks; k++) {
     double x = X(M->d[W->peak[k].worst]); bool there = false;
@@ -284,7 +284,7 @@ static void tip_draw(int i) {
     ROW("Radio", W->lst[i] == 2 ? T.bad : W->lst[i] ? T.caution : T.ok, "%d%%%s", link_percent(l->m), ok);
   } else ROW("Radio", T.ink, "%s", W->L ? "unknown (missing terrain)" : "not calculated");
   ROW("Home", T.ink, "%.2f km", metres_between(M->home_lat, M->home_lon, M->lat[i], M->lon[i]) / 1000);
-  if (W->of && W->of[i] >= 0 && W->of[i] < W->peaks) ROW("Blocked by", T.peak, "%d (−%.0f dB)", W->of[i] + 1, R(W->peak[W->of[i]].db));
+  if (W->of && W->of[i] >= 0 && W->of[i] < W->towers) ROW("Blocked by", T.peak, "%d (−%.0f dB)", W->tower[W->of[i]].peak + 1, R(W->tower[W->of[i]].db));
   if (known(on_route()) && fabs(on_route() - M->d[i]) < 60) ROW("UAV now", T.here, "%.0f m", R(U.alt));
   if (M->suspect[i] > 0) ROW("Check", T.caution, "%.0f m structure?", R(M->suspect[i]));
   Page d = {pic, K, 0, 0};

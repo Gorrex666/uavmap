@@ -35,8 +35,9 @@ int numbers_main(char **a) {
   if (w->L) {
     COLUMN("m", w->links, l->rays, .m); COLUMN("edge", w->links, l->rays, .edge); COLUMN("H", w->links, l->rays, .H);
     COLUMN("lost", w->links, l->rays, .lost); COLUMN("full", w->links, l->rays, .full); COLUMN("link", w->link, m->n, ); COLUMN("of", w->of, m->n, );
-    COLUMN("peak_lat", w->peak, w->peaks, .lat); COLUMN("peak_lon", w->peak, w->peaks, .lon); COLUMN("peak_db", w->peak, w->peaks, .db); COLUMN("peak_len", w->peak, w->peaks, .len);
-    COLUMN("peak_lost", w->peak, w->peaks, .lost); COLUMN("peak_fix", w->peak, w->peaks, .fix); COLUMN("peak_weak", w->peak, w->peaks, .weaks);
+    COLUMN("tower_lat", w->tower, w->towers, .lat); COLUMN("tower_lon", w->tower, w->towers, .lon); COLUMN("tower_db", w->tower, w->towers, .db); COLUMN("tower_len", w->tower, w->towers, .len); COLUMN("tower_peak", w->tower, w->towers, .peak);
+    COLUMN("peak_db", w->peak, w->peaks, .db); COLUMN("peak_len", w->peak, w->peaks, .len);
+    COLUMN("peak_lost", w->peak, w->peaks, .lost); COLUMN("peak_fix", w->peak, w->peaks, .fix); COLUMN("peak_weak", w->peak, w->peaks, .weaks); COLUMN("peak_gone", w->peak, w->peaks, .gones); COLUMN("peak_worst", w->peak, w->peaks, .worst);
   }
   printf("\"min\":%.10g,\"missing\":%d,\"unsafe\":%d,\"worst\":%d,\"weak\":%d,\"unknown\":%d,\"lost_at\":%d}\n", isinf(w->min) ? -1 : w->min, w->missing, w->unsafe_legs, w->worst_legs, w->weak, w->unknown, w->lost_at);
   work_drop(w); mission_drop(m); los_drop(l);
