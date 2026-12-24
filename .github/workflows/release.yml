@@ -221,8 +221,22 @@ jobs:
             Invoke-WebRequest "http://127.0.0.1:8766/city/16/21843/39503.png?v=t" -UseBasicParsing | Out-Null
             "imported $name : $($s.data.buildings) buildings"
           }
+          # nothing stays in the background, with building data there (its map is drawn by helper processes):
+          # killed, and the standalone version when its window is closed
+          "running: $(@(Get-Process uavmap).Count)"
           Stop-Process -Id $p.Id -Force
+          for ($i = 0; $i -lt 20 -and (Get-Process uavmap -ErrorAction SilentlyContinue); $i++) { Start-Sleep 1 }
           Get-Content app.log
+          if (Get-Process uavmap -ErrorAction SilentlyContinue) { throw "helper processes left behind" }
+          $p = Start-Process -FilePath .\dist\uavmap\uavmap-standalone.exe -ArgumentList "--fake-obstacles" -PassThru
+          Start-Sleep 20
+          $many = @(Get-Process uavmap-standalone).Count
+          "standalone, running: $many"
+          if ($many -lt 2) { throw "no helper processes: this checks nothing" }
+          if (-not (Get-Process "uavmap-window-$env:BITS").CloseMainWindow()) { throw "the window cannot be closed" }
+          for ($i = 0; $i -lt 20 -and (Get-Process uavmap-standalone -ErrorAction SilentlyContinue); $i++) { Start-Sleep 1 }
+          if (Get-Process uavmap-standalone -ErrorAction SilentlyContinue) { throw "uavmap stays in the background after its window is closed" }
+          "all ended after $i s"
           Get-ChildItem $env:UAVMAP_DATA
       - name: Build installers
         run: |

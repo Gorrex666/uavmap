@@ -80,8 +80,10 @@ All Python files except `app.py` (which starts the program and puts `lib/` on th
   index.html in the C files. `press A_NAME ARG` in a steps file clicks a button wherever it is.
   `View` = what is open, `DATA/view.json`: the page sends it (`shareView()` in app.js, `POST /api/view`), so a mission checked in the
   browser shows in the window, and `/#window` opens the page with what the window has (`openView()`). `app.py --window` starts the window
-  at once and ends with it (`run()`; not while a page is connected, `CONNECTED`); a second start only opens a window for the uavmap that runs;
+  at once and ends with it (`run()`; an open page does not keep it running, another window does: the user's choice); a second start only opens a window for the uavmap that runs;
   no window possible: the browser (`browser_instead()`).
+  Nothing may stay behind: `stop_pools()`, `END_S` (the end waits for nothing longer), and every process the app starts calls
+  `city.end_with_app()` first (it ends when the app is gone, also killed); test_window.py `EndTest`.
 - `los_profiles.py` (0.580): a line of sight result. One height per `bin_m` step, whole decimetres in 2 bytes (4 over
   3,276.7 m), `GAP` = no terrain; tables city / ob / max, the last two only for rays where they differ (`own`).
   `high` (0.601, only with the library) = the highest of every 16 steps, as `BLOCK` in app.js; without it the page looks itself.

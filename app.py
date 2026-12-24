@@ -14,6 +14,7 @@ import hashlib
 import os
 import json
 import math
+import multiprocessing
 import threading
 import select
 import shutil
@@ -1256,10 +1257,16 @@ def tile(z, x, y, sock=None):
 
 
 def save_tile(f, body):
-    f.parent.mkdir(parents=True, exist_ok=True)
     tmp = f.with_name(f"{f.stem}.{threading.get_ident()}.tmp")
-    tmp.write_bytes(body)
-    tmp.replace(f)
+    try:
+        f.parent.mkdir(parents=True, exist_ok=True)
+        tmp.write_bytes(body)
+        tmp.replace(f)
+    except OSError:   # Windows: the same square is being read or written by another request; or the disk is full
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
 
 
 PREDRAW_PAUSE_S = 3
@@ -1342,12 +1349,16 @@ def pack_edges():
         print("Building outlines not packed yet:", e)
 
 
+END_S = 10   # uavmap has ended this long after it was told to
+
+
 def stop_pools():
     global TILES, PRE
     for pool in (TILES, PRE):
         if pool:
+            procs = list((getattr(pool, "_processes", None) or {}).values())   # shutdown() forgets them
             pool.shutdown(wait=False, cancel_futures=True)
-            for proc in list((getattr(pool, "_processes", None) or {}).values()):
+            for proc in procs:
                 proc.terminate()
     TILES = PRE = None
 
@@ -1791,12 +1802,17 @@ def main():
         live_adsb = LiveFeed((lat, lon))
     elif not args.demo:
         live_adsb = LiveFeed()   # default: around config.ini [adsb] airport, read again on each poll
-    try:   # first of all: a second uavmap must not touch the files of the one that runs
-        server = Server(("127.0.0.1", args.port), Handler)
-    except OSError as e:
-        if args.window and window_app.running(args.port):   # started already: its window, that is all
-            sys.exit(0 if window_app.run(args.port) else 1)
-        sys.exit(f"Port {args.port} is in use: uavmap is probably running already. Open http://127.0.0.1:{args.port}\n({e})")
+    began = time.monotonic()
+    while True:
+        try:   # first of all: a second uavmap must not touch the files of the one that runs
+            server = Server(("127.0.0.1", args.port), Handler)
+            break
+        except OSError as e:
+            if args.window and window_app.running(args.port):   # started already: its window, that is all
+                sys.exit(0 if window_app.run(args.port) else 1)
+            if not args.window or time.monotonic() - began > 2 * END_S:   # (one that was closed just now ends in a moment)
+                sys.exit(f"Port {args.port} is in use: uavmap is probably running already. Open http://127.0.0.1:{args.port}\n({e})")
+            time.sleep(0.3)
     session_log.start(sys.argv[1:])
     window = window_app.start(args.port) if args.window else None   # at once: it waits for the answers
     args.preset = analysis.OLD_NAMES.get(args.preset, args.preset)   # the page lists AUTO and CUSTOM
@@ -1862,14 +1878,19 @@ def main():
             threading.Event().wait()   # the radio reader runs in its own thread
     except KeyboardInterrupt:
         pass
-    finally:   # stop the tile workers with the app
+    finally:   # nothing of uavmap may stay behind
+        last = threading.Timer(END_S, os._exit, (0,))   # whatever still waits then (a network that does not answer)
+        last.daemon = True
+        last.start()
         server.shutdown()
+        stop_pools()
+        for proc in multiprocessing.active_children():   # a building import
+            proc.terminate()
         video_feed.VIDEO.stop(wait=True)   # frees the Wi-Fi card
         adsb_stop.set()
         if adsb_worker:
-            adsb_worker.join()
+            adsb_worker.join(1)   # it may wait for a network
             diagnostics.close()
-        stop_pools()
         # files are written atomically, so nothing is lost by not waiting on the other pools
         SAVER.shutdown(wait=True)   # a line of sight still being written: under a second
         session_log.stop()

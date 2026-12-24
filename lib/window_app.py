@@ -236,27 +236,32 @@ def running(port):
 
 
 def run(port, p=None):
-    """Waits until the window (p, from start(); None: opened now) is closed and no browser page is connected. What it
-    prints goes to our terminal and log. -> True: it was open; False: it could not be shown."""
+    """Waits until the window (p, from start(); None: opened now) is closed. What it prints goes to our terminal and log.
+    A browser page that is still open does not keep uavmap running (a forgotten tab did, unseen: 0.602), another window
+    does. -> True: it was open; False: it could not be shown."""
     began = time.monotonic()
     p = p or start(port)
     if p is None:
         return False
-    try:
+    def words():
         for line in p.stdout:
             print(line.rstrip()[:500])
+    try:
+        said = threading.Thread(target=words, daemon=True)
+        said.start()
         code = p.wait()
+        said.join(1)
         if code and time.monotonic() - began < 10:
             print(f"The window stopped at once (code {code}).")
             return False
         if code:
             print(f"The window stopped by an error (code {code}).")
         last, told = time.monotonic(), False
-        while time.monotonic() - last < WAIT_S:   # another window, or a browser page (also while it is loaded again)
-            if CONNECTED[0] > 0 or ASKED[0] > last + 0.1:
+        while time.monotonic() - last < WAIT_S:   # another window asks every second or two
+            if ASKED[0] > last + 0.1:
                 last = time.monotonic()
                 if not told:
-                    print("The window is closed. uavmap goes on for the browser page or the other window that is open (Ctrl+C stops it).")
+                    print("The window is closed. uavmap goes on for the other window that is open (Ctrl+C stops it).")
                     told = True
             time.sleep(0.2)
         return True
