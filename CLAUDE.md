@@ -1,7 +1,7 @@
 # uavmap: notes for Claude
 
 Local web app (Python standard-library HTTP server + plain JS/Leaflet page; since 0.602 also a standalone version with
-its own window, in C, which does everything the page does (0.603, the user's choice: "really standalone"): the user wants both, for each system, in every release) for INAV
+its own window, in C, which does everything the page does (0.602, the user's choice: "really standalone"): the user wants both, for each system, in every release) for INAV
 aircraft: checks a `.mission` route against buildings and ground heights, and shows
 live CRSF telemetry straight from an EdgeTX/ELRS radio. Made for Buenos Aires.
 User docs: README.md (GitHub page: short, essentials only, the user's choice, stays at the top); all manuals and text docs
@@ -69,13 +69,13 @@ All Python files except `app.py` (which starts the program and puts `lib/` on th
   Rules, numbers and looks are the page's (app.js, panel.js, adsb.js): **a change in the page's flight part goes into the C file too**, and the
   user's choices for the page (video, HUD, mouse, route line) hold there; test/test_window.py compares the numbers (test/window_page.js
   runs the page's) and the aircraft shapes, and flies it without a screen (`--steps FILE`).
-  **It must never need or open the browser** (the user's choice, 0.603; only the Google sign-in, and `browser_instead()` when no window is
+  **It must never need or open the browser** (the user's choice, 0.602; only the Google sign-in, and `browser_instead()` when no window is
   possible): a new feature of the page goes into the window in the same release.
-  Missions (0.603): `edit.c` = the page's editor: every edit goes to `/api/mission_edit` (one at a time, a queue; `op: read` gives the waypoints of
+  Missions (0.602): `edit.c` = the page's editor: every edit goes to `/api/mission_edit` (one at a time, a queue; `op: read` gives the waypoints of
   a mission that is opened, with `action`, `p1`, `p2`), re-check, `/api/mission_export` for Save. `UNSAVED` = changed and not saved: a mission of the page is asked about first.
   Steps for it: `wp N`, `wpdrag N DX DY`, `twice X Y`, `wptwice N DX DY`, `save FILE`.
   `own.c` = the extra windows: video (`video.c`), flight panel (`panel.c`: two `Face`s, on the map and in its window, as static/panel.html; steps `panel FILE`, `panelsize W H`).
-  Left panel (0.603, the user's choice: the same menu in both): `side.c` + `form.c`, `data.c` (building data, areas), `vidset.c` (video receiver):
+  Left panel (0.602, the user's choice: the same menu in both): `side.c` + `form.c`, `data.c` (building data, areas), `vidset.c` (video receiver):
   the page's sections, names, order and looks. **A change in the page's left panel goes there too**; the test looks for every name of
   index.html in the C files. `press A_NAME ARG` in a steps file clicks a button wherever it is.
   `View` = what is open, `DATA/view.json`: the page sends it (`shareView()` in app.js, `POST /api/view`), so a mission checked in the

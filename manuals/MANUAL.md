@@ -1,6 +1,6 @@
 # uavmap manual
 
-For version 0.603. Short, with pictures. Every detail is in [DETAILS.txt](DETAILS.txt).
+For version 0.602. Short, with pictures. Every detail is in [DETAILS.txt](DETAILS.txt).
 
 > **Planning aid only, not collision avoidance.** Wires, masts, antennas, cranes, trees and new
 > buildings can be missing. Always check the route yourself.

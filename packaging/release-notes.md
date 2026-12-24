@@ -19,15 +19,15 @@ The 32-bit version can use at most 2 GB of memory on 32-bit Windows (4 GB on 64-
 
 ### New in VERSION
 
+**You installed 0.602 before 24 December? Install it again:** this one replaces it.
+
 - **The standalone version now does everything the browser version does.** Make and change missions in it: double click to add a waypoint, drag to move it, click it for its height, speed and type, then Save mission. The browser is not needed any more.
 - **The flight panel in its own window** (standalone), for a second screen: the arrow ↗ in its top bar.
 - **The standalone version now has the same left panel as the browser version:** same sections, same names, same order, same fields. The bar at the top with its own menus is gone.
 - **More of uavmap in the standalone window:** building data, downloaded areas, All settings (config.ini), the video receiver settings, USB device and UDP port.
 - **Both versions:** the config.ini editor shows the file as it is now when you open it. Before, Save was refused after another setting had been changed.
 
-### New in 0.602
-
-- **Standalone version:** map, route with the radio signal, drone, flight panel, graph, next-waypoint card, aircraft, FPV video and recordings in a small window of its own. A mission checked in the browser shows there by itself. Same checks, same numbers.
+- **Two versions:** the standalone one has a small window of its own, without a browser. Same checks, same numbers.
 
 | Processor work, ms a second (computer without a graphics card) | Browser (Chrome) | Standalone |
 |---|---|---|
