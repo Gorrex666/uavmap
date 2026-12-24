@@ -804,5 +804,6 @@ card; the browser is Chrome):
   - If the window cannot be shown, uavmap opens the browser instead.
   - No window and no message? logs/uavmap.log, and on Linux logs/window_start.txt.
   - Both versions installed: the second one you start only opens its window or page
-    for the uavmap that runs. Closing the window does not stop uavmap while a page
-    is open.
+    for the uavmap that runs.
+  - Closing the window stops uavmap, also when its page is still open in a browser.
+    Only a second window keeps it running.

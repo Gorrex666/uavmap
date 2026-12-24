@@ -124,7 +124,7 @@ class SquaresTest(unittest.TestCase):
 
 
 class EndTest(unittest.TestCase):
-    """uavmap ends when its window is closed, unless a page or another window is still open."""
+    """uavmap ends when its window is closed, unless another window is still open. Nothing of it stays behind."""
     def setUp(self):
         p = patch.multiple(window_app, WAIT_S=0.5, CONNECTED=[0], ASKED=[0.0])
         p.start()
@@ -147,13 +147,58 @@ class EndTest(unittest.TestCase):
         self.assertFalse(open_)
         self.assertIn("window: no screen", said)
 
-    def test_a_page_is_open(self):
-        window_app.connected(True)
-        threading.Timer(1.5, window_app.connected, (False,)).start()
+    def test_another_window_is_open(self):
+        for s in (0.25, 0.6, 0.95, 1.3):   # it asks every second or two
+            threading.Timer(s, window_app.answer, (-1, {})).start()
         open_, took, said = self.run_window()
         self.assertTrue(open_)
         self.assertGreater(took, 1.5)
         self.assertEqual(sum("uavmap goes on" in s for s in said), 1)
+
+    def test_a_forgotten_page_does_not_keep_it_running(self):
+        window_app.connected(True)
+        open_, took, _ = self.run_window()
+        self.assertTrue(open_)
+        self.assertLess(took, 5)
+
+    def left_behind(self, how):
+        """The workers that draw map squares, after an app that ended like this -> those still there."""
+        with tempfile.TemporaryDirectory() as folder:
+            f = Path(folder) / "small_app.py"
+            f.write_text(f"""import os, sys
+sys.path[:0] = [{str(ROOT)!r}, {str(ROOT / "lib")!r}]
+if __name__ == "__main__":
+    import app, city
+    from concurrent.futures import ProcessPoolExecutor
+    from multiprocessing import get_context
+    app.TILES = ProcessPoolExecutor(2, mp_context=get_context("spawn"), initializer=city.worker_init)
+    for t in [app.TILES.submit(city.warm) for _ in range(8)]:
+        t.result()
+    print("pids", *app.TILES._processes, flush=True)
+    {how}
+    os._exit(0)
+""", encoding="utf-8")
+            with open(Path(folder) / "said", "w+") as said:   # not a pipe: a worker left behind would hold it
+                subprocess.run([sys.executable, "-W", "ignore", f], env={**os.environ, "UAVMAP_DATA": folder}, stdout=said, stderr=said, timeout=60, check=True)
+                said.seek(0)
+                pids = [int(p) for p in re.search(r"pids (.*)", said.read())[1].split()]
+        self.assertTrue(pids)
+        end = time.monotonic() + 8
+        while (left := [p for p in pids if alive(p)]) and time.monotonic() < end:
+            time.sleep(0.2)
+        return left
+
+    def test_no_worker_stays_when_the_app_is_closed(self):
+        self.assertEqual(self.left_behind("app.stop_pools()"), [])
+
+    def test_no_worker_stays_when_the_app_is_killed(self):
+        self.assertEqual(self.left_behind("pass"), [])
+
+
+def alive(pid):
+    if os.name == "nt":
+        return f'"{pid}"' in subprocess.run(["tasklist", "/FO", "CSV", "/NH", "/FI", f"PID eq {pid}"], stdout=subprocess.PIPE, text=True).stdout
+    return subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], stdout=subprocess.PIPE, text=True).stdout.strip()[:1] not in ("", "Z")
 
 
 def shapes_of(text):

@@ -112,6 +112,16 @@ begin
   Result := FileExists(ExpandConstant('{app}\{#Exe}'));
 end;
 
+// Installed over an older one: what still runs of it is stopped first, or its files could not be replaced (the
+// 0.602 of 23 December left its helper processes behind, without a window to close)
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Code: Integer;
+begin
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /T /IM {#Exe}', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  Result := '';
+end;
+
 // The browser version while the standalone one is removed, and the other way round (64-bit or 32-bit)
 function OtherVersionInstalled: Boolean;
 begin

@@ -608,7 +608,7 @@ void app_timers(void) {
   if (PILL == PILL_WAIT) ui_pill();
   if (share_due && taken && !sharing && now >= share_at) { share_due = false; sharing = true; char *b = view(); ask("POST", "/api/view", b, shared, NULL); free(b); }
 }
-void app_stop(void) { if (!taken) return; char *b = view(); Reply r = http_post("/api/view", b); free(b); free(r.body); }
+void app_stop(void) { if (!taken) return; char *b = view(); Reply r = http_send("POST", "/api/view", "application/json", b, strlen(b), 3); free(b); free(r.body); }
 
 // ---- files
 static void opened(char *text, const char *path) {

@@ -393,8 +393,8 @@ int main(int argc, char **argv) {
     if (*tip_text && tip_at && now_s() >= tip_at) { tip_at = 0; ui_label(tip_text, tip_x, tip_y); }
     if (dirties && now_s() >= drawn_at + 1. / 62 - .001) { drawn_at = now_s(); frame(); }
   }
-  panel_window(false); app_stop(); map_stop();
-  SDL_HideWindow(window);
+  panel_window(false); SDL_HideWindow(window);
+  app_stop(); map_stop();
   fflush(stdout);
   _Exit(0);                            // threads may still wait for an answer
 }

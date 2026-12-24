@@ -26,6 +26,8 @@ The 32-bit version can use at most 2 GB of memory on 32-bit Windows (4 GB on 64-
 - **The standalone version now has the same left panel as the browser version:** same sections, same names, same order, same fields. The bar at the top with its own menus is gone.
 - **More of uavmap in the standalone window:** building data, downloaded areas, All settings (config.ini), the video receiver settings, USB device and UDP port.
 - **Both versions:** the config.ini editor shows the file as it is now when you open it. Before, Save was refused after another setting had been changed.
+- **uavmap ends when you close it.** Helper processes that draw the building map stayed in the background, unseen, after every run (both versions, Windows and Linux). They end now, also after a crash. The Windows installer stops the ones an older version left.
+- **Closing the standalone window ends uavmap**, also when its page is still open in a browser.
 
 - **Two versions:** the standalone one has a small window of its own, without a browser. Same checks, same numbers.
 

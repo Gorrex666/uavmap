@@ -149,7 +149,7 @@ Only here: **Map and graph** also has the height graph on or off, full screen, a
 - Mouse: as in the browser (drag, right click = menu, middle click = target).
 - The arrow ↗ in the flight panel's top bar: the panel in its own window, for a second screen. Close that window: it comes back.
 - Keys: **Ctrl S** save mission, **F** whole mission, **C** to the drone, **+ -** zoom, **Space** play or pause a recording, **F11** full screen.
-- Close the window: uavmap stops too (not while its page is open in the browser).
+- Close the window: uavmap stops too.
 
 ## FPV video
 

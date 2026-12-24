@@ -879,9 +879,20 @@ def ground_covers(g, bbox):
     return g.lon0 <= x0 and g.lon0 + cols * g.step >= x1 and g.lat1 >= y1 and g.lat1 - rows * g.step <= y0
 
 
+def end_with_app():
+    """In a process the app started: end when the app is gone, however it ended (closed, crashed, killed). A worker
+    waits for its next square for ever otherwise, unseen (0.602: they stayed after each run)."""
+    import multiprocessing
+    import threading
+    app = multiprocessing.parent_process()
+    if app:
+        threading.Thread(target=lambda: (app.join(), os._exit(0)), daemon=True).start()
+
+
 def worker_init():
     import signal
     signal.signal(signal.SIGINT, signal.SIG_IGN)   # Ctrl+C is handled by the app, which stops us
+    end_with_app()
 
 
 def lower_priority():

@@ -64,7 +64,7 @@ Made on 16 Dec 2026 from the git tags, commits and release notes of this reposit
 
 ## December 14 to 24: speed, fixes, mission making
 
-### 0.602 (23 and 24 Dec 2026, PRs #144 to #148)
+### 0.602 (23 and 24 Dec 2026, PRs #144 to #149)
 
 For the notebook in the field: the same map, panels and video, for less work. From this version on there are two versions of uavmap for each system (Linux, Windows 64-bit, Windows 32-bit):
 
@@ -107,6 +107,10 @@ Added on 24 Dec, same version. **Installed 0.602 before that? Install it again:*
 - New in the standalone window, before only in the browser: importing building data and its order, downloaded areas (list, download, the boxes on the map), the config.ini editor, the video receiver settings, USB device, UDP port and mwp, precision, Clear all, and the map's layers button.
 - ◀ hides the panel, ☰ shows it again. The work in flight did not grow.
 - Both versions: the config.ini editor shows the file as it is now when you open its section. Before, Save was refused after another setting had been changed.
+- **uavmap ends when you close it.** The helper processes that draw the building map were never told to end: they stayed in the background after every run, unseen (both versions, Windows and Linux). They end now, also after a crash, and the Windows installer stops the ones an older version left.
+- Closing the standalone window ends uavmap, also when its page is still open in a browser (a forgotten tab kept it running).
+- Closing did not wait well: a network that did not answer could hold it up. Now it takes 10 seconds at most. Starting again right after closing works.
+- Windows: a map square asked for twice at the same moment is no longer left out.
 - Standalone: saved checks from before 0.587 open too (they are checked again).
 - Fix (standalone): the flight panel's place is used again at the next start.
 

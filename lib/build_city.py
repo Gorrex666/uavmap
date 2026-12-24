@@ -876,6 +876,8 @@ def download_ba(progress=print, finish=True, mode="replace"):
 def job(kind, arg, queue):
     """Runs in its own process for the app (Building data in the page): download or import,
     leaving the result in OUT + ".part". Sends ("line", text), then ("done", summary) or ("error", text)."""
+    import city
+    city.end_with_app()
     say = lambda text: queue.put(("line", text))
     try:
         if kind == "download":
