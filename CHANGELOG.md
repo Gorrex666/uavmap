@@ -8,7 +8,7 @@ Made on 16 Dec 2026 from the git tags, commits and release notes of this reposit
 
 | Version | Date | Main change |
 |---|---|---|
-| **0.603** | 24 Dec | The standalone version has the browser's left panel: same sections, names and order |
+| **0.603** | 24 Dec | The standalone version does everything the browser version does: missions too, and the same left panel |
 | 0.602 | 23 Dec | **Standalone version**: its own window for flying, a quarter of the browser's work. Map in flight and FPV video lighter in the browser too |
 | 0.601 | 22 Dec, 23 Dec | City map, building import and waypoint edits faster, 10 bugs fixed, video window can be maximized |
 | 0.600 | 19 Dec, 21 Dec | Clearer left panel, HUD resizes either way, session log, Linux video setup, video signal bar, install as app; starts without Earth Engine |
@@ -67,10 +67,13 @@ Made on 16 Dec 2026 from the git tags, commits and release notes of this reposit
 
 ### 0.603 (24 Dec 2026)
 
+- **Standalone version: missions are made and changed in it.** As on the page: New mission in the right-click menu, double click to add a waypoint, drag to move it, click it for its height, speed, type and hold time, waypoints before and after, delete, the new check after an edit, Save mission (also Ctrl S). The same edits save the same file as in the browser. "Plan in browser" is gone: nothing needs the browser any more, only the Google sign-in for Earth Engine, once.
+- **Standalone version: the flight panel in its own window**, for a second screen: the arrow ↗ in its top bar. It keeps its shape, remembers its place, and shows the video too.
 - **Standalone version: the left panel of the browser version.** The bar at the top with its own menus is gone. In its place: Mission, Home and heights, Route check, Telemetry, Map and graph, Building data and All settings (config.ini), with the same names, order, fields and hints as on the page. A test compares the names, so the two stay alike.
 - New in the standalone window, before only in the browser: importing building data and its order, downloaded areas (list, download, the boxes on the map), the config.ini editor, the video receiver settings, USB device, UDP port and mwp, precision, Clear all, and the map's layers button.
 - ◀ hides the panel, ☰ shows it again. The work in flight is the same as before.
 - Both versions: the config.ini editor shows the file as it is now when you open its section. Before, Save was refused after another setting had been changed.
+- Standalone: saved checks from before 0.587 open too (they are checked again).
 - Fix (standalone): the flight panel's place is used again at the next start.
 
 ### 0.602 (23 Dec 2026, PRs #144 and #145)

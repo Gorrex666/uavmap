@@ -1,7 +1,8 @@
 UAVMAP'S OWN WINDOW (the standalone version)
 
 A small program in C that shows what the page shows in flight: map, drone, flight
-panel, height graph, next-waypoint card, aircraft, FPV video, and the left panel. uavmap itself
+panel, height graph, next-waypoint card, aircraft, FPV video, the left panel and the
+mission editor. uavmap itself
 (app.py) runs behind it and does the rest: the window asks it for everything, as
 the page does (127.0.0.1 only). lib/window_app.py is uavmap's side of it.
 
@@ -24,11 +25,13 @@ What each file does
   app.c           what is open: missions, checks, lines of sight, settings
   side.c          the left panel: the page's seven sections, in its order and with its names
   form.c          what they are made of: fields, choices, ticks, buttons, questions
+  edit.c          making and changing missions: the box of a waypoint, dragging, Save mission
   data.c          Building data and Downloaded areas (in the panel and on the map)
   vidset.c        the Video receiver box
   ui.c            menus, layers, round buttons, radio obstacle list, legend, labels
   live.c          the drone from the telemetry, its place on the route
-  panel.c         the flight panel             card.c      next waypoint, scope
+  panel.c         the flight panel, also in its own window     card.c    next waypoint, scope
+  own.c           what the two extra windows (video, flight panel) share
   map.c           map squares and dragging     route.c     the route on the map
   graph.c         the height graph             aircraft.c  aircraft (ADS-B)
   video.c         FPV video, its own window    radio.c     radio and clearances

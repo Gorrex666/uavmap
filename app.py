@@ -420,7 +420,7 @@ class Handler(mwp_feed.Handler):
                               "/api/buildings/download", "/api/buildings/remove", "/api/buildings/restore",
                               "/api/buildings/build", "/api/buildings/cancel", "/api/buildings/order", "/api/map_layers", "/api/adsb", "/api/config",
                               "/api/areas", "/api/building_shapes", "/api/missions/clear", "/api/video", "/api/page_error",
-                              "/api/app_installed", "/api/view", "/api/open_browser")
+                              "/api/app_installed", "/api/view")
                 or self.headers.get("Content-Type") != "application/json"):
             return self.send_error(404)
         if self.path == "/api/buildings/download":
@@ -574,14 +574,6 @@ class Handler(mwp_feed.Handler):
                     raise ValueError("Mission file too large")
                 return self.reply({"rev": window_app.VIEW.set(json.loads(self.rfile.read(size)))})
             except (ValueError, TypeError) as e:
-                return self.reply({"error": str(e)[:200]}, 400)
-        if self.path == "/api/open_browser":   # the window's "Plan in browser" and "Flight panel window"
-            try:
-                size = int(self.headers.get("Content-Length", 0))
-                asked = json.loads(self.rfile.read(min(size, 1000)) or b"{}")
-                window_app.open_browser(args.port, "panel" if asked.get("page") == "panel" else "#window")
-                return self.reply({"ok": True})
-            except (ValueError, TypeError, AttributeError) as e:
                 return self.reply({"error": str(e)[:200]}, 400)
         if self.path == "/api/page_error":   # a bug in the page (panel.js): into the session log
             try:

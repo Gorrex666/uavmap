@@ -22,6 +22,7 @@ int select_of(int id, const char **name, int *n) {     // the names of a menu, a
   #define NAMES(...) do { static const char *const q[] = {__VA_ARGS__}; *n = countof(q); memcpy(name, q, sizeof q); } while (0)
   if (id >= F_VID) return vid_select_of(id, name, n);
   if (id >= F_DATA) return data_select_of(id, name, n);
+  if (id >= F_WP) return edit_select_of(name, n);
   switch (id) {
     case F_MISSION: *n = M ? mini(M->missions, countof(many)) : 0; for (int i = 0; i < *n; i++) name[i] = say_to(many[i], sizeof *many, "Mission %d of %d", i + 1, M->missions); return M ? M->mission - 1 : -1;
     case F_SAVED: { int at = 0; name[0] = SAVEDS ? "choose…" : "none yet"; *n = 1; for (int i = 0; i < SAVEDS && *n < OPTIONS; i++) { if (!strcmp(SAVED[i].id, SAVED_OPEN)) at = *n; name[(*n)++] = SAVED[i].name; } return at; }
@@ -39,6 +40,7 @@ int select_of(int id, const char **name, int *n) {     // the names of a menu, a
 void select_done(int id, int k) {
   if (id >= F_VID) { vid_select_done(id, k); return; }
   if (id >= F_DATA) { data_select_done(id, k); return; }
+  if (id >= F_WP) { edit_select_done(k); return; }
   char t[80];
   switch (id) {
     case F_MISSION: act(A_SEGMENT, k + 1); break;
@@ -54,12 +56,13 @@ void select_done(int id, int k) {
   }
   side_again();
 }
-bool field_number(int id) { return id == F_HOME || id == F_MARGIN || id == F_RECHECK || id == F_UDP || id == F_MWP || id == F_PERFLOOR || (id >= F_VID && vid_number(id)); }
+bool field_number(int id) { return id == F_HOME || id == F_MARGIN || id == F_RECHECK || id == F_UDP || id == F_MWP || id == F_PERFLOOR || (id >= F_WP && id < F_DATA) || (id >= F_VID && vid_number(id)); }
 double field_range(int id, double *lo, double *hi, double *step) {   // -> what an empty one starts from
   *lo = 0; *hi = 1e6; *step = 1;
   if (id >= F_VID) return vid_range(id, lo, hi);
+  if (id >= F_WP && id < F_DATA) return edit_range(id, lo, hi, step);
   switch (id) {
-    case F_HOME: *lo = -500; *hi = 9000; return M && known(M->home) ? floor(M->home + .5) : 0;
+    case F_HOME: *lo = -500; *hi = 9000; return M && known(M->home) ? floor(M->home + .5) : known(edit_ground()) ? floor(edit_ground() + .5) : 0;
     case F_MARGIN: *hi = 500; return 0;
     case F_RECHECK: *hi = 600; return 0;
     case F_UDP: case F_MWP: *lo = 1; *hi = 65535; return 0;
@@ -71,6 +74,7 @@ void field_says(int id, char *b, size_t n) {
   *b = 0;
   if (id >= F_VID) { vid_says(id, b, n); return; }
   if (id >= F_DATA) { data_says(id, b, n); return; }
+  if (id >= F_WP) { edit_says(id, b, n); return; }
   switch (id) {
     case F_HOME: if (known(S.home_alt)) snprintf(b, n, "%.7g", S.home_alt); break;
     case F_MARGIN: snprintf(b, n, "%g", S.margin); break;
@@ -85,6 +89,7 @@ void field_typed(int id, const char *s, bool done) {   // done: Enter, or the ke
   double v, lo, hi, step; char t[80];
   if (id >= F_VID) { vid_typed(id, s, done); return; }
   if (id >= F_DATA) { data_typed(id, s, done); return; }
+  if (id >= F_WP) { edit_typed(id, s, done); return; }
   bool ok = number_in(s, &v);
   field_range(id, &lo, &hi, &step);
   if (id == F_HOME) {                  // these two count while they are typed, as on the page
@@ -133,7 +138,8 @@ static void home_body(Form *f) {
   form_note(f, 13, T.ink, home_says(t, sizeof t));
   form_button(f, PICKING ? "Click the map…" : "Set home on map", A_HOME_PICK, 0, false, NULL); form_button(f, "Reset", A_HOME_RESET, 0, false, "Back to the mission file home, or WP1"); form_buttons_end(f);
   row_check(f, A_FOLLOW, 0, S.follow, "Follow UAV home (arm point)", "Home moves to the place where the UAV arms");
-  if (M && known(M->home)) snprintf(t, sizeof t, "%.0f", M->home); else snprintf(t, sizeof t, M ? "?" : "");
+  double g = M ? M->home : edit_ground();
+  if (known(g)) snprintf(t, sizeof t, "%.0f", floor(g + .5)); else snprintf(t, sizeof t, M || edit_new() ? "?" : "");
   row_field(f, "Home m ASL", F_HOME, 70, t, NULL, false, "Height of the ground station above sea level. Empty = the ground at home");
   row_select(f, "WP heights", F_HEIGHTS, false, "How the waypoint heights in the mission file are read. Auto: as the file says (the P3 flag of each waypoint)");
 }
@@ -142,7 +148,7 @@ static void check_body(Form *f) {
   row_select(f, "Buildings", F_BUILDINGS, !ST.has_city, "Which building data the check uses");
   row_select(f, "Radio", F_RADIO, false, "Your radio, for the line of sight");
   row_select(f, "Precision", F_PRESET, false, "Automatic: a ray every 2 m on the whole route, whatever its length (fewer where nothing can get in the way: adaptive rays), and 5 m steps along each ray. Only a check too big for the work limit gets rays further apart, and the line below says so. Custom uses config.ini [custom_preset]. The time depends on this computer and on how many buildings are near the route: see the estimate below.");
-  row_field(f, "Re-check", F_RECHECK, 58, NULL, "s after an edit", false, "After you move, add or change a waypoint (in the browser), the route check and the line of sight run again this many seconds after your last change (0 = at once). Saved in config.ini [waypoints] recheck_delay_s");
+  row_field(f, "Re-check", F_RECHECK, 58, NULL, "s after an edit", false, "After you move, add or change a waypoint, the route check and the line of sight run again this many seconds after your last change (0 = at once). Saved in config.ini [waypoints] recheck_delay_s");
   bool now = calc_offered(); double tall = now ? 22 : 16, was = f->tall;
   f->tall = tall;
   form_check(f, f->x, A_LOS, 0, S.los, false, "Line of sight", "Line of sight from home along the route (rays). Off = route check only, faster (config.ini [performance] line_of_sight)");
@@ -182,7 +188,7 @@ static void telemetry_body(Form *f) {
     f->y += f->tall; form_note(f, 12, T.soft, say_to(t, sizeof t, "start mwp with: mwp -d udp://:%d -a --no-poll", TS.mwp_port));
   }
   form_note(f, 12, T.soft, ST.answered ? ST.state : "uavmap does not answer");
-  form_button(f, "Flight panel window ↗", A_PANEL_WINDOW, 0, false, "The flight panel in its own window (in the browser), for a second screen");
+  form_button(f, "Flight panel window ↗", A_PANEL_WINDOW, 0, false, "The flight panel in its own window, for a second screen");
   form_button(f, "Video receiver…", A_VID, 0, false, "FPV video: channel, quality, colour and the other receiver settings (config.ini [video])");
   if (!f->dry) vid_y = f->y;
   form_button(f, "Load demo flight", A_DEMO, 0, false, "Replays a recorded flight of a demo mission over Palermo (Buenos Aires) through the telemetry panel. Telemetry switches to Replay; choose your radio again when done.");
@@ -276,12 +282,11 @@ static void draw(void) {
   section(&f, 7, "All settings (config.ini)", CFG_SAYS, true, config_body);
   ptext(&f.d, SANS, 11, f.x + 2, f.y + 11, T.soft, LEFT, "Planning aid only, not collision avoidance."); f.y += 16;
   content = f.y + scroll + 4;
-  // always there, at the foot: missions are made in the browser (its Save mission is at this place)
-  double y = h - FOOT; bool lit = f.ha == A_BROWSER;
+  double y = h - FOOT; bool lit = f.ha == A_SAVE;    // always there, at the foot
   for (int i = 0; i < SIDE.zones; i++) { Box *z = &SIDE.zone[i].b; int foot = (int)(y * K); if (z->y + z->h > foot) z->h = maxi(0, foot - z->y); }
   prect(&f.d, 0, y, w, FOOT, PAPER_, 1); prect(&f.d, 0, y, w, 1, LINE_, 1);
-  pround(&f.d, f.x, y + 9, f.w, 32, 4, lit ? 0x4dd0b6 : 0x26c6a6, 1, 0, 0); ptext(&f.d, SANSB, 13, w / 2, y + 29.7, 0x0b1f1b, MIDDLE, "Plan in browser ↗");
-  board_zone(&SIDE, f.x, y + 9, f.w, 32, A_BROWSER, 0, "Opens uavmap's page to make and change missions and save them as a file. What you check there is shown here too");
+  pround(&f.d, f.x, y + 9, f.w, 32, 4, lit ? 0x4dd0b6 : 0x26c6a6, 1, 0, 0); ptext(&f.d, SANSB, 13, w / 2, y + 29.7, 0x0b1f1b, MIDDLE, "Save mission");
+  board_zone(&SIDE, f.x, y + 9, f.w, 32, A_SAVE, 0, "Save the mission as an INAV / mwp .mission file (altitudes: config.ini [waypoints])");
   double seen = h - FOOT;
   if (content > seen + 1) { double all = seen - 4, bar = fmax(30, all * seen / content), at = 2 + (all - bar) * clampd(scroll / (content - seen), 0, 1); pround(&f.d, w - 8, at, 6, bar, 3, f.ha == A_SIDE_SCROLL ? 0x9e9e9e : 0x6b6b6b, 1, 0, 0); board_zone(&SIDE, w - 10, 0, 10, seen, A_SIDE_SCROLL, 0, NULL); }
   prect(&f.d, w - 1, 0, 1, h, LINE_, 1);

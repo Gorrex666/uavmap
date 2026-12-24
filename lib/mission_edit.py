@@ -40,6 +40,11 @@ def _number(v, name, lo, hi):
     return f
 
 
+def _points(seg):
+    """The waypoints after an edit, with what the box of one shows: type and its two numbers (INAV P1, P2)."""
+    return [{**p, **{k: it[k] for k in ("action", "p1", "p2")}} for p, it in zip(analysis.edit_points(seg), mio.geographic(seg))]
+
+
 def new_mission(body):
     """A mission of one waypoint, started on the map: {lat, lon, alt, alt_mode: rel (default) | asl}
     -> {mission, wps}. The next waypoints come with edit(); a route check needs two."""
@@ -53,12 +58,13 @@ def new_mission(body):
     m = {"version": None, "nodes": [], "attrs": {}}
     mio.insert_item(m, 0, wp)
     out = mio.to_xml(m, "keep", stamp=False)
-    return {"mission": out, "wps": analysis.edit_points(mio.items(mio.parse(out)))}
+    return {"mission": out, "wps": _points(mio.items(mio.parse(out)))}
 
 
 def edit(body):
     """{mission, op: move|alt|set|delete|insert|add, index, where, lat, lon, alt,
-    type, speed (m/s, empty = default), hold (s)} -> {mission, wps}; op new: see new_mission()"""
+    type, speed (m/s, empty = default), hold (s)} -> {mission, wps}; op new: see new_mission();
+    op read: nothing changes (the standalone window, for a mission it opens)"""
     if body.get("op") == "new":
         return new_mission(body)
     text = body["mission"]
@@ -70,6 +76,8 @@ def edit(body):
     if not geo:
         raise mio.MissionError(f"this file has no mission {mission}")
     op = body.get("op")
+    if op == "read":
+        return {"mission": text, "wps": _points(mio.selected(m, mission))}
 
     def target():
         i = body.get("index")
@@ -146,7 +154,7 @@ def edit(body):
     else:
         raise mio.MissionError(f"unknown edit {op!r}")
     out = mio.to_xml(m, "keep", stamp=False)
-    return {"mission": out, "wps": analysis.edit_points(mio.selected(mio.parse(out), mission))}
+    return {"mission": out, "wps": _points(mio.selected(mio.parse(out), mission))}
 
 
 def export(body, mode):

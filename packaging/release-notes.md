@@ -3,7 +3,7 @@
 **Two versions of uavmap, for each system:**
 
 - **browser**: plan, check and fly in the browser, as before.
-- **standalone**: its own window for flying, about a quarter of the browser's work. For an old notebook. Planning is one click away, in the browser.
+- **standalone**: the same in its own window, without a browser. About a quarter of the work in flight: for an old notebook.
 
 | Your computer | Browser version | Standalone version |
 |---|---|---|
@@ -19,6 +19,8 @@ The 32-bit version can use at most 2 GB of memory on 32-bit Windows (4 GB on 64-
 
 ### New in VERSION
 
+- **The standalone version now does everything the browser version does.** Make and change missions in it: double click to add a waypoint, drag to move it, click it for its height, speed and type, then Save mission. The browser is not needed any more.
+- **The flight panel in its own window** (standalone), for a second screen: the arrow ↗ in its top bar.
 - **The standalone version now has the same left panel as the browser version:** same sections, same names, same order, same fields. The bar at the top with its own menus is gone.
 - **More of uavmap in the standalone window:** building data, downloaded areas, All settings (config.ini), the video receiver settings, USB device and UDP port.
 - **Both versions:** the config.ini editor shows the file as it is now when you open it. Before, Save was refused after another setting had been changed.

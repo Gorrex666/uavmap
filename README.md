@@ -12,7 +12,7 @@ live on the map. Made for Buenos Aires; works in other places that have building
 - **Radio link:** line of sight and estimated signal from home, along the whole route.
 - **Live telemetry** straight from an EdgeTX / ELRS radio, by USB or WiFi. It only listens.
 - **FPV video** in the telemetry panel: analog 5.8 GHz, with a Wi-Fi card as the receiver (Kepyur's kp_live: included in the Windows installer; on Linux the installer offers to set up the card).
-- **Two versions:** in the browser (plan, check, fly), or standalone: its own window for flying, much lighter for an old notebook.
+- **Two versions** that do the same: in the browser, or standalone, in its own window and much lighter for an old notebook.
 - **Mission editor:** double-click the map to start a mission, drag the waypoints, save the file.
 - **Records your flights** and replays them.
 - **Works offline** for missions already checked, and for new ones inside the city data or a downloaded area.
@@ -45,7 +45,7 @@ Help: [manuals/EARTH_ENGINE.md](manuals/EARTH_ENGINE.md)
 
 ## Start
 
-Click the **uavmap** icon. The page opens at http://127.0.0.1:8766. For flying, the **uavmap standalone**
+Click the **uavmap** icon. The page opens at http://127.0.0.1:8766. The **uavmap standalone**
 icon opens its own window instead.
 
 No radio? Press **Load demo flight**, in the **Telemetry** section of the left panel.

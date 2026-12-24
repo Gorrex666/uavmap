@@ -56,11 +56,11 @@ static Shot shown;                     // the picture on the screen; w 0: none y
 static bool on, hidden_main;           // on: the stream is wanted
 static double last_shot = -1e9, noise_at, asked;
 static struct { bool any, locked, poor; double snr, fps, lat, cpu, drop[2]; } G;
-static SDL_Window *own; static bool own_hidden, own_new, over_button; static int NOISE_N;
+static Own own = {.at = &S.video}; static bool over_button; static int NOISE_N;
 static bool noisy(void) { return on && G.any && !G.locked && now_s() - last_shot > .3; }
 
 static void sync(void) {               // start or stop the stream: nothing is read that nobody sees
-  bool w = VIDEO.available && VIDEO.running && (VIDEO.window && !own_hidden ? true : !hidden_main && !S.hud_folded);
+  bool w = VIDEO.available && VIDEO.running && (own_seen(&own) || (!hidden_main && !S.hud_folded) || panel_window_seen());
   if (w == on) return;
   on = w;
   static bool made;
@@ -70,14 +70,14 @@ static void sync(void) {               // start or stop the stream: nothing is r
   if (on) SDL_CondSignal(go); else if (now_open) stream_stop(now_open);
   SDL_UnlockMutex(lock);
   if (!on) { shown.w = 0; G.any = false; }
-  own_new = true;
+  own.again = true;
   hud_draw();
 }
 void video_status(const J *j) {
   bool was_a = VIDEO.available, was_r = VIDEO.running, was_s = VIDEO.stats;
   VIDEO.available = jbool(j, "available", false); VIDEO.running = jbool(j, "running", false); VIDEO.stats = jbool(jget(j, "settings"), "stats", false);
   snprintf(VIDEO.error, sizeof VIDEO.error, "%s", jstr(j, "error", ""));
-  if (was_a != VIDEO.available || was_r != VIDEO.running || was_s != VIDEO.stats) { own_new = true; hud_draw(); }
+  if (was_a != VIDEO.available || was_r != VIDEO.running || was_s != VIDEO.stats) { own.again = true; hud_draw(); }
   sync();
 }
 static void got(Reply r, J *j, void *with) { (void)with; if (r.status == 200 && j) video_status(j); }
@@ -86,14 +86,14 @@ void video_button(void) {              // the only thing that starts and stops t
   asked = now_s();
   ask("POST", "/api/video", VIDEO.running ? "{\"on\":false}" : "{\"on\":true}", got, NULL);
 }
-bool video_in_panel(void) { return on && !(VIDEO.window && !own_hidden); }
+bool video_in_panel(void) { return on && !own_seen(&own); }
 
 // ---- the picture
 static const u8 *noise(int *w, int *h) {   // no lock: made-up static, one grey tile at one of 8 places, 20 times a second
   static u8 tile[180][240], *out; static int at[8][2], ow, oh, last = -1; static u32 seed;
   *w = shown.w && shown.w < 720 ? shown.w : 360; *h = shown.w && shown.w < 720 ? shown.h : 288;
   #define RND(n) ((int)(((seed = seed * 1103515245u + 12345u) >> 8) % (n)))
-  if (!seed) { seed = 1; for (int i = 0; i < 180 * 240; i++) tile[0][i] = (u8)(20 + RND(180)); for (int i = 0; i < 8; i++) { at[i][0] = RND(240); at[i][1] = RND(180); } }
+  if (!seed) { seed = 1; for (int i = 0; i < 180 * 240; i++) tile[i / 240][i % 240] = (u8)(20 + RND(180)); for (int i = 0; i < 8; i++) { at[i][0] = RND(240); at[i][1] = RND(180); } }
   if (ow == *w && oh == *h && last == NOISE_N) return out;
   if (ow != *w || oh != *h) { ow = *w; oh = *h; out = grow(out, (size_t)ow * oh); }
   last = NOISE_N;
@@ -133,9 +133,9 @@ void video_draw_panel(Pic *to, Box at) {
 #define SIG_WEAK_DB 15.
 static void window_draw(void) {
   static Pic *p;
-  SDL_Surface *to = SDL_GetWindowSurface(own);
+  SDL_Surface *to = SDL_GetWindowSurface(own.w);
   if (!to || to->w < 1 || to->h < 1) return;
-  own_new = false;
+  own.again = false;
   pic_fit(&p, to->w, to->h);
   Page d = {p, K, 0, 0};
   double w = p->w / K, h = p->h / K;
@@ -173,79 +173,41 @@ static void window_draw(void) {
     pround(&d, w - 24, 8, 16, 14, 3, r ? 0xe67e00 : over_button ? 0x5a5a5a : 0x3a3a3a, r ? 1 : .8, r ? 0xffa000 : 0x555555, 1);
     camera(&d, w - 20, 11, 8, 0xffffff);
   }
-  bool same = to->format->BytesPerPixel == 4 && to->format->Rmask == 0xff0000 && to->format->Bmask == 0xff;
-  if (same) for (int y = 0; y < p->h; y++) memcpy((u8 *)to->pixels + (size_t)y * to->pitch, p->px + (size_t)y * p->w, p->w * 4u);
-  else { SDL_Surface *s = SDL_CreateRGBSurfaceFrom(p->px, p->w, p->h, 32, p->w * 4, 0xff0000, 0xff00, 0xff, 0); SDL_BlitSurface(s, NULL, to, NULL); SDL_FreeSurface(s); }
-  SDL_UpdateWindowSurface(own);
-}
-static void place_kept(void) {
-  if (!own || SDL_GetWindowFlags(own) & (SDL_WINDOW_MAXIMIZED | SDL_WINDOW_FULLSCREEN_DESKTOP | SDL_WINDOW_MINIMIZED)) return;
-  int x, y, w, h;
-  SDL_GetWindowPosition(own, &x, &y); SDL_GetWindowSize(own, &w, &h);
-  if (x != S.vx || y != S.vy || w != S.vw || h != S.vh) { S.vx = x; S.vy = y; S.vw = w; S.vh = h; settings_changed(false); }
+  own_show(&own, p, 0, 0, box(0, 0, p->w, p->h));
 }
 void video_window(bool open) {
-  if (open == (own != NULL)) return;
-  if (open) {
-    int w = S.vw ? S.vw : (int)(640 * K), h = S.vw ? S.vh : (int)(512 * K), x = SDL_WINDOWPOS_CENTERED, y = SDL_WINDOWPOS_CENTERED;
-    SDL_Rect r;
-    for (int i = 0; S.vw && i < SDL_GetNumVideoDisplays(); i++)       // where it was, when that is still on a screen
-      if (!SDL_GetDisplayUsableBounds(i, &r) && S.vx > r.x - w + 80 && S.vx < r.x + r.w - 80 && S.vy >= r.y - 20 && S.vy < r.y + r.h - 60) { x = S.vx; y = S.vy; }
-    own = SDL_CreateWindow("UAV video", x, y, w, h, SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI | SDL_WINDOW_ALWAYS_ON_TOP);
-    if (!own) { logf_("no video window: %s", SDL_GetError()); return; }
-    SDL_SetWindowMinimumSize(own, 160, 128);
-    own_hidden = false; own_new = true;
-  } else { place_kept(); SDL_DestroyWindow(own); own = NULL; }
+  if (open == (own.w != NULL)) return;
+  if (!open) own_close(&own);
+  else if (!own_open(&own, "UAV video", (int)(640 * K), (int)(512 * K), SDL_WINDOW_ALWAYS_ON_TOP, 160, 128)) return;
   VIDEO.window = open;
   hud_draw(); sync();
 }
 static bool on_button(int x, int y) {
   int w, h;
-  SDL_GetWindowSize(own, &w, &h);
+  SDL_GetWindowSize(own.w, &w, &h);
   return VIDEO.available && x >= w - 30 * K && y <= 27 * K;   // a little around it too: it is small
 }
+void video_main_window(int event) {    // nobody sees the panel in it while it is minimised
+  if (event == SDL_WINDOWEVENT_MINIMIZED || event == SDL_WINDOWEVENT_HIDDEN) hidden_main = true;
+  if (event == SDL_WINDOWEVENT_RESTORED || event == SDL_WINDOWEVENT_SHOWN || event == SDL_WINDOWEVENT_EXPOSED || event == SDL_WINDOWEVENT_MAXIMIZED) hidden_main = false;
+}
 bool video_window_event(const SDL_Event *e) {
-  if (e->type == SDL_WINDOWEVENT && (!own || e->window.windowID != SDL_GetWindowID(own))) {   // the main window: nobody sees the panel while it is minimised
-    int w = e->window.event;
-    if (w == SDL_WINDOWEVENT_MINIMIZED || w == SDL_WINDOWEVENT_HIDDEN) hidden_main = true;
-    if (w == SDL_WINDOWEVENT_RESTORED || w == SDL_WINDOWEVENT_SHOWN || w == SDL_WINDOWEVENT_EXPOSED || w == SDL_WINDOWEVENT_MAXIMIZED) hidden_main = false;
-    return false;
+  if (!own_event(&own, e)) return false;
+  if (e->type == SDL_WINDOWEVENT) {
+    if (e->window.event == SDL_WINDOWEVENT_CLOSE) { video_window(false); return true; }
+    if (e->window.event == SDL_WINDOWEVENT_LEAVE) over_button = false;
+    hud_draw(); sync();                // hidden: then the panel has the video
   }
-  if (!own) return false;
-  u32 id = SDL_GetWindowID(own);
-  switch (e->type) {
-    case SDL_WINDOWEVENT: {
-      int w = e->window.event;
-      if (w == SDL_WINDOWEVENT_CLOSE) { video_window(false); return true; }
-      if (w == SDL_WINDOWEVENT_MINIMIZED || w == SDL_WINDOWEVENT_HIDDEN) own_hidden = true;   // then the panel has the video
-      if (w == SDL_WINDOWEVENT_RESTORED || w == SDL_WINDOWEVENT_SHOWN || w == SDL_WINDOWEVENT_EXPOSED || w == SDL_WINDOWEVENT_MAXIMIZED) own_hidden = false;
-      if (w == SDL_WINDOWEVENT_LEAVE) over_button = false;
-      if (w == SDL_WINDOWEVENT_MOVED || w == SDL_WINDOWEVENT_SIZE_CHANGED) place_kept();
-      own_new = true; hud_draw(); sync();
-      return true;
-    }
-    case SDL_MOUSEMOTION:
-      if (e->motion.windowID != id) return false;
-      if (on_button(e->motion.x, e->motion.y) != over_button) { over_button = !over_button; own_new = true; }
-      return true;
-    case SDL_MOUSEBUTTONDOWN:
-      if (e->button.windowID != id) return false;
-      if (e->button.button == 1 && on_button(e->button.x, e->button.y)) video_button();
-      else if (e->button.button == 1 && e->button.clicks == 2) SDL_SetWindowFullscreen(own, SDL_GetWindowFlags(own) & SDL_WINDOW_FULLSCREEN_DESKTOP ? 0 : SDL_WINDOW_FULLSCREEN_DESKTOP);
-      return true;
-    case SDL_MOUSEBUTTONUP: return e->button.windowID == id;
-    case SDL_MOUSEWHEEL: return e->wheel.windowID == id;
-    case SDL_KEYDOWN:
-      if (e->key.windowID != id) return false;
-      if (e->key.keysym.sym == SDLK_F11) SDL_SetWindowFullscreen(own, SDL_GetWindowFlags(own) & SDL_WINDOW_FULLSCREEN_DESKTOP ? 0 : SDL_WINDOW_FULLSCREEN_DESKTOP);
-      if (e->key.keysym.sym == SDLK_ESCAPE) SDL_SetWindowFullscreen(own, 0);
-      return true;
+  if (e->type == SDL_MOUSEMOTION && on_button(e->motion.x, e->motion.y) != over_button) { over_button = !over_button; own.again = true; }
+  if (e->type == SDL_MOUSEBUTTONDOWN && e->button.button == 1) {
+    if (on_button(e->button.x, e->button.y)) video_button();
+    else if (e->button.clicks == 2) own_full(&own, !(SDL_GetWindowFlags(own.w) & SDL_WINDOW_FULLSCREEN_DESKTOP));
   }
-  return false;
+  return true;
 }
 
 // ---- the pictures come
-static void show_again(void) { if (own && !own_hidden) own_new = true; else if (video_in_panel()) hud_draw(); }
+static void show_again(void) { if (own_seen(&own)) own.again = true; else if (video_in_panel()) hud_draw(); }
 void video_event(int code) {
   if (code == 1) {
     SDL_LockMutex(lock);
@@ -269,17 +231,14 @@ void video_event(int code) {
     q = q ? q->kids : NULL;
     for (int i = 0; q && i < 2; i++, q = q->next) if (q->type == 'n') G.drop[i] = q->num;
     json_free(j);
-    if (own) own_new = true;
+    own.again = true;
   }
-  if (code == 3 && !on) { shown.w = 0; G.any = false; own_new = true; }
+  if (code == 3 && !on) { shown.w = 0; G.any = false; own.again = true; }
 }
 void video_tick(void) {
   sync();
   if (noisy() && now_s() >= noise_at) { noise_at = now_s() + .05; NOISE_N = (NOISE_N + 1) & 7; show_again(); }
-  if (own && own_new && !own_hidden) window_draw();
+  if (own.again && own_seen(&own)) window_draw();
 }
-double video_wake(void) { return own && own_new && !own_hidden ? now_s() : noisy() ? noise_at : on && G.any && !G.locked ? last_shot + .31 : 0; }
-void video_shot(const char *file) {    // tests: its window as it is
-  SDL_Surface *s = own ? SDL_GetWindowSurface(own) : NULL;
-  if (s) SDL_SaveBMP(s, file);
-}
+double video_wake(void) { return own.again && own_seen(&own) ? now_s() : noisy() ? noise_at : on && G.any && !G.locked ? last_shot + .31 : 0; }
+void video_shot(const char *file) { own_shot(&own, file); }   // tests: its window as it is

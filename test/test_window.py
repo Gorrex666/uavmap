@@ -20,8 +20,10 @@ import urllib.request
 import zlib
 from pathlib import Path
 from unittest.mock import patch
+from xml.etree import ElementTree
 
 import libpath
+import analysis
 import window_app
 
 ROOT = libpath.ROOT
@@ -202,7 +204,7 @@ class SourcesTest(unittest.TestCase):
 
 def numbers_of(first):
     """The names of an enum in ui.h -> their numbers."""
-    names = re.search(r"enum \{ (" + first + r".*?) \};", (window_app.SOURCES / "ui.h").read_text(encoding="utf-8"), re.S)[1]
+    names = re.search(r"enum \{ (" + first + r".*?) \};", re.sub(r"//.*", "", (window_app.SOURCES / "ui.h").read_text(encoding="utf-8")), re.S)[1]
     out, n = {}, -1
     for name in names.split(","):
         name, _, same = (x.strip() for x in name.partition("="))
@@ -367,21 +369,75 @@ shot open.bmp\npress A_SIDE 0\nwait .3\nshot hidden.bmp\nquit\n"""), env)
         self.assertEqual([k["source"].split(" (")[0] for k in kept], ["Smalltown", "Example city"])   # the second dataset, moved up
         self.assertEqual(len({colours(self.folder / f"{n}.bmp")[2] for n in ("folded", "open", "hidden")}), 3)
 
-    def test_the_flight_panel_in_the_browser(self):
+    def test_missions_are_made_and_changed(self):
+        """New mission, waypoints added, moved, changed, put in and deleted, a re-check and Save mission, all in the window."""
+        env = self.screen()
+        self.post("/api/view", {"window": {"side": 1, "open": 0, "lat": -34.57, "lon": -58.41, "zoom": 14, "scope": 0, "hud_folded": 1}})
+        start, new, changed = self.folder / "start.mission", self.folder / "new.mission", self.folder / "changed.mission"
+        self.steps(steps_text(f"""size 1280 800\nwait 3\nclick 700 420 3\npress A_NEW_AT 0\nwait .3\nkey Return\nwait 1\npress A_WP_FOLD 0\nkey Escape
+save {self.folder / "never.mission"}\nwait .3\ntwice 740 180\nwait .3\ntwice 860 350\nwait .3\nkey Escape\nsave {start}\nwait 3\nshot made.bmp
+wpdrag 1 40 60\nwait .3\nwp 1\nwait .2\npress A_WP_STEP 5\npress A_FIELD F_WP_SPEED\ntype 7.5\npress A_SELECT F_WP_TYPE\npress A_OPTION 1\nwait .2
+press A_FIELD F_WP_HOLD\nkey End\nkey Backspace\nkey Backspace\nkey Backspace\ntype 45\nkey Return\nwait .2\nsave {new}\nwait .5
+press A_WP_INS 1\nwait .3\npress A_FIELD F_WP_ALT\nkey End\nkey Backspace\nkey Backspace\nkey Backspace\ntype 90\npress A_WP_GO 3\nwait .3
+press A_WP_DEL 0\nwait .3\nkey Escape\nsave {changed}\nwait 1\nshot changed.bmp\nquit\n"""), env)
+
+        def points(f):
+            _, wps, _ = analysis.read_route(f.read_text(encoding="utf-8"))
+            items = [n for n in ElementTree.fromstring(f.read_text(encoding="utf-8")) if n.get("action")]
+            return wps, items
+        self.assertFalse((self.folder / "never.mission").exists())   # one waypoint is no route
+        one, _ = points(start)
+        two, items = points(new)
+        three, _ = points(changed)
+        self.assertEqual((len(one), len(two), len(three)), (3, 3, 3))
+        self.assertEqual({w["alt"] for w in one}, {one[0]["alt"]})   # new ones at the height of the one before
+        self.assertLess(two[1]["lat"], one[1]["lat"])                # dragged down and to the right
+        self.assertGreater(two[1]["lon"], one[1]["lon"])
+        self.assertEqual((two[0], two[2]), (one[0], one[2]))
+        self.assertEqual(two[1]["alt"], one[1]["alt"] + 5)
+        self.assertEqual((items[1].get("action"), items[1].get("parameter1"), items[1].get("parameter2")), ("POSHOLD_TIME", "45", "750"))
+        self.assertEqual((three[1], three[2]["alt"]), (two[1], 90))   # the last one is gone, the new one stays
+        made, after = (colours(self.folder / f"{n}.bmp") for n in ("made", "changed"))
+        self.assertGreater(made[0], 100)
+        self.assertNotEqual(made[2], after[2])
+
+    def test_the_flight_panel_in_its_own_window(self):
+        env = self.screen()
+        self.post("/api/view", {"window": {"side": 1, "open": 0}})
+        self.post("/api/demo_flight", {})
+        time.sleep(1)
+        self.post("/api/replay", {"action": "seek", "value": 60})
+        self.steps(steps_text("size 1280 800\nwait 2.5\npress A_PANEL_WINDOW 0\nwait 1\npanel first.bmp\nshot folded.bmp\npanelsize 450 1000\npanel big.bmp\n"
+                              "wait 1\npanel later.bmp\npress A_PANEL_WINDOW 0\nwait .3\nshot back.bmp\nquit\n"), env)
+        first, big, later, folded, back = (colours(self.folder / f"{n}.bmp") for n in ("first", "big", "later", "folded", "back"))
+        self.assertGreater(first[0], 60)
+        self.assertGreater(big[1][0], first[1][0])
+        self.assertAlmostEqual((big[1][1] - 38) / big[1][0], (first[1][1] - 38) / first[1][0], delta=0.02)   # the window takes the panel's shape (its top bar is 38 high)
+        self.assertNotEqual(big[2], later[2])   # it flies
+        self.assertNotEqual(folded[2], back[2])
+        place = json.loads((self.folder / "view.json").read_text(encoding="utf-8"))["window"]
+        self.assertEqual((place["pw"], place["ph"], place["hud_folded"]), (*big[1], 0))
+
+    def test_the_page_when_there_is_no_window(self):
+        class Enough(Exception):
+            pass
         asked = []
-        with patch.object(window_app.webbrowser, "open", asked.append):
-            window_app.open_browser(1, "panel")
-            window_app.open_browser(1)
-            time.sleep(0.3)
-        self.assertEqual(sorted(asked), ["http://127.0.0.1:1/#window", "http://127.0.0.1:1/panel"])
+        with patch.object(window_app.webbrowser, "open", asked.append), patch.object(window_app.time, "sleep", side_effect=Enough), patch("builtins.print"):
+            with self.assertRaises(Enough):
+                window_app.browser_instead(1)
+        for _ in range(50):
+            if asked:
+                break
+            time.sleep(0.05)
+        self.assertEqual(asked, ["http://127.0.0.1:1/#window"])
 
     @unittest.skipIf(window_app.WINDOWS, "the made-up video is a Python file")
     def test_video(self):
         env = self.screen()
         self.post("/api/video", {"on": True})
         self.addCleanup(self.post, "/api/video", {"on": False})
-        self.steps(steps_text("size 1280 800\nwait 2.5\nshot panel.bmp\nact A_VIDEO_WINDOW 0\nwait 1\nvideo own.bmp\nshot without.bmp\n"
-                              "act A_VIDEO_WINDOW 0\nwait .5\nquit\n"), env)
+        self.steps(steps_text("size 1280 800\nwait 2.5\nshot panel.bmp\nact A_PANEL_WINDOW 0\nwait .7\npanel panel1.bmp\nact A_VIDEO_WINDOW 0\nwait 1\nvideo own.bmp\npanel panel2.bmp\nshot without.bmp\n"
+                              "act A_PANEL_WINDOW 0\nact A_VIDEO_WINDOW 0\nwait .5\nquit\n"), env)
         panel, own, without = (colours(self.folder / f"{n}.bmp") for n in ("panel", "own", "without"))
         self.assertEqual(own[1], (640, 512))
         self.assertGreater(own[0], 5)

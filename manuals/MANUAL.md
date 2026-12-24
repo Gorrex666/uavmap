@@ -120,10 +120,10 @@ in INAV yourself.
 | <img src="img/card-auto.png" width="266" alt="Card in automatic"> | <img src="img/card-manual.png" width="266" alt="Card in manual"> | <img src="img/card-near.png" width="266" alt="Zoomed view near the waypoint"> |
 | Goes to the next waypoint by itself | Stays on the waypoint you chose with ◀ ▶ | Shows the drone over the waypoint, zoomed |
 
-## The standalone version: its own window for flying
+## The standalone version: its own window
 
-The same map, left panel, flight panel, graph and video, without a browser. On an old notebook it needs
-about a quarter of the work. Plan in the browser, fly with this.
+Everything the browser version does, without a browser: make and change missions, check them, fly. On an old
+notebook it needs about a quarter of the work in flight.
 
 ![The standalone window with a drone in flight](img/window.png)
 
@@ -131,7 +131,7 @@ about a quarter of the work. Plan in the browser, fly with this.
 |---|---|
 | **1** | The left panel, as in the browser: same sections, same names, same order. ◀ hides it |
 | **2** | The result of the check, and the clearance now |
-| **3** | **Plan in browser**: make or change a mission. A mission checked there shows here by itself |
+| **3** | **Save mission**: the mission with your changes, as a file |
 | **4** | Next waypoint |
 | **5** | Flight panel. The camera buttons (when there is a receiver) are in its top bar |
 | **6** | Your route from the side |
@@ -145,8 +145,10 @@ Only here: **Map and graph** also has the height graph on or off, full screen, a
 | Linux | The **uavmap standalone** icon, or `./run.sh --window` in the app folder |
 | Windows | Start menu > **uavmap standalone** (its own setup file: `...-standalone-windows-...`) |
 
-- Mouse: as in the browser (drag, right click = menu, middle click = target). To change waypoints: **3**.
-- Keys: **F** whole mission, **C** to the drone, **+ -** zoom, **Space** play or pause a recording, **F11** full screen.
+- Missions: as in the browser. Double click = add a waypoint, drag it to move it, click it for its height, speed and type.
+- Mouse: as in the browser (drag, right click = menu, middle click = target).
+- The arrow ↗ in the flight panel's top bar: the panel in its own window, for a second screen. Close that window: it comes back.
+- Keys: **Ctrl S** save mission, **F** whole mission, **C** to the drone, **+ -** zoom, **Space** play or pause a recording, **F11** full screen.
 - Close the window: uavmap stops too (not while its page is open in the browser).
 
 ## FPV video

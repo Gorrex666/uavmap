@@ -1,4 +1,4 @@
-// uavmap's own window for flying (0.602): map, drone, flight panel, height graph and video without a browser.
+// uavmap's own window (0.602): what the page does, without a browser.
 // What each file does: README.txt. All pictures are 32-bit ARGB, colours already multiplied by their alpha.
 #pragma once
 #include <SDL.h>
@@ -118,7 +118,7 @@ void theme_set(bool light);
 #define TEAL 0x26c6a6
 
 // ---- the mission and what is worked out from it (mission.c, radio.c, obstacles.c)
-typedef struct { double lat, lon, alt; int p3, index; bool at_home; } Wp;      // index: its place in the file
+typedef struct { double lat, lon, alt; int p3, index; bool at_home; int act, p1, p2; } Wp;    // index: its place in the file; act: 1 waypoint, 3 loiter, 8 land and its two numbers, only in edit.c
 typedef struct {
   SDL_atomic_t users;
   char *head;                          // the JSON text `j` points into

@@ -22,10 +22,10 @@ void stain(Box b) {
   if (dirties == countof(dirty)) { dirty[0] = both(dirty[0], b); return; }
   dirty[dirties++] = b;
 }
-static Board *const boards[] = {&NOTES, &LEGEND, &ZOOMBAR, &AREAKEY, &PILLBOX, &STATUS, &LIST, &CARD, &TAG, &LAYERBOX, &SHOWSIDE, &CORNER[0], &CORNER[1], &REPLAY, &HUD, &SIDE, &VIDPOP, &MENU, &DIALOG, &TIP, &LABEL};   // the last one on top
+static Board *const boards[] = {&WPPOP, &NOTES, &LEGEND, &ZOOMBAR, &AREAKEY, &PILLBOX, &STATUS, &LIST, &CARD, &TAG, &LAYERBOX, &SHOWSIDE, &CORNER[0], &CORNER[1], &REPLAY, &HUD, &SIDE, &VIDPOP, &MENU, &DIALOG, &TIP, &LABEL};   // the last one on top
 static void compose(Box c) {
   pic_clear(SCREEN, &c, 0xff000000 | T.chart);
-  map_draw(c); areas_draw(c);
+  map_draw(c); areas_draw(c); edit_draw(c);
   thing_draw(&SEL_T, c); thing_draw(&HOVER_T, c);
   aircraft_draw(c);
   thing_draw(&TARGET_T, c); thing_draw(&UAV_T, c);
@@ -92,17 +92,17 @@ static void icon_here(Reply r, J *j, void *with) {
 }
 void window_quit(void) { running = false; }
 void map_seen(void) {   // the map shows another place: what lies on it moves along
-  uav_moved(); target_moved(); aircraft_moved(); ui_zoom(); graph_leave(); roof_leave();
+  uav_moved(); target_moved(); edit_moved(); aircraft_moved(); ui_zoom(); graph_leave(); roof_leave();
   if (SELECTED >= 0 && SHOWN && SELECTED < M->n) { double x, y; map_xy(M->lat[SELECTED], M->lon[SELECTED], &x, &y); SEL_T.clip = MAPBOX; if (SEL_T.p) thing_put(&SEL_T, true, x - SEL_T.p->w / 2., y - SEL_T.p->h / 2.); }
   else thing_put(&SEL_T, false, 0, 0);
 }
 
 // ---- the mouse
-static enum { D_NONE, D_MAP, D_HUD, D_SIZE_X, D_SIZE_Y, D_SIZE, D_ZOOM, D_SEEK, D_TARGET, D_CHART, D_TEXT, D_SIDE, D_BOX } drag;
-static int from_x, from_y, last_x, last_y; static bool moved; static double grab_x, grab_y, grab_s;
+static enum { D_NONE, D_MAP, D_HUD, D_SIZE_X, D_SIZE_Y, D_SIZE, D_ZOOM, D_SEEK, D_TARGET, D_CHART, D_TEXT, D_SIDE, D_BOX, D_WP } drag;
+static int from_x, from_y, last_x, last_y; static bool moved, on_map; static int grabbed; static double grab_x, grab_y, grab_s;
 static Board *board_at(int x, int y) { for (int i = countof(boards) - 3; i >= 0; i--) if (boards[i] != &NOTES && board_hit(boards[i], x, y) >= 0) return boards[i]; return NULL; }
 static void redraw_board(Board *b) {
-  if (b == &SIDE) side_again(); else if (b == &VIDPOP) vid_again(); else if (b == &DIALOG) dialog_again(); else if (b == &LAYERBOX || b == &SHOWSIDE || b == &CORNER[0] || b == &CORNER[1]) ui_chrome(); else if (b == &LIST) ui_list(); else if (b == &CARD) card_draw(); else if (b == &HUD) hud_draw(); else if (b == &REPLAY) ui_replay();
+  if (b == &SIDE) side_again(); else if (b == &VIDPOP) vid_again(); else if (b == &WPPOP) edit_again(); else if (b == &DIALOG) dialog_again(); else if (b == &LAYERBOX || b == &SHOWSIDE || b == &CORNER[0] || b == &CORNER[1]) ui_chrome(); else if (b == &LIST) ui_list(); else if (b == &CARD) card_draw(); else if (b == &HUD) hud_draw(); else if (b == &REPLAY) ui_replay();
   else if (b == &MENU) ui_menu_again(); else if (b == &STATUS) aircraft_tick();
 }
 static double tip_at; static char tip_text[1400]; static const char *tip_of; static int tip_x, tip_y;
@@ -128,8 +128,9 @@ static void zoom_drag(int x) { double z = ZOOM_BAR_MIN + clampd((x - ZOOMBAR.t.x
 static void seek_drag(int x) { double a = REPLAY.t.p->w / K; SEEK = clampd((x - REPLAY.t.x - 111 * K) / ((a - 204) * K), 0, 1) * fmax(ST.rec.dur, 0); ui_replay(); }
 static void press(const SDL_MouseButtonEvent *e) {
   int x = MOUSE_X = e->x, y = MOUSE_Y = e->y;
-  side_flush(); vid_flush();
+  side_flush(); vid_flush(); edit_flush();
   Board *b = board_at(x, y);
+  bool twice = e->clicks == 2 && on_map; on_map = false;     // the second click of a double click that began on a line of the menu does not count
   if (DIALOG.t.on && b != &DIALOG) return;   // the question first
   Zone z_ = {0}; const Zone *z = b ? board_zone_at(b, x, y) : NULL;
   if (z) { z_ = *z; z = &z_; }         // what follows may draw the board again
@@ -166,6 +167,10 @@ static void press(const SDL_MouseButtonEvent *e) {
   if (BOXING) { drag = D_BOX; return; }
   if (PICKING) { PICKING = false; side_again(); app_new_home(lat, lon); return; }
   if (target_there(x, y)) { drag = D_TARGET; return; }
+  grabbed = edit_wp_at(x, y);
+  if (grabbed >= 0) { double wx, wy; int n; const Wp *w = edit_list(&n) + grabbed; map_xy(w->lat, w->lon, &wx, &wy); grab_x = wx - x; grab_y = wy - y; drag = D_WP; return; }
+  on_map = true;
+  if (twice && peak_there(x, y) < 0) { edit_close(); edit_add_here(lat, lon); on_map = false; return; }
   drag = D_MAP;
 }
 static void move(int x, int y, u32 buttons) {
@@ -185,12 +190,16 @@ static void move(int x, int y, u32 buttons) {
       S.hud_scale = clampd(grab_s * (drag == D_SIZE_X ? a : drag == D_SIZE_Y ? b_ : (a + b_) / 2), .6, 3); ui_hud_place(true); break; }
     case D_ZOOM: zoom_drag(x); break;
     case D_SEEK: seek_drag(x); break;
+    case D_WP: if (moved) edit_drag(grabbed, x + grab_x, y + grab_y); break;
     case D_TARGET: if (moved) { map_place(x, y, &lat, &lon); set_target(true, lat, lon); } break;
     default: {
       Board *b = board_at(x, y);
       hovering(b, x, y);
       if (!b && graph_hover(x, y)) { roof_leave(); break; }
       graph_leave();
+      static int over = -1; int wp = !b && !buttons && in(MAPBOX, x, y) ? edit_wp_at(x, y) : -1; char name[40];
+      if (wp >= 0) { roof_leave(); ui_label(edit_wp_name(wp, name, sizeof name), x, y); over = wp; break; }
+      if (over >= 0) { over = -1; ui_label(NULL, 0, 0); }
       if (!b && in(MAPBOX, x, y)) roof_at(x, y, buttons != 0); else roof_leave();
     }
   }
@@ -202,7 +211,8 @@ static void release(const SDL_MouseButtonEvent *e) {
   if (was == D_SEEK) act(A_SEEK, 0);
   if (was == D_BOX && moved) { double a, b, c, d; map_place(from_x, from_y, &a, &b); map_place(e->x, e->y, &c, &d); box_drawn(a, b, c, d, true); return; }
   if (was == D_HUD || was == D_SIZE || was == D_SIZE_X || was == D_SIZE_Y || was == D_TARGET || (was == D_MAP && moved)) settings_changed(false);
-  if (was == D_MAP && !moved) { int k = peak_there(e->x, e->y), a = area_label(e->x, e->y); if (k >= 0) pick_peak(k); else if (a >= 0) act(A_AREA_FIT, a); else if (S.coords) { map_place(e->x, e->y, &PLACE_LAT, &PLACE_LON); act(A_COPY, 0); } }
+  if (was == D_WP) { if (moved) edit_drop(); else edit_click(grabbed); return; }
+  if (was == D_MAP && !moved) { edit_close(); int k = peak_there(e->x, e->y), a = area_label(e->x, e->y); if (k >= 0) pick_peak(k); else if (a >= 0) act(A_AREA_FIT, a); else if (S.coords) { map_place(e->x, e->y, &PLACE_LAT, &PLACE_LON); act(A_COPY, 0); } }
 }
 static void wheel(const SDL_MouseWheelEvent *e) {
   int x, y; SDL_GetMouseState(&x, &y);
@@ -212,6 +222,7 @@ static void wheel(const SDL_MouseWheelEvent *e) {
   static double sum, at;   // half a zoom level a notch
   double by = e->preciseY ? e->preciseY : e->y;
   if (DIALOG.t.on || ui_wheel(x, y, by)) return;
+  if (edit_wheel(x, y, by)) return;
   if (vid_wheel(x, y, by) || side_wheel(x, y, by)) { if (MENU_OPEN) ui_menu(M_NONE, 0, 0); return; }
   if (board_at(x, y) || !in(MAPBOX, x, y)) return;
   if (now_s() - at > .5 || sum * by < 0) sum = 0;
@@ -225,12 +236,13 @@ static void key(const SDL_KeyboardEvent *e) {
   double cx = MAPBOX.x + MAPBOX.w / 2., cy = MAPBOX.y + MAPBOX.h / 2.;
   if (DIALOG.t.on) { if (k == SDLK_ESCAPE) dialog_answer(false); if (k == SDLK_RETURN || k == SDLK_KP_ENTER) dialog_answer(true); return; }
   if (form_key(k, e->keysym.mod)) return;
-  if (k == SDLK_ESCAPE) { if (BOXING) box_cancel(); else if (VIDPOP.t.on && !MENU_OPEN) vid_toggle(); else if (MENU_OPEN) ui_menu(M_NONE, 0, 0); else if (PICKING) { PICKING = false; side_again(); } else if (CHOSEN >= 0) pick_peak(CHOSEN); else if (S.full) act(A_FULL, 0); }
+  if (k == SDLK_ESCAPE) { if (edit_dragged() >= 0) { edit_drag_off(); drag = D_NONE; } else if (WPPOP.t.on && !MENU_OPEN) edit_close(); else if (BOXING) box_cancel(); else if (VIDPOP.t.on && !MENU_OPEN) vid_toggle(); else if (MENU_OPEN) ui_menu(M_NONE, 0, 0); else if (PICKING) { PICKING = false; side_again(); } else if (CHOSEN >= 0) pick_peak(CHOSEN); else if (S.full) act(A_FULL, 0); }
   if (k == SDLK_F11) act(A_FULL, 0);
   if (k == SDLK_PLUS || k == SDLK_KP_PLUS || k == SDLK_EQUALS) { map_zoom(V.zoom + .5, cx, cy); map_seen(); }
   if (k == SDLK_MINUS || k == SDLK_KP_MINUS) { map_zoom(V.zoom - .5, cx, cy); map_seen(); }
   if (k == SDLK_LEFT || k == SDLK_RIGHT || k == SDLK_UP || k == SDLK_DOWN) { int s = (int)(80 * K); map_drag(k == SDLK_LEFT ? s : k == SDLK_RIGHT ? -s : 0, k == SDLK_UP ? s : k == SDLK_DOWN ? -s : 0); map_seen(); }
   if (e->repeat) return;
+  if (k == SDLK_s && e->keysym.mod & KMOD_CTRL) { act(A_SAVE, 0); return; }
   if (k == SDLK_f) act(A_FIT, 0);
   if (k == SDLK_c) act(A_CENTRE, 0);
   if (k == SDLK_SPACE && ST.rec.on) act(A_PLAY, 0);
@@ -247,9 +259,10 @@ static void event(const SDL_Event *e) {
     return;
   }
   if (e->type == SDL_QUIT) { running = false; return; }
-  if (video_window_event(e)) return;
+  if (video_window_event(e) || panel_window_event(e)) return;
   switch (e->type) {
     case SDL_WINDOWEVENT:
+      video_main_window(e->window.event);
       if (e->window.event == SDL_WINDOWEVENT_CLOSE) running = false;
       if (e->window.event == SDL_WINDOWEVENT_SIZE_CHANGED || e->window.event == SDL_WINDOWEVENT_DISPLAY_CHANGED) { window_size(); map_seen(); }
       if (e->window.event == SDL_WINDOWEVENT_EXPOSED && SCREEN) stain(box(0, 0, SCREEN->w, SCREEN->h));
@@ -265,16 +278,17 @@ static void event(const SDL_Event *e) {
   }
 }
 
-// ---- tests: a list of steps (--steps FILE): wait S, move X Y, click X Y [button], drag X Y X2 Y2, wheel N, key NAME, type TEXT, open FILE, import FILE, shot FILE, video FILE (the video's own window), size W H, quit
+// ---- tests: a list of steps (--steps FILE): wait S, move X Y, click X Y [button], drag X Y X2 Y2, wheel N, key NAME, type TEXT, open FILE, import FILE, save FILE (Save mission, to that file), twice X Y (a double click), wp N (click waypoint N, from 0), wpdrag N DX DY, wptwice N DX DY, shot FILE, video FILE (the video's own window), panel FILE (the flight panel's), panelsize W H, size W H, quit
 static char **step; static int steps, step_at; static double step_due;
 static void steps_read(const char *f) {
   size_t n; char *t = SDL_LoadFile(f, &n);
   if (!t) return;
   for (char *r = strtok(t, "\r\n"); r; r = strtok(NULL, "\r\n")) { step = grow(step, (steps + 1) * sizeof *step); step[steps++] = r; }
 }
+static int clicks = 1;
 static void mouse(int type, int x, int y, int b) {
   SDL_Event e = {0}; e.type = (u32)type;
-  if (type == SDL_MOUSEMOTION) { e.motion.x = x; e.motion.y = y; e.motion.state = (u32)b; } else { e.button.x = x; e.button.y = y; e.button.button = (u8)b; e.button.clicks = 1; }
+  if (type == SDL_MOUSEMOTION) { e.motion.x = x; e.motion.y = y; e.motion.state = (u32)b; } else { e.button.x = x; e.button.y = y; e.button.button = (u8)b; e.button.clicks = (u8)clicks; }
   e.motion.windowID = SDL_GetWindowID(window);
   event(&e);
 }
@@ -290,7 +304,7 @@ static void press_on(int act_, int arg) {   // a click in the middle of a button
 }
 static double steps_do(void) {   // -> when to go on
   while (step_at < steps && now_s() >= step_due) {
-    side_flush(); vid_flush();
+    side_flush(); vid_flush(); edit_flush();
     char what[20] = "", file[300] = ""; double a = 0, b = 0, c = 0, d = 0;
     const char *r = step[step_at++];
     sscanf(r, "%19s", what);
@@ -304,6 +318,13 @@ static double steps_do(void) {   // -> when to go on
       for (int i = 1; i <= 20; i++) { mouse(SDL_MOUSEMOTION, (int)(a + (c - a) * i / 20), (int)(b + (d - b) * i / 20), 1); if (dirties) frame(); }
       mouse(SDL_MOUSEBUTTONUP, (int)c, (int)d, 1);
     }
+    if (!strcmp(what, "wp") || !strcmp(what, "wpdrag") || !strcmp(what, "wptwice")) {   // the same at waypoint A, or from it
+      int count; const Wp *w = edit_list(&count); double px, py; char line_[80];
+      if ((int)a >= count) { logf_("no waypoint %d", (int)a); continue; }
+      map_xy(w[(int)a].lat, w[(int)a].lon, &px, &py); px = lround(px); py = lround(py);
+      if (what[2] == 0) say_to(line_, sizeof line_, "click %.0f %.0f", px, py); else if (what[2] == 'd') say_to(line_, sizeof line_, "drag %.0f %.0f %.0f %.0f", px, py, px + b, py + c); else say_to(line_, sizeof line_, "twice %.0f %.0f", px + b, py + c);
+      step[--step_at] = copy_text(line_); continue;
+    }
     if (!strcmp(what, "wheel")) { SDL_Event e = {0}; e.type = SDL_MOUSEWHEEL; e.wheel.y = (int)a; e.wheel.preciseY = (float)a;
 #if SDL_VERSION_ATLEAST(2, 26, 0)
       e.wheel.mouseX = (int)b; e.wheel.mouseY = (int)c;
@@ -314,6 +335,8 @@ static double steps_do(void) {   // -> when to go on
     if (!strcmp(what, "size")) { SDL_SetWindowSize(window, (int)a, (int)b); step_due = now_s() + .3; }
     if (!strcmp(what, "open")) app_open_file(file);
     if (!strcmp(what, "import")) data_import(file);
+    if (!strcmp(what, "save")) edit_save(file);
+    if (!strcmp(what, "twice")) { mouse(SDL_MOUSEMOTION, (int)a, (int)b, 0); for (clicks = 1; clicks < 3; clicks++) { mouse(SDL_MOUSEBUTTONDOWN, (int)a, (int)b, 1); mouse(SDL_MOUSEBUTTONUP, (int)a, (int)b, 1); } clicks = 1; }
     if (!strcmp(what, "act")) act((int)a, (int)b);
     if (!strcmp(what, "press")) press_on((int)a, (int)b);
     if (!strcmp(what, "shot") && SCREEN) {
@@ -323,6 +346,8 @@ static double steps_do(void) {   // -> when to go on
       SDL_FreeSurface(s);
     }
     if (!strcmp(what, "video")) video_shot(file);
+    if (!strcmp(what, "panel")) panel_shot(file);
+    if (!strcmp(what, "panelsize")) { panel_size((int)a, (int)b); step_due = now_s() + .8; }
     if (!strcmp(what, "quit")) running = false;
   }
   return step_at < steps ? step_due : 0;
@@ -358,17 +383,17 @@ int main(int argc, char **argv) {
   while (running) {
     double now = now_s(), next = now + 1, w;
     #define WAKE(f) if ((w = f) > 0 && w < next) next = w
-    WAKE(app_wake()); WAKE(data_wake()); WAKE(map_wake()); WAKE(roof_wake()); WAKE(aircraft_wake()); WAKE(video_wake()); WAKE(steps_do());
+    WAKE(app_wake()); WAKE(edit_wake()); WAKE(data_wake()); WAKE(map_wake()); WAKE(roof_wake()); WAKE(aircraft_wake()); WAKE(video_wake()); WAKE(panel_window_wake()); WAKE(steps_do());
     if (*tip_text && tip_at) WAKE(tip_at);
     if (dirties) WAKE(fmax(now, drawn_at + 1. / 62));   // not more pictures than a screen shows
     SDL_Event e;
     int ms = (int)ceil(clampd(next - now, 0, 1) * 1000);
     if (ms ? SDL_WaitEventTimeout(&e, ms) : SDL_PollEvent(&e)) { int many = 0; do event(&e); while (running && ++many < 500 && SDL_PollEvent(&e)); }
-    app_timers(); data_timers(); map_idle(); aircraft_tick(); video_tick(); roof_answer_wait(); side_flush(); vid_flush();
+    app_timers(); edit_timers(); data_timers(); map_idle(); aircraft_tick(); video_tick(); panel_window_tick(); roof_answer_wait(); side_flush(); vid_flush(); edit_flush();
     if (*tip_text && tip_at && now_s() >= tip_at) { tip_at = 0; ui_label(tip_text, tip_x, tip_y); }
     if (dirties && now_s() >= drawn_at + 1. / 62 - .001) { drawn_at = now_s(); frame(); }
   }
-  app_stop(); map_stop();
+  panel_window(false); app_stop(); map_stop();
   SDL_HideWindow(window);
   fflush(stdout);
   _Exit(0);                            // threads may still wait for an answer
