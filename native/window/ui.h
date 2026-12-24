@@ -66,8 +66,10 @@ void draw_home(plutovg_canvas_t *g, Pic *p, double x, double y);
 void draw_triangle(Pic *p, double x, double y, double size, int number);
 void draw_uav(plutovg_canvas_t *g, double k, double turn, double len);
 void draw_target(plutovg_canvas_t *g, double k);
+void draw_wp(plutovg_canvas_t *g, double x, double y);
 
 // ---- what is open (app.c)
+typedef struct { int x, y, w, h; } Place;                 // of a window; w 0: never open
 typedef struct {                       // the page's settings, kept in view.json by the app
   double margin, home_alt;             // home_alt NONE: the ground at home
   int radio; Source src; char alt_mode[8], preset[16];
@@ -75,7 +77,7 @@ typedef struct {                       // the page's settings, kept in view.json
   double hud_x, hud_y, hud_scale, hud_in; bool hud_folded;         // hud_x: from the left, page pixels, -1: where it starts; hud_in: how wide the map was then
   bool have_target; double target_lat, target_lon;
   bool graph, full, side; int open; double size;       // side: the left panel; open: its unfolded sections, a bit each; size: of everything, 0 = as the screen wants it
-  int vx, vy, vw, vh;                  // the video's own window: where it was last, vw 0: never open
+  Place video, panel;                  // the windows of their own: where they were last
 } Settings;
 extern Settings S;
 extern Mission *M; extern Los *L; extern Work *W;          // W: worked out from M and L; NULL before that
@@ -117,6 +119,11 @@ extern Board HUD;
 double hud_height(double scale);       // on the screen, in pixels
 void hud_draw(void);                   // what changed of it
 void hud_again(void);                  // all of it: size, style, colours
+void panel_window(bool open);          // the flight panel once more, in its own window
+bool panel_window_open(void); bool panel_window_seen(void);
+bool panel_window_event(const SDL_Event *e);               // true: it was for that window
+void panel_window_tick(void); double panel_window_wake(void);
+void panel_shot(const char *file); void panel_size(int w, int h);        // tests
 void camera(Page *d, double x, double y, double size, u32 c);     // the picture of the video button
 const char *hud_message(char *buf, size_t n, bool *replay);
 
@@ -133,6 +140,17 @@ void video_draw_panel(Pic *to, Box where);
 void video_tick(void);
 double video_wake(void);
 void video_shot(const char *file);
+
+void video_main_window(int event);     // the main window is minimised, or back
+
+// ---- a second window (own.c)
+typedef struct { SDL_Window *w; Place *at; bool hidden, again; } Own;     // w NULL: not open; again: its picture is another one
+bool own_open(Own *o, const char *title, int w, int h, u32 flags, int least_w, int least_h);
+void own_close(Own *o);
+bool own_seen(const Own *o); bool own_whole(const Own *o); void own_full(Own *o, bool yes);     // whole: as big as the screen
+bool own_event(Own *o, const SDL_Event *e);
+void own_show(Own *o, Pic *p, int x, int y, Box part);
+void own_shot(const Own *o, const char *file);
 
 #define SHOWN (M && W && W->M == M && W->plan)             // a mission with its numbers is on the screen
 double on_route(void);                 // how far along the route the UAV is, NONE
@@ -166,10 +184,11 @@ extern Board TIP;
 void tip_put(int x, int y);            // beside the mouse, all of it on the screen
 
 // ---- actions: what a zone, a key or a menu does (app.c)
-enum { A_NONE, A_BROWSER, A_THEME, A_AIRCRAFT, A_STREETS, A_ZOOM, A_FOLD_LIST, A_PEAK, A_SEL, A_PREV, A_NEXT, A_AUTO, A_TARGET_HERE, A_TARGET_OFF, A_FOLD_CARD,
+enum { A_NONE, A_THEME, A_AIRCRAFT, A_STREETS, A_ZOOM, A_FOLD_LIST, A_PEAK, A_SEL, A_PREV, A_NEXT, A_AUTO, A_TARGET_HERE, A_TARGET_OFF, A_FOLD_CARD,
   A_HUD_FOLD, A_HUD_MOVE, A_HUD_SIZE_X, A_HUD_SIZE_Y, A_HUD_SIZE, A_VIDEO, A_VIDEO_WINDOW, A_PLAY, A_SPEED, A_SEEK, A_ADSB_FIT, A_ADSB_GLIDE,
   A_OPEN, A_SAVED, A_SEGMENT, A_CALC, A_DEMO, A_SOURCE, A_RECORDING, A_HOME_PICK, A_HOME_RESET, A_FOLLOW, A_LOS, A_SCOPE,
   A_COORDS, A_COMPARE, A_GRAPH, A_SIZE, A_FULL, A_TARGET_AT, A_HOME_AT, A_COPY, A_FIT, A_CENTRE,
+  A_ADD_AT, A_NEW_AT, A_SAVE, A_WP_STEP, A_WP_FOLD, A_WP_DEL, A_WP_INS, A_WP_GO,
   A_SIDE, A_SECTION, A_LAYERS, A_LAYER, A_OPTION, A_FIELD, A_SELECT, A_SPIN, A_SIDE_SCROLL, A_YES, A_NO, A_CLEAR, A_PRESET, A_MWP, A_PANEL_WINDOW, A_SHOW_AREAS, A_CFG_SAVE, A_CFG_LOAD,
   A_DATA_FIRST, A_IMPORT = A_DATA_FIRST, A_BLD_REMOVE, A_BLD_ROW, A_BLD_UP, A_BLD_DOWN, A_BLD_DROP, A_BLD_GO, A_BLD_CANCEL,
   A_AREA_ROW, A_AREA_OUTLINES, A_AREA_FIT, A_AREA_DROP, A_PART_ROW, A_PART_GO, A_PART_FIT, A_PART_DROP, A_AREA_MISSION, A_AREA_DRAW, A_AREA_GO, A_AREA_CANCEL, A_AREA_STOP, A_DATA_LAST = A_AREA_STOP,
@@ -203,10 +222,22 @@ void app_open_file(const char *path);
 void app_stop(void);                   // what is open is kept for the next start
 void app_new_home(double lat, double lon);
 void choose_file(int what);            // the system's window for it: 0 a mission, 1 building data
+void choose_save(void);                // and for the place of Save mission
 void settings_changed(bool numbers);   // numbers: the results depend on it
 bool calc_offered(void);
 const char *home_says(char *b, size_t n);
 bool area_here(double lat, double lon); // inside a downloaded area
+// the open mission's text, for edit.c
+extern int DOC;                        // another number for every mission that is opened
+const char *doc_text(void); int doc_no(void);
+void doc_edited(const char *text);     // the file after an edit
+bool doc_stop(void);                   // the check that runs does not count any more; false: there was none
+void doc_begin(void);                  // nothing is open
+void doc_unroute(void);                // its route goes from the map, the mission stays open
+void doc_check(void);                  // the route again, after an edit
+bool doc_home(double *lat, double *lon);     // home, when it was chosen or the UAV armed there
+void doc_saved(const char *path, bool all);   // all: nothing was changed since
+void say_now(u32 col, const char *format, ...);    // in the box at the top, until there is a new result
 extern bool PICKING;                   // the next click on the map sets home
 
 // ---- what lies on the map and round it (ui.c)
@@ -240,6 +271,7 @@ typedef struct { Board *b; Page d; bool dry; double x, w, y, bx, tall, gap; int 
 #define CFG_ROWS 17
 #define OPTIONS 400                    // the most choices of one field
 enum { F_NONE, F_CFG, F_HOME, F_MARGIN, F_RECHECK, F_USB, F_UDP, F_MWP, F_MISSION, F_SAVED, F_HEIGHTS, F_BUILDINGS, F_RADIO, F_PRESET, F_FROM, F_RULE, F_SHOWS, F_SIZE,
+  F_WP, F_WP_ALT = F_WP, F_WP_SPEED, F_WP_TYPE, F_WP_HOLD,     // the box of a waypoint (edit.c)
   F_DATA, F_BLD_HEIGHT = F_DATA, F_BLD_FLOORS, F_BLD_MODE, F_BLD_NAME, F_AREA_NAME, F_PERFLOOR, F_VID };       // what can be typed or chosen; F_VID + i: vidset.c
 extern int FOCUS; extern Text CFG;
 void text_set(Text *t, const char *s);
@@ -248,6 +280,8 @@ void form_drag(int x, int y);
 void form_text(const char *s);
 bool form_key(int key, int mod);
 void form_spin(int id, int by);
+void form_put(int id, const char *v);  // another value in a field, also while it is typed in
+void forms_again(void);
 void form_leave(void);
 Form form_on(Board *b, double w, double h, double tall, double gap);
 void form_words(Form *f, double x, u32 c, const char *s);
@@ -306,6 +340,36 @@ bool areas_shown(void); bool areas_unused(void);
 extern bool BOXING;                    // a box is drawn with the mouse
 void box_drawn(double lat1, double lon1, double lat2, double lon2, bool done);
 void box_cancel(void);
+
+// ---- making and changing missions (edit.c)
+extern Board WPPOP;                    // the box of a waypoint
+extern bool UNSAVED;                   // the open mission was changed and not saved since
+const Wp *edit_list(int *n);           // the waypoints as they are now, in the file's order
+bool edit_on(void);                    // changed, and the check of the new route is not in yet
+bool edit_new(void);                   // started on the map
+bool edit_open(void);                  // there is a mission on the map
+bool edit_too_short(void);             // one waypoint: no route yet
+int edit_rev(void);                    // another number after every edit
+int edit_dragged(void);                // the waypoint on the way, -1
+double edit_ground(void);              // the ground at home of a mission not checked yet, NONE
+void edit_opened(void); void edit_checked(void); void edit_refresh(void);
+bool edit_waits(void);
+void edit_finish(void (*then)(int), int arg, const char *again);
+void edit_add_here(double lat, double lon);
+void edit_save(const char *path); void edit_save_to(const char *path);
+void edit_act(int what, int arg);
+int edit_wp_at(int x, int y); const char *edit_wp_name(int i, char *b, size_t n);
+void edit_click(int i); void edit_close(void);
+void edit_drag(int i, double x, double y); void edit_drop(void); void edit_drag_off(void);
+void edit_draw(Box c); void edit_moved(void); void edit_again(void); void edit_flush(void);
+double edit_wake(void); void edit_timers(void);
+bool edit_wheel(int x, int y, double by);
+int edit_select_of(const char **name, int *n); void edit_select_done(int k);
+double edit_range(int id, double *lo, double *hi, double *step);
+void edit_says(int id, char *b, size_t n); void edit_typed(int id, const char *s, bool done);
+// what it needs of the next-waypoint card (card.c)
+void card_renumbered(void); void card_shift(int by, int at, int n); void card_hold(int i, double lat, double lon);
+const Wp *wp_live(int i);              // waypoint i of the route where it is now
 
 // ---- the video receiver's settings (vidset.c)
 extern Board VIDPOP;

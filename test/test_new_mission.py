@@ -19,7 +19,7 @@ def new(**kw):
 class NewMission(unittest.TestCase):
     def test_one_waypoint_then_more(self):
         r = new()
-        self.assertEqual(r["wps"], [{"lat": -34.6, "lon": -58.45, "alt": 100, "p3": 0}])
+        self.assertEqual(r["wps"], [{"lat": -34.6, "lon": -58.45, "alt": 100, "p3": 0, "action": "WAYPOINT", "p1": 0, "p2": 0}])
         m = mio.parse(r["mission"])
         self.assertEqual([i["flag"] for i in mio.items(m)], [mio.FLAG_LAST])
         self.assertEqual(mio.check(m), [])
@@ -51,6 +51,18 @@ class NewMission(unittest.TestCase):
         self.assertEqual([i["flag"] for i in mio.items(mio.parse(one["mission"]))], [mio.FLAG_LAST])
         with self.assertRaises(mio.MissionError):    # the last one: the page closes the mission instead
             mission_edit.edit({"op": "delete", "mission": one["mission"], "index": 0, "to_one": True})
+
+
+class Read(unittest.TestCase):
+    def test_nothing_changes(self):
+        """The standalone window asks for the waypoints of a mission it opens: the text stays, to the letter."""
+        text = """<mission><missionitem no="1" action="WAYPOINT" lat="-34.61" lon="-58.45" alt="60" parameter1="750" parameter2="0" parameter3="0" flag="0"/>
+ <missionitem no="2" action="POSHOLD_TIME" lat="-34.62" lon="-58.45" alt="70" parameter1="30" parameter2="0" parameter3="1" flag="0"/><missionitem no="3" action="RTH" flag="165"/></mission>"""
+        r = mission_edit.edit({"op": "read", "mission": text})
+        self.assertEqual(r["mission"], text)
+        self.assertEqual([(w["action"], w["p1"], w["p2"], w["alt"]) for w in r["wps"]], [("WAYPOINT", 750, 0, 60), ("POSHOLD_TIME", 30, 0, 70)])
+        same = mission_edit.edit({"op": "alt", "mission": text, "index": 0, "alt": 60})["wps"]
+        self.assertEqual(same, r["wps"])   # every other edit answers with the same
 
 
 class GroundHere(unittest.TestCase):

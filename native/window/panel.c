@@ -4,6 +4,7 @@
 #define VS_FULL 10.                    // the vertical speed bar is full at this many m/s
 #define WIDTH 300.
 Board HUD;
+static Board PANEL;                    // the same panel in its own window
 
 typedef plutovg_canvas_t G;
 static void mv(G *g, double x, double y) { plutovg_canvas_move_to(g, (float)x, (float)y); }
@@ -156,7 +157,18 @@ static void horizon(Pic *p) {   // the round one ([horizon] panel_style = classi
 static double msg_h(void) { char b[200]; bool r; return hud_message(b, sizeof b, &r) ? 26 : 0; }
 #define HEAD_H 34.                     // its box, and the gap under it
 static double body_h(void) { return C.classic ? 73 + 272 + 74 + 95 + 63 : 73 + 261 + 31 + 95 + 63; }
-double hud_height(double s) { return K * (S.hud_folded ? HEAD_H + 4 + msg_h() * s : HEAD_H + 4 + (msg_h() + body_h() + 4) * s); }
+typedef struct { char key[400]; double y, h; } Part;           // y, h: page pixels at scale 1, under the top bar
+enum { P_HEAD, P_MSG, P_LINK, P_DISPLAY, P_STRIP, P_NAV, P_BATT, PARTS };
+typedef struct {                       // the panel is shown on the map and in its own window: each has its size and what is drawn of it
+  Board *b; Part part[PARTS]; Pic *display; char said[200]; Box fresh;
+  bool all, was_folded, was_classic; double scale, was_msg;    // all: every part again; fresh: what is new in it (its own window)
+} Face;
+static Face on_map = {.b = &HUD, .all = true}, in_window = {.b = &PANEL, .all = true};
+static Face *F = &on_map;              // the one that is drawn now
+void hud_again(void) { on_map.all = in_window.all = true; }
+static bool folded(const Face *f) { return f == &on_map && S.hud_folded; }
+static double tall(const Face *f, double s) { return K * (folded(f) ? HEAD_H + 4 + msg_h() * s : HEAD_H + 4 + (msg_h() + body_h() + 4) * s); }
+double hud_height(double s) { return tall(&on_map, s); }
 const char *hud_message(char *b, size_t n, bool *replay) {
   const char *from = !strcmp(U.source, "replay") ? "recording" : !strcmp(U.source, "usb") ? "radio (USB)" : !strcmp(U.source, "udp") ? "radio (WiFi)" : !strcmp(U.source, "demo") ? "simulator" : "radio";
   *replay = false;
@@ -187,24 +199,20 @@ static const char *thousands(char *b, size_t n, double v, int d) {   // 1,234.5
   return b;
 }
 static double max_cells = 1;
-typedef struct { char key[400]; double y, h; } Part;           // y, h: page pixels at scale 1, under the top bar
-enum { P_HEAD, P_MSG, P_LINK, P_DISPLAY, P_STRIP, P_NAV, P_BATT, PARTS };
-static Part part[PARTS];
-static bool all_again = true; static double drawn_scale;
-void hud_again(void) { all_again = true; }
 
 static Box part_box(int i, double s) {   // in the panel's picture
-  double top = i == P_HEAD ? 0 : HEAD_H * K + part[i].y * s * K, foot = i == P_HEAD ? HEAD_H * K : HEAD_H * K + (part[i].y + part[i].h) * s * K;
+  double top = i == P_HEAD ? 0 : HEAD_H * K + F->part[i].y * s * K, foot = i == P_HEAD ? HEAD_H * K : HEAD_H * K + (F->part[i].y + F->part[i].h) * s * K;
   int y = (int)floor(top + .5);
-  return box(0, y, HUD.t.p->w, (int)floor(foot + .5) - y);
+  return box(0, y, F->b->t.p->w, (int)floor(foot + .5) - y);
 }
 static bool changed(int i, const char *key) {   // draw this part again? Its place is empty then
-  if (!all_again && !strcmp(part[i].key, key)) return false;
-  snprintf(part[i].key, sizeof part[i].key, "%s", key);
+  if (!F->all && !strcmp(F->part[i].key, key)) return false;
+  snprintf(F->part[i].key, sizeof F->part[i].key, "%s", key);
   return true;
 }
 static void done(int i, double s) {
   Box b = part_box(i, s);
+  if (F == &in_window) { F->fresh = empty(F->fresh) ? b : both(F->fresh, b); return; }
   b.x += (int)HUD.t.x; b.y += (int)HUD.t.y;
   stain(cut(b, HUD.t.was));
 }
@@ -221,12 +229,12 @@ static void corners(Pic *p, Box b, int r, u32 c) {   // round corners for a pict
     }
   }
 }
-static void clear_part(int i, double s, const Look *l) { Box b = part_box(i, s); b.x = (int)(K * s); b.w -= 2 * b.x; pic_clear(HUD.t.p, &b, 0xff000000 | l->back); }
+static void clear_part(int i, double s, const Look *l) { Box b = part_box(i, s); b.x = (int)(K * s); b.w -= 2 * b.x; pic_clear(F->b->t.p, &b, 0xff000000 | l->back); }
 static void link_half(Page *d, const Look *l, bool up, double x, double w) {
   double lq = up ? U.lq_up : U.lq_down, rssi = up ? U.rssi_up : U.rssi_down, snr = up ? U.snr_up : U.snr_down;
   bool fresh = known(lq) && age_of(U.link_at) < 5;
   char a[40] = "—", b[24] = "—", t[120] = "";
-  double y = part[P_LINK].y;
+  double y = F->part[P_LINK].y;
   ptext(d, SANS, 12, x, y + 17, l->label, LEFT, up ? "Uplink" : "Downlink");
   if (!C.classic) {
     if (fresh && known(rssi)) snprintf(a, sizeof a, "%.0f", rssi);
@@ -256,33 +264,32 @@ void camera(Page *d, double x, double y, double size, u32 c) {   // the video bu
   plutovg_canvas_restore(g);
 }
 static void head_button(Page *d, const Look *l, double x, double w, int a, const char *label, bool on, const char *tip) {
-  pround(d, x, 8, w, 22, 4, on ? 0xe67e00 : hot(&HUD, a, 0) ? (LIGHT ? 0xe0e0e0 : 0x505050) : LIGHT ? 0xf2f2f2 : 0x3a3a3a, 1, on ? 0xffa000 : l->edge, 1);
+  pround(d, x, 8, w, 22, 4, on ? 0xe67e00 : hot(F->b, a, 0) ? (LIGHT ? 0xe0e0e0 : 0x505050) : LIGHT ? 0xf2f2f2 : 0x3a3a3a, 1, on ? 0xffa000 : l->edge, 1);
   if (a == A_VIDEO || a == A_VIDEO_WINDOW) camera(d, x + (a == A_VIDEO ? 5 : 3), 12, 14, on ? 0xffffff : LIGHT ? 0x333333 : 0xffffff);
   if (a == A_VIDEO_WINDOW) ptext(d, SANS, 11, x + 24, 23, on ? 0xffffff : LIGHT ? 0x333333 : 0xffffff, MIDDLE, "↗");
   if (label) ptext(d, SANS, 14, x + w / 2, 24, LIGHT ? 0x333333 : 0xffffff, MIDDLE, label);
-  board_zone(&HUD, x, 8, w, 22, a, 0, tip);
+  board_zone(F->b, x, 8, w, 22, a, 0, tip);
 }
-void hud_draw(void) {
+static void draw(double s) {           // what changed of F, at this scale
   static const char *notes[][2] = {{"!ERR", "can't arm"}, {"WAIT", "waiting for GPS"}, {"OK", "ready to arm"}};
-  double s = S.hud_scale;
   Look l = look();
   char key[400], t[120], b[40];
   bool replay;
   const char *msg = hud_message(t, sizeof t, &replay);
-  int w = (int)ceil(WIDTH * s * K), h = (int)ceil(hud_height(s));
-  static bool was_folded, was_classic; static double was_msg = -1;
-  if (pic_fit(&HUD.t.p, w, h) || s != drawn_scale || was_folded != S.hud_folded || was_classic != C.classic || was_msg != msg_h()) { all_again = true; drawn_scale = s; was_folded = S.hud_folded; was_classic = C.classic; was_msg = msg_h(); }
-  Pic *p = HUD.t.p;
+  int w = (int)ceil(WIDTH * s * K), h = (int)ceil(tall(F, s));
+  bool small = folded(F);
+  if (pic_fit(&F->b->t.p, w, h) || s != F->scale || F->was_folded != small || F->was_classic != C.classic || F->was_msg != msg_h()) { F->all = true; F->scale = s; F->was_folded = small; F->was_classic = C.classic; F->was_msg = msg_h(); }
+  Pic *p = F->b->t.p;
   Page top = {p, K, 0, 0}, d = {p, K * s, 0, HEAD_H * K};
   double y = 0;
-  part[P_MSG] = (Part){"", y, msg_h()}; y += part[P_MSG].h;
-  #define PLACE(i, hh) do { part[i].y = y; part[i].h = hh; y += hh; } while (0)
+  F->part[P_MSG] = (Part){"", y, msg_h()}; y += F->part[P_MSG].h;
+  #define PLACE(i, hh) do { F->part[i].y = y; F->part[i].h = hh; y += hh; } while (0)
   PLACE(P_LINK, 73); PLACE(P_DISPLAY, C.classic ? 272 : 261); PLACE(P_STRIP, C.classic ? 74 : 31); PLACE(P_NAV, 95); PLACE(P_BATT, 63);
-  if (all_again) {
-    pic_clear(p, NULL, 0);
+  if (F->all) {
+    pic_clear(p, NULL, F == &on_map ? 0 : 0xff000000 | l.back);
     double k = K * s;
     plutovg_canvas_new_path(p->g); plutovg_canvas_round_rect(p->g, 0, 0, (float)p->w, (float)p->h, (float)(8 * k), (float)(8 * k)); ink(p->g, l.back, 1); plutovg_canvas_fill(p->g);
-    if (!S.hud_folded) for (int i = 0; i < 2; i++) { double q = i ? 5.5 : 10; ink(p->g, 0x777777, 1); line(p->g, p->w - q * K - K, p->h - 2 * K, p->w - 2 * K, p->h - q * K - K, 1.6 * K); }   // the corner to pull
+    if (!small && F == &on_map) for (int i = 0; i < 2; i++) { double q = i ? 5.5 : 10; ink(p->g, 0x777777, 1); line(p->g, p->w - q * K - K, p->h - 2 * K, p->w - 2 * K, p->h - q * K - K, 1.6 * K); }   // the corner to pull
   }
   bool stale_ = msg && !replay;
   // the top bar
@@ -292,17 +299,20 @@ void hud_draw(void) {
   if (n && mode[n - 1] == '*') mode[n - 1] = 0;
   const char *why = NULL;
   for (int i = 0; i < 3; i++) if (U.has_armed && !U.armed && !strcmp(mode, notes[i][0])) why = notes[i][1];
-  snprintf(key, sizeof key, "%s|%s|%d%d|%d%d%d|%d|%d", mode, why ? why : "", U.has_armed, U.armed, VIDEO.available, VIDEO.running, VIDEO.window, HUD.hot > 0 ? HUD.zone[HUD.hot - 1].act : 0, S.hud_folded);
+  snprintf(key, sizeof key, "%s|%s|%d%d|%d%d%d|%d|%d%d", mode, why ? why : "", U.has_armed, U.armed, VIDEO.available, VIDEO.running, VIDEO.window, F->b->hot > 0 && F->b->hot <= F->b->zones ? F->b->zone[F->b->hot - 1].act : 0, small, panel_window_open());
   if (changed(P_HEAD, key)) {
-    HUD.zones = 0;
-    double W = p->w / K, x = W - 35;
+    F->b->zones = 0;
+    double W = p->w / K, x = W - 9;
     pround(&top, 4, 4, W - 8, 30, 6, l.box, 1, l.line_, 1);
-    if (!S.hud_folded) {
+    if (!small && F == &on_map) {
       double hh = p->h / K;
-      board_zone(&HUD, W - 6, 34, 6, hh - 50, A_HUD_SIZE_X, 0, "Drag to resize"); board_zone(&HUD, 0, hh - 6, W - 17, 6, A_HUD_SIZE_Y, 0, "Drag to resize"); board_zone(&HUD, W - 17, hh - 17, 17, 17, A_HUD_SIZE, 0, "Drag to resize");
+      board_zone(F->b, W - 6, 34, 6, hh - 50, A_HUD_SIZE_X, 0, "Drag to resize"); board_zone(F->b, 0, hh - 6, W - 17, 6, A_HUD_SIZE_Y, 0, "Drag to resize"); board_zone(F->b, W - 17, hh - 17, 17, 17, A_HUD_SIZE, 0, "Drag to resize");
     }
-    board_zone(&HUD, 0, 0, W, HEAD_H, A_HUD_MOVE, 0, NULL);
-    head_button(&top, &l, x, 24, A_HUD_FOLD, S.hud_folded ? "+" : "–", false, "Fold / unfold");
+    if (F == &on_map) {
+      board_zone(F->b, 0, 0, W, HEAD_H, A_HUD_MOVE, 0, NULL);
+      x -= 26; head_button(&top, &l, x, 24, A_HUD_FOLD, small ? "+" : "–", false, "Fold / unfold");
+      x -= 30; head_button(&top, &l, x, 24, A_PANEL_WINDOW, "↗", panel_window_open(), panel_window_open() ? "Close the flight panel's own window" : "Open in its own window");
+    } else x += 4;
     if (VIDEO.available) {
       x -= 38; head_button(&top, &l, x, 32, A_VIDEO_WINDOW, NULL, VIDEO.window, VIDEO.window ? "Close the video window (the video comes back here)" : "The FPV video in its own window, always on top");
       x -= 30; head_button(&top, &l, x, 24, A_VIDEO, NULL, VIDEO.running, VIDEO.running ? "Stop the video receiver" : "Start the video receiver");
@@ -318,40 +328,39 @@ void hud_draw(void) {
     ptext(&top, MONOB, size, 11, 24, l.ink, LEFT, m);
     done(P_HEAD, s);
   }
-  if (msg && all_again) {
+  if (msg && F->all) {
     pround(&d, 4, 0, 292, 22, 4, replay ? 0x4a2a00 : 0xb71c1c, 1, 0, 0);
     done(P_MSG, s);
   }
-  static char said[200];
-  if (msg && (all_again || strcmp(said, msg))) {
-    snprintf(said, sizeof said, "%s", msg);
+  if (msg && (F->all || strcmp(F->said, msg))) {
+    snprintf(F->said, sizeof F->said, "%s", msg);
     pround(&d, 4, 0, 292, 22, 4, replay ? 0x4a2a00 : 0xb71c1c, 1, 0, 0);
     ptext(&d, SANSB, 13, 150, 16, replay ? 0xffcc80 : 0xffffff, MIDDLE, msg);
     done(P_MSG, s);
   }
-  if (S.hud_folded) { all_again = false; return; }
+  if (small) { F->all = false; return; }
   bool fresh = age_of(U.link_at) < 5;
   snprintf(key, sizeof key, "%d%d|%g|%g|%g|%g|%g|%g|%g", fresh, stale_, U.lq_up, U.lq_down, U.rssi_up, U.rssi_down, U.snr_up, U.snr_down, U.tx_mw);
   if (changed(P_LINK, key)) {
     clear_part(P_LINK, s, &l);
-    pround(&d, 4, part[P_LINK].y, 292, 73, 6, l.box, 1, l.line_, 1);
-    prect(&d, 145, part[P_LINK].y + 5, 1, 63, l.line_, 1);
+    pround(&d, 4, F->part[P_LINK].y, 292, 73, 6, l.box, 1, l.line_, 1);
+    prect(&d, 145, F->part[P_LINK].y + 5, 1, 63, l.line_, 1);
     link_half(&d, &l, true, 13, 124); link_half(&d, &l, false, 154, 133);
     done(P_LINK, s);
   }
   double kmh = known(U.speed) ? U.speed * 3.6 : NONE, tgt = target_alt();
   bool video = video_in_panel();
   {
-    double q = part[P_DISPLAY].y;
+    double q = F->part[P_DISPLAY].y;
     snprintf(key, sizeof key, "%d%d|%.1f|%.1f|%.1f|%.1f|%.2f|%.1f", video, stale_, U.pitch, U.roll, kmh, U.alt, U.vario, tgt);
     bool redraw = changed(P_DISPLAY, key), round_ = C.classic && !video;
     Box at = round_ ? box((int)lround(d.x + 21 * d.k), (int)lround(d.y + (q + 7) * d.k), (int)lround(258 * d.k), (int)lround(258 * d.k))
                     : box((int)lround(d.x + 8 * d.k), (int)lround(d.y + (q + 4) * d.k), (int)lround(284 * d.k), (int)lround((C.classic ? 264 : 252.9) * d.k));
     if (redraw || video) {
-      static Pic *disp;
-      pic_fit(&disp, at.w, at.h);
+      pic_fit(&F->display, at.w, at.h);
+      Pic *disp = F->display;
       pic_clear(disp, NULL, 0);
-      if (redraw) { clear_part(P_DISPLAY, s, &l); pround(&d, 4, q, 292, part[P_DISPLAY].h, 6, l.box, 1, l.line_, 1); }
+      if (redraw) { clear_part(P_DISPLAY, s, &l); pround(&d, 4, q, 292, F->part[P_DISPLAY].h, 6, l.box, 1, l.line_, 1); }
       if (video) { video_draw_panel(p, at); overlay(disp, kmh, U.alt, U.vario); }
       else if (C.classic) horizon(disp);
       else pfd(disp, kmh, U.alt, U.vario, tgt);
@@ -370,7 +379,7 @@ void hud_draw(void) {
   u32 vc = known(U.vario) && U.vario > .3 ? 0x4caf50 : known(U.vario) && U.vario < -.3 ? 0xe53935 : 0;
   snprintf(key, sizeof key, "%d|%s|%.0f|%.0f|%d", stale_, vs, C.classic ? kmh : 0, C.classic ? U.alt : 0, video);
   if (changed(P_STRIP, key)) {
-    double q = part[P_STRIP].y;
+    double q = F->part[P_STRIP].y;
     clear_part(P_STRIP, s, &l);
     if (!C.classic) {
       ptext(&d, SANS, 11, 8, q + 11, l.label, LEFT, "GS km/h"); ptext(&d, SANS, 11, 195.5, q + 11, l.label, LEFT, "ALT m ASL");
@@ -394,7 +403,7 @@ void hud_draw(void) {
   }
   snprintf(key, sizeof key, "%d|%.0f|%.0f|%.0f|%.6f|%.6f|%.0f|%d", stale_, U.heading, range, brg, U.lat, U.lon, U.sats, U.fix >= 3);
   if (changed(P_NAV, key)) {
-    double q = part[P_NAV].y;
+    double q = F->part[P_NAV].y;
     clear_part(P_NAV, s, &l);
     pround(&d, 4, q, 292, 95, 6, l.box, 1, l.line_, 1);
     ptext(&d, SANS, 12, 13, q + 26, l.label, LEFT, "Heading");
@@ -411,7 +420,7 @@ void hud_draw(void) {
   if (known(U.volt)) max_cells = fmax(max_cells, ceil(U.volt / 4.35));
   snprintf(key, sizeof key, "%d|%.2f|%.1f|%.0f|%d|%d|%g|%g", stale_, U.volt, U.amp, U.mah, C.series, C.parallel, C.mohm, max_cells);
   if (changed(P_BATT, key)) {
-    double q = part[P_BATT].y, cells = C.series ? C.series : max_cells;
+    double q = F->part[P_BATT].y, cells = C.series ? C.series : max_cells;
     clear_part(P_BATT, s, &l);
     if (!known(U.volt) || U.volt < 1) { pround(&d, 4, q, 292, 63, 6, l.box, 1, 0, 0); ptext(&d, MONO, 32, 150, q + 32, l.ink, MIDDLE, "—"); }
     else {
@@ -430,5 +439,96 @@ void hud_draw(void) {
     }
     done(P_BATT, s);
   }
-  all_again = false;
+  F->all = false;
+}
+
+// ---- the panel in its own window, for a second screen (the page's: static/panel.html). The panel fits the window, and the
+// window takes the panel's shape once the mouse lets go
+static Own own = {.at = &S.panel};
+static struct { int w, h; double scale; } shaped; static double shape_at, ours; static bool folded_it;
+bool panel_window_open(void) { return own.w != NULL; }
+bool panel_window_seen(void) { return own_seen(&own); }
+#define LEAST .6
+#define MOST 4.
+static double fits(double w, double h) { return clampd(fmin(w / (WIDTH * K), (h / K - HEAD_H - 4) / (msg_h() + body_h() + 4)), LEAST, MOST); }
+static void window_draw(void) {
+  SDL_Surface *to = SDL_GetWindowSurface(own.w);
+  if (!to || to->w < 1 || to->h < 1) return;
+  F = &in_window;
+  if (own.again) F->all = true;
+  bool whole = F->all;
+  F->fresh = box(0, 0, 0, 0);
+  draw(fits(to->w, to->h));
+  F = &on_map;
+  Pic *p = PANEL.t.p;
+  int x = maxi(0, (to->w - p->w) / 2);
+  if (whole || in_window.fresh.w > p->w) {
+    u32 c = look().back;
+    SDL_FillRect(to, NULL, SDL_MapRGB(to->format, c >> 16, c >> 8 & 255, c & 255));
+    own_show(&own, p, x, 0, box(0, 0, p->w, p->h));
+    SDL_UpdateWindowSurface(own.w);
+  } else own_show(&own, p, x, 0, in_window.fresh);
+  PANEL.t.x = x; PANEL.t.y = 0; PANEL.t.on = true;
+  own.again = false;
+  static char title[240], now[240];
+  char m[200]; bool replay;
+  const char *says = hud_message(m, sizeof m, &replay);
+  snprintf(now, sizeof now, "UAV telemetry%s%s", says ? ": " : "", says ? says : "");
+  if (strcmp(now, title) || whole) { SDL_SetWindowTitle(own.w, now); memcpy(title, now, sizeof title); }
+}
+static void shape(void) {
+  shape_at = 0;
+  if (own_whole(&own) || own.hidden) return;
+  SDL_Rect r; int w, h, x, y, top = 0;
+  SDL_GetWindowSize(own.w, &w, &h); SDL_GetWindowPosition(own.w, &x, &y); SDL_GetWindowBordersSize(own.w, &top, NULL, NULL, NULL);
+  double s = fits(w, h);
+  if (shaped.w) { double a = (double)w / shaped.w - 1, b = (double)h / shaped.h - 1; s = shaped.scale * (1 + (a * b > 0 ? (fabs(a) > fabs(b) ? a : b) : a + b)); }
+  bool room = !SDL_GetDisplayUsableBounds(maxi(0, SDL_GetWindowDisplayIndex(own.w)), &r);
+  if (room) s = fmin(s, fits(r.w, r.h - top));
+  s = clampd(s, LEAST, MOST);
+  shaped.scale = s; shaped.w = (int)ceil(WIDTH * s * K); shaped.h = (int)ceil(tall(&in_window, s));
+  if (abs(w - shaped.w) < 2 && abs(h - shaped.h) < 2) return;
+  ours = now_s() + .4;
+  if (room && y + shaped.h > r.y + r.h) SDL_SetWindowPosition(own.w, x, maxi(r.y + top, r.y + r.h - shaped.h));
+  SDL_SetWindowSize(own.w, shaped.w, shaped.h);
+}
+void panel_window(bool open) {
+  if (open == panel_window_open()) return;
+  if (open) {
+    double s = clampd(S.hud_scale, LEAST, MOST);
+    if (!own_open(&own, "UAV telemetry", (int)ceil(WIDTH * s * K), (int)ceil(tall(&in_window, s)), 0, (int)(WIDTH * LEAST * K), (int)tall(&in_window, LEAST))) return;
+    shaped.w = 0; shape_at = now_s() + .05; PANEL.hot = -1;
+  } else own_close(&own);
+  bool fold = open ? !S.hud_folded : folded_it && S.hud_folded;     // the one on the map makes room, as the page's
+  folded_it = open && fold;
+  if (fold) act(A_HUD_FOLD, 0);
+  hud_draw();
+}
+bool panel_window_event(const SDL_Event *e) {
+  if (!own_event(&own, e)) return false;
+  int was = PANEL.hot;
+  if (e->type == SDL_WINDOWEVENT) {
+    int w = e->window.event;
+    if (w == SDL_WINDOWEVENT_CLOSE) { panel_window(false); return true; }
+    if (w == SDL_WINDOWEVENT_LEAVE) PANEL.hot = -1;
+    if (w == SDL_WINDOWEVENT_SIZE_CHANGED && now_s() > ours) shape_at = now_s() + .25;
+  }
+  if (e->type == SDL_MOUSEMOTION) PANEL.hot = board_hit(&PANEL, e->motion.x, e->motion.y);
+  if (e->type == SDL_MOUSEBUTTONDOWN && e->button.button == SDL_BUTTON_LEFT) { const Zone *z = board_zone_at(&PANEL, e->button.x, e->button.y); if (z) act(z->act, z->arg); }
+  if (own.w && PANEL.hot != was) hud_draw();
+  return true;
+}
+void panel_window_tick(void) {
+  if (!own.w) return;
+  if (shape_at && now_s() >= shape_at) { if (SDL_GetGlobalMouseState(NULL, NULL) & SDL_BUTTON_LMASK) shape_at = now_s() + .1; else shape(); }
+  if (own.again && !own.hidden) window_draw();
+}
+double panel_window_wake(void) { return !own.w ? 0 : own.again && !own.hidden ? now_s() : shape_at; }
+void panel_shot(const char *file) { if (own.w) { window_draw(); own_shot(&own, file); } }
+void panel_size(int w, int h) { if (own.w) SDL_SetWindowSize(own.w, w, h); }
+
+void hud_draw(void) {
+  F = &on_map;
+  draw(S.hud_scale);
+  if (own_seen(&own)) window_draw();
 }

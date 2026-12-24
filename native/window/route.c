@@ -266,6 +266,35 @@ static void ruined(plutovg_canvas_t *g, const Work *w, int c, double z, double o
     ink(g, PEAK, .15); plutovg_canvas_fill_preserve(g); ink(g, PEAK, 1); plutovg_canvas_set_line_width(g, (float)(2 * K)); plutovg_canvas_stroke(g);
   }
 }
+void draw_wp(plutovg_canvas_t *g, double x, double y) {
+  plutovg_canvas_new_path(g); plutovg_canvas_circle(g, (float)x, (float)y, (float)(6 * K)); ink(g, 0xffffff, 1); plutovg_canvas_fill_preserve(g);
+  ink(g, 0, 1); plutovg_canvas_set_line_width(g, (float)(2 * K)); plutovg_canvas_stroke(g);
+}
+static void thin_route(plutovg_canvas_t *g, const Wp *wp, int n, double z, double ox, double oy, double wide, u32 c, double alpha) {   // a route that is not checked yet
+  float x, y;
+  if (n < 2) return;
+  plutovg_canvas_new_path(g);
+  for (int i = 0; i < n; i++) { put(wp[i].lat, wp[i].lon, z, ox, oy, &x, &y); if (i) plutovg_canvas_line_to(g, x, y); else plutovg_canvas_move_to(g, x, y); }
+  ink(g, c, alpha); plutovg_canvas_set_line_width(g, (float)(wide * K)); plutovg_canvas_stroke(g);
+}
+static void home_mark(Pic *p, double lat, double lon, double z, double ox, double oy, Box b) {   // text() does not know the clip: drawn apart, whole
+  float x, y; put(lat, lon, z, ox, oy, &x, &y);
+  if (!near_box(b, x, y, 16 * K)) return;
+  Pic *own = pic_new((int)(32 * K), (int)(32 * K)); draw_home(own->g, own, floor(x) - floor(x - 16 * K), floor(y) - floor(y - 16 * K)); blit(p, (int)floor(x - 16 * K), (int)floor(y - 16 * K), own, NULL, b, 256); pic_free(own);
+}
+static void waypoints(plutovg_canvas_t *g, double z, double ox, double oy, Box b) {
+  int n; const Wp *wp = edit_list(&n); float x, y;
+  for (int i = 0; i < n; i++) {
+    put(wp[i].lat, wp[i].lon, z, ox, oy, &x, &y);
+    if (i == edit_dragged() || !near_box(b, x, y, 20 * K)) continue;
+    x = floorf(x + .5f); y = floorf(y + .5f);
+    if (wp[i].act == 3) {              // loiter: a ring of dashes
+      float d[2] = {(float)(4 * K), (float)(4 * K)};
+      plutovg_canvas_new_path(g); plutovg_canvas_circle(g, x, y, (float)(16 * K)); ink(g, TEAL, 1); plutovg_canvas_set_line_width(g, (float)(1.5 * K)); plutovg_canvas_set_dash_array(g, d, 2); plutovg_canvas_stroke(g); plutovg_canvas_set_dash_array(g, NULL, 0);
+    }
+    draw_wp(g, x, y);
+  }
+}
 void route_draw(Pic *p, double ox, double oy, double z, Box b) {
   plutovg_canvas_t *g = p->g;
   const Work *w = W;
@@ -276,7 +305,7 @@ void route_draw(Pic *p, double ox, double oy, double z, Box b) {
     const Mission *m = w->M;
     if (legs_of != w->seq) { legs_of = w->seq; legs_make(w); }
     if (zoomed != z) legs_zoom(z);
-    route_line(g, ox, oy, b, 1);
+    route_line(g, ox, oy, b, edit_on() ? .3 : 1);
     for (int i = 0; i < w->peaks; i++) if (w->peak[i].rings) {
       put(w->peak[i].lat, w->peak[i].lon, z, ox, oy, &x, &y);
       if (near_box(b, x, y, 60 / (156543.034 * cos(w->peak[i].lat * PI / 180) / exp2(z)) + 10)) outline(g, w->peak + i, z, ox, oy, 2, .2, T.peak);
@@ -289,16 +318,16 @@ void route_draw(Pic *p, double ox, double oy, double z, Box b) {
       put(w->peak[i].lat, w->peak[i].lon, z, ox, oy, &x, &y);
       if (MARKS(x, y, 14 * K)) { own = pic_new((int)(28 * K), (int)(28 * K)); draw_triangle(own, floor(x) - floor(x - 14 * K), floor(y) - floor(y - 14 * K), 22 * K, i + 1); blit(p, (int)floor(x - 14 * K), (int)floor(y - 14 * K), own, NULL, b, 256); pic_free(own); own = NULL; }
     }
-    put(m->home_lat, m->home_lon, z, ox, oy, &x, &y);
-    if (MARKS(x, y, 16 * K)) { own = pic_new((int)(32 * K), (int)(32 * K)); draw_home(own->g, own, floor(x) - floor(x - 16 * K), floor(y) - floor(y - 16 * K)); blit(p, (int)floor(x - 16 * K), (int)floor(y - 16 * K), own, NULL, b, 256); pic_free(own); own = NULL; }
-    const Wp *wp = m->edit ? m->edit : m->wp;
-    for (int i = 0; i < (m->edit ? m->edits : m->wps); i++) {
-      put(wp[i].lat, wp[i].lon, z, ox, oy, &x, &y);
-      if (!near_box(b, x, y, 20 * K)) continue;
-      x = floorf(x + .5f); y = floorf(y + .5f);
-      plutovg_canvas_new_path(g); plutovg_canvas_circle(g, x, y, (float)(6 * K)); ink(g, 0xffffff, 1); plutovg_canvas_fill_preserve(g);
-      ink(g, 0, 1); plutovg_canvas_set_line_width(g, (float)(2 * K)); plutovg_canvas_stroke(g);
-    }
+    if (edit_on()) { int n; const Wp *wp = edit_list(&n); thin_route(g, wp, n, z, ox, oy, 1, 0xffffff, .9); }   // the old route pale, the new one thin
+    home_mark(p, m->home_lat, m->home_lon, z, ox, oy, b);
+    waypoints(g, z, ox, oy, b);
+  } else if (!w) {                     // a mission started on the map, until its first check is in; a home that was set
+    int n; const Wp *wp = edit_list(&n); double la, lo; bool home = doc_home(&la, &lo);
+    if (edit_new() && n) {
+      thin_route(g, wp, n, z, ox, oy, 4, 0, .6); thin_route(g, wp, n, z, ox, oy, 1, 0xffffff, .9);
+      if (!home) { la = wp[0].lat; lo = wp[0].lon; }
+      home_mark(p, la, lo, z, ox, oy, b); waypoints(g, z, ox, oy, b);
+    } else if (home && !doc_text()) home_mark(p, la, lo, z, ox, oy, b);
   }
   plutovg_canvas_restore(g);
 }

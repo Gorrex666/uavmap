@@ -759,7 +759,7 @@ What the radio sends over WiFi: test/WIFI_TEST.txt
 
 21. THE STANDALONE VERSION
 
-A small program with its own window (0.602) instead of a browser, for flying. The
+A small program with its own window (0.602) instead of a browser. The
 rest of uavmap runs behind it as always: same checks, same numbers, same files. It
 starts uavmap and stops it when you close the window.
 
@@ -769,10 +769,19 @@ card and scope, target, home, aircraft, FPV video (panel or its own window, alwa
 on top), recordings. Since 0.603 also the page's left panel, with the same seven
 sections: building data, downloaded areas, config.ini and the video receiver settings
 too. ◀ hides it, ☰ shows it again. More than the page has, in Map and graph: Height
-graph, Full screen, Size.
-What stays in the browser ("Plan in browser"): making and changing missions, and
-saving them as a file. A mission opened or changed there is in the window a moment
-later, with the same margin, radio, home and target; the other way round too.
+graph, Full screen, Size. And since 0.603 missions are made and changed in it as on the
+page (see the mission editor above): new mission, waypoints, the box of a waypoint, the
+new check after an edit, Save mission (or Ctrl S). It never needs the browser; only the
+Google sign-in for Earth Engine, once, is a web page.
+
+With both versions open at the same time: a mission opened or saved in one is in the
+other a moment later, with the same margin, radio, home and target. If you changed the
+mission in the window and did not save it, the window asks first.
+
+The flight panel's ↗ (or "Flight panel window" in the Telemetry section) opens the panel in
+its own window, for a second screen. The panel fits that window: pull its side or its
+foot, it keeps its shape. F11 = the whole screen. It remembers its place. Close it, and the
+panel on the map unfolds again.
 
 How much work it is (ms of processor in a second, one computer without a graphics
 card; the browser is Chrome):

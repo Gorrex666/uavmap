@@ -10,23 +10,58 @@ Board CARD;
 int NEXT;                              // -1 = home
 static int pin = -1;                   // the waypoint the card is on, whatever the route says (chosen with the arrows); -1: none
 static bool pin_near; static int pin_near_next;   // NEXT when the UAV was there last
+static int pin_new = -1;               // its number in the file after waypoints were added or deleted, until the check of that file is in
+static bool pin_moved;                 // moved close to the UAV in flight: the route matching would count it as passed at once
 static int scope = -1, scope_done = -1; static double scope_min;
 static bool target_scope;
 static struct { bool on, stale, scope_on; char name[24], note[80], dist[24]; double sx, sy, turn, slat; } shown;
 
 int wp_number(int i) { return (M && i >= 0 && i < M->wps ? M->wp[i].index : i) + 1; }
-double wp_metres(int i) { return M && i >= 0 && i < M->wps ? metres_between(U.lat, U.lon, M->wp[i].lat, M->wp[i].lon) : INFINITY; }
-static void unpin(void) { pin = -1; pin_near = false; }
-static void pin_wp(int i) { pin = i; pin_near = false; if (scope != i) scope = -1; if (scope_done == i) scope_done = -1; }
+// the waypoints as they are now, in the order flown: while an edit is being checked again, the edited ones. With a
+// JUMP the route (M->wp) visits waypoints of the file (M->edit) again.
+static int lives(void) { int n; if (!M) return 0; edit_list(&n); return edit_on() && !M->edit ? n : M->wps; }
+const Wp *wp_live(int i) {
+  int n; const Wp *e = edit_list(&n);
+  if (!M || i < 0) return NULL;
+  if (edit_on() && !M->edit) return i < n ? e + i : NULL;
+  return i >= M->wps ? NULL : edit_on() && n == M->edits ? e + M->wp[i].index : M->wp + i;
+}
+double wp_metres(int i) { const Wp *w = wp_live(i); return w ? metres_between(U.lat, U.lon, w->lat, w->lon) : INFINITY; }
+static void unpin(void) { pin = pin_new = -1; pin_near = pin_moved = false; }
+static void pin_wp(int i) { pin = i; pin_new = -1; pin_near = pin_moved = false; if (scope != i) scope = -1; if (scope_done == i) scope_done = -1; }
 void card_mission(bool same_file, bool same_count) {   // syncProgress(): the same mission checked again keeps the UAV's place in it
-  if (!M) { NEXT = 0; unpin(); scope = scope_done = -1; return; }
+  if (!M) { if (!edit_new()) { NEXT = 0; unpin(); scope = scope_done = -1; } return; }
   if (!(same_file && same_count)) {
     if (!same_file || S.auto_next || NEXT != -1) NEXT = 0;   // (manual, on Home: it stays there)
     scope = scope_done = -1;
     if (!same_file) unpin();
   }
+  if (pin >= 0 && pin_new >= 0) {
+    int at = M->edit ? -1 : pin_new;
+    for (int i = 0; M->edit && i < M->wps && at < 0; i++) if (M->wp[i].index == pin_new) at = i;
+    if (at < 0) unpin(); else pin = at;
+  }
+  pin_new = -1;
   if (pin >= M->wps) unpin();
   if (!S.auto_next && pin < 0 && NEXT != -1) pin_wp(0);      // manual: a new mission starts on WP1 and stays there
+}
+void card_renumbered(void) { scope = scope_done = -1; }
+void card_shift(int by, int at, int n) {   // waypoints were added (1) or deleted (-1) at a place, or at the end (0); n are left: the chosen one stays, under its new number
+  if (pin < 0) return;
+  int was = pin_new >= 0 ? pin_new : M && pin < M->wps ? M->wp[pin].index : pin;
+  if (S.auto_next && by < 0 && at == was) { unpin(); return; }
+  pin_new = by > 0 && at <= was ? was + 1 : by < 0 && at < was ? was - 1 : mini(was, n - 1);
+  if (!(M && M->edit)) pin = pin_new;  // with a JUMP the old route is shown until the check is in
+}
+void card_hold(int i, double lat, double lon) {   // waypoint i of the file was moved near the UAV in flight: the card and the scope stay on it
+  char b[160]; int see = scope >= 0 ? scope : pin >= 0 ? pin : NEXT, k = i;
+  if (!M || !U.any || problem(b, sizeof b) || S.have_target || !S.auto_next) return;
+  if (M->edit) {                       // the visit the card shows, else the next one, else the last one
+    if (see >= 0 && see < M->wps && M->wp[see].index == i) k = see;
+    else { int from = NEXT == -1 ? M->wps : NEXT; k = -1; for (int q = 0; q < M->wps; q++) if (M->wp[q].index == i) { k = q; if (q >= from) break; } }
+  }
+  if (k < 0) return;
+  if (k == see || metres_between(U.lat, U.lon, lat, lon) <= 2 * SCOPE_ON_M) { pin_wp(k); pin_moved = true; live_all(); }
 }
 static void go_on(int way) {   // on to the next one once the UAV has been at the one shown and left it. way: 1 forward, -1 backward, 0 off the route
   if (pin < 0) return;
@@ -34,7 +69,7 @@ static void go_on(int way) {   // on to the next one once the UAV has been at th
   int last = M->wps - 1;
   if (d <= SCOPE_PASS_M) { pin_near = true; pin_near_next = NEXT; }
   if (!S.auto_next) return;
-  bool passed = NEXT == -1 ? pin == last : way > 0 ? pin < NEXT : way < 0 && pin > NEXT;
+  bool passed = pin_moved ? false : NEXT == -1 ? pin == last : way > 0 ? pin < NEXT : way < 0 && pin > NEXT;
   if (!passed && !(pin_near && d > SCOPE_OFF_M)) return;
   if (!way && (!pin_near || pin_near_next == NEXT)) NEXT = pin < last ? pin + 1 : -1;
   unpin();
@@ -71,7 +106,7 @@ void next_waypoint(const Located *r) {
     }
   }
   go_on(on && NEXT != -1 ? (r->forward ? 1 : -1) : 0);
-  if (!on || NEXT == -1) { dist = NEXT == -1 ? metres_between(U.lat, U.lon, M->home_lat, M->home_lon) : wp_metres(NEXT); direct = true; }
+  if (!on || NEXT == -1) { dist = NEXT == -1 ? metres_between(U.lat, U.lon, M->home_lat, M->home_lon) : metres_between(U.lat, U.lon, M->wp[NEXT].lat, M->wp[NEXT].lon); direct = true; }
   char wp[24];
   double slat = NONE, slon = 0;
   say_to(wp, sizeof wp, NEXT == -1 ? "Home" : "WP%d", wp_number(NEXT));
@@ -84,11 +119,11 @@ void next_waypoint(const Located *r) {
     if (target_scope) { slat = S.target_lat; slon = S.target_lon; }
   } else {
     int si = scope_for(), see = si >= 0 ? si : pin;
-    if (see >= 0 && (see != NEXT || pin >= 0)) { dist = wp_metres(see); snprintf(shown.note, sizeof shown.note, "%s", pin >= 0 && S.auto_next ? "until it is reached" : ""); }
+    if (see >= 0 && wp_live(see) && (see != NEXT || pin >= 0)) { dist = wp_metres(see); snprintf(shown.note, sizeof shown.note, "%s", pin >= 0 && S.auto_next ? "until it is reached" : ""); }
     if (!S.auto_next) snprintf(shown.note, sizeof shown.note, "manual");
-    if (see >= 0) say_to(wp, sizeof wp, "WP%d", wp_number(see));
+    if (see >= 0 && wp_live(see)) say_to(wp, sizeof wp, "WP%d", wp_number(see));
     snprintf(shown.name, sizeof shown.name, "%s", wp);
-    if (si >= 0) { slat = M->wp[si].lat; slon = M->wp[si].lon; }
+    if (si >= 0 && wp_live(si)) { slat = wp_live(si)->lat; slon = wp_live(si)->lon; }
   }
   metres(shown.dist, sizeof shown.dist, dist);
   shown.on = true; shown.stale = r->bad; shown.scope_on = known(slat);
@@ -105,7 +140,7 @@ void next_waypoint(const Located *r) {
 void card_act(int what) {
   if (what == A_FOLD_CARD) { S.card_open = !S.card_open; live_all(); return; }
   if (!M) return;
-  int last = M->wps - 1, see = scope >= 0 ? scope : pin >= 0 ? pin : NEXT == -1 ? last + 1 : NEXT;
+  int last = lives() - 1, see = scope >= 0 ? scope : pin >= 0 ? pin : NEXT == -1 ? last + 1 : NEXT;
   if (what == A_PREV) { S.auto_next = false; pin_wp(maxi(0, mini(last, see - 1))); }
   if (what == A_NEXT) { S.auto_next = false; pin_wp(mini(last, maxi(0, see + 1))); }
   if (what == A_AUTO) { S.auto_next = !S.auto_next; if (!S.auto_next && see <= last) pin_wp(see); }

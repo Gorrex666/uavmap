@@ -379,10 +379,12 @@ static Row *put(Kind k, int act, int arg, bool on, const char *format, ...) {
 static void fill(void) {
   rows = 0;
   if (MENU_OPEN == M_PLACE) {
-    put(ROW, A_TARGET_AT, 0, false, "Target here"); KEY_("middle click");
+    bool open = edit_open(); int n; edit_list(&n);     // the page's own lines first, in its order
+    if (open) { put(ROW, A_ADD_AT, 0, false, "Add waypoint %d here", n + 1); KEY_("double click"); } else put(ROW, A_NEW_AT, 0, false, "New mission here");
+    put(ROW, A_HOME_AT, 0, false, "Home here"); put(ROW, A_TARGET_AT, 0, false, "Target here"); KEY_("middle click");
     if (S.have_target) put(ROW, A_TARGET_OFF, 0, false, "Remove the target");
-    put(ROW, A_HOME_AT, 0, false, "Set home here"); put(ROW, A_COPY, 0, false, "Copy %.6f, %.6f", PLACE_LAT, PLACE_LON);
-    if (SHOWN || (U.any && known(U.lat))) put(LINE, 0, 0, false, "");
+    if (open) { put(LINE, 0, 0, false, ""); put(ROW, A_NEW_AT, 0, false, "New mission here"); }
+    put(LINE, 0, 0, false, ""); put(ROW, A_COPY, 0, false, "Copy %.6f, %.6f", PLACE_LAT, PLACE_LON);
     if (SHOWN) { put(ROW, A_FIT, 0, false, "Show the whole mission"); KEY_("F"); }
     if (U.any && known(U.lat)) { put(ROW, A_CENTRE, 0, false, "Go to the UAV"); KEY_("C"); }
   } else if (MENU_OPEN == M_SELECT) {
@@ -441,7 +443,7 @@ void ui_menu_again(void) {
 void ui_menu(int which, int x, int y) {
   int was = MENU_OPEN;
   MENU_OPEN = which; menu_from = 0; MENU.hot = -1; menu_new = true;
-  if (was == M_SELECT) { side_again(); vid_again(); }
+  if (was == M_SELECT) forms_again();
   if (was == M_LAYERS || which == M_LAYERS) ui_chrome();
   if (!which) { thing_put(&MENU.t, false, 0, 0); return; }
   menu_w = which == M_PLACE ? 260 : 290; menu_x = x / K; menu_y = y / K;
@@ -451,7 +453,7 @@ void ui_menu(int which, int x, int y) {
 void ui_choices(int field, const Board *on, Box at) {
   ui_menu(M_SELECT, (int)on->t.x + at.x, (int)on->t.y + at.y + at.h);
   CHOOSING = field; menu_w = at.w / K; menu_top = (on->t.y + at.y) / K;
-  side_again(); vid_again(); ui_menu_again();
+  forms_again(); ui_menu_again();
 }
 bool ui_wheel(int x, int y, double by) {
   if (board_hit(&MENU, x, y) >= 0) { menu_from = maxi(0, menu_from + (by < 0 ? 2 : -2)); ui_menu_again(); return true; }
