@@ -6,7 +6,8 @@ ON THIS PC (where the app already works), with internet
      missions you will fly (each one is checked as soon as you choose it).
      Flying outside the city data? Download the area too: Building data >
      This mission's area > Download. Then stop the app (Ctrl+C).
-  2. Pack everything:
+  2. Pack everything (it waits for you to stop the app: its files change
+     while it runs):
        sh packaging/linux/1pack.sh     (in the app folder)
      -> creates ~/uavmap_field.tar.gz (a few hundred MB, more with large
         downloaded areas). Copy it to a USB stick.

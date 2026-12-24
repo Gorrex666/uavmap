@@ -261,7 +261,7 @@ void roof_leave(void);
 double roof_wake(void);
 void pick_peak(int k);
 void select_sample(int i);
-void shorten(Page *d, Font f, float size, char *t, double room);       // … at its end when it is too long
+void shorten(Page *d, Font f, float size, char *t, size_t cap, double room);       // … at its end when it is too long
 int wrap(Page *d, Font f, float size, const char *t, double room, char out[][200], int most);     // the lines of a note
 
 // ---- the parts of a form (form.c)

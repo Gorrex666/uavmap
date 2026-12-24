@@ -20,8 +20,10 @@ function page() {
       const e = el(); if (tag === 'input') inputs.push(e); return e;
     } }, inputs, Option: function(){}, Blob, URL: { createObjectURL: () => 'blob:test' },
     L: { DomEvent: { disableClickPropagation: noop, disableScrollPropagation: noop },
-      popup: () => ({ options: {}, setLatLng(){ return this; }, setContent(){ return this; }, openOn(){ return this; } }) },
-    map: { distance: () => 110, fitBounds: noop, closePopup(){ this.close?.(); }, once(k, fn) { this.close = fn; } },
+      // as Leaflet: opening a popup closes the one open before (autoClose)
+      popup: () => ({ options: {}, setLatLng(){ return this; }, setContent(){ return this; }, openOn(){ ctx.map.closePopup(); return this; },
+        once(k, fn) { ctx.map.close = fn; } }) },
+    map: { distance: () => 110, fitBounds: noop, closePopup(){ const f = this.close; this.close = null; f?.(); }, once(k, fn) { this.close = fn; } },
     M: null, EDIT: null, LOS: null, homeOverride: null, mapHome: null, lastUavHome: null, pendingHome: null, losMsg: '', busy: false, ticket: 0,
     uav: null, nextIdx: 0, autoNext: true, pinIdx: null, pinMoved: false, pinNear: null, pinNew: null, NEW: null, mapEmpty: false, unsaved: false, areaDrawing: false, scopeIdx: null, scopeDone: null, target: null, SCOPE_ON_M: 50, problem: () => null, live: noop,
     losOn: true, armMark: null, refreshSaved: noop, clearView(){ ctx.M = ctx.LOS = ctx.EDIT = null; },
@@ -73,6 +75,20 @@ test('save flushes altitude and settings, then exports the committed document an
   assert.equal(calls[2].alt_mode,'rel');
   assert.equal(calls[2].mission_no,2);
   assert.equal(calls[2].url,'/api/mission_export');
+});
+
+test('a waypoint popup opened over another keeps its clearance updates and its typed values', async () => {
+  const p=page(), calls=[];
+  p.M={home:40, wps:[{alt:60,p3:1,lat:1,lon:1,asl:100},{alt:70,p3:1,lat:1.001,lon:1,asl:110}], pts:[]};
+  p.postJson=async (url,b)=>{calls.push({url,...b});return {mission:b.mission+'+',wps:[],problems:[],mode:'asl'};};
+  p.wpPopup(p.M.wps,0,{getLatLng:()=>[1,1]});
+  const first=p.wpPopupRefresh;
+  p.wpPopup(p.M.wps,1,{getLatLng:()=>[1.001,1]});   // another waypoint clicked: Leaflet closes the first popup
+  assert.ok(p.wpPopupRefresh && p.wpPopupRefresh!==first, 'the second popup is told of the new check');
+  const alt=p.inputs.at(-3); alt.value='130'; alt.input();   // the second popup's altitude
+  await p.$('savemission').onclick();
+  assert.equal(calls[0].op,'alt');   // what was being typed goes in before Save
+  assert.equal(calls[0].index,1);
 });
 
 test('late and queued edits cannot overwrite another document', async () => {
@@ -154,7 +170,7 @@ test('missing local samples invalidate popup clearance, and known ground bounds 
 
 test('replay restores the selected segment even for an already open file and ignores an older fetch', async () => {
   const p=page(), pending=[];
-  Object.assign(p, { replayFile:null, replayNotice:'', rDragging:false, refreshRecordings:()=>{}, fmtT:String,
+  Object.assign(p, { replayFile:null, replayOpened:null, replayNotice:'', rDragging:false, refreshRecordings:()=>{}, fmtT:String,
     fetch:()=>new Promise(resolve=>pending.push(m=>resolve({json:async()=>m}))), analyze:()=>{} });
   vm.runInContext(part('function replayShow(', 'async function replayCmd('),p);
   const show=file=>p.replayShow({settings:{source:'replay'},replay:{file,mission:true,marks:[],dur:2}});
@@ -166,6 +182,25 @@ test('replay restores the selected segment even for an already open file and ign
   await new Promise(resolve=>setImmediate(resolve));
   assert.equal(p.missionNo,2);
   assert.equal(p.$('text').value,'A');
+});
+
+test('the source switched away from a replay and back does not open its mission again over the changes', async () => {
+  const p=page(), pending=[];
+  Object.assign(p, { replayFile:null, replayOpened:null, replayNotice:'', rDragging:false, refreshRecordings:()=>{}, fmtT:String,
+    fetch:()=>new Promise(resolve=>pending.push(m=>resolve({json:async()=>m}))), analyze:()=>{} });
+  vm.runInContext(part('function replayShow(', 'async function replayCmd('),p);
+  const show=(file,source='replay')=>p.replayShow({settings:{source},replay:{file,mission:true,marks:[],dur:2}});
+  show('flight.jsonl');
+  pending[0]({mission:'A',mission_no:1});
+  await new Promise(resolve=>setImmediate(resolve));
+  p.$('text').value='A, changed';   // edited meanwhile
+  show('flight.jsonl','radio'); show('flight.jsonl');
+  assert.equal(pending.length,1);
+  assert.equal(p.$('text').value,'A, changed');
+  show('other.jsonl');   // another recording chosen: its mission
+  pending[1]({mission:'B',mission_no:1});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(p.$('text').value,'B');
 });
 
 test('chart search matches the first nearest sample on ties, duplicate positions and endpoints', () => {
@@ -443,4 +478,58 @@ test('not checked yet and a file that could not be checked: double click leaves 
   const p=emptyPage({}); p.mapEmpty=false; p.$('text').value='a file';
   await p.addHere(ll(1,2));
   assert.equal(p.sent.length,0); assert.equal(p.$('text').value,'a file');
+});
+
+test('a waypoint held still is not taken from the mouse; a drag whose end never came is ended, and its line goes', () => {
+  const on = {}, removed = [];
+  let now = 0, traced = 0;
+  const ctx = vm.createContext({ performance: { now: () => now }, trace: () => { traced++; },
+    addEventListener: (k, fn) => { on[k] = fn; } });
+  vm.runInContext('let wpDragging = false, lastDragEvent = -1e9;\n'
+    + part('let dragWaiters = [], dragLine = null;', 'let recheckDelayMs')
+    + '\nthis.t = { unstick, dragEnded, start(line) { wpDragging = true; lastDragEvent = 0; dragLine = line; }, get dragging() { return wpDragging; } };', ctx);
+  const t = ctx.t, line = () => ({ remove() { removed.push(this); } });
+  t.start(line());
+  on.pointerdown({ pointerId: 1 });
+  now = 60000;
+  assert.equal(t.unstick('watchdog'), false);                      // held still for a minute: still dragged
+  on.pointermove({ pointerId: 1, buttons: 1 });
+  assert.equal(t.unstick('watchdog'), false);
+  on.pointermove({ pointerId: 1, buttons: 0 });                    // let go outside the window
+  let ended = false;
+  t.dragEnded().then(() => { ended = true; });
+  assert.equal(t.unstick('watchdog'), true);
+  assert.equal(t.dragging, false);
+  assert.equal(removed.length, 1);                                 // the thin legs do not stay on the map
+  assert.equal(traced, 1);
+  t.start(line()); now = 5000;
+  on.pointerdown({ pointerId: 2 }); on.pointerup({ pointerId: 2 });
+  assert.equal(t.unstick('render'), false);                        // let go 5 s after the last move: not yet
+  now = 10001;
+  assert.equal(t.unstick('render'), true);
+  t.start(line()); now = 20000;
+  on.pointerdown({ pointerId: 3 }); on.blur();                     // the window lost the focus
+  assert.equal(t.unstick('watchdog'), true);
+  return Promise.resolve().then(() => assert.ok(ended));
+});
+
+test('a building file that could not be sent gives the buttons back', () => {
+  for (const end of ['load', 'error', 'abort']) {
+    const p = page(), sent = [];
+    p.XMLHttpRequest = function () {
+      Object.assign(this, { upload: {}, status: 500, responseText: '{"error":"bad file"}', open() {}, setRequestHeader() {},
+        send(f) { sent.push(this); } });
+    };
+    p.bldShowForm = () => assert.fail('no form');
+    p.$('bldfile').files = [{ name: 'a.zip', size: 10 }];
+    vm.runInContext(part("$('bldfile').onchange = () => {", '// what the file holds'), p);
+    p.$('bldfile').onchange();
+    assert.equal(p.$('bldimp').disabled, true);
+    const x = sent[0];
+    x.upload.onprogress({ loaded: 5, total: 0 });
+    assert.equal(p.$('bldjob').textContent, 'Sending a.zip: 50 %');
+    x['on' + end](); x.onloadend();
+    assert.deepEqual([p.$('bldimp').disabled, p.$('bldrm').disabled], [false, false], end);
+    assert.match(p.$('bldjob').textContent, /^Not imported: /);
+  }
 });

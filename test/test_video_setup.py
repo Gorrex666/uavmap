@@ -19,16 +19,17 @@ class VideoSetupTest(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.dir = Path(tmp.name)
-        for d in ("etc", "sys", "net", "home"):
+        for d in ("etc", "sys", "net", "home", "data"):
             (self.dir / d).mkdir()
         self.rule = self.dir / "etc/udev/rules.d/70-uavmap-video.rules"
         self.nodriver = self.dir / "etc/modprobe.d/uavmap-video.conf"
         self.kp = self.dir / "home/kepyur/build/desktop/kp_live"
 
-    def run_it(self, *args):
+    def run_it(self, *args, **more):
         env = {**os.environ, "HOME": str(self.dir / "home"), "UAVMAP_ETC": str(self.dir / "etc"), "KEPYUR_URL": "/nowhere",
-               "UAVMAP_SYS": str(self.dir / "sys"), "UAVMAP_NET": str(self.dir / "net")}
+               "UAVMAP_SYS": str(self.dir / "sys"), "UAVMAP_NET": str(self.dir / "net"), "UAVMAP_DATA": str(self.dir / "data")}
         env.pop("KEPYUR_DIR", None)
+        env.update(more)
         r = subprocess.run(["sh", str(SCRIPT), *args], env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
         return r.returncode, r.stdout + r.stderr
 
@@ -134,6 +135,33 @@ class VideoSetupTest(unittest.TestCase):
         (self.dir / "home/kepyur/.made-by-uavmap").unlink()   # a Kepyur folder of yours: not judged
         self.assertFalse(video_feed.outdated(s))
         self.assertEqual(self.run_it("ready")[0], 0)
+
+    def test_the_kepyur_folder_of_config_ini(self):
+        """Set up in another folder (KEPYUR_DIR): config.ini says where, and check and update (1install.sh) look there."""
+        other = self.dir / "home/other/build/desktop/kp_live"
+        other.parent.mkdir(parents=True)
+        other.write_text("#!/bin/sh\n# KP_FRAME_H\n")
+        other.chmod(0o755)
+        code, out = self.run_it("setup", KEPYUR_DIR=str(self.dir / "home/other"))
+        self.assertEqual(code, 0, out)
+        config = (self.dir / "data/config.ini").read_text(encoding="utf-8")
+        self.assertIn(f"kepyur_folder = {self.dir / 'home/other'}", config)
+        self.assertIn(f"OK       kp_live: {other}", self.run_it("check")[1])
+        (other.parents[2] / ".made-by-uavmap").write_text("aa1d4ef9c52c40589cb1e29ce98d954dcafedbb0 123 456\n")   # made from an older patch
+        self.assertIn("OLD      kp_live", self.run_it("check")[1])
+        tools = self.dir / "tools"   # made-up ones: nothing is installed or fetched, git stops the build at once
+        tools.mkdir()
+        for name in ("git", "cmake", "ninja", "g++", "pkg-config", "xxd", "mipsel-linux-gnu-as", "apt-get", "sudo"):
+            (tools / name).write_text("#!/bin/sh\n" + ("exit 1\n" if name == "git" else "exit 0\n"))
+            (tools / name).chmod(0o755)
+        code, out = self.run_it("update", PATH=f"{tools}{os.pathsep}{os.environ['PATH']}")
+        self.assertEqual(code, 1)
+        self.assertIn("building it again", out)
+        self.assertIn(f"Downloading Kepyur into {self.dir / 'home/other'}", out)
+        self.kp_live()
+        code, out = self.run_it("setup", KEPYUR_DIR=str(self.dir / "home/kepyur"))   # back to the usual folder
+        self.assertEqual(code, 0, out)
+        self.assertIn(f"kepyur_folder = {self.dir / 'home/kepyur'}", (self.dir / "data/config.ini").read_text(encoding="utf-8"))
 
     def test_wrong_option_shows_the_help(self):
         code, out = self.run_it("--what")

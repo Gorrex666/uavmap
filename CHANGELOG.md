@@ -1,6 +1,6 @@
 # uavmap version history
 
-Every version, newest first, and what it changed. Current version: **0.603** (24 Dec 2026).
+Every version, newest first, and what it changed. Current version: **0.604** (24 Dec 2026).
 
 Made on 16 Dec 2026 from the git tags, commits and release notes of this repository, and the author's development notes. Dates are Buenos Aires time. "PR" is the pull request on GitHub. For a new version: add a line to the table and a section above the last one.
 
@@ -8,7 +8,8 @@ Made on 16 Dec 2026 from the git tags, commits and release notes of this reposit
 
 | Version | Date | Main change |
 |---|---|---|
-| **0.603** | 24 Dec | **One installer for both versions**, with an icon for each. Buildings sharp three times sooner when zooming in |
+| **0.604** | 24 Dec | **FPV video lighter**: 5 MS/s with half the work, the other qualities a little lighter. 24 bugs fixed after a review of the whole program |
+| 0.603 | 24 Dec | **One installer for both versions**, with an icon for each. Buildings sharp three times sooner when zooming in |
 | 0.602 | 23 Dec, 24 Dec | **Standalone version**: everything the browser version does, in its own window without a browser, for about a tenth to a quarter of its work in flight. Map in flight and FPV video lighter in the browser too |
 | 0.601 | 22 Dec, 23 Dec | City map, building import and waypoint edits faster, 10 bugs fixed, video window can be maximized |
 | 0.600 | 19 Dec, 21 Dec | Clearer left panel, HUD resizes either way, session log, Linux video setup, video signal bar, install as app; starts without Earth Engine |
@@ -64,6 +65,34 @@ Made on 16 Dec 2026 from the git tags, commits and release notes of this reposit
 ---
 
 ## December 14 to 24: speed, fixes, mission making
+
+### 0.604 (24 Dec 2026, PRs #153 and #154)
+
+FPV video (kp_live, both systems):
+
+- **5 MS/s (quality lowest) with about half the processor work** (PR #153). The field notebook (Celeron N3450) showed 40 % at 5 MS/s against 20 % at 10: 5 MS/s is the lightest quality again. Instructions a sample for the demodulator: 158 before, 76 now. The same lock.
+- **10 and 20 MS/s with the light decoder, and 40 MS/s: about 5 % less work.** The same lock; the pictures differ only in rounding. 10 and 20 MS/s with the normal decoder cost what they did.
+- 5 MS/s: after the receiver changed its gain, the picture broke up for a moment. Fixed.
+- 5 MS/s: the signal bar showed a number that meant nothing at that rate. It comes from the picture's sync now.
+- Comb filter at 5 and 10 MS/s: it filtered unevenly (its edge was above what the rate can hold). Fixed.
+- Windows, a processor without AVX2: kp_live-avx2.exe crashed instead of saying so, and uavmap could start it again and again. It now ends at once and uavmap uses kp_live.exe.
+- The video could stop when two pictures came at the same moment. Fixed. A problem while reading the video now stops kp_live and says why.
+- kp_live.log ends with every picture size it got: what to put in picture_size.
+- Linux: video set up in another folder (`KEPYUR_DIR`): updates rebuilt nothing there. They look where config.ini says now.
+
+A review of the whole program found 24 bugs: the video ones above (from the gain step on), and these. All fixed, each with a test:
+
+- Both versions: switching the telemetry source away from a replay and back opened the recording's mission again, over your changes.
+- Browser: a waypoint held still for 10 s while dragging was dropped there; a drag that never ended left a thin line on the map.
+- Browser: a waypoint popup opened over another stopped updating its clearance and could lose what was typed.
+- Browser: a building file that could not be sent left Import file and Remove disabled.
+- Browser: turning off the aircraft gliding (A) left it running unseen.
+- Browser at 125 or 150 % screen scale: the graph was drawn from nothing at every update.
+- Standalone: map squares were asked for two or three times on a slow connection. Once now: the map fills sooner.
+- Standalone: removing a downloaded area while its list changed could remove another one. A long name could write past its place in memory.
+- Windows: a file dropped on the uavmap standalone icon stopped it from starting. Building data dropped on the icon while uavmap runs: it says to close uavmap or use Import file, instead of changing files in use.
+- Demo flight: a mission it cannot fly ended it without a word. It says why now.
+- Linux: `1install.sh buildings.zip` from another folder did not find the file; a wrong name now says so. `1pack.sh` packed files uavmap was writing: it asks to close uavmap first, and a stopped pack leaves no broken file.
 
 ### 0.603 (24 Dec 2026)
 

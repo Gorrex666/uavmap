@@ -103,7 +103,9 @@ def compiler(work, target):
 
 def sdl(work, target, cc, ar, ranlib, flags):
     """SDL2 as a library to link in -> (library, its include folders)."""
-    src, out = sources(work), work / f"sdl-{target or 'here'}"
+    # a folder per version and way of building: one made with other settings is not taken for this one
+    made = hashlib.sha1(repr((OFF, cc, ar, flags)).encode()).hexdigest()[:8]
+    src, out = sources(work), work / f"sdl-{target or 'here'}-{SDL}-{made}"
     lib = out / "libSDL2.a"
     if not lib.is_file():
         print("Building SDL2")

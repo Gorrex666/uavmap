@@ -4,6 +4,8 @@
 - it is started with a made-up flight and goes through its menus, map and video, without a screen when there is none.
 Both need the program for this system: in the repository for Linux, else native/window/build.py makes it."""
 import html
+import http.client
+import http.server
 import json
 import os
 import re
@@ -301,6 +303,71 @@ def colours(f):
     return len({b[i:i + 3] for i in range(at, len(b) - n, n * 7)}), (w, abs(h)), zlib.crc32(b)
 
 
+def png(w, h, rgba):
+    """A picture of one colour."""
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+    rows = b"".join(b"\0" + bytes(rgba) * w for _ in range(h))
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b"")
+
+
+class Between:
+    """Between the window and uavmap: writes down what the window asks for (`asked`: path, from, to), and answers map
+    squares only after `late` s. Streets are made up here (never from the internet)."""
+    STREETS = png(256, 256, (90, 90, 90, 255))
+
+    def __init__(self, port, late):
+        self.asked, lock, me = [], threading.Lock(), self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.0"   # the answer ends with the connection: also /stream
+
+            def log_message(self, *a):
+                pass
+
+            def go(self):
+                n, start = int(self.headers.get("Content-Length") or 0), time.monotonic()
+                body = self.rfile.read(n) if n else None
+                try:
+                    if self.path.split("?")[0].endswith(".png"):
+                        time.sleep(late)
+                    if self.path.startswith("/basemap/"):
+                        self.send_response(200)
+                        self.send_header("Content-Length", str(len(me.STREETS)))
+                        self.end_headers()
+                        self.wfile.write(me.STREETS)
+                        return
+                    to = http.client.HTTPConnection("127.0.0.1", port, timeout=120)
+                    to.request(self.command, self.path, body, {k: v for k, v in self.headers.items() if k.lower() not in ("connection", "host")})
+                    a = to.getresponse()
+                    self.send_response(a.status)
+                    for k, v in a.getheaders():
+                        if k.lower() not in ("connection", "keep-alive", "transfer-encoding"):
+                            self.send_header(k, v)
+                    self.end_headers()
+                    while True:
+                        b = a.read1(65536)
+                        if not b:
+                            break
+                        self.wfile.write(b)
+                        self.wfile.flush()
+                except OSError:   # the window went
+                    pass
+                finally:
+                    with lock:
+                        me.asked.append((self.path, start, time.monotonic()))
+            do_GET = do_POST = go
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.server.daemon_threads = True
+        self.port = self.server.server_address[1]
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+
 class WithApp(unittest.TestCase):
     """uavmap runs behind these, with a small city."""
     FAKE = True  # made-up heights; no: everything as with Earth Engine (pretend_ee.py)
@@ -354,10 +421,10 @@ class WithApp(unittest.TestCase):
             env["SDL_VIDEODRIVER"] = "dummy"
         return env
 
-    def steps(self, text, env):
+    def steps(self, text, env, port=None):
         f = self.folder / "steps.txt"
         f.write_text(text, encoding="utf-8")
-        r = subprocess.run([PROGRAM, "--port", str(self.port), "--steps", f], cwd=self.folder, env=env, stdout=subprocess.PIPE,
+        r = subprocess.run([PROGRAM, "--port", str(port or self.port), "--steps", f], cwd=self.folder, env=env, stdout=subprocess.PIPE,
                            stderr=subprocess.STDOUT, text=True, timeout=90)
         self.assertEqual(r.returncode, 0, r.stdout[-3000:])
         self.assertEqual(r.stdout, "")   # it says nothing when all is well
@@ -469,6 +536,37 @@ act A_THEME 0\nwait .3\nshot light.bmp\nact A_THEME 0\nkey F11\nwait .3\nkey F11
         view = json.loads((self.folder / "view.json").read_text(encoding="utf-8"))
         self.assertIn("<mission", view["mission"]["mission"])   # the recording's own, kept for the next start
         self.assertEqual(view["window"]["light"], 0)
+
+    def test_a_replay_chosen_again_keeps_the_changes(self):
+        """The source away from a replay and back: the mission flown in it is not opened again over what was changed."""
+        env = self.screen()
+        self.post("/api/view", {"window": {"side": 1, "open": 0, "scope": 0, "hud_folded": 1, "list": 0, "card": 0}})
+        self.post("/api/demo_flight", {})
+        time.sleep(1)
+        self.post("/api/replay", {"action": "pause"})
+        kept = self.folder / "kept.mission"
+        self.steps(steps_text(f"""size 1280 800\nwait 3\nwpdrag 2 40 60\nwait 1.5\nact A_SOURCE 1\nwait 2.5\nact A_SOURCE 2\nwait 3
+save {kept}\nwait .5\nquit\n"""), env)
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(
+                f"http://127.0.0.1:{self.port}/api/recording_mission?name=flight_demo.jsonl", timeout=20) as a:
+            flown = json.loads(a.read())["mission"]
+        _, before, _ = analysis.read_route(flown)
+        _, after, _ = analysis.read_route(kept.read_text(encoding="utf-8"))
+        self.assertEqual(len(before), len(after))
+        self.assertNotEqual((before[2]["lat"], before[2]["lon"]), (after[2]["lat"], after[2]["lon"]))   # moved, and still moved
+        self.assertEqual(before[1], after[1])
+
+    def test_a_map_square_is_asked_for_once(self):
+        """Squares that come slowly: each is asked for once, not again (by another thread) while it is on its way."""
+        env = self.screen()
+        self.post("/api/view", {"window": {"side": 1, "open": 0, "lat": -34.6, "lon": -58.45, "zoom": 15, "scope": 0, "hud_folded": 1}})
+        self.addCleanup(self.post, "/api/view", {"window": {"streets": 0}})
+        between = Between(self.port, late=0.4)
+        self.addCleanup(between.close)
+        self.steps(steps_text("size 1280 800\nact A_STREETS 1\nwait 5\ndrag 900 400 400 400\nwait 5\nact A_STREETS 0\nquit\n"), env, between.port)
+        asked = [p for p, _, _ in between.asked if p.startswith("/basemap/")]
+        self.assertGreater(len(set(asked)), 25)
+        self.assertEqual(sorted(p for p in set(asked) if asked.count(p) > 1), [])
 
     def test_the_left_panel_works(self):
         """Typed, chosen and ticked in the window's left panel: uavmap and its files have it."""

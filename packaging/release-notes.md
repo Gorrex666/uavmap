@@ -19,6 +19,14 @@ The 32-bit version can use at most 2 GB of memory on 32-bit Windows (4 GB on 64-
 
 ### New in VERSION
 
+- **FPV video lighter:** 5 MS/s (quality lowest) takes about half the processor work it did, and is the lightest quality again. 10 and 20 MS/s with the light decoder, and 40 MS/s: about 5 % less. The same lock.
+- 5 MS/s: the picture no longer breaks up for a moment when the receiver changes its gain, and the signal bar shows the real signal.
+- Windows, an older processor without AVX2: the fast video receiver crashed. It now steps aside for the plain one at once.
+- **24 bugs fixed** after a review of the whole program. Among them: going back to a replay opened its mission again over your changes; a waypoint held still while dragging was dropped; the standalone map asked for each square two or three times on a slow connection; a file dropped on the standalone icon stopped it from starting. All of them: CHANGELOG.md.
+- Linux: run `sh packaging/linux/1install.sh` (or `sh packaging/linux/2video_setup.sh update`) to build the video receiver again.
+
+### New in 0.603
+
 - **One installer for both versions**, with two icons. It takes the place of the two installers of 0.602: a standalone version of that one is replaced. If you pinned it to the taskbar, pin it again.
 - **Standalone version: "Line of sight failed: the line of sight file is damaged"** after a waypoint was moved or added. Fixed: the line of sight comes after every edit.
 - **Standalone window, on a slow computer:** the mission from before your last change could come back when an answer came late. Fixed.

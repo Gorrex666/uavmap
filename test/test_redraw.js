@@ -66,3 +66,19 @@ test("the round horizon has the same shape whatever the dots of its canvas", () 
     assert.ok(a.length);
     a.forEach((c, i) => c.forEach((v, j) => assert.ok(Math.abs(v - b[i][j]) < 1e-9, `${v} ${b[i][j]}`)));
 });
+
+test("the graph's canvas is made once at 125 and 150 % too, not at every draw", () => {
+    for (const [r, W] of [[1.5, 915], [1.25, 803], [1, 800], [2, 777]]) {
+        let made = 0, w = 0, h = 0;
+        const canvas = {   // as a browser's: a size in whole dots, the rest cut off
+            clientWidth: W, clientHeight: 301, getContext: () => ({ setTransform() {}, clearRect() {} }),
+            get width() { return w; }, set width(v) { made++; w = Math.trunc(v); },
+            get height() { return h; }, set height(v) { h = Math.trunc(v); }
+        };
+        const c = vm.createContext({ window: { devicePixelRatio: r }, $: () => canvas, M: null });
+        vm.runInContext(part("let chartSize = null;", "  GX = graphLeft(g, compare);") + "}\nthis.draw = draw;", c);
+        for (let i = 0; i < 5; i++) c.draw();
+        assert.equal(made, 1, `${r}: ${W}`);
+        assert.deepEqual([w, h], [Math.round(W * r), Math.round(301 * r)]);
+    }
+});

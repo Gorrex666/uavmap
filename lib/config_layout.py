@@ -260,7 +260,8 @@ SECTIONS = [
         ("channel_mhz", "5865", "Channel of the video transmitter in MHz (5865 = band A channel 1)."),
         ("kind", "analog", "Video system, as kp_live --kind takes it (analog)."),
         ("picture_size", "720x576", "Size of the pictures, width x height: 720x576 for PAL, 720x484 for NTSC (look "
-         "at the 'pictures' line kp_live writes when it stops). Pictures of another size are left out."),
+         "at the 'pictures' lines kp_live writes in logs/kp_live.log when it stops: every size it got). "
+         "Pictures of another size are left out."),
     ], [
         ("quality", "low", "max = 40 million samples a second (MS/s; the sharpest, only on USB 3; kp_live goes back to 20 "
          "if it cannot keep up). full = 20 (sharp, much work for the processor). "

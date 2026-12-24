@@ -140,7 +140,7 @@ Form form_on(Board *b, double w, double h, double tall, double gap) {
 }
 static u32 soft(bool off) { return off ? (LIGHT ? 0x999999 : 0x777777) : T.ink; }
 static void words(Form *f, Font k, float size, double x, double y, u32 c, double room, const char *s) {
-  char t[600]; snprintf(t, sizeof t, "%s", s); shorten(&f->d, k, size, t, room); ptext(&f->d, k, size, x, y, c, LEFT, t);
+  char t[600]; snprintf(t, sizeof t, "%s", s); shorten(&f->d, k, size, t, sizeof t, room); ptext(&f->d, k, size, x, y, c, LEFT, t);
 }
 void form_words(Form *f, double x, u32 c, const char *s) { if (!f->dry) ptext(&f->d, SANS, 13, x, f->y + f->tall / 2 + 4.7, c, LEFT, s); }
 void form_label(Form *f, const char *s) { form_words(f, f->x, LIGHT ? 0x455a64 : 0xb0bec5, s); }
