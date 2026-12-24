@@ -1,6 +1,6 @@
 # uavmap version history
 
-Every version, newest first, and what it changed. Current version: **0.603** (24 Dec 2026).
+Every version, newest first, and what it changed. Current version: **0.602** (24 Dec 2026).
 
 Made on 16 Dec 2026 from the git tags, commits and release notes of this repository, and the author's development notes. Dates are Buenos Aires time. "PR" is the pull request on GitHub. For a new version: add a line to the table and a section above the last one.
 
@@ -8,8 +8,7 @@ Made on 16 Dec 2026 from the git tags, commits and release notes of this reposit
 
 | Version | Date | Main change |
 |---|---|---|
-| **0.603** | 24 Dec | The standalone version does everything the browser version does: missions too, and the same left panel |
-| 0.602 | 23 Dec | **Standalone version**: its own window for flying, a quarter of the browser's work. Map in flight and FPV video lighter in the browser too |
+| **0.602** | 23 Dec, 24 Dec | **Standalone version**: everything the browser version does, in its own window without a browser, for about a tenth to a quarter of its work in flight. Map in flight and FPV video lighter in the browser too |
 | 0.601 | 22 Dec, 23 Dec | City map, building import and waypoint edits faster, 10 bugs fixed, video window can be maximized |
 | 0.600 | 19 Dec, 21 Dec | Clearer left panel, HUD resizes either way, session log, Linux video setup, video signal bar, install as app; starts without Earth Engine |
 | 0.599 | 18 Dec | Tidier program folder, one launcher, manuals rewritten |
@@ -65,23 +64,12 @@ Made on 16 Dec 2026 from the git tags, commits and release notes of this reposit
 
 ## December 14 to 24: speed, fixes, mission making
 
-### 0.603 (24 Dec 2026)
-
-- **Standalone version: missions are made and changed in it.** As on the page: New mission in the right-click menu, double click to add a waypoint, drag to move it, click it for its height, speed, type and hold time, waypoints before and after, delete, the new check after an edit, Save mission (also Ctrl S). The same edits save the same file as in the browser. "Plan in browser" is gone: nothing needs the browser any more, only the Google sign-in for Earth Engine, once.
-- **Standalone version: the flight panel in its own window**, for a second screen: the arrow ↗ in its top bar. It keeps its shape, remembers its place, and shows the video too.
-- **Standalone version: the left panel of the browser version.** The bar at the top with its own menus is gone. In its place: Mission, Home and heights, Route check, Telemetry, Map and graph, Building data and All settings (config.ini), with the same names, order, fields and hints as on the page. A test compares the names, so the two stay alike.
-- New in the standalone window, before only in the browser: importing building data and its order, downloaded areas (list, download, the boxes on the map), the config.ini editor, the video receiver settings, USB device, UDP port and mwp, precision, Clear all, and the map's layers button.
-- ◀ hides the panel, ☰ shows it again. The work in flight is the same as before.
-- Both versions: the config.ini editor shows the file as it is now when you open its section. Before, Save was refused after another setting had been changed.
-- Standalone: saved checks from before 0.587 open too (they are checked again).
-- Fix (standalone): the flight panel's place is used again at the next start.
-
-### 0.602 (23 Dec 2026, PRs #144 and #145)
+### 0.602 (23 and 24 Dec 2026, PRs #144 to #148)
 
 For the notebook in the field: the same map, panels and video, for less work. From this version on there are two versions of uavmap for each system (Linux, Windows 64-bit, Windows 32-bit):
 
 - **Browser:** as before.
-- **Standalone:** its own small window (`native/window`, in C) with what you need in flight: map, route, drone, flight panel, graph, next-waypoint card, aircraft, video, recordings. No browser. Missions are made and changed in the browser ("Plan in browser"), and show in the window by themselves. Same checks and same numbers: a test compares them with the page's.
+- **Standalone:** its own small window (`native/window`, in C) with everything the browser version does: missions and their checks, map, route, drone, flight panel, graph, next-waypoint card, aircraft, video, recordings. No browser. Same checks and same numbers: a test compares them with the page's.
 
 Measured on a computer without a graphics card, in ms of processor a second:
 
@@ -110,6 +98,17 @@ The browser version, before and now, in ms of processor a second:
 - The flight display has the dots it takes on the screen, not four times as many. The building squares are plain pictures.
 - Video: kp_live draws only the pictures and dots that are shown, and its parts wake each other less often (1 ms more delay). The pictures are the same to the last bit. Linux: `1install.sh` builds kp_live again by itself; without that the video works as before.
 - Chrome or Chromium is lighter than Firefox: a third less in flight.
+
+Added on 24 Dec, same version. **Installed 0.602 before that? Install it again:**
+
+- **Standalone version: missions are made and changed in it.** As on the page: New mission in the right-click menu, double click to add a waypoint, drag to move it, click it for its height, speed, type and hold time, waypoints before and after, delete, the new check after an edit, Save mission (also Ctrl S). The same edits save the same file as in the browser. "Plan in browser" is gone: nothing needs the browser any more, only the Google sign-in for Earth Engine, once.
+- **Standalone version: the flight panel in its own window**, for a second screen: the arrow ↗ in its top bar. It keeps its shape, remembers its place, and shows the video too.
+- **Standalone version: the left panel of the browser version.** The bar at the top with its own menus is gone. In its place: Mission, Home and heights, Route check, Telemetry, Map and graph, Building data and All settings (config.ini), with the same names, order, fields and hints as on the page. A test compares the names, so the two stay alike.
+- New in the standalone window, before only in the browser: importing building data and its order, downloaded areas (list, download, the boxes on the map), the config.ini editor, the video receiver settings, USB device, UDP port and mwp, precision, Clear all, and the map's layers button.
+- ◀ hides the panel, ☰ shows it again. The work in flight did not grow.
+- Both versions: the config.ini editor shows the file as it is now when you open its section. Before, Save was refused after another setting had been changed.
+- Standalone: saved checks from before 0.587 open too (they are checked again).
+- Fix (standalone): the flight panel's place is used again at the next start.
 
 ### 0.601 (22 Dec 2026, PRs #139 to #143)
 
