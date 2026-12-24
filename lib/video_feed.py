@@ -168,7 +168,8 @@ def _patch_sum(stamp):
 
 def outdated(s=None):
     """Linux: kp_live was built by SETUP from an older PATCH (or the build did not finish), so it lacks uavmap's
-    newer changes (before 0.600: no picture at 5 MS/s; before 0.602: half as much work again). SETUP builds it again. False when it is not SETUP's."""
+    newer changes (before 0.600: no picture at 5 MS/s; before 0.602: half as much work again; up to 0.603: 5 MS/s twice
+    the work of 10). SETUP builds it again. False when it is not SETUP's."""
     if WINDOWS:
         return False
     s = s or settings()
