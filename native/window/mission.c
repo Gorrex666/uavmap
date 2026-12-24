@@ -86,20 +86,31 @@ static bool los_in(Los *l, size_t n, char *why, size_t room) {
   if (at > n) return room_for(why, room, bad);
   l->ray = need((l->rays + 1) * sizeof *l->ray);
   for (int i = 0; i < 3; i++) l->prof[i] = need((l->rays + 1) * sizeof(Prof));
-  int i = 0, r = 0;
+  int r = 0, most = -1;
   for (J *q = rays ? rays->kids : NULL; q; q = q->next, r++) {   // a ray too short for a step has no heights
     l->ray[r] = (int32_t)q->num;
-    bool has = i < k && ids[i] == l->ray[r];
-    for (int c = 0; c < 3; c++) {
-      if (!has) { l->prof[c][r] = (Prof){.step = step}; continue; }
+    if (l->ray[r] < 0 || l->ray[r] > 1 << 26) return room_for(why, room, bad);
+    if (l->ray[r] > most) most = l->ray[r];
+    for (int c = 0; c < 3; c++) l->prof[c][r] = (Prof){.step = step};
+  }
+  // the heights are in the order in which they were worked out, not along the route: after an edit, the rays of the check
+  // before come first; on a route that leaves the city, those inside it
+  int *row = need(((size_t)most + 1) * sizeof *row), i = 0;
+  for (r = 0; r < l->rays; r++) row[l->ray[r]] = r + 1;
+  for (; i < k; i++) {
+    if (ids[i] < 0 || ids[i] > most || !(r = row[ids[i]]) || steps[i] < 0) break;
+    row[ids[i]] = 0; r--;
+    int c = 0;
+    for (; c < 3; c++) {
       if (c && !(own[i] & c)) { l->prof[c][r] = l->prof[0][r]; continue; }   // the other two only where they differ
-      if (steps[i] < 0 || used[c] + (size_t)steps[i] > count[c]) return room_for(why, room, bad);
+      if (used[c] + (size_t)steps[i] > count[c]) break;
       const u8 *p = b + first[c] + used[c] * size;
       l->prof[c][r] = (Prof){l->wide ? NULL : (const int16_t *)(const void *)p, l->wide ? (const int32_t *)(const void *)p : NULL, steps[i], step, end[i] / 10.};
       used[c] += (size_t)steps[i];
     }
-    i += has;
+    if (c < 3) break;
   }
+  free(row);
   return i == k ? true : room_for(why, room, bad);
 }
 Los *los_read(u8 *bytes, size_t n, char *why, size_t room) {

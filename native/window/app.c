@@ -585,6 +585,7 @@ void app_start(void) {
   free(r.body);
 }
 bool app_ready(void) { return taken; }  // it knows what was open
+bool app_busy(void) { return busy || los_busy || edit_on() || M != next_m || L != next_l; }   // checking, or working it out (for the tests)
 double app_wake(void) {
   double w = polling ? 0 : poll_at;
   if (share_due && !sharing && (w == 0 || share_at < w)) w = share_at;

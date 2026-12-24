@@ -75,7 +75,10 @@ All Python files except `app.py` (which starts the program and puts `lib/` on th
   a mission that is opened, with `action`, `p1`, `p2`), re-check, `/api/mission_export` for Save. `UNSAVED` = changed and not saved: a mission of the page is asked about first.
   What a poll brings is not taken when this window sent its own view since it was asked (`shares`): an older mission of its own came back (0.603).
   A steps file waits for the answers by itself (`edit_busy()`); test_window.py `SlowTest`: a slow computer.
-  Steps for it: `wp N`, `wpdrag N DX DY`, `twice X Y`, `wptwice N DX DY`, `save FILE`.
+  The rays of a line of sight come in the order they were worked out (reused ones first, then city, areas, Earth Engine): find them by their
+  sample, as the page does (`los_in()`; 0.602 took it for a damaged file after every edit). `--fake-obstacles` hides such things (nothing is saved,
+  linked or reused): `test/pretend_ee.py` = the app with made-up answers of Earth Engine behind the real code; test_window.py `RealTest`, `SlowTest`.
+  Steps for it: `told FILE` (what it says, once all is worked out), `wp N`, `wpdrag N DX DY`, `twice X Y`, `wptwice N DX DY`, `save FILE`.
   `own.c` = the extra windows: video (`video.c`), flight panel (`panel.c`: two `Face`s, on the map and in its window, as static/panel.html; steps `panel FILE`, `panelsize W H`).
   Left panel (0.602, the user's choice: the same menu in both): `side.c` + `form.c`, `data.c` (building data, areas), `vidset.c` (video receiver):
   the page's sections, names, order and looks. **A change in the page's left panel goes there too**; the test looks for every name of

@@ -69,6 +69,7 @@ Made on 16 Dec 2026 from the git tags, commits and release notes of this reposit
 
 - **One Windows installer for both versions**, with two icons: uavmap (in the browser) and uavmap standalone (its own window). Missions, settings and downloaded areas stay. It takes the place of the two installers of 0.602: a standalone version of that one is replaced. If you pinned it to the taskbar, pin it again.
 - A release has three files instead of six: Windows 64-bit, Windows 32-bit and Linux. Each has both versions.
+- **Standalone version: "Line of sight failed: the line of sight file is damaged"** after a waypoint was moved or added, and on routes that leave the city data. The file was good: the window took its order for damage. Fixed. Long messages under "Worst for radio" are shown whole.
 - Standalone window, on a slow computer: when an answer came late, the mission from before your last change could come back, or the window asked about "another mission" in the browser without a browser. Fixed.
 - **Zooming in, the buildings are sharp about three times sooner** (PR #151, both versions). The sharp squares waited behind city squares that were empty and behind the squares of every zoom on the way. Now: nearest first, none for nothing, and each takes half to a quarter of the processor work. Measured on a processor slowed to one of 2008, with 1 million outlines: 2.3 to 3.7 s before, 0.8 to 1.2 s now.
 - Dragging the map shows less black: a strip around it is drawn ahead, after what is seen.

@@ -353,7 +353,7 @@ int edit_rev(void);                    // another number after every edit
 int edit_dragged(void);                // the waypoint on the way, -1
 double edit_ground(void);              // the ground at home of a mission not checked yet, NONE
 void edit_opened(void); void edit_checked(void); void edit_refresh(void);
-bool edit_waits(void); bool edit_busy(void); bool app_ready(void);
+bool edit_waits(void); bool edit_busy(void); bool app_ready(void); bool app_busy(void);
 void edit_finish(void (*then)(int), int arg, const char *again);
 void edit_add_here(double lat, double lon);
 void edit_save(const char *path); void edit_save_to(const char *path);

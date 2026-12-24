@@ -44,16 +44,19 @@ void ui_list(void) {
   double foot = high() - 160 - 67 - 6 - 46;   // room above the card
   rows_seen = maxi(1, mini(maxi(1, n), (int)((foot - 26 - (sel ? 38 : 0)) / 36)));
   first_row = maxi(0, mini(first_row, n - rows_seen));
-  double w = 250, h = 23 + 36 * rows_seen + 3 + (sel ? 37 : 0);
+  char say[8][200]; int says = 0; double more = 0;   // what is said when there is none: as many lines as it takes
+  if (!n) {
+    static Pic *ruler; pic_fit(&ruler, 4, 4); Page q = {ruler, K, 0, 0};
+    says = wrap(&q, SANS, 11, !W->L ? (*LOS_SAYS ? LOS_SAYS : "waiting for line of sight") : W->unknown ? "terrain coverage incomplete" : "no building ruins the radio link here", 234, say, countof(say));
+    more = 15 * maxi(0, says - 1);
+  }
+  double w = 250, h = 23 + 36 * rows_seen + 3 + more + (sel ? 37 : 0);
   board_start(&LIST, w, h, &d);
   pround(&d, 0, 0, w, h, 6, T.card, .95, T.card_line, 1);
   ptext(&d, SANS, 11, 7, 17, T.soft, LEFT, n ? say_to(t, sizeof t, "Worst for radio: %d", n) : "Worst for radio");
   button(&d, 221, 4, 22, 18, "–", 13, false, hot(&LIST, A_FOLD_LIST, 0));
   board_zone(&LIST, 221, 4, 22, 18, A_FOLD_LIST, 0, "Hide the radio obstacle list");
-  if (!n) {
-    snprintf(t, sizeof t, "%s", !W->L ? (*LOS_SAYS ? LOS_SAYS : "waiting for line of sight") : W->unknown ? "terrain coverage incomplete" : "no building ruins the radio link here");
-    shorten(&d, SANS, 11, t, 234); ptext(&d, SANS, 11, 9, 45, T.soft, LEFT, t);
-  }
+  for (int i = 0; i < says; i++) ptext(&d, SANS, 11, 9, 45 + 15 * i, T.soft, LEFT, say[i]);
   for (int r = 0; r < rows_seen && n; r++) {
     int k = first_row + r;
     const Peak *o = W->peak + k;
