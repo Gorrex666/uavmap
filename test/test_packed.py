@@ -134,7 +134,7 @@ class PackedTest(unittest.TestCase):
                 self.assertEqual(a, b, t)
                 with patch.object(city, "flat_ok", lambda: False):   # another Pillow
                     self.assertEqual(city.tile_png.__wrapped__(self.c, *t), a, t)
-        self.assertTrue(np.asarray(Image.open(io.BytesIO(a))).any() or len(squares) > 1)
+        self.assertTrue(np.asarray(Image.open(io.BytesIO(a)).convert("RGBA")).any() or len(squares) > 1)
 
     def test_shapes_filled_in_c_and_by_pillow(self):
         L = fast.lib()

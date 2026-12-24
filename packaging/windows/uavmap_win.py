@@ -138,7 +138,7 @@ def selftest():
     import io
     from PIL import Image
     import numpy as np
-    drawn = int((np.asarray(Image.open(io.BytesIO(png)).getchannel("A")) > 0).sum())
+    drawn = int((np.asarray(Image.open(io.BytesIO(png)).convert("RGBA").getchannel("A")) > 0).sum())
     assert h > 0 and drawn > 1000, (h, drawn)
     print(f"city data OK: tallest {h} m, tile with {drawn} building pixels")
     # line of sight (0.5): the new ray engine gives the same buildings as shapely and numpy
