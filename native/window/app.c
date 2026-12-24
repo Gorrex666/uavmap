@@ -294,7 +294,7 @@ void app_new_home(double lat, double lon) {
 
 // ---- kept and shared: view.json (lib/window_app.py). The page writes it too: what it opens is opened here
 static double poll_at;
-static int rev = -1; static bool taken, share_due; static double share_at; static bool sharing;
+static int rev = -1; static bool taken, share_due; static double share_at; static bool sharing; static int shares, shares_then;   // how many were sent: now, and when uavmap was last asked (-1: one was on its way)
 static void shared(Reply r, J *j, void *with) { (void)r; (void)with; sharing = false; int v = (int)jnum(j, "rev", rev); if (v == rev + 1) rev = v; }   // (more than one on: the page wrote too)
 static char *view(void) {
   static const char *src[] = {"city", "ob", "max"};
@@ -339,7 +339,7 @@ static void take_view(J *v) {
   S.margin = margin; S.radio = radio; S.src = src; S.home_alt = home_alt; if (mode != S.alt_mode) snprintf(S.alt_mode, sizeof S.alt_mode, "%s", mode);
   if (jget(v, "target")) { bool on = t && t->type == '{'; if (on != S.have_target || (on && (jnum(t, "lat", 0) != S.target_lat || jnum(t, "lon", 0) != S.target_lon))) { if (SCREEN) set_target(on, jnum(t, "lat", 0), jnum(t, "lon", 0)); else { S.have_target = on; S.target_lat = jnum(t, "lat", 0); S.target_lon = jnum(t, "lon", 0); } } }
   bool again = taken; taken = true;
-  const char *text = m ? jstr(m, "mission", NULL) : NULL;
+  const char *text = !again && edit_open() ? NULL : m ? jstr(m, "mission", NULL) : NULL;
   if (text) {
     J *h = jget(m, "home"); bool home = h && h->type == '{'; double lat = jnum(h, "lat", 0), lon = jnum(h, "lon", 0); int no = (int)jnum(m, "mission_no", 1);
     const char *preset = !strcmp(jstr(m, "preset", "AUTO"), "CUSTOM") ? "CUSTOM" : "AUTO";
@@ -460,7 +460,8 @@ static void polled(Reply r, J *j, void *with) {
   map_layer(L_ROOFS, jbool(j, "roofs", false) ? "/roofs/%d/%d/%d.png" : NULL); map_layer(L_STREETS, "/basemap/%d/%d/%d.png");
   J *view_ = jget(j, "view");
   int now = (int)jnum(j, "rev", rev);
-  if (view_ && !(share_due || sharing)) { rev = now; take_view(view_); }
+  if (shares != shares_then) poll_at = now_s() + .2;   // what this window sent since then: the answer may hold what it had before, not a change of the page
+  else if (view_ && !(share_due || sharing)) { rev = now; take_view(view_); }
   if (first) { first = false; if (!R.text) *replay_file = 0; }   // nothing was open: the mission of the recording, with the next answer
   if (!was) { banner(); lists_ask(); act(A_CFG_LOAD, 0); estimate_ask(); }
   snprintf(now_, sizeof now_, "%s|%s|%s|%s|%s|%s|%d %d %d %d %d %d|%g|%s|%s|%s", ST.state, ST.source, ST.recording, TS.dev, TS.rule, ST.layers, TS.port, TS.mwp, TS.mwp_port, ST.show_areas, ST.fake * 2 + ST.adsb, S.los, ST.recheck, ST.ee, ST.version, U.source);
@@ -583,6 +584,7 @@ void app_start(void) {
   if (r.status == 200) { J *j = json_read(r.body, r.n), *v = jget(j, "view"); if (v) { J *w = jget(v, "window"); if (w) { S.full = jnum(w, "full", 0) != 0; S.light = jnum(w, "light", 0) != 0; S.size = clampd(jnum(w, "size", 0), 0, 4); S.graph = jnum(w, "graph", 1) != 0; S.side = jnum(w, "side", 1) != 0; S.open = (int)jnum(w, "open", S.open); theme_set(S.light); } } json_free(j); }
   free(r.body);
 }
+bool app_ready(void) { return taken; }  // it knows what was open
 double app_wake(void) {
   double w = polling ? 0 : poll_at;
   if (share_due && !sharing && (w == 0 || share_at < w)) w = share_at;
@@ -597,7 +599,7 @@ void app_timers(void) {
   double now = now_s();
   if (!polling && now >= poll_at) {
     char p[80];
-    polling = true; poll_at = now + (ST.rec.on ? .4 : 1);
+    polling = true; shares_then = sharing ? -1 : shares; poll_at = now + (ST.rec.on ? .4 : 1);
     ask("GET", say_to(p, sizeof p, "/api/window?rev=%d", rev), NULL, polled, NULL);
   }
   if (estimate_at > 0 && now >= estimate_at && ST.answered) estimate_now();
@@ -606,7 +608,7 @@ void app_timers(void) {
   if (PILL == PILL_DONE && now - PILL_AT > 5) pill(PILL_IDLE, NULL);
   if ((PILL == PILL_WAIT || PILL == PILL_RUN) && now - asked > 1) { asked = now; ask("GET", "/api/los_progress?page=window", NULL, progress_here, NULL); }
   if (PILL == PILL_WAIT) ui_pill();
-  if (share_due && taken && !sharing && now >= share_at) { share_due = false; sharing = true; char *b = view(); ask("POST", "/api/view", b, shared, NULL); free(b); }
+  if (share_due && taken && !sharing && now >= share_at) { share_due = false; sharing = true; shares++; char *b = view(); ask("POST", "/api/view", b, shared, NULL); free(b); }
 }
 void app_stop(void) { if (!taken) return; char *b = view(); Reply r = http_send("POST", "/api/view", "application/json", b, strlen(b), 3); free(b); free(r.body); }
 

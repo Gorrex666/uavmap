@@ -304,6 +304,7 @@ static void press_on(int act_, int arg) {   // a click in the middle of a button
 }
 static double steps_do(void) {   // -> when to go on
   while (step_at < steps && now_s() >= step_due) {
+    if ((edit_busy() || !app_ready()) && now_s() < step_due + 20) return now_s() + .02;   // the next step comes when the one before has worked, also on a slow computer
     side_flush(); vid_flush(); edit_flush();
     char what[20] = "", file[300] = ""; double a = 0, b = 0, c = 0, d = 0;
     const char *r = step[step_at++];

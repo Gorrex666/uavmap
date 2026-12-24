@@ -14,7 +14,7 @@ bool UNSAVED;
 
 static Wp *list; static int count_;    // the waypoints in the file's order, as uavmap last gave them
 static bool edited; static int rev;    // edited: not the route that was checked last
-static struct { bool on, sent, home_in, at_in, relative; double lat, lon, home_lat, home_lon, ground, at_ground, due; int serial, adds; double add[16][2]; } FRESH;   // a mission started on the map
+static struct { bool on, sent, home_in, asked, at_in, relative; double lat, lon, home_lat, home_lon, ground, at_ground, due; int serial, adds; double add[16][2]; } FRESH;   // a mission started on the map
 static struct { bool on, folded, over_home, dirty; int i, type, raw, serial; char alt[40], speed[40], hold[40], set[140]; double alt_at, set_at; } P;    // the open box
 static int serial; static double check_at;
 static int drag = -1; static double drag_x, drag_y; static Box drag_was;
@@ -159,6 +159,8 @@ void edit_finish(void (*then)(int), int arg, const char *again) {   // typed val
   then_ = then; then_arg = arg; then_doc = DOC; snprintf(then_again, sizeof then_again, "%s", again ? again : "");
   next_op();
 }
+static bool exporting;
+bool edit_busy(void) { return queue || then_ || exporting || (FRESH.on && (!FRESH.sent || (!M && FRESH.asked))); }   // an answer is on its way (for the tests)
 bool edit_waits(void) { return UNSAVED || queue != NULL; }   // there is something that is not saved
 
 // ---- another mission is open, or none
@@ -296,7 +298,7 @@ static void step_alt(double by) {
 static void fresh_step(void);
 static void home_ground_here(Reply r, J *j, void *with) {
   if ((intptr_t)with != FRESH.serial || !FRESH.on) return;
-  FRESH.ground = r.status == 200 ? jnum(j, "ground", NONE) : NONE; FRESH.home_in = true;
+  FRESH.ground = r.status == 200 ? jnum(j, "ground", NONE) : NONE; FRESH.home_in = true; FRESH.asked = false;
   side_again(); if (P.on) edit_refresh();
   fresh_step();
 }
@@ -310,7 +312,7 @@ static void new_ground(void) {         // the ground at home of a mission not ch
   double la, lo;
   if (!doc_home(&la, &lo)) { if (count_) { la = list[0].lat; lo = list[0].lon; } else { la = FRESH.lat; lo = FRESH.lon; } }
   if (FRESH.serial && fabs(la - FRESH.home_lat) < 5e-8 && fabs(lo - FRESH.home_lon) < 5e-8) return;
-  FRESH.home_lat = la; FRESH.home_lon = lo; FRESH.ground = NONE; FRESH.home_in = false; FRESH.serial = ++serial;
+  FRESH.home_lat = la; FRESH.home_lon = lo; FRESH.ground = NONE; FRESH.home_in = false; FRESH.asked = true; FRESH.serial = ++serial;
   ask_ground(la, lo, home_ground_here, FRESH.serial);
 }
 static void add_at(double lat, double lon) { put_op(OP_ADD, 0, "\"lat\":%.10f,\"lon\":%.10f", lat, lon); }
@@ -352,7 +354,7 @@ static void new_yes(int unused) { (void)unused; new_mission(new_at[0], new_at[1]
 // ---- Save
 static int save_rev, save_doc; static char save_mode[8], save_how[300]; static char *save_text; static u32 save_col; static char *save_to;
 static void exported(Reply r, J *j, void *with) {
-  (void)with;
+  (void)with; exporting = false;
   if (save_doc != DOC) return;
   const char *t = jstr(j, "mission", NULL), *mode = jstr(j, "mode", "");
   if (r.status != 200 || !t) { say_now(RED, "Not saved: %s%s", jstr(j, "error", "uavmap does not answer"), FRESH.on && !M && !known(ground()) ? ". Type it in \"Home m ASL\" and save again." : ""); return; }
@@ -385,7 +387,7 @@ static void export_now(int unused) {
   add(&s, ",\"home\":");
   if (home) { add(&s, "{\"lat\":%.10f,\"lon\":%.10f,\"src\":", la, lo); add_json(&s, src); add(&s, "}"); } else add(&s, "null");
   add(&s, "}");
-  ask("POST", "/api/mission_export", s.s, exported, NULL); free(s.s);
+  exporting = true; ask("POST", "/api/mission_export", s.s, exported, NULL); free(s.s);
 }
 void edit_save(const char *path) {     // path: no question for the place (tests)
   free(save_to); save_to = path ? copy_text(path) : NULL;
