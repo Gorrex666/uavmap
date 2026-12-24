@@ -260,6 +260,8 @@ static void event(const SDL_Event *e) {
   }
   if (e->type == SDL_QUIT) { running = false; return; }
   if (video_window_event(e) || panel_window_event(e)) return;
+  // a window that closed still says "hidden" when it is gone: not for the main window, whose panel would show no video any more
+  if (e->type != SDL_DROPFILE && e->window.windowID && e->window.windowID != SDL_GetWindowID(window)) return;
   switch (e->type) {
     case SDL_WINDOWEVENT:
       video_main_window(e->window.event);
