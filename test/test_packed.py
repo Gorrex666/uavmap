@@ -167,8 +167,8 @@ class PackedTest(unittest.TestCase):
             a = some[at].reshape(256, 256, 4)
             for off in ("0", "1"):
                 with patch.dict(os.environ, {"UAVMAP_NO_FAST": off}):
-                    png = city.png_of(Image.fromarray(a, "RGBA"))
-                self.assertEqual(png[25], kind if off == "0" and fast.lib() else 6, n)   # 3: a list of colours, 6: RGBA
+                    png, want = city.png_of(Image.fromarray(a, "RGBA")), kind if fast.lib() else 6
+                self.assertEqual(png[25], want, n)   # 3: a list of colours, 6: RGBA
                 self.assertTrue(np.array_equal(np.asarray(Image.open(io.BytesIO(png)).convert("RGBA")), a), n)
 
     def test_no_city_square_where_nothing_is(self):
