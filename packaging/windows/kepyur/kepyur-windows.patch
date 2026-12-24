@@ -11,17 +11,113 @@ index 7fb9630..46ffd43 100644
  
  # ---- the decoders on a recording. Desktop, and on a device for their speed (scripts/phone.sh bench) ----
 diff --git a/native/dsp/demod.cpp b/native/dsp/demod.cpp
-index 7279646..7c2df65 100644
+index 7279646..368bf80 100644
 --- a/native/dsp/demod.cpp
 +++ b/native/dsp/demod.cpp
-@@ -145,6 +145,7 @@ void FrontEnd::demod(const cf *xs, size_t n, std::vector<float> &out) {
-         d[j] = atan2_bf(im, re) * k;
-       }
-       _prev = cf(yr[ny - 1], yi[ny - 1]);
-+      if (_unwrap) _unwrap->run(d, yr, yi, ny, static_cast<float>(-_shift / 1e6));  // (5 MS/s; no channel filter there)
-       if (centre != 0)
-         for (int j = 0; j < ny; j++) d[j] += centre;
-     }
+@@ -5,8 +5,13 @@
+ // the sync is noisy (channel_filter.h, fpvDROID's), discriminator.
+ #include <algorithm>
+ #include <cmath>
++#include <cstdint>
+ #include <cstring>
+ 
++#if defined(__SSE__)
++#include <xmmintrin.h>
++#endif
++
+ #include "channel_filter.h"
+ #include "vec.h"
+ #include "video.h"
+@@ -44,9 +49,89 @@ inline float atan2_bf(float y, float x) {
+   r = x < 0 ? 3.14159274f - r : r;
+   return y < 0 ? -r : r;
+ }
++// atan2_bf four at a time (5 MS/s): the division as a reciprocal (a slow processor takes ten to forty times as long
++// for a division as for a multiplication: about 1e-7 of it apart), and the octants by signs and masks rather than by
++// blends (a slow processor runs a blend from its microcode)
++inline f4 recip4(f4 x) {
++#if defined(__SSE__)
++  const f4 r = reinterpret_cast<f4>(_mm_rcp_ps(reinterpret_cast<__m128>(x)));
++  return r * (2.f - x * r);  // (one step of Newton's: 22 bits of the 23)
++#else
++  return 1.f / x;
++#endif
++}
++inline f4 atan2_4(f4 y, f4 x) {
++  typedef int32_t i4 __attribute__((vector_size(16)));
++  const i4 sign = reinterpret_cast<i4>(all4(-0.f));
++  const f4 ax = reinterpret_cast<f4>(reinterpret_cast<i4>(x) & ~sign);
++  const f4 ay = reinterpret_cast<f4>(reinterpret_cast<i4>(y) & ~sign);
++  const f4 mx = ax > ay ? ax : ay, mn = ax > ay ? ay : ax;  // (max and min)
++  const f4 a = mn * recip4(mx + 1e-20f);
++  const f4 s = a * a;
++  i4 r = reinterpret_cast<i4>(((-0.0464964749f * s + 0.15931422f) * s - 0.327622764f) * s * a + a);
++  // pi/2 - r where ay > ax, pi - r where x < 0, -r where y < 0: (-r) + c, -r as a sign bit
++  const i4 up = ay > ax, back = x < 0, down = y < 0;
++  r = reinterpret_cast<i4>(reinterpret_cast<f4>(r ^ (up & sign)) + reinterpret_cast<f4>(up & reinterpret_cast<i4>(all4(1.57079637f))));
++  r = reinterpret_cast<i4>(reinterpret_cast<f4>(r ^ (back & sign)) + reinterpret_cast<f4>(back & reinterpret_cast<i4>(all4(3.14159274f))));
++  return reinterpret_cast<f4>(r ^ (down & sign));
++}
+ }  // namespace
+ 
++// 5 MS/s (Unwrap): no mixer, no halfband and no channel filter. The discriminator reads the stream as it comes, each
++// reading from the stream's centre, and the unwrap puts it around the carrier, as it must anyway: the same as mixing
++// first, without the mixing (Dec 2026: with the unwrap's own work, less than half the instructions of the 5 MS/s
++// demodulator before, and no divisions or blends).
++// The samples without the DC, the discriminator and each sample's strength in one pass, four samples at a time.
++void FrontEnd::demod_narrow(const cf *xs, size_t n, std::vector<float> &out) {
++  out.resize(n);
++  float *o = out.data();
++  const float k = static_cast<float>(_fs_out / (2 * M_PI) / 1e6);  // rad/sample -> MHz
++  const float middle = static_cast<float>(-_shift / 1e6);           // the stream's centre from the carrier
++  while (n > 0) {
++    const int m = static_cast<int>(std::min<size_t>(n, kTab));
++    // DC: block mean, smoothed across blocks (the adapter's DC line), as demod()
++    const float *xf = reinterpret_cast<const float *>(xs);
++    f4 s0{}, s1{}, s2{}, s3{};
++    int i4 = 0;
++    for (; i4 + 8 <= m; i4 += 8) {
++      s0 += load4(xf + 2 * i4), s1 += load4(xf + 2 * i4 + 4);
++      s2 += load4(xf + 2 * i4 + 8), s3 += load4(xf + 2 * i4 + 12);
++    }
++    const f4 s = (s0 + s1) + (s2 + s3);
++    float sr = s[0] + s[2], si = s[1] + s[3];
++    for (int i = i4; i < m; i++) {
++      sr += xs[i].real();
++      si += xs[i].imag();
++    }
++    _dc += (cf(sr / m, si / m) - _dc) * 0.3f;
++    const f4 dr = all4(_dc.real()), di = all4(_dc.imag());
++    float *d = _nd.data(), *a = _na.data();
++    // (the sample before each, in lane 3: the last one of the chunk before)
++    f4 pr = all4(_prev.real()), pq = all4(_prev.imag());
++    const auto four = [&](f4 lo, f4 hi, int j) __attribute__((always_inline)) {
++      const f4 r = __builtin_shufflevector(lo, hi, 0, 2, 4, 6) - dr, q = __builtin_shufflevector(lo, hi, 1, 3, 5, 7) - di;
++      const f4 r0 = __builtin_shufflevector(pr, r, 3, 4, 5, 6), q0 = __builtin_shufflevector(pq, q, 3, 4, 5, 6);
++      store4(d + j, atan2_4(q * r0 - r * q0, r * r0 + q * q0) * k);
++      store4(a + j, r * r + q * q);
++      pr = r, pq = q;
++    };
++    int j = 0;
++    for (; j + 4 <= m; j += 4) four(load4(xf + 2 * j), load4(xf + 2 * j + 4), j);
++    if (j < m) {  // (the last few, and zeros past m: d and a have room)
++      float last[8] = {};
++      std::memcpy(last, xs + j, static_cast<size_t>(m - j) * sizeof(cf));
++      four(load4(last), load4(last + 4), j);
++    }
++    _prev = cf(xs[m - 1].real() - _dc.real(), xs[m - 1].imag() - _dc.imag());
++    _unwrap->run(d, a, static_cast<size_t>(m), middle, o);
++    o += m;
++    xs += m;
++    n -= static_cast<size_t>(m);
++  }
++}
++
+ void FrontEnd::demod(const cf *xs, size_t n, std::vector<float> &out) {
++  if (_unwrap) return demod_narrow(xs, n, out);
+   out.clear();
+   // the channel filter as decode() last wanted it: its middle goes to 0 (the mixer), and comes back onto the
+   // discriminator's output below
 diff --git a/native/dsp/picture_filters.cpp b/native/dsp/picture_filters.cpp
 index 8542d3e..c9561bb 100644
 --- a/native/dsp/picture_filters.cpp
@@ -54,10 +150,10 @@ index 8542d3e..c9561bb 100644
  std::optional<Burst> PictureFilters::burst(const SampleRings &R, double ls) const {
 diff --git a/native/dsp/unwrap.h b/native/dsp/unwrap.h
 new file mode 100644
-index 0000000..7a01818
+index 0000000..c9cfda8
 --- /dev/null
 +++ b/native/dsp/unwrap.h
-@@ -0,0 +1,175 @@
+@@ -0,0 +1,264 @@
 +// uavmap: the discriminator's output unfolded at 5 MS/s (Unwrap).
 +//
 +// An FM discriminator reads the phase step from one sample to the next, so only within +-fs/2: at 5 MS/s +-2.5 MHz.
@@ -79,82 +175,90 @@ index 0000000..7a01818
 +// what the filter would give at that frequency, plus the size of each step. A lone reading far off both neighbours
 +// (a sample crossing the channel's edge reads anything: the filter's own step; or an FM click) is then taken out by
 +// the median of three, one sample (200 ns) late.
++//
++// The work (Dec 2026, a lighter second version: on a slow processor the first took most of kp_live's demodulator
++// thread): the three folds side by side in one vector, so each sample is a few vector steps, with the fold each cost
++// came from in two of its low bits; what a fold costs by the strength and the carrier four samples at a time first;
++// no divisions and no blends (a slow processor takes ten to forty times as long for a division as for a
++// multiplication, and runs a blend from its microcode). Less than half the instructions of the first version, and
++// the same folds but where two cost about the same: there the last bits of the arithmetic choose, as they did.
 +#pragma once
 +#include <algorithm>
 +#include <cmath>
 +#include <cstddef>
 +#include <cstdint>
 +#include <vector>
++#if defined(__SSE2__)
++#include <immintrin.h>
++#endif
++
++#include "vec.h"
 +
 +namespace kp {
 +
 +class Unwrap {
 +public:
-+  explicit Unwrap(double fs) : _p(static_cast<float>(fs / 1e6)) {}
++  explicit Unwrap(double fs)
++      : _p(static_cast<float>(fs / 1e6)), _fold(static_cast<int32_t>(std::lround(kQ * kStep * _p))) {}
 +  // Rates where a VTX's swing does not fit (below 7.5 MS/s).
 +  static bool needed(double fs) { return fs < 7.5e6; }
-+  // n readings d (MHz, from the mixer's 0) of the samples (r, q), in place. middle: the stream's centre (the middle
-+  // of the adapter's channel) in the same MHz.
-+  void run(float *d, const float *r, const float *q, size_t n, float middle) {
++  // n readings v (MHz from the stream's centre, -p/2 .. p/2: what the discriminator makes of the stream as it comes)
++  // and the strengths a (r^2 + q^2) of their samples in, the same readings in MHz from the carrier out (o, which may
++  // be v), one sample late (the median of three). middle: the stream's centre in MHz from the carrier.
++  void run(const float *v, const float *a, size_t n, float middle, float *o) {
 +    if (n == 0) return;
-+    const float p = _p, inv_p = 1 / p;
 +    _back.resize(n);
-+    _y.resize(n);
-+    _a.resize(n);
-+    float *str = _a.data(), *y = _y.data();
-+    for (size_t j = 0; j < n; j++) {
-+      float v = d[j] - middle;
-+      v -= p * static_cast<float>(static_cast<int>(v * inv_p + 8.5f) - 8);  // inside the channel: -p/2 .. p/2
-+      y[j] = v;
-+      str[j] = r[j] * r[j] + q[j] * q[j];
-+    }
++    _k.resize(n);
 +    // (the strength inside the channel as it was at the start of the chunk: a chunk is 0.8 ms at most)
 +    const float inv_ref = _ref > 0 ? 1 / _ref : 0.f;
++    // Each fold's cost is kept times 16, with the fold's own number times 4 in bits 2 and 3; so is each cost of the
++    // step to it, plus the number of the fold it comes from (times 4). Then the cheapest way to a fold says where
++    // from in those two bits, and of two as cheap, the lower fold's is cheaper (as it was in the first version).
++    // To fold k: from fold k (x0: |d|, d the readings' step in cost units), from fold k + 1 (x1: down one fold,
++    // |d - fold| = fold - d; or from fold 0 up two to fold 2, 2 fold + d) and from fold k + 2 (x2: down two to 0,
++    // 2 fold - d; or up one, fold + d). (|d| is at most a fold: a reading is within half of one of the centre.)
++    const int32_t f = kScale * _fold;
++    const i4 kA = {f, f, 2 * f, 0}, kB = {2 * f, f, f, 0};
++    const i4 sA = {-1, -1, 1, 0}, sB = {-1, 1, 1, 0};
++    i4 c = _c;
 +    for (size_t j0 = 0; j0 < n; j0 += kPiece) {  // (in pieces whose costs stay in the processor's nearest cache)
 +      const size_t m = std::min(n - j0, static_cast<size_t>(kPiece));
-+      const float *yp = y + j0, *sp = str + j0;
-+      // First, sample by sample on their own (the compiler makes vectors of this): what each fold k of the reading
-+      // costs by the strength and by its distance from the carrier (_e[k]), and what a step costs from fold i of the
-+      // sample before to fold k of this one (_s[k - i + 2]).
-+      _pv[0] = j0 ? y[j0 - 1] : _v;
-+      std::copy(yp, yp + m - 1, _pv + 1);
-+      for (int k = 0; k < kStates; k++) {
-+        int32_t *e = _e[k];
-+        for (size_t j = 0; j < m; j++) {
-+          // how weak the sample is against the channel's strength: 0 at half of it (-3 dB) or more, 1 at a
-+          // tenth (-10 dB) or less
-+          const float weak = std::min(1.f, std::max(0.f, (0.5f - sp[j] * inv_ref) * 2.5f));
-+          const float f = yp[j] + (k - 1) * p, t = outside(std::fabs(f), p);
-+          const float beyond = std::max(0.f, std::fabs(f + middle) - kReach);  // (the carrier is the mixer's 0)
-+          e[j] = static_cast<int32_t>(kQ * (kStrength * (weak + t * (1 - 2 * weak)) + kFar * beyond));
-+        }
-+      }
-+      for (int s = 0; s < 5; s++) {
-+        int32_t *st = _s[s];
-+        const float off = (s - 2) * p;
-+        for (size_t j = 0; j < m; j++) st[j] = static_cast<int32_t>(kQ * kStep * std::fabs(yp[j] - _pv[j] + off));
-+      }
-+      // Then the cheapest way to each fold of each sample, and where from (three folds, written out). No branches:
-+      // which way is cheapest changes from sample to sample in noise. In whole numbers, which add and compare in
-+      // one step each: the chain each sample waits on is that long. The costs are brought back down now and then.
-+      int32_t c0 = _cost[0], c1 = _cost[1], c2 = _cost[2];
-+      uint8_t *back = _back.data() + j0;
-+      const int32_t *e0 = _e[0], *e1 = _e[1], *e2 = _e[2];
-+      const int32_t *sm2 = _s[0], *sm1 = _s[1], *s0 = _s[2], *sp1 = _s[3], *sp2 = _s[4];
-+      for (size_t j = 0; j < m; j++) {
-+        // to fold k from fold i: c_i + e_k + s[k - i]
-+        const int32_t a00 = c0 + (e0[j] + s0[j]), a01 = c1 + (e0[j] + sm1[j]), a02 = c2 + (e0[j] + sm2[j]);
-+        const int32_t a10 = c0 + (e1[j] + sp1[j]), a11 = c1 + (e1[j] + s0[j]), a12 = c2 + (e1[j] + sm1[j]);
-+        const int32_t a20 = c0 + (e2[j] + sp2[j]), a21 = c1 + (e2[j] + sp1[j]), a22 = c2 + (e2[j] + s0[j]);
-+        const int32_t m0 = std::min(a00, a01), m1 = std::min(a10, a11), m2 = std::min(a20, a21);
-+        const int b0 = a02 < m0 ? 2 : a01 < a00, b1 = a12 < m1 ? 2 : a11 < a10, b2 = a22 < m2 ? 2 : a21 < a20;
-+        back[j] = static_cast<uint8_t>(b0 | b1 << 2 | b2 << 4);  // where each fold came from, two bits each
-+        c0 = std::min(m0, a02), c1 = std::min(m1, a12), c2 = std::min(m2, a22);
-+      }
-+      const int32_t lo = std::min(c0, std::min(c1, c2));
-+      _cost[0] = c0 - lo, _cost[1] = c1 - lo, _cost[2] = c2 - lo;
++      costs(v + j0, a + j0, m, middle, inv_ref);
++      // What fold k costs by itself (e[k], with 4 k in its low bits) is the same whichever way: added to the
++      // cheapest. The chain each sample waits on is six steps long.
++      i4 *back = _back.data() + j0;
++      const auto step = [&](size_t j) __attribute__((always_inline)) {
++        const i4 e = _e[j];
++        const i4 d = __builtin_shufflevector(e, e, 3, 3, 3, 3);  // (the step, in lane 3)
++        const i4 x0 = c + abs4i(d);
++        const i4 x1 = __builtin_shufflevector(c, c, 1, 2, 0, 3) + (sign4i(d, sA) + kA);
++        const i4 x2 = __builtin_shufflevector(c, c, 2, 0, 1, 3) + (sign4i(d, sB) + kB);
++        const i4 x = min4i(min4i(x0, x1), x2);
++        back[j] = x;  // (where each fold came from: bits 2 and 3 of its lane)
++        c = (x & ~(kScale - 1)) + e;
++      };
++      size_t j = 0;
++      for (; j + 2 <= m; j += 2) step(j), step(j + 1);
++      if (j < m) step(j);
++      // (brought back down: the cheapest fold costs 0; lane 3, which only follows, to 0)
++      const int32_t lo = std::min(c[0], std::min(c[1], c[2])) & ~(kScale - 1);
++      c = (c - lo) & i4{-1, -1, -1, 0};
 +    }
-+    _v = y[n - 1];
++    _c = c;
++    // back through the chunk from its cheapest end: each sample's fold, times 4 (a step back reads one byte, whatever
++    // the fold)
++    int k4 = c[1] < c[0] ? 4 : 0;
++    k4 = c[2] < c[k4 >> 2] ? 8 : k4;
++    const uint8_t *bk = reinterpret_cast<const uint8_t *>(_back.data() + n);
++    uint8_t *ks = _k.data();
++    size_t kk = static_cast<size_t>(k4);
++    for (size_t j = n; j-- > 0;) {
++      bk -= sizeof(i4);
++      ks[j] = static_cast<uint8_t>(kk);
++      kk = bk[kk] & 12;
++    }
++    // each reading in its fold (MHz from the carrier: v + middle + (k - 1) p), and the median of three, one sample late
++    fold_out(v, ks, n, middle, o);
 +    // the strength inside the channel: per block, the mean of its samples over a quarter of the strongest of the
 +    // block before (those inside: outside they are 10 to 20 dB weaker), whatever share of the block that is
 +    for (size_t j = 0; j < n;) {
@@ -162,10 +266,10 @@ index 0000000..7a01818
 +      const float thr = 0.25f * _top;
 +      float mx = _bmax, sum = 0, cnt = 0;
 +      for (size_t i = j; i < e; i++) {
-+        const float a = str[i];
-+        mx = std::max(mx, a);
-+        const float in = a > thr ? 1.f : 0.f;
-+        sum += in * a;
++        const float s = a[i];
++        mx = std::max(mx, s);
++        const float in = s > thr ? 1.f : 0.f;
++        sum += in * s;
 +        cnt += in;
 +      }
 +      _bmax = mx, _sum += sum, _cnt += static_cast<int>(cnt);
@@ -179,34 +283,113 @@ index 0000000..7a01818
 +        _sum = 0, _cnt = 0, _seen = 0, _bmax = 0;
 +      }
 +    }
-+    // back through the chunk from its cheapest end (a step back reads one byte whatever the fold: the chain it
-+    // waits on is a shift)
-+    int k = static_cast<int>(std::min_element(_cost, _cost + kStates) - _cost);
-+    float *fold = str;  // (the strengths are done with)
-+    for (size_t j = n; j-- > 0;) {
-+      fold[j] = static_cast<float>(k - 1);
-+      k = (_back[j] >> (2 * k)) & 3;
-+    }
-+    for (size_t j = 0; j < n; j++) y[j] += fold[j] * p + middle;
-+    // the median of three, one sample late
-+    if (n >= 2) {
-+      d[0] = med3(_y2, _y1, y[0]);
-+      d[1] = med3(_y1, y[0], y[1]);
-+      for (size_t j = 2; j < n; j++) d[j] = med3(y[j - 2], y[j - 1], y[j]);
-+      _y2 = y[n - 2], _y1 = y[n - 1];
-+    } else {
-+      d[0] = med3(_y2, _y1, y[0]);
-+      _y2 = _y1, _y1 = y[0];
-+    }
 +  }
 +
 +private:
-+  // How surely f MHz from the middle is outside the channel: 0 well inside (to kFlat of the half rate), 1 well
-+  // outside (from kStop), in between on the filter's slopes, whose shape is not known well (and where a reading
-+  // just inside and the one just outside the other edge are as weak): there the strength says little.
-+  static float outside(float f, float p) {
-+    const float h = 0.5f * p, a = kFlat * h, b = kStop * h;
-+    return std::clamp((f - a) / (b - a), 0.f, 1.f);
++  typedef int32_t i4 __attribute__((vector_size(16)));
++  static f4 abs4(f4 x) { return reinterpret_cast<f4>(reinterpret_cast<i4>(x) & 0x7fffffff); }
++  // What each fold of each of m samples costs by itself (e[j], the folds side by side, times 16 and with the fold's
++  // number times 4 in the low bits; in lane 3 the step of the readings from the sample before, in cost units, times
++  // 16), four samples at a time: the strength's distance from what the filter would give there, and the distance from
++  // the carrier.
++  void costs(const float *y, const float *a, size_t m, float middle, float inv_ref) {
++    const float p = _p, h = 0.5f * p, over = 1 / (kStop * h - kFlat * h);
++    // How surely a reading is outside the channel: 0 well inside (to kFlat of the half rate), 1 well outside (from
++    // kStop), in between on the filter's slopes, whose shape is not known well (and where a reading just inside and
++    // the one just outside the other edge are as weak): there the strength says little. Fold 0 (v - p) is always
++    // more than half outside, fold 1 (v) at most half, fold 2 (v + p) more than half.
++    const float out0 = (p - kFlat * h) * over, in1 = kFlat * h * over;
++    f4 before = all4(_v);
++    const auto four = [&](f4 yv, f4 av, i4 *e) __attribute__((always_inline)) {
++      const i4 d = __builtin_convertvector(kQ * kStep * (yv - __builtin_shufflevector(before, yv, 3, 4, 5, 6)), i4);
++      before = yv;
++      // how weak the sample is against the channel's strength: 0 at half of it (-3 dB) or more, 1 at a tenth
++      // (-10 dB) or less; what a fold costs by it, from the share t of the fold that is outside the channel
++      const f4 weak = clamp4((0.5f - av * inv_ref) * 2.5f) * (kQ * kStrength);
++      const f4 other = kQ * kStrength - 2 * weak;
++      const f4 yo = yv * over;
++      const f4 t0 = min4(out0 - yo, all4(1)), t1 = max4(abs4(yo) - in1, f4{}), t2 = min4(out0 + yo, all4(1));
++      // beyond kReach MHz from the carrier (at 0), kFar a MHz
++      const f4 ym = (yv + middle) * (kQ * kFar);
++      const f4 reach = all4(kReach * kQ * kFar), fold = all4(p * kQ * kFar);
++      const f4 b0 = max4(abs4(ym - fold) - reach, f4{}), b1 = max4(abs4(ym) - reach, f4{}), b2 = max4(abs4(ym + fold) - reach, f4{});
++      const i4 e0 = __builtin_convertvector(weak + t0 * other + b0, i4) * kScale;
++      const i4 e1 = __builtin_convertvector(weak + t1 * other + b1, i4) * kScale + 4;
++      const i4 e2 = __builtin_convertvector(weak + t2 * other + b2, i4) * kScale + 8;
++      const i4 d4 = d * kScale;
++      // (turned around: a sample's three folds side by side, and its step)
++      const i4 lo01 = __builtin_shufflevector(e0, e1, 0, 4, 1, 5), lo2d = __builtin_shufflevector(e2, d4, 0, 4, 1, 5);
++      const i4 hi01 = __builtin_shufflevector(e0, e1, 2, 6, 3, 7), hi2d = __builtin_shufflevector(e2, d4, 2, 6, 3, 7);
++      e[0] = __builtin_shufflevector(lo01, lo2d, 0, 1, 4, 5);
++      e[1] = __builtin_shufflevector(lo01, lo2d, 2, 3, 6, 7);
++      e[2] = __builtin_shufflevector(hi01, hi2d, 0, 1, 4, 5);
++      e[3] = __builtin_shufflevector(hi01, hi2d, 2, 3, 6, 7);
++    };
++    size_t j = 0;
++    for (; j + 4 <= m; j += 4) four(load4(y + j), load4(a + j), _e + j);
++    if (j < m) {  // (the last few)
++      f4 yv{}, av{};
++      for (size_t i = j; i < m; i++) yv[i - j] = y[i], av[i - j] = a[i];
++      four(yv, av, _e + j);
++    }
++    _v = before[(m - 1) % 4];
++  }
++  // y = v + middle + (k - 1) p, and o[j] = the median of y[j - 2], y[j - 1], y[j], four at a time. (k4: the folds
++  // times 4, the place of the number in a table of the three)
++  void fold_out(const float *v, const uint8_t *k4, size_t n, float middle, float *o) {
++    const float put[kStates + 1] = {-1 * _p + middle, 0 * _p + middle, 1 * _p + middle, 0};
++    f4 was = {0.f, 0.f, _y2, _y1};  // (the last two of the chunk before, in lanes 2 and 3)
++    size_t j = 0;
++#if defined(__SSSE3__)
++    const __m128i table = _mm_loadu_si128(reinterpret_cast<const __m128i *>(put));
++    const __m128i spread = _mm_setr_epi8(0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3);
++    const __m128i bytes = _mm_setr_epi8(0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3);
++    for (; j + 4 <= n; j += 4) {
++      uint32_t w;
++      __builtin_memcpy(&w, k4 + j, 4);
++      const __m128i at = _mm_add_epi8(_mm_shuffle_epi8(_mm_cvtsi32_si128(static_cast<int>(w)), spread), bytes);
++      const f4 y = load4(v + j) + reinterpret_cast<f4>(_mm_shuffle_epi8(table, at));
++      const f4 y1 = __builtin_shufflevector(was, y, 3, 4, 5, 6), y2 = __builtin_shufflevector(was, y, 2, 3, 4, 5);
++      store4(o + j, max4(min4(y2, y1), min4(max4(y2, y1), y)));
++      was = y;
++    }
++#endif
++    float y2 = was[2], y1 = was[3];
++    for (; j < n; j++) {  // (the last few)
++      const float y = v[j] + put[k4[j] >> 2];
++      o[j] = med3(y2, y1, y);
++      y2 = y1, y1 = y;
++    }
++    _y2 = y2, _y1 = y1;
++  }
++  static f4 max4(f4 a, f4 b) { return a > b ? a : b; }
++  static f4 min4(f4 a, f4 b) { return a < b ? a : b; }
++  static i4 abs4i(i4 x) {
++#if defined(__SSSE3__)
++    return reinterpret_cast<i4>(_mm_abs_epi32(reinterpret_cast<__m128i>(x)));
++#else
++    return x < 0 ? -x : x;
++#endif
++  }
++  // x where s is 1, -x where it is -1, 0 where it is 0
++  static i4 sign4i(i4 x, i4 s) {
++#if defined(__SSSE3__)
++    return reinterpret_cast<i4>(_mm_sign_epi32(reinterpret_cast<__m128i>(x), reinterpret_cast<__m128i>(s)));
++#else
++    return x * s;
++#endif
++  }
++  static i4 min4i(i4 a, i4 b) {
++#if defined(__SSE4_1__)
++    return reinterpret_cast<i4>(_mm_min_epi32(reinterpret_cast<__m128i>(a), reinterpret_cast<__m128i>(b)));
++#else
++    return a < b ? a : b;
++#endif
++  }
++  static f4 clamp4(f4 x) {
++    const f4 z{}, one = all4(1);
++    x = x > z ? x : z;
++    return x < one ? x : one;
 +  }
 +  static float med3(float a, float b, float c) { return std::max(std::min(a, b), std::min(std::max(a, b), c)); }
 +  static constexpr float kFlat = 0.72f, kStop = 1.28f;  // 1.8 and 3.2 MHz at 5 MS/s
@@ -220,21 +403,23 @@ index 0000000..7a01818
 +  static constexpr int kBlock = 512;         // samples a step of the reference (102 us at 5 MS/s)
 +  static constexpr float kUp = 0.1f, kDown = 0.01f;  // a block's share in the reference: up (1 ms), down (10 ms)
 +  float _p, _v = 0, _y1 = 0, _y2 = 0, _ref = 0, _sum = 0, _top = 0, _bmax = 0;
++  int32_t _fold;  // a step of one fold (5 MHz at 5 MS/s) in cost units
 +  // The folds a reading may stand for: v - p, v, v + p (the carrier is up to 4 MHz above the channel's middle,
-+  // rules.h analog_centre, and its whites up to 3.5 MHz above it)
++  // rules.h analog_centre, and its whites up to 3.5 MHz above it). Lane 3 of the vectors: a fourth that follows,
++  // never read.
 +  static constexpr int kStates = 3;
-+  int32_t _cost[kStates] = {};
++  static constexpr int32_t kScale = 16;  // (the costs times 16: the fold each came from in bits 2 and 3)
++  i4 _c = {0, 4, 8, 0};
 +  int _cnt = 0, _seen = 0;
-+  std::vector<uint8_t> _back;
++  std::vector<i4> _back;
++  std::vector<uint8_t> _k;  // each sample's fold, times 4
 +  static constexpr int kPiece = 512;
-+  std::vector<float> _y, _a;
-+  float _pv[kPiece];
-+  int32_t _e[3][kPiece], _s[5][kPiece];  // (in 1 / kQ)
++  i4 _e[kPiece];
 +};
 +
 +}  // namespace kp
 diff --git a/native/dsp/video.cpp b/native/dsp/video.cpp
-index e367366..728510b 100644
+index e367366..b6c08ad 100644
 --- a/native/dsp/video.cpp
 +++ b/native/dsp/video.cpp
 @@ -191,6 +191,8 @@ private:
@@ -284,14 +469,18 @@ index e367366..728510b 100644
    // A frame woven from two fields (not DecoderOpts::fields)
    void emit(const std::vector<uint8_t> &a, const std::vector<uint8_t> &b) {
      weave(a.data(), b.data(), o.width, std_->window.lines, frame.data());
-@@ -818,11 +833,14 @@ FrontEnd::FrontEnd(double fs_in, double shift_hz, FrameSink sink, const DecoderO
+@@ -818,11 +833,18 @@ FrontEnd::FrontEnd(double fs_in, double shift_hz, FrameSink sink, const DecoderO
    for (auto *v : {&_er, &_ei, &_cr, &_ci, &_yr, &_yi}) v->assign(kTab / 2 + 2 * kHb + 8, 0.f);
    _dec = new Decoder(_fs_out, std::move(sink), o, _picture);
    // (the filter goes by the hold's measure of the sync's noise: without the hold there is none)
 -  if (o.channel_filter && o.hold) _chan = new ChannelFilter(_fs_out, fs_in, shift_hz, o.channel_filter_in);
 +  // (not at 5 MS/s, where the adapter's own channel is narrower than any it would make)
 +  if (o.channel_filter && o.hold && !Unwrap::needed(_fs_out)) _chan = new ChannelFilter(_fs_out, fs_in, shift_hz, o.channel_filter_in);
-+  if (Unwrap::needed(_fs_out)) _unwrap = new Unwrap(_fs_out);
++  if (Unwrap::needed(_fs_out)) {
++    _unwrap = new Unwrap(_fs_out);
++    _nd.assign(kTab + 4, 0.f);
++    _na.assign(kTab + 4, 0.f);
++  }
    set_shift(shift_hz);
  }
  
@@ -301,7 +490,7 @@ index e367366..728510b 100644
    delete _dec;
  }
 diff --git a/native/dsp/video.h b/native/dsp/video.h
-index a45087d..2bbadb8 100644
+index a45087d..36bcaf7 100644
 --- a/native/dsp/video.h
 +++ b/native/dsp/video.h
 @@ -13,6 +13,7 @@
@@ -330,11 +519,15 @@ index a45087d..2bbadb8 100644
    // Three things the decoder does to keep its picture, each of which the bench and the tests can turn off to see
    // what the others do by themselves (kp_replay --no-levels, --no-flywheel, --no-hold):
    bool follow_levels = true;   // the sync levels follow a signal that jumps up or down, or slides (sync_levels.h)
-@@ -181,6 +186,7 @@ private:
+@@ -181,6 +186,11 @@ private:
    void tune(double hz);
    Decoder *_dec;
    ChannelFilter *_chan = nullptr;  // the channel filter (channel_filter.h); null: none (DecoderOpts::channel_filter)
 +  Unwrap *_unwrap = nullptr;       // 5 MS/s: the discriminator's folds undone (unwrap.h); null at 10 MS/s and more
++  // 5 MS/s: demod() without the mixer (the unwrap puts the readings around the carrier); _nd, _na: a chunk's
++  // readings and its samples' strengths
++  void demod_narrow(const cf *x, size_t n, std::vector<float> &out);
++  std::vector<float> _nd, _na;
  };
  
  }  // namespace kp

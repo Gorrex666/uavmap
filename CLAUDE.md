@@ -270,6 +270,11 @@ All Python files except `app.py` (which starts the program and puts `lib/` on th
   a VTX swings 4.3 to 6.7 MHz, wider than the 5 MHz stream, so its whites fold onto the sync: `native/dsp/unwrap.h`
   unfolds the readings (the card's 5 MHz channel makes samples outside it weak; Viterbi over three folds); at 5 MS/s
   the chip's centre is 1 MHz above the carrier to 4 under it (`rules.cpp analog_centre`), no DC repair, no colour.
+  Lighter (Dec 2026: the field PC, a Celeron N3450, showed 40 % at 5 MS/s against 20 % at 10): `FrontEnd::demod_narrow()`
+  reads the stream without the mixer, four samples at a time, and the Viterbi keeps the three folds in one vector; no
+  division and no blend there (a Goldmont runs a blend from microcode): less than half the instructions. Where two
+  folds cost about the same, rounding picks another than before; the lock is the same (140 + 16 made-up signals).
+  10 MS/s and more: unchanged, the same output.
   `test/fake_vtx.py` makes a VTX as the card streams it, for Kepyur's kp_replay. After a patch change: rebuild both .exe
   (MinGW-w64 GCC 13, packaging/windows/kepyur/README.txt) and run 2video_setup.sh again on Linux
   (1install.sh does it by itself after an update).
