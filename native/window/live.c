@@ -181,7 +181,7 @@ static void parts(bool all) {   // each at its own rate (config.ini); one that c
   bool lo = false;
   #define PART(name, rate) (asked_##name || all) && (all || now >= due_##name - .5 / (rate))
   if (PART(uav, C.uav_rate)) { asked_uav = false; due_uav = fmax(due_uav, now) + 1 / C.uav_rate; uav_mark(); aircraft_origin(); }
-  if (PART(map, C.map_rate)) { asked_map = false; due_map = fmax(due_map, now) + 1 / C.map_rate; locate(); lo = true; graph_uav(); banner_live(); }
+  if (PART(map, C.map_rate)) { asked_map = false; due_map = fmax(due_map, now) + 1 / C.map_rate; locate(); lo = true; graph_uav(); side_live(); }
   if (PART(next, C.next_rate)) { asked_next = false; due_next = fmax(due_next, now) + 1 / C.next_rate; if (!lo) locate(); next_waypoint(&AT); }
   hud_draw();
 }

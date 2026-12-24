@@ -3,6 +3,7 @@
 - its numbers are the page's own (static/app.js, through test/window_page.js; needs node);
 - it is started with a made-up flight and goes through its menus, map and video, without a screen when there is none.
 Both need the program for this system: in the repository for Linux, else native/window/build.py makes it."""
+import html
 import json
 import os
 import re
@@ -179,11 +180,41 @@ class SourcesTest(unittest.TestCase):
         here = dict(re.findall(r'^  \{"(\w+)", "([^"]+)"\},$', (window_app.SOURCES / "aircraft.c").read_text(encoding="utf-8"), re.M))
         self.assertEqual(here, page)
 
+    def test_the_left_panel_has_what_the_page_has(self):
+        """Every section, setting, choice and button of the page's left panel, by its name (the user's choice: the same menu in both)."""
+        page = (ROOT / "static/index.html").read_text(encoding="utf-8")
+        page = page[page.index('<label for="saved"'):page.index('<div id="savebar"')]
+        found = re.findall(r'<summary>([^<]+)|<label for="\w+">([^<]+)|<label class="chk"[^>]*>(?:<input[^>]*>)?([^<]+)|<button[^>]*>([^<]+)|'
+                           r'</span></span>([^<]+)|<option[^>]*>([^<]+)|<div class="dsrow"><span>([^<]+)', page)
+        names = [html.unescape(next(x for x in n if x)).strip() for n in found]
+        self.assertGreater(len(names), 60)
+        here = "".join(f.read_text(encoding="utf-8") for f in window_app.SOURCES.glob("*.c"))
+        self.assertEqual([n for n in names if n not in here], [])
+        sections = re.findall(r'<details class="sec"[^>]*><summary>([^<]+)', page)
+        self.assertEqual(re.findall(r'section\(&f, \d, "([^"]+)"', here)[1:], [html.unescape(s) for s in sections])   # the first one: Mission
+
     @unittest.skipUnless(sys.platform.startswith("linux") and os.uname().machine == "x86_64", "the one in the repository is for 64-bit Linux")
     def test_the_program_in_the_repository_is_made_from_these_sources(self):
         self.assertIsNotNone(PROGRAM, "python3 native/window/build.py linux-x86_64, and commit the program")
         said = subprocess.run([PROGRAM, "--version"], stdout=subprocess.PIPE, text=True, timeout=20).stdout
         self.assertEqual(said.strip(), f"built-from-{window_app.stamp()}")
+
+
+def numbers_of(first):
+    """The names of an enum in ui.h -> their numbers."""
+    names = re.search(r"enum \{ (" + first + r".*?) \};", (window_app.SOURCES / "ui.h").read_text(encoding="utf-8"), re.S)[1]
+    out, n = {}, -1
+    for name in names.split(","):
+        name, _, same = (x.strip() for x in name.partition("="))
+        n = out[same] if same else n + 1
+        out[name] = n
+    return out
+
+
+def steps_text(text):
+    """Steps for the window, with the names of buttons and fields as numbers."""
+    number = {**numbers_of("A_NONE"), **numbers_of("F_NONE")}
+    return re.sub(r"\b[AF]_[A-Z_]+\b", lambda m: str(number[m[0]]), text)
 
 
 def city(folder):
@@ -294,10 +325,10 @@ class ProgramTest(unittest.TestCase):
         self.post("/api/demo_flight", {})
         time.sleep(1)
         self.post("/api/replay", {"action": "seek", "value": 60})
-        menus = "\n".join(f"act 1 {i}\nwait .1\nkey Escape" for i in (1, 2, 3, 4))
-        self.steps(f"""size 1280 800\nwait 3\nshot flight.bmp\nwait .5\nshot later.bmp\n{menus}
+        menus = "\n".join(f"act A_SECTION {i}\nwait .1" for i in (1, 2, 3, 4, 5, 6, 7) * 2)
+        self.steps(steps_text(f"""size 1280 800\nwait 3\nshot flight.bmp\nwait .5\nshot later.bmp\n{menus}
 drag 500 300 300 200\nwheel 1 400 300\nwheel -1 400 300\nmove 400 600\nmove 420 640\nclick 420 640\nclick 500 300 3\nkey Escape
-act 3 0\nwait .3\nshot light.bmp\nact 3 0\nkey F11\nwait .3\nkey F11\nsize 700 420\nwait .3\nsize 1280 800\nkey F\nkey C\nkey Space\nwait .3\nquit\n""", env)
+act A_THEME 0\nwait .3\nshot light.bmp\nact A_THEME 0\nkey F11\nwait .3\nkey F11\nsize 700 420\nwait .3\nsize 1280 800\nkey F\nkey C\nkey Space\nwait .3\nquit\n"""), env)
         flight, later, light = (colours(self.folder / f"{n}.bmp") for n in ("flight", "later", "light"))
         self.assertEqual(flight[1], (1280, 800))
         self.assertGreater(flight[0], 200)
@@ -307,14 +338,50 @@ act 3 0\nwait .3\nshot light.bmp\nact 3 0\nkey F11\nwait .3\nkey F11\nsize 700 4
         self.assertIn("<mission", view["mission"]["mission"])   # the recording's own, kept for the next start
         self.assertEqual(view["window"]["light"], 0)
 
+    def test_the_left_panel_works(self):
+        """Typed, chosen and ticked in the window's left panel: uavmap and its files have it."""
+        env = self.screen()
+        self.post("/api/view", {"window": {"side": 1, "open": 0}})
+        small = self.folder / "Small town.geojson"
+        ring = [[-58.5, -34.7], [-58.4998, -34.7], [-58.4998, -34.6998], [-58.5, -34.7]]
+        small.write_text(json.dumps({"type": "FeatureCollection", "features": [
+            {"type": "Feature", "properties": {"height": 12}, "geometry": {"type": "Polygon", "coordinates": [ring]}}]}), encoding="utf-8")
+        self.steps(steps_text(f"""size 1280 860\nwait 1.5\nshot folded.bmp
+press A_SECTION 3\npress A_FIELD F_MARGIN\nkey End\nkey Backspace\nkey Backspace\ntype 25\nkey Return
+press A_FIELD F_RECHECK\nkey End\nkey Backspace\ntype 7\nkey Return\npress A_LOS 0\npress A_SELECT F_RADIO\npress A_OPTION 1\npress A_SECTION 3
+press A_SECTION 4\npress A_SELECT F_FROM\npress A_OPTION 1\nwait .5\npress A_FIELD F_UDP\nkey End\nkey Backspace\ntype 9\nkey Return\npress A_SECTION 4
+press A_SECTION 5\npress A_SELECT F_SHOWS\npress A_OPTION 2\nwait .3\npress A_SECTION 5
+press A_SECTION 6\nimport {small}\nwait 1.5\npress A_SELECT F_BLD_MODE\npress A_OPTION 1\npress A_BLD_GO 0\nwait 4\npress A_BLD_UP 1\nwait 3\npress A_SECTION 6
+press A_SECTION 7\nwait .5\npress A_FIELD F_CFG\nkey Up\nkey Home\ntype # typed in the window\nkey Return\npress A_CFG_SAVE 0\nwait 1
+shot open.bmp\npress A_SIDE 0\nwait .3\nshot hidden.bmp\nquit\n"""), env)
+        view = json.loads((self.folder / "view.json").read_text(encoding="utf-8"))
+        self.assertEqual((view["margin"], view["radio"], view["window"]["side"]), (25, 1, 0))
+        self.addCleanup(self.post, "/api/los_switch", {"on": True})
+        config = [r.strip() for r in (self.folder / "config.ini").read_text(encoding="utf-8").splitlines()]
+        for line in ("# typed in the window", "recheck_delay_s = 7", "line_of_sight = no", "building_layers = city"):
+            self.assertTrue(line in config, f"not in config.ini: {line}")
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(f"http://127.0.0.1:{self.port}/api/telemetry", timeout=20) as a:
+            settings = json.loads(a.read())["settings"]
+        self.assertEqual((settings["source"], settings["udp_port"]), ("udp", 14559))
+        kept = json.loads((self.folder / "city_sources/list.json").read_text(encoding="utf-8"))
+        self.assertEqual([k["source"].split(" (")[0] for k in kept], ["Smalltown", "Example city"])   # the second dataset, moved up
+        self.assertEqual(len({colours(self.folder / f"{n}.bmp")[2] for n in ("folded", "open", "hidden")}), 3)
+
+    def test_the_flight_panel_in_the_browser(self):
+        asked = []
+        with patch.object(window_app.webbrowser, "open", asked.append):
+            window_app.open_browser(1, "panel")
+            window_app.open_browser(1)
+            time.sleep(0.3)
+        self.assertEqual(sorted(asked), ["http://127.0.0.1:1/#window", "http://127.0.0.1:1/panel"])
+
     @unittest.skipIf(window_app.WINDOWS, "the made-up video is a Python file")
     def test_video(self):
         env = self.screen()
         self.post("/api/video", {"on": True})
         self.addCleanup(self.post, "/api/video", {"on": False})
-        act = re.search(r"enum \{ (A_NONE.*?) \};", (window_app.SOURCES / "ui.h").read_text(encoding="utf-8"), re.S)[1]
-        act = {n.strip(): i for i, n in enumerate(act.split(","))}
-        self.steps(f"size 1280 800\nwait 2.5\nshot panel.bmp\nact {act['A_VIDEO_WINDOW']} 0\nwait 1\nvideo own.bmp\nshot without.bmp\nact {act['A_VIDEO_WINDOW']} 0\nwait .5\nquit\n", env)
+        self.steps(steps_text("size 1280 800\nwait 2.5\nshot panel.bmp\nact A_VIDEO_WINDOW 0\nwait 1\nvideo own.bmp\nshot without.bmp\n"
+                              "act A_VIDEO_WINDOW 0\nwait .5\nquit\n"), env)
         panel, own, without = (colours(self.folder / f"{n}.bmp") for n in ("panel", "own", "without"))
         self.assertEqual(own[1], (640, 512))
         self.assertGreater(own[0], 5)

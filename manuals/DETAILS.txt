@@ -1,4 +1,4 @@
-UAVMAP: THE DETAILS (version 0.602)
+UAVMAP: THE DETAILS (version 0.603)
 
 You do not need this to use the app. The manual is MANUAL.md, in this folder
 (short, with pictures). Look here when you want to know exactly how something works.
@@ -766,11 +766,13 @@ starts uavmap and stops it when you close the window.
 What it has: map with buildings, outlines and streets, route with the radio signal,
 radio obstacle list, drone, clearance, flight panel, height graph, next-waypoint
 card and scope, target, home, aircraft, FPV video (panel or its own window, always
-on top), recordings.
-What stays in the browser ("Plan in browser"): making and changing missions,
-building data and downloaded areas, config.ini, video receiver settings, USB device
-and UDP port. A mission opened or changed there is in the window a moment later,
-with the same margin, radio, home and target; the other way round too.
+on top), recordings. Since 0.603 also the page's left panel, with the same seven
+sections: building data, downloaded areas, config.ini and the video receiver settings
+too. ◀ hides it, ☰ shows it again. More than the page has, in Map and graph: Height
+graph, Full screen, Size.
+What stays in the browser ("Plan in browser"): making and changing missions, and
+saving them as a file. A mission opened or changed there is in the window a moment
+later, with the same margin, radio, home and target; the other way round too.
 
 How much work it is (ms of processor in a second, one computer without a graphics
 card; the browser is Chrome):
@@ -780,13 +782,15 @@ card; the browser is Chrome):
   memory of the window                                  30 MB
 
   - The mouse and the keys: see MANUAL.md. Arrows move the map.
-  - Settings > Size of everything: for a sharp or a small screen.
+  - Map and graph > Size: everything larger or smaller, for a sharp or a small screen.
+  - In the left panel: Tab = the next field, Enter = done, Esc = leave it. A number
+    also goes up and down with the arrow keys.
   - It remembers the mission, the place on the map and the settings (view.json).
   - Street map and Open Buildings squares it has shown are kept (map_squares/, a few
     hundred MB at most) and are there without internet.
   - Linux: 64-bit PCs, X11 (or Wayland through XWayland, as Mint and Ubuntu have
     it). Another system: python3 native/window/build.py makes the program (what it
-    needs is at the top of that file). "Open a mission file" uses zenity or kdialog;
+    needs is at the top of that file). "Choose File" and "Import file…" use zenity or kdialog;
     you can also drop the file on the window.
   - If the window cannot be shown, uavmap opens the browser instead.
   - No window and no message? logs/uavmap.log, and on Linux logs/window_start.txt.

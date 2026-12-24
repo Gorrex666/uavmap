@@ -1,7 +1,7 @@
 #include "ui.h"
 Pic *SCREEN;
 double K = 1;
-Box BAR, MAPBOX, CHART;
+Box SIDEBOX, MAPBOX, CHART;
 
 static Box where(const Thing *t) {
   if (!t->on || !t->p) return box(0, 0, 0, 0);
@@ -29,6 +29,7 @@ void board_start(Board *b, double w, double h, Page *d) {
   *d = (Page){b->t.p, K, 0, 0};
 }
 void board_zone(Board *b, double x, double y, double w, double h, int act, int arg, const char *tip) {
+  if ((y + h) * K <= 0 || y * K >= b->t.p->h) return;   // scrolled out of it
   if (b->zones < countof(b->zone)) b->zone[b->zones++] = (Zone){box((int)(x * K), (int)(y * K), (int)ceil(w * K), (int)ceil(h * K)), act, arg, tip};
 }
 int board_hit(const Board *b, int x, int y) {
@@ -39,4 +40,14 @@ int board_hit(const Board *b, int x, int y) {
   return 0;
 }
 const Zone *board_zone_at(const Board *b, int x, int y) { int i = board_hit(b, x, y); return i > 0 ? b->zone + i - 1 : NULL; }
-bool hot(const Board *b, int act, int arg) { return b->hot > 0 && b->hot <= b->zones + 90 && b->zone[b->hot - 1].act == act && b->zone[b->hot - 1].arg == arg; }
+bool hot(const Board *b, int act, int arg) { return b->hot > 0 && b->hot <= countof(b->zone) && b->zone[b->hot - 1].act == act && b->zone[b->hot - 1].arg == arg; }
+int MOUSE_X = -1, MOUSE_Y = -1;
+bool board_settle(Board *b) {
+  if (b->hot < 0) return false;
+  Zone was = b->hot > 0 && b->hot <= countof(b->zone) ? b->zone[b->hot - 1] : (Zone){0};
+  int h = board_hit(b, MOUSE_X, MOUSE_Y);
+  if (h < 0) h = 0;
+  Zone now = h > 0 ? b->zone[h - 1] : (Zone){0};
+  b->hot = h;
+  return was.act != now.act || was.arg != now.arg;
+}

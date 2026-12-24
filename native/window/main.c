@@ -22,10 +22,10 @@ void stain(Box b) {
   if (dirties == countof(dirty)) { dirty[0] = both(dirty[0], b); return; }
   dirty[dirties++] = b;
 }
-static Board *const boards[] = {&NOTES, &LEGEND, &ZOOMBAR, &PILLBOX, &STATUS, &LIST, &CARD, &TAG, &REPLAY, &HUD, &TOPBAR, &MENU, &TIP, &LABEL};   // the last one on top
+static Board *const boards[] = {&NOTES, &LEGEND, &ZOOMBAR, &AREAKEY, &PILLBOX, &STATUS, &LIST, &CARD, &TAG, &LAYERBOX, &SHOWSIDE, &CORNER[0], &CORNER[1], &REPLAY, &HUD, &SIDE, &VIDPOP, &MENU, &DIALOG, &TIP, &LABEL};   // the last one on top
 static void compose(Box c) {
   pic_clear(SCREEN, &c, 0xff000000 | T.chart);
-  map_draw(c);
+  map_draw(c); areas_draw(c);
   thing_draw(&SEL_T, c); thing_draw(&HOVER_T, c);
   aircraft_draw(c);
   thing_draw(&TARGET_T, c); thing_draw(&UAV_T, c);
@@ -75,8 +75,8 @@ void window_size(void) {   // the window has another size, or everything in it
   if (w < 1 || h < 1) return;
   K = wanted_size();
   pic_fit(&SCREEN, w, h);
-  int bar = (int)(36 * K), chart = S.graph && h > 430 * K ? (int)(230 * K) : 0;
-  BAR = box(0, 0, w, bar); CHART = box(0, h - chart, w, chart); MAPBOX = box(0, bar, w, maxi(1, h - chart - bar));
+  int side = S.side ? (int)(320 * K) : 0, chart = S.graph && h > 430 * K ? (int)(230 * K) : 0;
+  SIDEBOX = box(0, 0, side, h); CHART = box(side, h - chart, maxi(1, w - side), chart); MAPBOX = box(side, 0, maxi(1, w - side), maxi(1, h - chart));
   dirties = 0; stain(box(0, 0, w, h));
   map_fitbox(); graph_stale(); ui_layout();
 }
@@ -98,11 +98,11 @@ void map_seen(void) {   // the map shows another place: what lies on it moves al
 }
 
 // ---- the mouse
-static enum { D_NONE, D_MAP, D_HUD, D_SIZE_X, D_SIZE_Y, D_SIZE, D_ZOOM, D_SEEK, D_TARGET, D_CHART } drag;
+static enum { D_NONE, D_MAP, D_HUD, D_SIZE_X, D_SIZE_Y, D_SIZE, D_ZOOM, D_SEEK, D_TARGET, D_CHART, D_TEXT, D_SIDE, D_BOX } drag;
 static int from_x, from_y, last_x, last_y; static bool moved; static double grab_x, grab_y, grab_s;
 static Board *board_at(int x, int y) { for (int i = countof(boards) - 3; i >= 0; i--) if (boards[i] != &NOTES && board_hit(boards[i], x, y) >= 0) return boards[i]; return NULL; }
 static void redraw_board(Board *b) {
-  if (b == &TOPBAR) ui_bar(); else if (b == &LIST) ui_list(); else if (b == &CARD) card_draw(); else if (b == &HUD) hud_draw(); else if (b == &REPLAY) ui_replay();
+  if (b == &SIDE) side_again(); else if (b == &VIDPOP) vid_again(); else if (b == &DIALOG) dialog_again(); else if (b == &LAYERBOX || b == &SHOWSIDE || b == &CORNER[0] || b == &CORNER[1]) ui_chrome(); else if (b == &LIST) ui_list(); else if (b == &CARD) card_draw(); else if (b == &HUD) hud_draw(); else if (b == &REPLAY) ui_replay();
   else if (b == &MENU) ui_menu_again(); else if (b == &STATUS) aircraft_tick();
 }
 static double tip_at; static char tip_text[1400]; static const char *tip_of; static int tip_x, tip_y;
@@ -127,18 +127,27 @@ static bool in(Box b, int x, int y) { return x >= b.x && y >= b.y && x < b.x + b
 static void zoom_drag(int x) { double z = ZOOM_BAR_MIN + clampd((x - ZOOMBAR.t.x - 56 * K) / (138 * K), 0, 1) * (ZOOM_MAX - ZOOM_BAR_MIN); map_zoom(z, MAPBOX.x + MAPBOX.w / 2., MAPBOX.y + MAPBOX.h / 2.); map_seen(); }
 static void seek_drag(int x) { double a = REPLAY.t.p->w / K; SEEK = clampd((x - REPLAY.t.x - 111 * K) / ((a - 204) * K), 0, 1) * fmax(ST.rec.dur, 0); ui_replay(); }
 static void press(const SDL_MouseButtonEvent *e) {
-  int x = e->x, y = e->y;
+  int x = MOUSE_X = e->x, y = MOUSE_Y = e->y;
+  side_flush(); vid_flush();
   Board *b = board_at(x, y);
-  if (MENU_OPEN && b != &MENU) { bool again = b == &TOPBAR; const Zone *z = again ? board_zone_at(b, x, y) : NULL; bool own = z && z->act == A_MENU && z->arg == MENU_OPEN; ui_menu(M_NONE, 0, 0); if (own || !b) return; }
+  if (DIALOG.t.on && b != &DIALOG) return;   // the question first
+  Zone z_ = {0}; const Zone *z = b ? board_zone_at(b, x, y) : NULL;
+  if (z) { z_ = *z; z = &z_; }         // what follows may draw the board again
+  if (FOCUS && !(z && (z->act == A_FIELD ? z->arg : z->act == A_SPIN ? z->arg / 2 : 0) == FOCUS)) form_leave();
+  if (MENU_OPEN && b != &MENU) { bool own = z && (z->act == A_SELECT ? MENU_OPEN == M_SELECT && z->arg == CHOOSING : z->act == A_LAYERS && MENU_OPEN == M_LAYERS); ui_menu(M_NONE, 0, 0); if (own || !b) return; }
   from_x = last_x = x; from_y = last_y = y; moved = false; drag = D_NONE;
   ui_label(NULL, 0, 0);
   if (b) {
-    const Zone *z = board_zone_at(b, x, y);
     if (e->button != SDL_BUTTON_LEFT || !z) return;
+    if (b == &MENU && MENU_OPEN == M_PLACE) ui_menu(M_NONE, 0, 0);
     switch (z->act) {
       case A_HUD_MOVE: drag = D_HUD; grab_x = S.hud_x; grab_y = S.hud_y; break;
       case A_HUD_SIZE_X: case A_HUD_SIZE_Y: case A_HUD_SIZE: drag = z->act == A_HUD_SIZE_X ? D_SIZE_X : z->act == A_HUD_SIZE_Y ? D_SIZE_Y : D_SIZE; grab_s = S.hud_scale; break;
       case A_ZOOM: if (!z->arg) { drag = D_ZOOM; zoom_drag(x); } break;
+      case A_FIELD: form_press(b, z, x, y, e->clicks); drag = D_TEXT; break;
+      case A_SPIN: form_spin(z->arg / 2, z->arg & 1 ? -1 : 1); break;
+      case A_SELECT: ui_choices(z->arg, b, z->b); break;
+      case A_SIDE_SCROLL: drag = D_SIDE; grab_y = side_scrolled(); break;
       case A_SEEK: drag = D_SEEK; seek_drag(x); break;
       default: act(z->act, z->arg);
     }
@@ -154,16 +163,21 @@ static void press(const SDL_MouseButtonEvent *e) {
     PLACE_LAT = lat; PLACE_LON = lon; ui_menu(M_PLACE, x, y); return;
   }
   if (e->button != SDL_BUTTON_LEFT) return;
-  if (PICKING) { PICKING = false; ui_bar(); app_new_home(lat, lon); return; }
+  if (BOXING) { drag = D_BOX; return; }
+  if (PICKING) { PICKING = false; side_again(); app_new_home(lat, lon); return; }
   if (target_there(x, y)) { drag = D_TARGET; return; }
   drag = D_MAP;
 }
 static void move(int x, int y, u32 buttons) {
+  MOUSE_X = x; MOUSE_Y = y;
   int dx = x - last_x, dy = y - last_y;
   if (drag && !buttons) drag = D_NONE;
   if (!moved && drag && hypot(x - from_x, y - from_y) >= 3) moved = true;
-  double lat, lon;
+  double lat, lon, la, lo;
   switch (drag) {
+    case D_TEXT: if (moved) form_drag(x, y); break;
+    case D_SIDE: side_scroll_to(grab_y + side_scroll_by(y - from_y)); break;
+    case D_BOX: if (moved) { map_place(from_x, from_y, &la, &lo); map_place(x, y, &lat, &lon); box_drawn(la, lo, lat, lon, false); } break;
     case D_MAP: if (!moved) return; if (dx || dy) { map_drag(dx, dy); map_seen(); } break;
     case D_HUD: S.hud_x = grab_x + (x - from_x) / K; S.hud_y = grab_y + (y - from_y) / K; ui_hud_place(false); break;
     case D_SIZE_X: case D_SIZE_Y: case D_SIZE: {
@@ -186,8 +200,9 @@ static void release(const SDL_MouseButtonEvent *e) {
   if (e->button != SDL_BUTTON_LEFT) return;
   int was = drag; drag = D_NONE;
   if (was == D_SEEK) act(A_SEEK, 0);
+  if (was == D_BOX && moved) { double a, b, c, d; map_place(from_x, from_y, &a, &b); map_place(e->x, e->y, &c, &d); box_drawn(a, b, c, d, true); return; }
   if (was == D_HUD || was == D_SIZE || was == D_SIZE_X || was == D_SIZE_Y || was == D_TARGET || (was == D_MAP && moved)) settings_changed(false);
-  if (was == D_MAP && !moved) { int k = peak_there(e->x, e->y); if (k >= 0) pick_peak(k); else if (S.coords) { map_place(e->x, e->y, &PLACE_LAT, &PLACE_LON); act(A_COPY, 0); } }
+  if (was == D_MAP && !moved) { int k = peak_there(e->x, e->y), a = area_label(e->x, e->y); if (k >= 0) pick_peak(k); else if (a >= 0) act(A_AREA_FIT, a); else if (S.coords) { map_place(e->x, e->y, &PLACE_LAT, &PLACE_LON); act(A_COPY, 0); } }
 }
 static void wheel(const SDL_MouseWheelEvent *e) {
   int x, y; SDL_GetMouseState(&x, &y);
@@ -196,7 +211,8 @@ static void wheel(const SDL_MouseWheelEvent *e) {
 #endif
   static double sum, at;   // half a zoom level a notch
   double by = e->preciseY ? e->preciseY : e->y;
-  if (ui_wheel(x, y, by)) return;
+  if (DIALOG.t.on || ui_wheel(x, y, by)) return;
+  if (vid_wheel(x, y, by) || side_wheel(x, y, by)) { if (MENU_OPEN) ui_menu(M_NONE, 0, 0); return; }
   if (board_at(x, y) || !in(MAPBOX, x, y)) return;
   if (now_s() - at > .5 || sum * by < 0) sum = 0;
   at = now_s(); sum += by;
@@ -207,7 +223,9 @@ static void wheel(const SDL_MouseWheelEvent *e) {
 static void key(const SDL_KeyboardEvent *e) {
   int k = e->keysym.sym;
   double cx = MAPBOX.x + MAPBOX.w / 2., cy = MAPBOX.y + MAPBOX.h / 2.;
-  if (k == SDLK_ESCAPE) { if (MENU_OPEN) ui_menu(M_NONE, 0, 0); else if (PICKING) { PICKING = false; ui_bar(); } else if (CHOSEN >= 0) pick_peak(CHOSEN); else if (S.full) act(A_FULL, 0); }
+  if (DIALOG.t.on) { if (k == SDLK_ESCAPE) dialog_answer(false); if (k == SDLK_RETURN || k == SDLK_KP_ENTER) dialog_answer(true); return; }
+  if (form_key(k, e->keysym.mod)) return;
+  if (k == SDLK_ESCAPE) { if (BOXING) box_cancel(); else if (VIDPOP.t.on && !MENU_OPEN) vid_toggle(); else if (MENU_OPEN) ui_menu(M_NONE, 0, 0); else if (PICKING) { PICKING = false; side_again(); } else if (CHOSEN >= 0) pick_peak(CHOSEN); else if (S.full) act(A_FULL, 0); }
   if (k == SDLK_F11) act(A_FULL, 0);
   if (k == SDLK_PLUS || k == SDLK_KP_PLUS || k == SDLK_EQUALS) { map_zoom(V.zoom + .5, cx, cy); map_seen(); }
   if (k == SDLK_MINUS || k == SDLK_KP_MINUS) { map_zoom(V.zoom - .5, cx, cy); map_seen(); }
@@ -242,11 +260,12 @@ static void event(const SDL_Event *e) {
     case SDL_MOUSEMOTION: move(e->motion.x, e->motion.y, e->motion.state); break;
     case SDL_MOUSEWHEEL: wheel(&e->wheel); break;
     case SDL_KEYDOWN: key(&e->key); break;
+    case SDL_TEXTINPUT: if (!DIALOG.t.on) form_text(e->text.text); break;
     case SDL_DROPFILE: app_open_file(e->drop.file); SDL_free(e->drop.file); break;
   }
 }
 
-// ---- tests: a list of steps (--steps FILE): wait S, move X Y, click X Y [button], drag X Y X2 Y2, wheel N, key NAME, shot FILE, video FILE (the video's own window), size W H, quit
+// ---- tests: a list of steps (--steps FILE): wait S, move X Y, click X Y [button], drag X Y X2 Y2, wheel N, key NAME, type TEXT, open FILE, import FILE, shot FILE, video FILE (the video's own window), size W H, quit
 static char **step; static int steps, step_at; static double step_due;
 static void steps_read(const char *f) {
   size_t n; char *t = SDL_LoadFile(f, &n);
@@ -259,8 +278,19 @@ static void mouse(int type, int x, int y, int b) {
   e.motion.windowID = SDL_GetWindowID(window);
   event(&e);
 }
+static void press_on(int act_, int arg) {   // a click in the middle of a button, wherever it is now
+  if (dirties) frame();
+  for (int i = countof(boards) - 1; i >= 0; i--) for (int k = 0; boards[i]->t.on && k < boards[i]->zones; k++) {
+    const Zone *z = &boards[i]->zone[k];
+    if (z->act != act_ || z->arg != arg || z->b.w < 1 || z->b.h < 1) continue;
+    int x = (int)boards[i]->t.x + z->b.x + z->b.w / 2, y = (int)boards[i]->t.y + z->b.y + z->b.h / 2;
+    mouse(SDL_MOUSEMOTION, x, y, 0); mouse(SDL_MOUSEBUTTONDOWN, x, y, 1); mouse(SDL_MOUSEBUTTONUP, x, y, 1); return;
+  }
+  logf_("nothing to press: %d %d", act_, arg);
+}
 static double steps_do(void) {   // -> when to go on
   while (step_at < steps && now_s() >= step_due) {
+    side_flush(); vid_flush();
     char what[20] = "", file[300] = ""; double a = 0, b = 0, c = 0, d = 0;
     const char *r = step[step_at++];
     sscanf(r, "%19s", what);
@@ -280,9 +310,12 @@ static double steps_do(void) {   // -> when to go on
 #endif
       event(&e); }
     if (!strcmp(what, "key")) { SDL_Event e = {0}; e.type = SDL_KEYDOWN; e.key.keysym.sym = SDL_GetKeyFromName(file); event(&e); }
+    if (!strcmp(what, "type")) form_text(file);
     if (!strcmp(what, "size")) { SDL_SetWindowSize(window, (int)a, (int)b); step_due = now_s() + .3; }
     if (!strcmp(what, "open")) app_open_file(file);
+    if (!strcmp(what, "import")) data_import(file);
     if (!strcmp(what, "act")) act((int)a, (int)b);
+    if (!strcmp(what, "press")) press_on((int)a, (int)b);
     if (!strcmp(what, "shot") && SCREEN) {
       if (dirties) frame();
       SDL_Surface *s = SDL_CreateRGBSurfaceFrom(SCREEN->px, SCREEN->w, SCREEN->h, 32, SCREEN->w * 4, 0xff0000, 0xff00, 0xff, 0);
@@ -325,13 +358,13 @@ int main(int argc, char **argv) {
   while (running) {
     double now = now_s(), next = now + 1, w;
     #define WAKE(f) if ((w = f) > 0 && w < next) next = w
-    WAKE(app_wake()); WAKE(map_wake()); WAKE(roof_wake()); WAKE(aircraft_wake()); WAKE(video_wake()); WAKE(steps_do());
+    WAKE(app_wake()); WAKE(data_wake()); WAKE(map_wake()); WAKE(roof_wake()); WAKE(aircraft_wake()); WAKE(video_wake()); WAKE(steps_do());
     if (*tip_text && tip_at) WAKE(tip_at);
     if (dirties) WAKE(fmax(now, drawn_at + 1. / 62));   // not more pictures than a screen shows
     SDL_Event e;
     int ms = (int)ceil(clampd(next - now, 0, 1) * 1000);
     if (ms ? SDL_WaitEventTimeout(&e, ms) : SDL_PollEvent(&e)) { int many = 0; do event(&e); while (running && ++many < 500 && SDL_PollEvent(&e)); }
-    app_timers(); map_idle(); aircraft_tick(); video_tick(); roof_answer_wait();
+    app_timers(); data_timers(); map_idle(); aircraft_tick(); video_tick(); roof_answer_wait(); side_flush(); vid_flush();
     if (*tip_text && tip_at && now_s() >= tip_at) { tip_at = 0; ui_label(tip_text, tip_x, tip_y); }
     if (dirties && now_s() >= drawn_at + 1. / 62 - .001) { drawn_at = now_s(); frame(); }
   }

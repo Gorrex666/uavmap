@@ -242,10 +242,12 @@ float text_wide(Font f, float size, const char *t) {
   while (*t) w += glyph(f, s, letter(&t), 0)->wide;
   return w;
 }
+Box TEXT_CLIP;
 void text(Pic *p, Font f, float size, float x, float y, u32 rgb, Align a, const char *t) {
   int s = (int)lroundf(size * 4), base = (int)lroundf(y);
   if (a) x -= text_wide(f, size, t) * (a == MIDDLE ? .5f : 1);
   u32 R = rgb >> 16 & 255, G = rgb >> 8 & 255, B = rgb & 255;
+  Box in = empty(TEXT_CLIP) ? box(0, 0, p->w, p->h) : cut(TEXT_CLIP, box(0, 0, p->w, p->h));
   while (*t) {
     u32 c = letter(&t);
     int at = (int)floorf(x * 4 + .5f), px = at >> 2;
@@ -253,10 +255,10 @@ void text(Pic *p, Font f, float size, float x, float y, u32 rgb, Align a, const 
     x += g->wide;
     if (!g->dots) continue;
     int x0 = px + g->x, y0 = base + g->y;
-    for (int i = maxi(0, -y0); i < g->h && y0 + i < p->h; i++) {
+    for (int i = maxi(0, in.y - y0); i < g->h && y0 + i < in.y + in.h; i++) {
       u32 *d = p->px + (size_t)(y0 + i) * p->w;
       const u8 *m = g->dots + (size_t)i * g->w;
-      for (int k = maxi(0, -x0); k < g->w && x0 + k < p->w; k++) {
+      for (int k = maxi(0, in.x - x0); k < g->w && x0 + k < in.x + in.w; k++) {
         u32 v = m[k];
         if (v == 255) d[x0 + k] = 0xff000000 | rgb;
         else if (v) d[x0 + k] = mix(d[x0 + k], v << 24 | (R * v + 127) / 255 << 16 | (G * v + 127) / 255 << 8 | (B * v + 127) / 255);

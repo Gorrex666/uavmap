@@ -575,9 +575,14 @@ class Handler(mwp_feed.Handler):
                 return self.reply({"rev": window_app.VIEW.set(json.loads(self.rfile.read(size)))})
             except (ValueError, TypeError) as e:
                 return self.reply({"error": str(e)[:200]}, 400)
-        if self.path == "/api/open_browser":   # the window's "Plan in the browser"
-            window_app.open_browser(args.port)
-            return self.reply({"ok": True})
+        if self.path == "/api/open_browser":   # the window's "Plan in browser" and "Flight panel window"
+            try:
+                size = int(self.headers.get("Content-Length", 0))
+                asked = json.loads(self.rfile.read(min(size, 1000)) or b"{}")
+                window_app.open_browser(args.port, "panel" if asked.get("page") == "panel" else "#window")
+                return self.reply({"ok": True})
+            except (ValueError, TypeError, AttributeError) as e:
+                return self.reply({"error": str(e)[:200]}, 400)
         if self.path == "/api/page_error":   # a bug in the page (panel.js): into the session log
             try:
                 size = int(self.headers.get("Content-Length", 0))

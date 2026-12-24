@@ -19,6 +19,12 @@ The 32-bit version can use at most 2 GB of memory on 32-bit Windows (4 GB on 64-
 
 ### New in VERSION
 
+- **The standalone version now has the same left panel as the browser version:** same sections, same names, same order, same fields. The bar at the top with its own menus is gone.
+- **More of uavmap in the standalone window:** building data, downloaded areas, All settings (config.ini), the video receiver settings, USB device and UDP port.
+- **Both versions:** the config.ini editor shows the file as it is now when you open it. Before, Save was refused after another setting had been changed.
+
+### New in 0.602
+
 - **Standalone version:** map, route with the radio signal, drone, flight panel, graph, next-waypoint card, aircraft, FPV video and recordings in a small window of its own. A mission checked in the browser shows there by itself. Same checks, same numbers.
 
 | Processor work, ms a second (computer without a graphics card) | Browser (Chrome) | Standalone |
