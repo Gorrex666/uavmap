@@ -1,6 +1,6 @@
 # uavmap version history
 
-Every version, newest first, and what it changed. Current version: **0.605** (24 Dec 2026).
+Every version, newest first, and what it changed. Current version: **0.605** (24 Dec 2026, published again on 25 Dec).
 
 Made on 16 Dec 2026 from the git tags, commits and release notes of this repository, and the author's development notes. Dates are Buenos Aires time. "PR" is the pull request on GitHub. For a new version: add a line to the table and a section above the last one.
 
@@ -8,7 +8,7 @@ Made on 16 Dec 2026 from the git tags, commits and release notes of this reposit
 
 | Version | Date | Main change |
 |---|---|---|
-| **0.605** | 24 Dec | **"Worst for radio": one entry for buildings in a row**. The standalone version has video in the flight panel again after its video window is closed |
+| **0.605** | 24 Dec, 25 Dec | **"Worst for radio": one entry for buildings in a row**. The standalone version has video in the flight panel again after its video window is closed. A trashcan deletes a waypoint |
 | 0.604 | 24 Dec | **FPV video lighter**: 5 MS/s with half the work, the other qualities a little lighter. 24 bugs fixed after a review of the whole program |
 | 0.603 | 24 Dec | **One installer for both versions**, with an icon for each. Buildings sharp three times sooner when zooming in |
 | 0.602 | 23 Dec, 24 Dec | **Standalone version**: everything the browser version does, in its own window without a browser, for about a tenth to a quarter of its work in flight. Map in flight and FPV video lighter in the browser too |
@@ -65,13 +65,14 @@ Made on 16 Dec 2026 from the git tags, commits and release notes of this reposit
 
 ---
 
-## December 14 to 24: speed, fixes, mission making
+## December 14 to 25: speed, fixes, mission making
 
-### 0.605 (24 Dec 2026, PRs #155 and #156)
+### 0.605 (24 and 25 Dec 2026, PRs #155, #156 and #158)
 
 - **"Worst for radio": buildings one after the other are one entry.** Several buildings that ruin the route without a break were as many lines. Now it is one line: the worst loss, the whole length, and the height with full signal behind all of them. "×7" under the triangle = 7 buildings; they have the same number on the map. A break of more than 40 m starts another entry. Both versions. No check result changes.
 - A click on the entry shows the shadow of all its buildings as one shape.
 - **Standalone version, fixed:** after closing the video window (or the flight panel's own window), the flight panel showed no video, also not after pressing the camera button.
+- Waypoint box (25 Dec, same version): the button that deletes the waypoint is a trashcan. It was an X, which looked like "close". Both versions. **Installed 0.605 before that? Install it again.**
 
 ### 0.604 (24 Dec 2026, PRs #153 and #154)
 
