@@ -1,6 +1,6 @@
 # uavmap manual
 
-For version 0.605. How to use uavmap, short and with pictures. Exactly how it works: [DETAILS.txt](DETAILS.txt).
+For version 0.606. How to use uavmap, short and with pictures. Exactly how it works: [DETAILS.txt](DETAILS.txt).
 
 > **Planning aid only, not collision avoidance.** Wires, masts, antennas, cranes, trees and new
 > buildings can be missing. Always check the route yourself.

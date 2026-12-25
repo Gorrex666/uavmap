@@ -360,7 +360,7 @@ class AltitudeTest(unittest.TestCase):
 class ThresholdTest(unittest.TestCase):
     def test_live_positions_dim_only_when_an_answer_is_late(self):
         settings = adsb_feed.DEFAULTS.copy()
-        self.assertEqual(adsb_live.thresholds(settings), (5000, 15000))   # asked every second
+        self.assertEqual(adsb_live.thresholds(settings), (5000, 15000))   # asked every 1.3 s
         settings["live_refresh_ms"] = "5000"
         self.assertEqual(adsb_live.thresholds(settings), (8000, 15000))
         settings["live_refresh_ms"] = "15000"
@@ -389,6 +389,7 @@ class RequestRateTest(unittest.TestCase):
 
     def test_never_more_than_one_request_a_second(self):
         # adsb.fi and airplanes.live: 1 request per second each, one at a time
+        self.assertAlmostEqual(self.poll_once(adsb_feed.DEFAULTS["live_refresh_ms"], 0.3)[0], 1.0)   # 1.3 s apart
         for configured, expected in (("1000", 1.0), ("200", 1.0), ("0", 1.0), ("2500", 2.5)):
             self.assertAlmostEqual(self.poll_once(configured, 0)[0], expected, msg=configured)
 
@@ -406,7 +407,7 @@ class RequestRateTest(unittest.TestCase):
         stop.is_set.return_value = True
         with patch.object(adsb_feed, "config", return_value=dict(adsb_feed.DEFAULTS)):
             adsb_live.LiveFeed((0, 0)).poll("airplanes.live", stop, 0.5)
-        stop.wait.assert_called_once_with(0.5)
+        stop.wait.assert_called_once_with(0.65)
 
 
 class TwoSourcesTest(unittest.TestCase):
@@ -483,6 +484,63 @@ class CountsAndRadiusTest(unittest.TestCase):
         with patch.dict(adsb_live._links, {"adsb.fi": link}):
             adsb_live.fetch_raw((0, 0), settings, "adsb.fi")
         self.assertTrue(asked[0].endswith("/dist/54"), asked[0])   # 100 km = 54 NM, not 10 km
+
+
+class TooOftenTest(unittest.TestCase):
+    """adsb.fi, Dec 2026: requests exactly a second apart got a 429 every few seconds, then 30 s of nothing."""
+
+    def run_polls(self, outcomes, settings=None, provider="adsb.fi"):
+        settings = dict(adsb_feed.DEFAULTS, **(settings or {}))
+        feed = adsb_live.LiveFeed((0, 0))
+        clock, waits, notes = [100.0], [], []
+
+        def wait(seconds):
+            waits.append(round(seconds, 3))
+            notes.append(feed.notes.get(provider))
+            clock[0] += seconds
+
+        def answer(*_):
+            got = outcomes[len(waits)]
+            if got == 200:
+                return dict(now=1, ac=[]), 1
+            raise HTTPError("u", got, "no", {}, None)
+        stop = Mock(is_set=Mock(side_effect=lambda: len(waits) >= len(outcomes)), wait=wait)
+        with patch.object(adsb_feed, "config", return_value=settings), \
+             patch.object(adsb_live.time, "monotonic", side_effect=lambda: clock[0]), \
+             patch.object(adsb_live, "fetch_raw", side_effect=answer):
+            feed.poll(provider, stop)
+        return waits, notes
+
+    def test_a_429_waits_a_few_seconds_and_then_asks_a_little_less_often(self):
+        waits, notes = self.run_polls([200, 429, 200, 200, 429, 200])
+        self.assertEqual(waits, [1.3, 5, 1.55, 1.55, 5, 1.8])
+        self.assertLess(5 + 1.8, adsb_live.thresholds(adsb_feed.DEFAULTS)[1] / 1000)   # the aircraft stay on the map
+        self.assertIsNone(notes[0])
+        self.assertEqual(notes[1], "asked too often, next try in 5 s, then every 1.6 s")
+        self.assertIn("every 1.6 s", notes[2])
+
+    def test_it_waits_longer_while_the_network_goes_on_refusing(self):
+        waits, _ = self.run_polls([429] * 9 + [200])
+        self.assertEqual(waits[:-1], [5, 10, 20, 40, 80, 160, 320, 320, 320])
+        self.assertTrue(1.3 < waits[-1] <= 1.3 + adsb_live.SLOWEST_S, waits[-1])
+
+    def test_it_asks_as_often_as_before_after_a_while_without_a_429(self):
+        waits, notes = self.run_polls([429] + [200] * 400)
+        self.assertEqual((waits[1], waits[-1]), (1.55, 1.3))
+        self.assertIsNone(notes[-1])
+
+    def test_a_network_with_a_daily_allowance_waits_as_before(self):
+        self.assertGreaterEqual(self.run_polls([429], provider="adsb.lol")[0][0], 30)
+
+    def test_the_old_default_in_a_saved_config_gets_the_new_one_a_chosen_value_stays(self):
+        import configparser
+        import config_layout
+        old = config_layout.render().replace(config_layout.MARK, "# uavmap settings (layout 17).")
+        for saved, expect in (("1000", "1300"), ("5000", "5000"), ("1500", "1500")):
+            cp = configparser.ConfigParser(interpolation=None)
+            cp.read_string(config_layout.migrate(old.replace("\nlive_refresh_ms = 1300", f"\nlive_refresh_ms = {saved}")))
+            self.assertEqual(cp["adsb"]["live_refresh_ms"], expect)
+        self.assertIsNone(config_layout.migrate(config_layout.render()))   # once: 1000 chosen after that stays
 
 
 class SourcesDefaultUpgradeTest(unittest.TestCase):

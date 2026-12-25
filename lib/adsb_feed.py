@@ -18,7 +18,7 @@ DEFAULTS = {
     "sources": "adsb.fi, adsb.lol, opensky",
     "adsblol_api_key": "",
     "refresh_ms": "250",
-    "live_refresh_ms": "1000",
+    "live_refresh_ms": "1300",
     "timeout_ms": "3000",
     "retry_delay_ms": "5000",
     "fetch_radius_km": "10",

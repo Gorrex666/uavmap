@@ -297,7 +297,7 @@ window.ADSB = (() => {
         return { ...project(a, track, speed * Math.max(0, age) / 1000), moving: true };
     }
 
-    // The page asks the app 4 times a second, but a new report comes about once a second.
+    // The page asks the app 4 times a second, but a new report comes every second or so.
     // A new report usually puts the aircraft a few metres (sometimes tens) from where the glide
     // had it: turns, speed changes, the two networks' timing. Instead of jumping there, the
     // difference is blended out over smoothing_ms (smoothstep: no jump in position or speed).

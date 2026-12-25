@@ -7,11 +7,14 @@ aircraft address, keeping the newest position, before the filters run: an aircra
 networks is drawn and counted once.
 
 Speed: each network is asked every live_refresh_ms counted from the START of each
-request (was: from each answer, so a 0.6 s answer made it one update every 1.6 s), one request at
-a time, so never more than one a second. The connection is kept open between requests (saves the
-TCP and TLS set-up, about three round trips to Europe), answers come gzipped, and the second
-networks start a share of the interval apart (three: every third of a second), so the merged
-picture changes several times a second.
+request (not from each answer, so a 0.6 s answer does not make it slower), one request at a time.
+1300 by default: the networks allow one a second, and requests sent exactly a second apart reach
+them now and then a little closer together than that: a 429 every few seconds (adsb.fi, Dec 2026).
+After a 429 a network is asked a little less often (SLOWER_S), which also makes room for a second
+computer behind the same address, and as often as before again after a while. The connection is kept
+open between requests (saves the TCP and TLS set-up, about three round trips to Europe), answers come
+gzipped, and the second networks start a share of the interval apart (three: every third), so the
+merged picture changes several times a second.
 
 Late 2026: airplanes.live answers only IPs that feed it (403 otherwise; asked again every 30 min,
 "refused" in the status box), and adsb.lol allows 500 requests a day per IP without a key, so it is
@@ -54,6 +57,11 @@ KEYS = {"adsb.lol": "adsblol_api_key"}   # config.ini [adsb] setting -> sent as 
 USE = 0.9          # spend at most this share of a daily allowance
 REFUSED_S = 1800   # after a 403 (airplanes.live: feeders only since Aug 2026) ask again after 30 min
 MAX_BACKOFF_S = 600
+# A 429 from a network without a daily allowance (one request a second per IP): each one adds SLOWER_S
+# to the time between its requests, up to SLOWEST_S; every FASTER_AFTER_S without one takes a step back.
+SLOWER_S = 0.25
+SLOWEST_S = 2.0
+FASTER_AFTER_S = 300
 MAX_BYTES = 2 * 1024 * 1024
 
 
@@ -195,7 +203,7 @@ def thresholds(settings):
     so a position is always up to that old before the next answer: dim only when an answer is
     late (one interval plus 3 s for seen_pos and the network), or every marker blinks."""
     stale, expire = adsb_feed.freshness_thresholds(settings)
-    interval = config_number(settings["live_refresh_ms"], 1000, 1000)
+    interval = config_number(settings["live_refresh_ms"], 1300, 1000)
     stale = max(stale, interval + 3000)
     return stale, max(expire, stale)
 
@@ -474,6 +482,7 @@ class LiveFeed:
         self.counts = {}     # network -> aircraft it sends that are shown, and how many only it sends
         self.notes = {}      # network -> short text for the status box (pacing, why it refuses)
         self.failures = {}   # network -> errors in a row (the wait after an error grows with them)
+        self.slower = {}     # network -> (seconds added between its requests after 429s, since when)
 
     def place(self, settings):
         """(center, airport): where to look. center is None for an unknown airport code."""
@@ -499,10 +508,22 @@ class LiveFeed:
         for t in threads:
             t.join()
 
+    def extra(self, provider, refused=False):
+        """Seconds to add between this network's requests: one step more after each 429 (refused), one
+        less for every FASTER_AFTER_S without."""
+        added, since = self.slower.get(provider, (0.0, 0.0))
+        now = time.monotonic()
+        if refused:
+            added, since = min(SLOWEST_S, added + SLOWER_S), now
+        elif added and now - since >= FASTER_AFTER_S:
+            added, since = max(0.0, added - SLOWER_S), now
+        self.slower[provider] = added, since
+        return added
+
     def poll(self, provider, stop, phase=0.0):
         """Ask one network over and over. phase: fraction of an interval to wait first."""
         if phase:
-            interval = config_number(adsb_feed.config()["live_refresh_ms"], 1000, 1000) / 1000
+            interval = config_number(adsb_feed.config()["live_refresh_ms"], 1300, 1000) / 1000
             stop.wait(min(interval, 3600) * phase)
         while not stop.is_set():
             settings = adsb_feed.config()
@@ -524,14 +545,15 @@ class LiveFeed:
                 stop.wait(2)
                 continue
             # Each network allows one request per second. Poll independently of browser tabs.
-            # The interval counts from the start of each request (one at a time, so never more
-            # than one a second); after an error the back-off counts from the answer.
-            interval = min(3600, config_number(settings["live_refresh_ms"], 1000, 1000) / 1000)
+            # The interval counts from the start of each request (one at a time); after an error
+            # the back-off counts from the answer.
+            interval = min(3600, config_number(settings["live_refresh_ms"], 1300, 1000) / 1000)
             retry = min(3600, config_number(settings["retry_delay_ms"], 5000, 0) / 1000)
             link = _links.get(provider)
             pace, allowance = budget(provider, settings, getattr(link, "headers", None))
-            interval = max(interval, pace)
-            note = None
+            slower = self.extra(provider)
+            interval = max(interval + slower, pace)
+            note = f"asked every {interval:.1f} s for now: it refused more" if slower and not allowance else None
             started = time.monotonic()
             backoff = 0
             try:
@@ -551,7 +573,15 @@ class LiveFeed:
                     wait = retry_after(headers.get("Retry-After")) if headers else 0
                     if error.code == 429 and reset and not remaining:
                         wait = max(wait, reset)   # the day's allowance is spent: wait for the reset
-                    backoff = max(interval, 30 if error.code in (400, 401, 404, 429) else 0, wait, retry)
+                    if error.code == 429 and not allowance:
+                        # too fast for its one a second: a few seconds' pause ([adsb] retry_delay_ms),
+                        # longer while it goes on refusing, then a little slower than before
+                        interval += self.extra(provider, refused=True) - slower
+                        n = self.failures.get(provider, 0)
+                        backoff = max(interval, wait, min(MAX_BACKOFF_S, max(1, retry) * 2 ** min(n, 6)))
+                        note = f"asked too often, next try in {wait_text(backoff)}, then every {interval:.1f} s"
+                    else:
+                        backoff = max(interval, 30 if error.code in (400, 401, 404, 429) else 0, wait, retry)
                     if error.code == 429 and allowance:
                         note = (f"{allowance} requests a day used up, next try in {wait_text(backoff)}"
                                 + ("" if provider not in KEYS or api_key(settings, provider)
