@@ -10,7 +10,7 @@ import textwrap
 
 import adsb_feed
 
-MARK = "# uavmap settings (layout 17)."
+MARK = "# uavmap settings (layout 18)."
 
 # (section, one-line summary for the map of the file, [group of (key, default, note), ...])
 # A blank line separates the groups of a section.
@@ -149,7 +149,7 @@ SECTIONS = [
          "aircraft button on the map changes this. no = nothing is asked from them. Information only: "
          "many aircraft and drones send no ADS-B."),
         ("sources", "adsb.fi, adsb.lol, opensky", "Networks to ask, in parallel, comma separated: "
-         "adsb.fi, adsb.lol, opensky, airplanes.live. adsb.fi: free, no account, every second. adsb.lol: "
+         "adsb.fi, adsb.lol, opensky, airplanes.live. adsb.fi: free, no account, every 1.3 s. adsb.lol: "
          "500 requests a day per IP without a key, so it is asked only as often as that lasts until its "
          "daily reset (about every 3 min; a key, below, lets it ask more often). opensky: OpenSky Network, "
          "no account, its own receivers: 400 requests a day per IP, spread the same way (about every "
@@ -171,9 +171,11 @@ SECTIONS = [
         ("max_altitude_m", "3000", "Aircraft higher than this, in metres above sea level, are hidden."),
         ("hide_ground_aircraft", "yes", "yes = hide aircraft on the ground (taxiing or parked)."),
     ], [
-        ("live_refresh_ms", "1000", "Time between requests to each network, in ms, counted from the start of "
-         "each request (one at a time, so a slow answer never means two at once): 1000 = the fastest their rules "
-         "allow (1 request a second each); adsb.lol and opensky are asked less often, so their daily limit lasts "
+        ("live_refresh_ms", "1300", "Time between requests to each network, in ms, counted from the start of "
+         "each request (one at a time, so a slow answer never means two at once). Their rules allow 1 "
+         "request a second per internet connection, counted when it arrives: at 1000 some arrive too close "
+         "together and are refused. A network that refuses (adsb.fi) is asked a little less often for a while, "
+         "also when two computers share the connection. adsb.lol and opensky are asked less often, so their daily limit lasts "
          "(see sources). The networks start a share of this time apart, so their answers do not all come at "
          "once. 1000 or more. One request for all open tabs."),
         ("refresh_ms", "250", "How often the page asks the app for aircraft, in ms (local, cheap). 250 or "
@@ -305,6 +307,7 @@ RENAMED = {("adsb", "animation_fps"): ("map", "aircraft_icon_rate")}
 UPGRADED = {("adsb", "sources"): (("adsb.fi, airplanes.live", "adsb.fi, airplanes.live, adsb.lol",
                                    "adsb.fi, adsb.lol"),
                                   "adsb.fi, adsb.lol, opensky"),
+            ("adsb", "live_refresh_ms"): ("1000", "1300"),   # exactly one a second was refused by adsb.fi
             ("debug", "trace"): ("yes", "no"),
             ("performance", "ray_device"): ("gpu", "auto")}   # the graphics card option went in 0.599
 REMOVED = {("performance", "gpu_name"), ("performance", "gpu_precision")}   # 0.599: no graphics card

@@ -1,4 +1,4 @@
-UAVMAP: THE DETAILS (version 0.605)
+UAVMAP: THE DETAILS (version 0.606)
 
 You do not need this to use uavmap: MANUAL.md, in this folder, is the manual.
 Look here to know exactly how something works.
@@ -579,7 +579,8 @@ every place has a receiver.
   - Small cyan diamond, from zoom 17: where the aircraft probably is now.
 
 Networks ([adsb] sources), all asked at the same time:
-  adsb.fi          every second
+  adsb.fi          every 1.3 s. Less often for a while when it refuses (two computers on the
+                   same internet connection share its limit)
   adsb.lol         500 times a day, about every 3 min. More with a free key from
                    https://www.adsb.lol/mmb in adsblol_api_key
   opensky          400 times a day, every 1 to 4 min

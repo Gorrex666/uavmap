@@ -1,6 +1,6 @@
 # uavmap version history
 
-Every version, newest first, and what it changed. Current version: **0.605** (24 Dec 2026, published again on 25 Dec).
+Every version, newest first, and what it changed. Current version: **0.606** (25 Dec 2026).
 
 Made on 16 Dec 2026 from the git tags, commits and release notes of this repository, and the author's development notes. Dates are Buenos Aires time. "PR" is the pull request on GitHub. For a new version: add a line to the table and a section above the last one.
 
@@ -8,7 +8,8 @@ Made on 16 Dec 2026 from the git tags, commits and release notes of this reposit
 
 | Version | Date | Main change |
 |---|---|---|
-| **0.605** | 24 Dec, 25 Dec | **"Worst for radio": one entry for buildings in a row**. The standalone version has video in the flight panel again after its video window is closed. A trashcan deletes a waypoint |
+| **0.606** | 25 Dec | **Aircraft: adsb.fi no longer refuses uavmap again and again** |
+| 0.605 | 24 Dec, 25 Dec | **"Worst for radio": one entry for buildings in a row**. The standalone version has video in the flight panel again after its video window is closed. A trashcan deletes a waypoint |
 | 0.604 | 24 Dec | **FPV video lighter**: 5 MS/s with half the work, the other qualities a little lighter. 24 bugs fixed after a review of the whole program |
 | 0.603 | 24 Dec | **One installer for both versions**, with an icon for each. Buildings sharp three times sooner when zooming in |
 | 0.602 | 23 Dec, 24 Dec | **Standalone version**: everything the browser version does, in its own window without a browser, for about a tenth to a quarter of its work in flight. Map in flight and FPV video lighter in the browser too |
@@ -66,6 +67,11 @@ Made on 16 Dec 2026 from the git tags, commits and release notes of this reposit
 ---
 
 ## December 14 to 25: speed, fixes, mission making
+
+### 0.606 (25 Dec 2026)
+
+- **Aircraft: adsb.fi no longer refuses uavmap again and again.** It allows one request a second, and uavmap asked exactly once a second: some arrived a little too close together, and after each refusal uavmap waited 30 s. Now it asks every 1.3 s (`[adsb] live_refresh_ms`; a config.ini with the old 1000 gets 1300 once), waits a few seconds after a refusal, and then asks a little less often for a while. That also makes room for a second computer on the same internet connection.
+- READMEs and manuals rewritten, shorter (PR #160).
 
 ### 0.605 (24 and 25 Dec 2026, PRs #155, #156 and #158)
 
