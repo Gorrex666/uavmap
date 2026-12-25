@@ -98,8 +98,8 @@ The 10 m is the **Margin** box. It also covers the drone's GPS height being wron
 
 <img src="img/waypoint.png" width="305" alt="Waypoint box"> <img src="img/menu.png" width="245" alt="Right-click menu">
 
-In the waypoint box: the height, then how many metres it is above the buildings (+67). Below, the
-speed and the type. **+** adds a waypoint before or after. **‹ ›** go to the next box. **✕** deletes.
+In the waypoint box: the height, then how many metres it is above the buildings (+50). Below, the
+speed and the type. **+** adds a waypoint before or after. **‹ ›** go to the next box. The **trashcan** deletes.
 
 Then press **Save mission**. The app never sends anything to the drone: load the saved file
 in INAV yourself.

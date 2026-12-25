@@ -3982,10 +3982,12 @@ function wpPopup(wps, i, mk, jumped = false) {
   up.title = 'Up 5 m'; dn.title = 'Down 5 m'; ud.append(up, dn);
   const rel = el('span', 'rel');
   rel.title = `Building clearance: lowest within ±${WP_CLR_WINDOW_M} m of this waypoint along the route (updates as you type)`;
-  const more = el('button', 'more', '▾'), del = el('button', 'del', '✕');
+  const more = el('button', 'more', '▾'), del = el('button', 'del');
   more.title = 'Settings (click to close)'; more.setAttribute('aria-expanded', 'true');
   more.classList.add('on');
   del.title = 'Delete this waypoint';
+  del.setAttribute('aria-label', del.title);
+  del.innerHTML = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 5.5h15M9.3 5.5V3h5.4v2.5M6.2 5.5l1 15.5h9.6l1-15.5"/></svg>';   // a trashcan (an X looked like "close")
   box.append(el('b', '', String(i + 1)), inp, ud, el('span', '', overHome ? 'm above home' : 'm ASL'), rel, more, del);
   // second line: leg speed (INAV: multirotors only; empty = flight controller default), type, loiter time
   const d = wpDetails()[i] || { action: 'WAYPOINT', p1: 0, p2: 0 };
