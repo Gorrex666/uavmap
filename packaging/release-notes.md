@@ -22,6 +22,12 @@ The 32-bit version can use at most 2 GB of memory on 32-bit Windows (4 GB on 64-
 - **"Worst for radio": buildings one after the other are one entry.** Before, seven towers in a row were seven lines. Now one line gives the worst loss, the whole length and the height with full signal behind all of them. "×7" under the triangle = 7 buildings. A click shows their shadow as one shape. The check results are the same.
 - **Standalone version:** after closing the video window, the flight panel showed no video, also not after pressing the camera button. Fixed.
 
+**Published again on 25 Dec, with:**
+
+- **A trashcan deletes a waypoint** in the waypoint box. It was an X, which looked like "close". Both versions.
+
+If you installed VERSION before 25 Dec, install it again.
+
 ### New in 0.604
 
 - **FPV video lighter:** 5 MS/s (quality lowest) takes about half the processor work it did, and is the lightest quality again. 10 and 20 MS/s with the light decoder, and 40 MS/s: about 5 % less. The same lock.
