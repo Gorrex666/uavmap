@@ -7,8 +7,8 @@ live CRSF telemetry straight from an EdgeTX/ELRS radio. Made for Buenos Aires.
 User docs: README.md (GitHub page: short, essentials only, the user's choice, stays at the top); all manuals and text docs
 in `manuals/` (the user's choice): MANUAL.md (the manual, for people who
 don't like to read: pictures, small tables, few words; keep it that way), DETAILS.txt (everything, was README.txt:
-new details go here), FIELD_INSTALL.txt, EARTH_ENGINE.md, BUILDING_DATA.md, ADAPTIVE_RAYS.md, v0.5/ (the 0.5 plan and prototypes). Pictures in manuals/img: the app with made-up buildings and test/fake_flight.py, made by
-`test/manual_pictures/` (`make_city.py`, then `pics.js` and `window_pic.py`; how: at their top); take them again when the screen changes.
+new details go here), FIELD_INSTALL.txt, EARTH_ENGINE.md, BUILDING_DATA.md, ADAPTIVE_RAYS.md. All of them describe the current version only: no "since 0.5", no "as before"; what changed goes in CHANGELOG.md (the user's choice, Dec 2026). The version number at the top of MANUAL.md and DETAILS.txt goes with every release. Pictures in manuals/img: the app with made-up buildings and test/fake_flight.py, made by
+`test/manual_pictures/` (`make_city.py`, then `pics.js`, `window_pic.py` and `video_pics.js`; how: at their top); take them again when the screen changes.
 
 ## Run and test
 

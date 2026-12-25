@@ -191,8 +191,8 @@ trace = no
 #     Where the route and the line of sight are inside the city building data: local =
 #     ground heights from the city ground file on this computer, no Earth Engine (fast,
 #     works offline; Open Buildings is not checked there). earthengine = ask Earth Engine
-#     everywhere, as before 0.5 (slower; Open Buildings as a backup). Outside the city data
-#     Earth Engine is always used. The next check uses it, no restart.
+#     everywhere (slower; Open Buildings as a backup). Outside the city data Earth Engine is
+#     always used. The next check uses it, no restart.
 #
 # ---- [performance] -----------------------------------------------------------------------
 # Line of sight: on or off, where it is worked out, adaptive rays.
@@ -204,17 +204,16 @@ trace = no
 # ray_device = auto
 #     Where the rays are worked out. auto = the processor with the fast library (every
 #     installer has it; without it plain processor maths, numpy). cpu = numpy only. shapely
-#     = the method of 0.45 (slow; for comparison).
+#     = another method (slow; for comparison).
 # threads = 0
 #     Processor threads for the line of sight (finding the buildings along the rays and the
-#     height profiles). 0 = one per processor core, up to 8. 1 = one at a time, as before.
-#     0-32.
+#     height profiles). 0 = one per processor core, up to 8. 1 = one at a time. 0-32.
 # ee_parallel = 4
 #     Earth Engine requests sent at the same time (line of sight outside the city data, and
-#     the route check, counted together). 1 = one at a time, as before. When Earth Engine
-#     answers "too many concurrent aggregations" or "too many requests", the app halves this
-#     for a while and tries the request again (waits of 2 s up to 1 min), then splits big
-#     requests; it only fails if Earth Engine stays busy for about 2 minutes. 1-10.
+#     the route check, counted together). 1 = one at a time. When Earth Engine answers "too
+#     many concurrent aggregations" or "too many requests", the app halves this for a while
+#     and tries the request again (waits of 2 s up to 1 min), then splits big requests; it
+#     only fails if Earth Engine stays busy for about 2 minutes. 1-10.
 # adaptive_rays = yes
 #     yes = more rays where the view from home changes fast and buildings can reach the line
 #     (low, close, sideways flight), fewer where they cannot (high, far, straight away): the
@@ -278,7 +277,6 @@ trace = no
 #     How many times a second the aircraft icons (ADS-B) are moved on the map while they
 #     glide between reports. 0 = every screen refresh (smoothest, 60 on most screens); a
 #     number caps it, for slow computers (30 = every second frame on a 60 Hz screen). 0-240.
-#     Was [adsb] animation_fps.
 # uav_icon_rate = 30
 #     Upper limit, times a second, for moving your drone's icon on the map. It moves on each
 #     new GPS position, so this only matters if the GPS sends more than this. The clearance
@@ -370,12 +368,12 @@ trace = no
 #     per IP without a key, so it is asked only as often as that lasts until its daily reset
 #     (about every 3 min; a key, below, lets it ask more often). opensky: OpenSky Network,
 #     no account, its own receivers: 400 requests a day per IP, spread the same way (about
-#     every 1-4 min), positions every 10 s; non-commercial use. airplanes.live: since August
-#     2026 it answers only IPs that feed it data; add it only if you run a receiver that
-#     feeds it. Each has its own volunteer receivers, so together they see more aircraft; an
-#     aircraft seen by several is shown once (the newest position wins). Hover the status
-#     box on the map: how many aircraft each one sends, and how many only it does.
-#     FlightRadar24 sees more: its own receivers, and estimated positions.
+#     every 1-4 min), positions every 10 s; non-commercial use. airplanes.live: it answers
+#     only IPs that feed it data; add it only if you run a receiver that feeds it. Each has
+#     its own volunteer receivers, so together they see more aircraft; an aircraft seen by
+#     several is shown once (the newest position wins). Hover the status box on the map: how
+#     many aircraft each one sends, and how many only it does. FlightRadar24 sees more: its
+#     own receivers, and estimated positions.
 # adsblol_api_key =
 #     Free adsb.lol API key (https://www.adsb.lol/mmb), sent only to adsb.lol: 1,000
 #     requests a day (ad hoc key) or 7,200 (feeders, about one every 12 s) instead of 500.
@@ -417,8 +415,8 @@ trace = no
 # smoothing_ms = 1000
 #     When a new report puts a gliding aircraft somewhere else than the glide had it (a
 #     turn, a speed change, the two networks' timing), the difference is blended out over
-#     this many ms instead of the icon jumping there. 0 = jump at once (as before). A
-#     difference over 1 km always jumps. 0-5000.
+#     this many ms instead of the icon jumping there. 0 = jump at once. A difference over 1
+#     km always jumps. 0-5000.
 # aircraft_position_lead_ms = 330
 #     At map zoom 17 and above, draw a small cyan diamond this many ms ahead of the
 #     displayed aircraft, along its reported ground track. 0 hides the diamond. The default

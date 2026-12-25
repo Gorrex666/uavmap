@@ -21,7 +21,7 @@ import window_app  # noqa: E402
 DATA, PORT, UDP = Path(os.environ.get("UAVMAP_DATA", "data")).resolve(), 8773, 14561
 MISSION, OUT = Path("example.mission").resolve(), REPO / "manuals" / "img" / "window.png"
 SIZE = (1440, 880)
-BADGES = {1: (150, 24), 2: (290, 203), 3: (40, 855), 4: (350, 131), 5: (1074, 30), 6: (350, 800), 7: (1386, 20), 8: (1391, 831)}
+BADGES = {1: (150, 24), 2: (290, 203), 3: (40, 855), 4: (350, 131), 5: (1054, 30), 6: (350, 800), 7: (1386, 20), 8: (1391, 831)}
 
 
 def post(path, body):
