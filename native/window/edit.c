@@ -503,6 +503,17 @@ static void shape(Form *f, double x, double y, const double *p, int n, u32 c, do
   for (int i = 0; i < n; i++) { float px = (float)((x + p[2 * i]) * K), py = (float)((y + p[2 * i + 1]) * K); if (i) plutovg_canvas_line_to(g, px, py); else plutovg_canvas_move_to(g, px, py); }
   plutovg_canvas_close_path(g); ink(g, c, a); plutovg_canvas_fill(g);
 }
+static void trashcan(Form *f, double x, double y, u32 c) {   // round (x, y): the page's, 24 units drawn 15 wide
+  static const struct { int n; float p[8]; } part[] = {{2, {4.5f, 5.5f, 19.5f, 5.5f}}, {4, {9.3f, 5.5f, 9.3f, 3, 14.7f, 3, 14.7f, 5.5f}}, {4, {6.2f, 5.5f, 7.2f, 21, 16.8f, 21, 17.8f, 5.5f}}};
+  plutovg_canvas_t *g = f->d.p->g; double u = 15. / 24;
+  plutovg_canvas_save(g); plutovg_canvas_set_line_cap(g, PLUTOVG_LINE_CAP_ROUND); plutovg_canvas_set_line_join(g, PLUTOVG_LINE_JOIN_ROUND);
+  ink(g, c, 1); plutovg_canvas_set_line_width(g, (float)(2 * u * K)); plutovg_canvas_new_path(g);
+  for (int i = 0; i < 3; i++) for (int k = 0; k < part[i].n; k++) {
+    float px = (float)((x + (part[i].p[2 * k] - 12) * u) * K), py = (float)((y + (part[i].p[2 * k + 1] - 12) * u) * K);
+    if (k) plutovg_canvas_line_to(g, px, py); else plutovg_canvas_move_to(g, px, py);
+  }
+  plutovg_canvas_stroke(g); plutovg_canvas_restore(g);
+}
 static void draw(void) {
   static Pic *ruler; pic_fit(&ruler, 4, 4);
   Page r = {ruler, K, 0, 0}; char num[12], rel[24], tip[2][60], *unit = P.over_home ? "m above home" : "m ASL";
@@ -531,7 +542,7 @@ static void draw(void) {
   board_zone(&WPPOP, x, mid - 12, rw, 24, A_NONE, 1, "Building clearance: lowest within ±25 m of this waypoint along the route (updates as you type)"); x += rw + 6;
   round_(&f, x, mid - 12, 24, 24, 12, A_WP_FOLD, 0, !P.folded, false, P.folded ? "Settings" : "Settings (click to close)");
   static const double down[] = {-4, -2, 4, -2, 0, 3}; shape(&f, x + 12, mid, down, 3, P.folded ? inkc : 0x0b1f1b, 1); x += 30;
-  round_(&f, x, mid - 12, 24, 24, 12, A_WP_DEL, 0, false, false, "Delete this waypoint"); ptext(&f.d, SANS, 13, x + 12, mid + 4.6, LIGHT ? 0xc62828 : 0xef9a9a, MIDDLE, "✕");
+  round_(&f, x, mid - 12, 24, 24, 12, A_WP_DEL, 0, false, false, "Delete this waypoint"); trashcan(&f, x + 12, mid, LIGHT ? 0xc62828 : 0xef9a9a);
   if (P.folded) return;
   prect(&f.d, 5, 35, w - 10, 1, LIGHT ? 0xdddddd : 0x333333, 1);
   double y = 42, m = y + 14; x = 15;
