@@ -1,9 +1,24 @@
 # uavmap manual
 
-For version 0.602. Short, with pictures. Every detail is in [DETAILS.txt](DETAILS.txt).
+For version 0.605. How to use uavmap, short and with pictures. Exactly how it works: [DETAILS.txt](DETAILS.txt).
 
 > **Planning aid only, not collision avoidance.** Wires, masts, antennas, cranes, trees and new
 > buildings can be missing. Always check the route yourself.
+
+[The screen](#the-screen) · [Check a mission](#check-a-mission) · [Make a mission](#make-or-change-a-mission) ·
+[Fly](#fly-with-live-telemetry) · [FPV video](#fpv-video) · [Replay](#replay-a-flight) ·
+[No internet](#fly-without-internet) · [Left panel](#the-left-panel) · [Standalone](#the-standalone-version) ·
+[Settings](#settings) · [Problems](#if-something-is-wrong) · [Not checked](#what-is-not-checked)
+
+## Start
+
+| | In the browser | Standalone: its own window, lighter |
+|---|---|---|
+| Linux | **uavmap** icon | **uavmap standalone** icon |
+| Windows | **uavmap** icon | **uavmap standalone** icon |
+| Stop | Close the terminal window | Close the window |
+
+Both do the same. This manual shows the browser version. What is different: [The standalone version](#the-standalone-version).
 
 ## The screen
 
@@ -18,39 +33,9 @@ For version 0.602. Short, with pictures. Every detail is in [DETAILS.txt](DETAIL
 | **3** | Your route on the map |
 | **4** | Your route from the side |
 | **5** | Next waypoint and distance |
-| **6** | Flight panel: drag it by its top. Pull it at a side, the bottom or the corner: it keeps its shape. Its top bar and buttons keep their size |
-| **7** | **Telemetry**: where the telemetry comes from (your radio) |
+| **6** | Flight panel. Drag it by its top. Pull a side or the corner to resize it |
+| **7** | Your radio |
 | **8** | Save the mission |
-
-## The left panel
-
-| | |
-|---|---|
-| <img src="img/panel-1.png" width="320" alt="Left panel, top half, numbered"> | <img src="img/panel-2.png" width="320" alt="Left panel, bottom half, numbered"> |
-
-Seven sections. Click a title to fold or open it; the app remembers. Folded, it shows its main value.
-Hover over a setting in the app: it says what it does.
-
-| Number | What it is |
-|---|---|
-| **1** | **Mission**: open a `.mission` file. **Saved**: ones checked before, they open offline. **Clear all** removes them |
-| **2** | The result of the check. **Details of the check** under it |
-| **3** | Where home is: **Set home on map**, back to the file's (**Reset**), or where the drone armed (**Follow UAV home**) |
-| **4** | **Home m ASL**: home height above the sea |
-| **5** | **WP heights**: how the mission's heights are read: Auto (as in the file), above home, or above the sea |
-| **6** | **Margin**: how high above everything counts as clear (10 m) |
-| **7** | **Buildings**: which building data the check uses |
-| **8** | **Radio**: your radio (for the line of sight) |
-| **9** | **Precision**: Automatic, or Custom (your numbers in config.ini). **Re-check**: seconds to wait after a waypoint edit. **Line of sight**: the radio check, off = faster |
-| **10** | Telemetry **From**: radio on USB, over WiFi, or a recording |
-| **11** | **Home is set at**: which arm sets home. Also: send it on to mwp |
-| **12** | **Flight panel window**, **Video receiver…** (see FPV video), **Load demo flight** |
-| **13** | **Map shows**: which buildings. Also: downloaded areas on the map, the approach scope (zoomed view near a waypoint), GPS coordinates at the mouse, Open Buildings on the graph |
-| **14** | Building data of your city: **Import file…**, or **Remove** |
-| **15** | **Downloaded areas**: for flying without internet (see Fly without internet) |
-| **16** | **All settings (config.ini)**: change, **Save**. **Reload** shows the file as it is |
-| **17** | **Save mission** (with your edits) as a `.mission` file |
-| **18** | Hide the panel |
 
 ## Check a mission
 
@@ -63,46 +48,52 @@ Press **Choose File** and pick your mission. It is checked by itself.
 | **UNSAFE** | Lower than a building or the ground |
 | **INCOMPLETE** | No data for part of the route: that part was not checked |
 
-The 10 m is the **Margin** box. It also covers the drone's GPS height being wrong (15 m in a real flight): raise it if your GPS is poor.
+The 10 m is the **Margin** box. The drone's GPS height can be wrong (15 m in a real flight), and the margin
+has to cover that too. Use more if you can.
 
-**Your route on the map (3):**
+**The route on the map (3)**
 
 | You see | It is |
 |---|---|
 | White, orange, red | Buildings: OK, caution, unsafe |
-| Whole line | Full radio signal (or no line of sight yet) |
+| Whole line | Full radio signal |
 | Dashes | Weak signal: the wider the gaps, the weaker |
 | Dots | Signal lost |
 
-**The graph (4):**
+**The graph (4)**
 
 | You see | It is |
 |---|---|
-| Green line | Your flight |
-| Red | Buildings under the route |
-| Orange | The tallest thing near the route plus the margin: stay above it |
-| Dotted grey | Below it the radio link is lost |
-| Dashed grey | Above it the radio signal is full |
-| Orange or red on the green line | The radio link is weak or lost there |
-| Purple triangle | A building that blocks the radio. The list at the top left has them all, the worst first. Same number = together they block one stretch of the route (×7 = 7 buildings) |
+| Green line | Your flight. Orange or red on it: the radio link is weak or lost there |
+| Red bars | Buildings under the route |
+| Orange lines | The tallest thing near the route plus the margin: stay above them |
+| Dotted grey line | Below it the radio link is lost |
+| Dashed grey line | Above it the radio signal is full |
+| Purple triangle | A building that blocks the radio |
+
+**Worst for radio**, top left of the map, lists the buildings that block the radio, the worst first. **×7** under a
+triangle = 7 buildings in a row that block one stretch of the route together. Click one to see its shadow on the map.
 
 ## Make or change a mission
 
 | Do this on the map | What happens |
 |---|---|
-| **Right-click** | Opens a small menu (below) |
 | **Double-click** | Adds a waypoint. With nothing open, it starts a new mission, 100 m above the ground |
 | **Drag** a waypoint | Moves it |
-| **Click** a waypoint | Opens its box (below) |
+| **Click** a waypoint | Opens its box |
+| **Right-click** | Opens a small menu |
 | **Middle click** | Places a target, for example a drop zone. Right-click the target to remove it |
 
 <img src="img/waypoint.png" width="305" alt="Waypoint box"> <img src="img/menu.png" width="245" alt="Right-click menu">
 
-In the waypoint box: the height, then how many metres it is above the buildings (+50). Below, the
-speed and the type. **+** adds a waypoint before or after. **‹ ›** go to the next box. The **trashcan** deletes.
+In the waypoint box:
 
-Then press **Save mission**. The app never sends anything to the drone: load the saved file
-in INAV yourself.
+- Top: its height, and how far that is above the buildings (**+50**). The **trashcan** deletes the waypoint.
+- **▼** shows the rest: speed, type, **+** to add a waypoint before or after, and **‹ ›** to go to the next box.
+
+A few seconds after your last change the mission is checked again.
+
+Then press **Save mission**. uavmap never sends anything to the drone: load the saved file in INAV yourself.
 
 ## Fly with live telemetry
 
@@ -113,98 +104,83 @@ in INAV yourself.
 2. Open your mission.
 3. Arm. Home moves to where the drone armed.
 
-**The next waypoint card (5):**
+**The next waypoint card (5)**
 
 | A is orange: automatic | A is grey: manual | Within 50 m |
 |---|---|---|
 | <img src="img/card-auto.png" width="266" alt="Card in automatic"> | <img src="img/card-manual.png" width="266" alt="Card in manual"> | <img src="img/card-near.png" width="266" alt="Zoomed view near the waypoint"> |
 | Goes to the next waypoint by itself | Stays on the waypoint you chose with ◀ ▶ | Shows the drone over the waypoint, zoomed |
 
-## The standalone version: its own window
+**Which home is used?** The first one there is:
 
-Everything the browser version does, without a browser: make and change missions, check them, fly. On an old
-notebook it needs about a quarter of the work in flight.
+1. The one you set: right-click the map > **Home here** (**Reset** removes it)
+2. Where the drone armed
+3. The one in the mission file
+4. Waypoint 1
 
-![The standalone window with a drone in flight](img/window.png)
-
-| Number | What it is |
-|---|---|
-| **1** | The left panel, as in the browser: same sections, same names, same order. ◀ hides it |
-| **2** | The result of the check, and the clearance now |
-| **3** | **Save mission**: the mission with your changes, as a file |
-| **4** | Next waypoint |
-| **5** | Flight panel. The camera buttons (when there is a receiver) are in its top bar |
-| **6** | Your route from the side |
-| **7** | What the map shows |
-| **8** | Aircraft on or off, light or dark |
-
-Only here: **Map and graph** also has the height graph on or off, full screen, and the size of everything.
-
-| Start it | |
-|---|---|
-| Linux | The **uavmap standalone** icon, or `./run.sh --window` in the app folder |
-| Windows | The **uavmap standalone** icon, on the desktop or in the Start menu |
-
-- Missions: as in the browser. Double click = add a waypoint, drag it to move it, click it for its height, speed and type.
-- Mouse: as in the browser (drag, right click = menu, middle click = target).
-- The arrow ↗ in the flight panel's top bar: the panel in its own window, for a second screen. Close that window: it comes back.
-- Keys: **Ctrl S** save mission, **F** whole mission, **C** to the drone, **+ -** zoom, **Space** play or pause a recording, **F11** full screen.
-- Close the window: uavmap stops too.
+A saved mission opens with the home it was checked with.
 
 ## FPV video
 
-The drone's analog video, under the speed and altitude, in the telemetry panel. A Wi-Fi card
-works as the 5.8 GHz receiver. Nothing is sent to the drone.
+The drone's analog video in the flight panel, under the speed and altitude. A USB Wi-Fi card is the 5.8 GHz
+receiver. Nothing is sent to the drone.
 
-| On the drone | On this computer |
+**You need**
+
+| | |
 |---|---|
-| Any analog 5.8 GHz video transmitter (VTX), PAL or NTSC | TP-Link Archer T4U v3, T3U or T3U Plus (chip RTL8812BU), in a **blue USB 3** port |
-| Note its channel in MHz (A1 = 5865) | Windows: once, [Zadig](https://zadig.akeo.ie) > Options > List All Devices > the card > **WinUSB** > Replace Driver. kp_live comes with uavmap |
-| | Linux: once, `sh packaging/linux/2video_setup.sh` in the app folder (the installer offers it). `check` = what is missing, `undo` = a Wi-Fi card again |
+| On the drone | Any analog 5.8 GHz video transmitter (VTX), PAL or NTSC. Note its channel in MHz (A1 = 5865) |
+| Card | TP-Link Archer T4U v3, T3U or T3U Plus (chip RTL8812BU), in a **blue USB 3** port |
 
-1. **Telemetry > Video receiver…**: **Channel** = your VTX's MHz. NTSC: **Resolution** 720x484.
-2. Press the camera button at the top of the panel. Press it again to stop.
-3. The camera button with the arrow opens the video alone in its own window, as big as you make it. It stays on top of uavmap (Chrome or Edge; other browsers: an ordinary window). It has its own camera button. The square button under it = as big as the screen, in an ordinary window (not on top). While it is open, the flight panel shows no video. Press the button again (or close the window): the video is back in the panel.
-4. The video window shows the signal as a bar: `[▬▬▬▬▬▬   ]`, green = good, yellow = weak, red and empty = no picture. It sits over the top of the picture.
-5. No picture coming (no lock): static, as in goggles.
+**Set up the card, once.** It then no longer works for Wi-Fi.
 
-| Install as app (Chrome, Edge) | |
+| | |
 |---|---|
-| The browser's menu > **Install uavmap** (or the install icon in the address bar) | Once. The uavmap icon then opens uavmap in its own window, and the browser's own uavmap icons start uavmap first |
-| The video window | Still on top of everything (until you press its square button) |
+| Linux | `sh packaging/linux/2video_setup.sh` in the app folder (the installer offers it). To get Wi-Fi back: the same with `undo` |
+| Windows | [Zadig](https://zadig.akeo.ie) > Options > List All Devices > the card > **WinUSB** > Replace Driver |
 
-**Video receiver… > Stats box**: FPS, LAT (delay in the receiver), CPU (how busy it is) and DROP (data thrown away, USB / decoder) at the top left of the video window. On or off at once, no restart.
+**Use it**
 
 | Video on | Video receiver… |
 |---|---|
-| <img src="img/video-panel.png" width="300" alt="Telemetry panel with the video"> | <img src="img/video-settings.png" width="330" alt="Video receiver settings"> |
-| Speed, altitude and the climb bar stay on the picture | **Save and restart** uses the changes at once |
+| <img src="img/video-panel.png" width="300" alt="Flight panel with the video"> | <img src="img/video-settings.png" width="330" alt="Video receiver settings"> |
 
-Slow computer: **Quality** 10 MS/s, **Colour** off, **Fast decoder** on, **Level fix** off, **Receiver FPS** 25, **Panel FPS limit** 12. MS/s = million samples a second: more is sharper and uses more CPU. Chrome or Chromium is lighter than Firefox.
-Hover over a setting to see what it does. Receiver FPS = what kp_live sends to uavmap; Panel FPS limit = what the panel draws, at most.
+1. **Telemetry > Video receiver…**: **Channel** = your VTX's MHz. NTSC: **Resolution** 720x484. Press **Save**.
+2. The camera button in the flight panel starts the video. Orange = on. Press it again to stop.
+3. The button beside it (camera and arrow) moves the video to its own window. Press it again to bring it back.
+
+**The video window**
+
+- It stays on top of uavmap (Chrome, Edge and the standalone version). Other browsers: an ordinary window.
+- The bar over the picture is the signal: green = good, yellow = weak, red and empty = no picture.
+- As big as the screen: the square button in the browser (that window does not stay on top), a double-click or **F11** in the standalone version.
+- **Video receiver… > Stats box** shows pictures a second, delay, processor use and lost data.
+
+No signal looks like static, as in goggles.
+
+**Slow computer?** Quality 10 or 5 MS/s, Colour off, Fast decoder on, Level fix off, Panel FPS limit 12. Hover over
+a setting to see what it does.
 
 ## Replay a flight
 
 Every flight is recorded by itself. To see one: **Telemetry > From > Replay a recording**.
 
-No radio? Press **Load demo flight**, in the **Telemetry** section. Do not fly that mission: it is
-in controlled airspace.
+No radio? Press **Load demo flight**. Do not fly that mission: it is in controlled airspace.
 
 ## Fly without internet
 
 Before you go, with internet:
 
-1. Open each mission you will fly. It is then in **Saved** (Mission section) and opens without internet.
-   (Made it on the map? Save it first, then open the file.)
-   **Clear all** removes everything in that list. Your mission files stay.
-2. Outside the city building data: **Building data > This mission's area > Download**. New
-   missions there then work without internet too.
+1. Open each mission you will fly. It is then in **Saved** and opens without internet.
+   Made it on the map? Save it first, then open the file.
+2. Outside the city building data: **Building data > This mission's area > Download**. New missions
+   there then work without internet too.
 
-Another computer for the field: [FIELD_INSTALL.txt](FIELD_INSTALL.txt).
+The street map needs internet. The black background and the buildings do not.
 
-## Copy downloaded areas to another computer
+**Another computer for the field:** [FIELD_INSTALL.txt](FIELD_INSTALL.txt).
 
-Linux and Windows, in any direction. The building outlines come along.
+**Copy only the downloaded areas** to another computer, Linux or Windows:
 
 | | Linux (in the app folder) | Windows |
 |---|---|---|
@@ -212,56 +188,102 @@ Linux and Windows, in any direction. The building outlines come along.
 | **2.** | Copy the file from Downloads to the other computer | The same |
 | **3. There** | `python3 lib/share_areas.py import FILE` | Drop the file on the uavmap icon |
 
-## Which home is used
+## The left panel
 
-The first one there is:
+| | |
+|---|---|
+| <img src="img/panel-1.png" width="320" alt="Left panel, top half, numbered"> | <img src="img/panel-2.png" width="320" alt="Left panel, bottom half, numbered"> |
 
-1. The one you set: right-click the map > **Home here**, or **Set home on map** (**Reset** removes it)
-2. Where the drone armed
-3. The one in the mission file
-4. Waypoint 1
+Click a title to fold or open a section. Hover over a setting to see what it does.
 
-A saved mission opens with the home it was checked with.
+| Number | What it is |
+|---|---|
+| **1** | Open a `.mission` file. **Saved**: missions checked before. **Clear all** removes them; your mission files stay |
+| **2** | The result. **Details of the check**: the worst point of each leg |
+| **3** | Home: set it on the map, go back to the file's (**Reset**), or use where the drone armed (**Follow UAV home**) |
+| **4** | Height of home above the sea. Empty = the ground there |
+| **5** | How the heights in the file are read: as the file says, above home, or above the sea |
+| **6** | **Margin**: how far above everything counts as clear |
+| **7** | Which building data the check uses |
+| **8** | Your radio |
+| **9** | **Precision**: Automatic, or your own numbers. **Re-check**: the wait after a change. **Line of sight**: the radio check |
+| **10** | Telemetry from USB, WiFi or a recording |
+| **11** | Which arming sets home. Below it: send the telemetry on to mwp |
+| **12** | The flight panel in its own window, the video settings, the demo flight |
+| **13** | What the map and the graph show |
+| **14** | Building data of your city: import or remove it |
+| **15** | Downloaded areas, for flying without internet |
+| **16** | All settings: change the text, **Save**. **Reload** shows the file as it is |
+| **17** | Save the mission |
+| **18** | Hide the panel |
+
+## The standalone version
+
+Everything the browser version does, in its own window. In flight it needs about a quarter of the work.
+
+![The standalone window with a drone in flight](img/window.png)
+
+| Number | What it is |
+|---|---|
+| **1** | Left panel, the same as in the browser |
+| **2** | The result of the check, and the clearance now |
+| **3** | Save the mission |
+| **4** | Next waypoint |
+| **5** | Flight panel. **↗** opens it in its own window, for a second screen |
+| **6** | Your route from the side |
+| **7** | What the map shows |
+| **8** | Aircraft on or off, light or dark |
+
+Only here, in **Map and graph**: height graph on or off, full screen, and the size of everything.
+
+| Key | |
+|---|---|
+| **Ctrl S** | Save mission |
+| **F** / **C** | Show the whole mission / go to the drone |
+| **+ -** and arrows | Zoom, and move the map |
+| **Space** | Play or pause a recording |
+| **F11** | Full screen |
 
 ## Settings
 
-Most are in **All settings (config.ini)**, at the bottom of the left panel. Change the text, press **Save**.
-
 | I want | Do this |
 |---|---|
-| A faster check, without radio | Untick **Line of sight** |
-| Less waiting after I move a waypoint | **Re-check**: 0 |
+| A faster check, without radio | **Route check**: untick **Line of sight** |
+| No wait after I move a waypoint | **Route check > Re-check**: 0 |
 | Streets on the map | Layers button, top right |
 | A light screen | ☀ button, bottom right |
 | No aircraft | ✈ button, bottom right |
+| uavmap as an app, without browser bars | Chrome or Edge: browser menu > **Install uavmap** |
+
+These are in **All settings (config.ini)**, at the bottom of the left panel:
+
+| I want | Change |
+|---|---|
 | Aircraft at another airport | `[adsb]` `airport = SAEZ` |
 | My battery | `[battery]` `cells_series`, `cells_parallel` |
-| Save heights above home, not above the sea | `[waypoints]` `altitude_mode = relative` |
+| Heights above home in saved files, not above the sea | `[waypoints]` `altitude_mode = relative` |
 | No recordings | `[recording]` `record_flights = no` |
 
 ## If something is wrong
 
 | You see | Do this |
 |---|---|
-| Not signed in to Earth Engine | Linux: `cd ~/uavmap && .venv/bin/earthengine authenticate`. Windows: Start menu > *uavmap - Earth Engine sign-in* |
-| No telemetry | Close mwp. Check the USB or WiFi settings above |
+| Not signed in to Earth Engine | Linux: `cd ~/uavmap && .venv/bin/earthengine authenticate`. Windows: Start menu > *uavmap - Earth Engine sign-in*. More: [EARTH_ENGINE.md](EARTH_ENGINE.md) |
+| No telemetry | Close mwp. Check the USB or WiFi steps above |
 | USB radio does not open (Linux) | After installing, log out and in once |
 | No home altitude | Type it in **Home m ASL** |
 | STALE | No new position for 10 seconds: do not trust the map |
 | !ERR | INAV refuses to arm: look at the OSD |
-| No camera button | kp_live not found: **Video receiver…** > **Kepyur folder** and **Program**. Linux: `sh packaging/linux/2video_setup.sh check` |
-| Video: "permission denied" | Windows: give the card WinUSB with Zadig. Linux: `sh packaging/linux/2video_setup.sh`. Then unplug and plug it in |
-| Video: no picture, or snow | Channel in MHz must match the VTX; card in a blue USB 3 port |
-| Video black at 5 MS/s (Linux) | kp_live is from an older uavmap: `sh packaging/linux/2video_setup.sh` |
+| No camera button | Linux: `sh packaging/linux/2video_setup.sh check` says what is missing. Windows: **Video receiver… > Camera button** = when kp_live is found |
+| Video: "permission denied" | Set up the card (see FPV video), then unplug it and plug it in |
+| Video: no picture, or snow | The channel must match the VTX. Card in a blue USB 3 port |
 | Video breaks up | Settings for a slow computer, above. Close other programs |
 
-Something else? Look in `logs/uavmap.log` (Windows: `%LOCALAPPDATA%\uavmap\logs`): written again at each start, it has everything the terminal shows and more (failed requests, page errors, what kp_live said). Video receiver errors show one short line in the terminal.
-
-More: [EARTH_ENGINE.md](EARTH_ENGINE.md)
+Something else? `logs/uavmap.log` in the app folder (Windows: Start menu > *uavmap data folder*) has everything
+that happened since the last start. Send it with a bug report.
 
 ## What is not checked
 
-- Wires, masts, antennas, cranes and trees. Buildings newer than 2021 in Buenos Aires.
+- Wires, masts, antennas, cranes and trees. In Buenos Aires, buildings newer than 2021.
 - The flight from home to waypoint 1, from the last waypoint to home, and RTH.
-- The radio link is an estimate.
-- The drone's GPS height: it can be 15 m wrong. Keep the **Margin** big enough.
+- The radio link is an estimate, not a promise.

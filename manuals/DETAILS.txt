@@ -1,77 +1,65 @@
-UAVMAP: THE DETAILS (version 0.602)
+UAVMAP: THE DETAILS (version 0.605)
 
-You do not need this to use the app. The manual is MANUAL.md, in this folder
-(short, with pictures). Look here when you want to know exactly how something works.
+You do not need this to use uavmap: MANUAL.md, in this folder, is the manual.
+Look here to know exactly how something works.
 
-Planning aid only, not collision avoidance. See 19, LIMITS.
+Planning aid only, not collision avoidance. See 20, LIMITS.
 
-   1  Install, update, start        11  Next waypoint card and target
-   2  Where things are kept         12  Telemetry
-   3  Earth Engine                  13  Flight panel
-   4  Building data                 14  Recordings and replay
-   5  Ground heights                15  Aircraft (ADS-B)
-   6  Route check                   16  config.ini
-   7  Line of sight and radio       17  A computer for the field
-   8  Missions and the editor       18  Tests without a drone
-   9  Home                          19  Limits
-  10  Map and graph                 20  Credits and licences
-                                    21  The standalone version
+   1  Install, update, start        12  Next waypoint card and target
+   2  The two versions              13  Telemetry
+   3  Where things are kept         14  Flight panel
+   4  Earth Engine                  15  FPV video
+   5  Building data                 16  Recordings and replay
+   6  Ground heights                17  Aircraft (ADS-B)
+   7  Route check                   18  config.ini
+   8  Line of sight and radio       19  Tests without a drone
+   9  Missions and the editor       20  Limits
+  10  Home                          21  Credits and licences
+  11  Map and graph
 
-"City data" = the building file on your computer (Buenos Aires, or the one you
-imported). "Open Buildings" = Google's estimate, used everywhere else.
-[map] show_areas = the setting show_areas in the section [map] of config.ini.
+Words used here
+  City data        the building file on your computer: Buenos Aires, or the one
+                   you imported
+  Open Buildings   Google's estimate of the buildings, used everywhere else
+  Page             uavmap in the browser
+  [map] show_areas the setting show_areas in the section [map] of config.ini
 
 
 1. INSTALL, UPDATE, START
 
-Linux
-  - Install or update, from anywhere:
-      wget -qO- https://raw.githubusercontent.com/Gorrex666/uavmap/main/packaging/linux/1install.sh | sh
-    It goes to ~/uavmap. Another folder: put UAVMAP_DIR=~/other before sh.
-    If you changed program files, the update puts your changes aside (git stash)
-    and tells you how to get them back.
-  - From a folder you already have: sh packaging/linux/1install.sh, or with your
-    own building file: sh packaging/linux/1install.sh buildings.zip
-  - Only the desktop and menu icons again: sh packaging/linux/install_launcher.sh
-  - Start: the icon, or ./run.sh. Stop: Ctrl+C in the terminal.
-  - Start the standalone version (see 21): its icon, or ./run.sh --window. Stop:
-    close its window.
-  - The download uavmap-X-linux.tar.gz has both versions too, as the install line
-    above.
-
-Windows
-  - One setup file installs both versions, with an icon for each: uavmap (in the
-    browser) and uavmap standalone (its own window, see 21). They share the settings
-    and the data. The separate standalone version of 0.602 is replaced; pinned to the
-    taskbar, it must be pinned again.
-  - Run the setup file. Run a newer one to update: settings and data stay.
-  - The Start menu has uavmap, the Earth Engine sign-in, Share areas and the
-    data folder.
-  - Uninstalling deletes everything uavmap made: settings, city data, missions,
-    recordings and downloaded areas. Both versions go.
-
 Computer: Linux 64-bit or Windows 10/11, processor from about 2006 on (SSE3),
 2 GB of memory (4 GB for long line of sight checks). No graphics card needed.
 
-The page is http://127.0.0.1:8766. Only one copy can run at a time: a second
-one stops at once and says so ("Port 8766 is in use").
+Linux
+  Install or update:
+    wget -qO- https://raw.githubusercontent.com/Gorrex666/uavmap/main/packaging/linux/1install.sh | sh
+  It goes to ~/uavmap. For another folder, write UAVMAP_DIR=~/other before sh.
+  If you changed program files, the update puts your changes aside (git stash) and
+  says how to get them back.
 
-FPV video on Linux, once, with the card plugged in (see 13):
-  sh packaging/linux/2video_setup.sh          set it up (asks for your password)
-  sh packaging/linux/2video_setup.sh check    what is ready and what is missing
-  sh packaging/linux/2video_setup.sh undo     the card is a normal Wi-Fi card again
-  sh packaging/linux/2video_setup.sh update   build kp_live again if this uavmap has newer changes to it
-The installer offers it too (step 6/7), and after an update it builds kp_live again
-by itself. A kp_live from an older uavmap gives no picture at 5 MS/s: the terminal
-and Video receiver… say so. Another folder for Kepyur: KEPYUR_DIR=~/other sh ... ;
-config.ini [video] kepyur_folder then says where, and check and update look there.
+  From a folder you already have (the .tar.gz of a release, a copy):
+    sh packaging/linux/1install.sh                  install
+    sh packaging/linux/1install.sh buildings.zip    install with your building file
+    sh packaging/linux/install_launcher.sh          only the icons again
 
-Start options (./run.sh OPTION, or uavmap.exe OPTION):
-  --window                      the standalone version: its own window (see 21)
+  Start: the icons, or ./run.sh (browser) and ./run.sh --window (standalone).
+  Stop: Ctrl+C in the terminal, or close the standalone window.
+
+Windows
+  Run the setup file. To update, run a newer one: settings and data stay.
+  The Start menu has both versions, the Earth Engine sign-in, Share areas and the
+  data folder.
+  Uninstalling deletes everything uavmap made: settings, city data, missions,
+  recordings and downloaded areas.
+
+The page is http://127.0.0.1:8766. Only one uavmap can run at a time.
+
+Start options (./run.sh OPTION, or uavmap.exe OPTION)
+  --window                      the standalone version
   --source usb | udp | replay   where telemetry comes from
   --no-los                      line of sight off, this time only
   --preset CUSTOM               open with the Custom precision
-  --ground copernicus           other ground heights (see 5)
+  --ground copernicus           other ground heights (see 6)
   --project ID                  another Earth Engine project, this time only
   --adsb-live LAT LON           aircraft around a point, not an airport
   --fake-obstacles --demo       try it with no accounts and no radio: made-up
@@ -79,165 +67,174 @@ Start options (./run.sh OPTION, or uavmap.exe OPTION):
   --adsb-demo                   with --demo: three made-up aircraft
 
 
-2. WHERE THINGS ARE KEPT
+2. THE TWO VERSIONS
 
-The program (Linux: the app folder. Windows: uavmap.exe and its program folder):
-  app.py, run.sh   start it (the icon runs run.sh)
-  lib/                  the rest of the program, and the airport list
-  static/               the page        native/   the fast line of sight library
-                                                  and the standalone window
-  manuals/              this file, the manual and the others
-  demo/                 the demo flight
+uavmap shows itself in the browser. uavmap standalone has its own window. The same
+program works behind both: same checks, same numbers, same files.
 
-Your data. Linux: the app folder (~/uavmap). Windows: Start menu > uavmap data folder.
+Work in flight (ms of processor in a second, one computer without a graphics card;
+the browser is Chrome):
+                                        browser    standalone
+  in flight, map and panel                  218            52
+  dragging the map                          827           130
 
-  config.ini                your settings
-  missions/                 checked missions, they open without internet
-  missions/drafts/          checks made while you edit: the newest 20 are kept
-  recordings/               your flights
-  areas/                    downloaded areas and their building outlines
-  areas/google/             Google's outline files, kept 7 days (650 MB for greater
-                            Buenos Aires). You can delete them
-  city_buildings.sqlite     the city data in use (.bak = the one before)
-  city_sources/             each dataset you imported
-  city_ground_fabdem.npz    ground heights of the city
-  city_edges-*.bin, city_tiles/   made by the app to be faster
-  view.json                 what is open (mission, margin, radio...), for the
-                            standalone window
-  map_squares/              street map and Open Buildings squares the standalone
-                            window has shown: they are there without internet
-  timing.json               how fast this computer is, for the time estimate
-  logs/uavmap.log           what happened in this session: errors of the app and
-                            of the page, what kp_live said. Written again at each
-                            start. Send it with a bug report
-  logs/                     also kp_live.log, and trace files if you turn on
-                            [debug] trace
+Both at the same time
+  - The second one you start opens its window or page for the uavmap that runs.
+  - A mission opened or saved in one is in the other a moment later, with the same
+    margin, radio, home and target. If you changed the mission in the standalone
+    window and did not save it, the window asks first.
+  - Closing the standalone window stops uavmap, also when a page is still open.
+    Only a second window keeps it running.
 
-The left panel has seven sections: Mission, Home and heights, Route check,
-Telemetry, Map and graph, Building data, All settings (config.ini). Click a title
-to fold or open it; the page remembers. A folded one shows its main value in the
-title (the home, the margin and radio, the telemetry state...).
+Only in the standalone version
+  - Map and graph: Height graph on or off, Full screen (F11), Size of everything.
+  - Keys: see MANUAL.md. In the left panel: Tab = next field, Enter = done,
+    Esc = leave it, arrows = number up or down.
+  - It keeps the street map and Open Buildings squares it has shown (a few hundred MB
+    at most). They are there without internet.
+  - It remembers the mission, the place on the map and the settings.
 
-To check everything again from zero: "Clear all", next to Saved in the Mission
-section. It asks first and says how much space comes free. It removes every
-saved mission and line of sight on this computer. A mission that you never saved
-as a file is lost. Your mission files, recordings, city data, downloaded areas
-and settings stay, and so does the mission on the map.
-City tiles, edges and timing can be deleted by hand: the app makes them again
-(the edges take about 10 seconds, once, at the next start).
+If the window does not open
+  - uavmap opens the browser when the window cannot be shown.
+  - Nothing at all? See logs/uavmap.log, and on Linux logs/window_start.txt.
+  - Linux: it is made for 64-bit PCs with X11 (or Wayland with XWayland, as Mint and
+    Ubuntu have it). For another system: python3 native/window/build.py (what it
+    needs is at the top of that file).
+  - "Choose File" and "Import file…" need zenity or kdialog. You can also drop the
+    file on the window.
+
+The browser version as an app: in Chrome or Edge, browser menu > Install uavmap. It
+then has its own window without browser bars. On Windows the uavmap icon opens that
+window, and the shortcuts the browser made start uavmap too.
+
+Slow computer, browser version. Most of the work in flight is the browser's:
+  - Use Chrome or Chromium: a third less work than Firefox.
+  - Let the browser use the graphics chip. Chrome: chrome://gpu, "Compositing" =
+    "Hardware accelerated". Firefox: about:support, "Compositing" = WebRender,
+    without "(Software)".
+  - Fold what you do not look at. A smaller window is less work.
+  - Video in its own window, not in the flight panel.
+  - Lower hud_max_rate, waypoint_max_rate and map_max_rate in [telemetry], and
+    [map] uav_icon_rate.
+Or use the standalone version.
 
 
-3. EARTH ENGINE
+3. WHERE THINGS ARE KEPT
 
-Needed for a new check where there is no city data and no downloaded area, and
-once for the ground heights of the city. Saved missions never need it.
+The program (Linux: the app folder. Windows: the program folder)
+  app.py, run.sh   start it
+  lib/             the rest of the program, and the airport list
+  static/          the page
+  native/          the fast line of sight library and the standalone window
+  manuals/         this file, the manual and the others
+  demo/            the demo flight
+
+Your data (Linux: the app folder. Windows: Start menu > uavmap data folder)
+  config.ini                      your settings
+  missions/                       checked missions: they open without internet
+  missions/drafts/                checks made while you edit (the newest 20)
+  recordings/                     your flights
+  areas/                          downloaded areas and their building outlines
+  areas/google/                   Google's outline files, kept 7 days. You can delete
+                                  them
+  city_buildings.sqlite           the city data in use (.bak = the one before)
+  city_sources/                   each dataset you imported
+  city_ground_fabdem.npz          ground heights of the city
+  city_edges-*.bin, city_tiles/   made by uavmap to be faster
+  map_squares/                    map squares kept by the standalone version
+  view.json                       what is open, for the standalone version
+  timing.json                     how fast this computer is, for the time estimate
+  logs/uavmap.log                 everything since the last start. Send it with a bug
+                                  report
+  logs/kp_live.log                the video receiver's messages
+
+"Clear all" (Mission section) removes every saved mission and line of sight. It asks
+first. A mission you never saved as a file is lost. Everything else stays.
+
+You can delete city_tiles/, city_edges-*.bin and timing.json: uavmap makes them again.
+
+
+4. EARTH ENGINE
+
+Needed for a new check where there is no city data and no downloaded area, once for
+the ground heights of the city, and to download an area. Saved missions never need it.
 
   Set the project ID:   .venv/bin/python lib/ee_setup.py --set my-project-123456
                         or config.ini [earthengine] project (no restart)
   Sign in, once:        .venv/bin/earthengine authenticate
   Check it works:       .venv/bin/python lib/ee_setup.py --at LAT LON
-                        (OK or FAILED for each dataset, and what to do)
 
 Use the project ID, not its name. Every user needs their own.
-The app asks 4 things at a time ([performance] ee_parallel). If Earth Engine is
-busy, it asks for less, waits and tries again by itself.
-More: manuals/EARTH_ENGINE.md
+If Earth Engine is busy, uavmap asks for less, waits and tries again by itself.
+More: EARTH_ENGINE.md
 
 
-4. BUILDING DATA
+5. BUILDING DATA
 
-The menu "Buildings" (Route check section) chooses what the check uses:
+"Buildings" (Route check section) chooses what the check uses:
 
-  City data (normal)     inside the city data: city data
+  City data              inside the city data: city data
                          at its edge: the highest of both
                          outside: Open Buildings
   Open Buildings only    Google's estimate everywhere
   Highest of both        the highest of the two, where both are known
 
-Important: inside the city data the app does not ask for Open Buildings. There,
+Important: inside the city data uavmap does not ask for Open Buildings. There,
 "Highest of both" gives the same as city data, and "Open Buildings only" gives
-INCOMPLETE. To really compare the two inside the city, set
+INCOMPLETE. To compare the two inside the city, set
 [earthengine] inside_city = earthengine (slower, needs internet).
 
-The section "Building data" in the left panel:
-  Import file...        a .zip (shapefile or GeoJSON) or .geojson, in GPS
-                        coordinates. The app finds the height field and you
-                        confirm. "Use": instead of your data, or below it
-  Several datasets      the highest in the list wins where two cover a place;
-                        the lower one fills the gaps at its edge. Arrows change
-                        the order, the cross removes one
-  Remove                back to Open Buildings only. The file stays in the data
-                        folder as city_buildings.sqlite.bak
-  Downloaded areas      Open Buildings and ground heights for a box, kept on
-                        this computer: checks there need no Earth Engine, and
-                        work offline. "This mission's area" is home and route
-                        plus 500 m. Up to 5,000 km2 each (70 x 70 km), about
-                        130 MB on the disk per 1,000 km2, plus the outlines.
-                        Stop, or closing the app, keeps what came: the area is
-                        in the list with its percentage, the arrow goes on
-  Building outlines     the sharp shape of each building, from Google, on top of
-                        the Open Buildings squares. They come with a new area.
-                        For an area you already have: "+ outlines" in its row.
-                        You see them at every zoom, also without internet. The
-                        first time, zoomed out, they take some seconds to appear.
-                        Stop, or closing the app, keeps what is already here:
-                        press "+ outlines" again and it goes on from there.
-                        A large area: from Google's files, also without Earth
-                        Engine. A small one: from Earth Engine
-                        On / off: the layers button, top right of the map
-                        Where the city data is shown, its buildings win: an
-                        outline that overlaps one is left out, also at the
-                        edge of the city data. Outlines fill the gaps there.
-"Map shows" (Map and graph section) is only what the map draws, not what is
-checked.
-
-Copy downloaded areas to another computer, with their outlines (Linux, Windows,
-any direction):
-
-  Linux, in the app folder:
-    python3 lib/share_areas.py export                 all areas, one file in Downloads
-    python3 lib/share_areas.py export FILE --area "Buenos Aires"       only this one
-    python3 lib/share_areas.py import FILE            add them here
-    python3 lib/share_areas.py list FILE              what is in the file
-  Windows: Start menu > uavmap - Share areas, or drop the file on the uavmap
-    icon. In a terminal: uavmap.exe --share-areas export
-
-The app can stay open. Reload the page after an import. Nothing is replaced: an
-area that is already there stays as it is, and only gets its outlines if it had
-none. The other uavmap must use the same ground heights (FABDEM is normal),
-or it shows the area but does not check with it.
-
-Outlines are for the map and the height at the mouse. The checks do not use
-them: they read the squares, as before. Google has outlines for Latin America,
-Africa and South and Southeast Asia. Many buildings have none (in Buenos Aires
-only 64 % of the roof area has one): there you still see the squares.
-
-Outlines and city data do not lie exactly on each other. It is not the map:
-Google drew them from satellite pictures, and those are a few metres off. In
-Buenos Aires: 2.5 m to the north in most of the city, 1 to 3.5 m to the east in
-the centre and the east. The squares are about 4 m off (north and west).
-
-Open Buildings is an estimate. Compared with the city data of Buenos Aires its
-roofs are 9 m too high on average. But 1 in 8 of the roof area 20 m or taller is
-more than 5 m too LOW. Use city data where you can get it.
+"Map shows" (Map and graph section) is only what the map draws, not what is checked.
 
 A building without a height in your file is left out: it is not checked.
-Where to get data, and the same from a terminal: manuals/BUILDING_DATA.md
+
+Open Buildings is an estimate. Against the city data of Buenos Aires its roofs are
+9 m too high on average, but 1 in 8 of the roof area 20 m or taller is more than 5 m
+too LOW. Use city data where you can get it.
+
+Downloaded areas: Open Buildings and ground heights for a box, kept on this computer.
+Checks inside it need no Earth Engine and no internet.
+  - "This mission's area" is home and the route, 500 m more on every side.
+  - Up to 5,000 km2 each (70 x 70 km). About 130 MB on the disk per 1,000 km2.
+  - Stop, or closing uavmap, keeps what came. The arrow in its row goes on.
+
+Building outlines: the sharp shape of each building, from Google. They come with every
+new area. For an area without them: "+ outlines" in its row.
+  - Only for the map and the height at the mouse. The checks do not use them.
+  - Many buildings have none: there you see Open Buildings' squares.
+  - Where the city data is shown, its buildings win.
+  - They lie a few metres off the city data, because the satellite pictures they were
+    drawn from do.
+  - On or off: layers button, top right of the map.
+
+Copy areas to another computer, with their outlines
+  Linux, in the app folder:
+    python3 lib/share_areas.py export                      all areas, one file in
+                                                           Downloads
+    python3 lib/share_areas.py export FILE --area "NAME"   only this one
+    python3 lib/share_areas.py import FILE                 add them here
+    python3 lib/share_areas.py list FILE                   what is in the file
+  Windows: Start menu > uavmap - Share areas. To import, drop the file on the uavmap
+  icon.
+  uavmap can stay open; reload the page after an import. An area that is already there
+  stays as it is. The other uavmap must use the same ground heights (see 6), or it
+  shows the area but does not check with it.
+
+Importing a file, several datasets, where to get data: BUILDING_DATA.md
 
 
-5. GROUND HEIGHTS
+6. GROUND HEIGHTS
 
 Normal: FABDEM, bare ground without buildings and trees. NON-COMMERCIAL use only.
-For paid work start with --ground copernicus. It includes part of the roofs, so
-the ground reads a bit high.
+For paid work start with --ground copernicus. It includes part of the roofs, so the
+ground reads a bit high.
 
-Both come from 30 m data: buildings are placed exactly, the ground between them
-is not that fine. The city's ground is downloaded once, at the first start with
-internet and Earth Engine. An area downloaded with one ground is not used with
-the other.
+Both come from 30 m data: buildings are placed exactly, the ground between them is not
+that fine. The city's ground is downloaded once, at the first start with internet and
+Earth Engine. An area downloaded with one ground is not used with the other.
 
 
-6. ROUTE CHECK
+7. ROUTE CHECK
 
   - The route is checked every 2 m, from waypoint 1 to the last waypoint.
   - The highest building or ground within 20 m to each side counts.
@@ -248,236 +245,208 @@ the other.
   UNSAFE       below it somewhere
   INCOMPLETE   no data at some points: those were not checked
 
-Under the result, "Details of the check" has the worst point of each leg that is
-not OK.
-Changing the margin, the home height or the altitude menu shows the new result at
-once, without a new check.
+"Details of the check" has the worst point of each leg that is not OK. A new margin,
+home height or "WP heights" shows its result at once, without a new check.
 
-Not checked: home to waypoint 1, the last waypoint to home, and RTH. INAV flies
-RTH at its own altitude, which is not in the mission file. Check it yourself.
+Not checked: home to waypoint 1, the last waypoint to home, and RTH. INAV flies RTH at
+its own altitude, which is not in the mission file. Check it yourself.
 
-A structure over 250 m in the city data is probably an error in the data. It is
-kept, to be safe, and the report tells you when one is near the route.
+A structure over 250 m in the city data is probably an error in the data. It is kept,
+to be safe, and the report says when one is near the route.
 
-Speed
-  - A mission checked before with the same home and precision opens at once.
-  - After you move a waypoint, only the legs next to it are worked out again.
-  - The wait before that new check is the box "Re-check" (3 s; 0 = at once).
+A mission checked before, with the same home and precision, opens at once. After you
+move a waypoint only the legs next to it are worked out again. "Re-check" is the wait
+before that (3 s; 0 = at once).
 
 
-7. LINE OF SIGHT AND RADIO
+8. LINE OF SIGHT AND RADIO
 
-For every 2 m of the route the app draws a line ("ray") from home to the drone
-and looks for what is in the way: every 5 m along it, 15 m to each side.
-The antenna at home is taken to be 2 m above "Home m ASL" (Home and heights).
+For every 2 m of the route uavmap draws a line ("ray") from home to the drone and looks
+for what is in the way: every 5 m along it, 15 m to each side. The antenna at home is
+taken to be 2 m above "Home m ASL".
 
-Precision menu (Route check section)
-  Automatic   rays every 2 m on any route up to 100 km. Fewer where no building
-              can reach the line ("adaptive rays"): same precision, less work.
-              Only a huge check gets rays further apart, and the page says so
-  Custom      your own numbers, [custom_preset]. Above 5 m the page marks the
-              result "below 5 m"
-The page remembers your choice for the next start.
-The lines under "Line of sight" show the route length, the rays and the time it
-should take on this computer. Untick "Line of sight" for the route check alone;
-"Calculate now" works it out later.
+Precision (Route check section)
+  Automatic   as above, on any route up to 100 km. Inside the city data, fewer rays
+              where no building can reach the line: same precision, less work
+              (ADAPTIVE_RAYS.md). Only a huge check gets rays further apart, and
+              the page says so
+  Custom      your own numbers, [custom_preset]. Above 5 m the page marks the result
+              "below 5 m"
 
-The radio link is an estimate from the distance and the buildings in the way. The
-first and last 10 m of each ray are not counted. The result is shown as the part of
-the packets that should arrive:
-  OK      90 % or more    (10 dB or more to spare; 20 dB = 99 %)
+Untick "Line of sight" for the route check alone. "Calculate now" works it out later.
+
+The link is an estimate from the distance and the buildings in the way. It is shown as
+the part of the packets that should arrive. It is not the LQ your radio shows.
+  OK      90 % or more    (10 dB or more to spare)
   WEAK    37 to 90 %      (0 to 10 dB to spare)
   LOST    under 37 %      (not enough signal)
-It is not the LQ your radio shows. These radios are in the menu:
 
   Radio          Power     Antennas      Sensitivity
   2.4G control   100 mW    2 + 2 dBi     -108 dBm
   915M control   250 mW    2 + 2 dBi     -112 dBm
   5.8G video     200 mW    2 + 3 dBi      -90 dBm
-Other numbers: RADIOS, near the top of static/app.js.
 
-"Worst for radio", top left of the map, lists the buildings that spoil the radio
-link, the worst first: as many as there are. For example
-"-32 dB  0.95 km  fly >= 658 m":
-  -32 dB        how much signal that building takes away at its worst
+On the map the route line shows the link:
+  whole line       full signal, or no line of sight yet
+  dashes           weak: the wider the gaps, the weaker. Also where the ground height
+                   is missing and the link is not known
+  dots             lost
+  thin white line  not checked yet
+Zoomed out, each dash or dot shows the worst of the route it stands for. A part flown
+twice shows the worse of the two.
+
+On the graph the flight line is orange where the link is weak, red where it is lost.
+The two grey lines (link lost, full signal) are exact down to 50 m below your planned
+altitude, and approximate lower down ([performance] adaptive_alt_margin_m).
+
+"Worst for radio", top left of the map, lists the buildings that spoil the link, the
+worst first. For example "-32 dB  0.95 km  fly >= 658 m":
+  -32 dB        how much signal it takes away at its worst
   0.95 km       how much of the route is weak or lost because of it
   fly >= 658 m  the height with full signal everywhere behind it
 Click one to see its shadow on the map. Esc hides it.
-Buildings that ruin the route one after the other, without a break (up to 40 m),
-are one line of the list: "x7" under its triangle = 7 buildings, all with the
-same number on the map. Its numbers are for all of them together: the worst
-loss, the whole length, and the height with full signal behind every one. Hold
-the mouse on a triangle (browser version) to see what that building does alone.
-Each part of the route is counted for one building. A building that only blocks
-what others in the list already block is left out, and so is one that adds less
-than 20 m to such a part. A building that blocks 5 m of the route or less is
-left out too. In the city data a tower is many parts: the ones that
-touch, at least half as high as its top and within 30 m of it, are one building.
-Outside the city data, marks within 30 m of each other are one building.
-
-On the graph the flight line is orange where the link is weak, red where it is
-lost. On the map the route line shows it without another colour:
-  whole line   full signal (10 dB or more to spare), or no line of sight yet
-  dashes       weak: the less there is to spare, the wider the gaps. Also where
-               the ground height is missing and the link is not known
-  dots         lost
-Orange and red (buildings) go on as a thin line between the dashes and dots.
-Zoomed out, each dash or dot shows the worst of the route it stands for. A part
-flown twice, there and back, shows the worse of the two.
-A thin white line is a route that is not checked yet.
-
-The two grey lines on the graph (link lost, full signal) are exact down to 50 m
-below your planned altitude, and approximate below that
-([performance] adaptive_alt_margin_m).
-
-It all runs on the processor.
-How the rays are placed: manuals/ADAPTIVE_RAYS.md
+  - "x7" under a triangle: 7 buildings that spoil the route one after the other, without
+    a break of more than 40 m. The numbers are for all of them together. In the browser,
+    hold the mouse on a triangle to see what that building does alone.
+  - Each part of the route counts for one building. Left out: a building that only blocks
+    what others in the list already block, and one that blocks 5 m of the route or less.
+  - The parts of one tower are one building.
 
 
-8. MISSIONS AND THE EDITOR
+9. MISSIONS AND THE EDITOR
 
-Files: INAV Configurator and mwp .mission files. The app keeps everything in the
-file it does not use (RTH, parameters, comments).
+Files: INAV Configurator and mwp .mission files. uavmap keeps everything in the file
+that it does not use (RTH, parameters, comments).
 
-The menu "WP heights" (Home and heights) says how to read the heights in the file:
+"WP heights" (Home and heights) says how to read the heights in the file:
   Auto               as each waypoint says (normal)
   Relative to home   metres above the ground at home
-  ASL                metres above sea level
-The app always shows metres above sea level.
+  Above sea level    metres above the sea (ASL)
+uavmap always shows metres above sea level.
 
-New mission: with nothing open, double-click the map. Waypoint 1 goes there,
-100 m above the ground. Each double click adds the next one. It is checked from
-two waypoints on. It exists only in the page until you save it.
+New mission: with nothing open, double-click the map. Waypoint 1 goes there, 100 m above
+the ground. Each double-click adds the next one. It is checked from two waypoints on. It
+is not a file until you save it.
 
-Right click on the map: a small menu at that point: add waypoint, home, target,
-new mission. A click beside it, or Esc, closes it. Middle click: the target goes
-there. Until 0.588 these two were the other way round. The left button drags the
-map, and so does the middle one.
+Mouse on the map
+  left button     drag the map; double-click adds a waypoint
+  right click     a small menu: add waypoint, home, target, new mission
+  middle click    places the target
 
 Waypoint box (click a waypoint)
-  - The coloured number is the lowest clearance within 25 m of the waypoint. It
-    changes while you type. "..." = being checked, "?" = no data there.
+  - The coloured number is the lowest clearance within 25 m of the waypoint.
+    "..." = being checked, "?" = no data there.
   - "m above home" instead of "m ASL": the ground at home is not known yet.
   - Speed: multirotors only. Empty = the flight controller's own speed.
   - Type: Waypoint, Loiter (with its seconds) or Land.
-  - The + buttons add a waypoint halfway to the one before or after. After the
-    last one it goes a bit further on.
+  - The + buttons add a waypoint halfway to the one before or after.
   - The arrows at both ends open the next box. What you typed is kept.
 
 Save mission
-  - Heights are written above sea level, whatever the file had. Change it with
-    [waypoints] altitude_mode = relative, or keep. Sea level needs INAV 3.0.
+  - Heights are written above sea level, whatever the file had. Sea level needs INAV 3.0.
+    To change it: [waypoints] altitude_mode = relative, or keep.
   - A home that is not waypoint 1 is written as the planned home.
-  - If a value you typed was refused, Save stops once and says why. Press it again
-    to save without that value.
+  - If a value you typed was refused, Save stops once and says why. Press it again to save
+    without that value.
   - Nothing is sent to the drone. Load the file in INAV yourself.
 
 Special cases
-  Several missions in one file   "Which one", under the file chooser, picks one. Save
-                                 writes the whole file
-  JUMP                           checked in the order it is flown, each repeat
-                                 too. An endless JUMP is checked once round
-  Fly-by-home waypoints          (flag 72, or position 0, 0) checked at home, as
-                                 INAV flies them. Drag one to give it a place
+  Several missions in one file   "Which one", under Choose File, picks one. Save writes
+                                 the whole file
+  JUMP                           checked in the order it is flown, each repeat too. An
+                                 endless JUMP is checked once round
+  Fly-by-home waypoints          (flag 72, or position 0, 0) checked at home, as INAV
+                                 flies them. Drag one to give it a place
   The date line (180 degrees)    split the route there
 
 
-9. HOME
+10. HOME
 
-Used for the line of sight, the radio and heights "relative to home". The first
-one there is:
-  1. The one you set on the map. It stays for the next files, until Reset or
-     until you reload the page.
+Used for the line of sight, the radio and heights "relative to home". The first one
+there is:
+  1. The one you set on the map. It stays for the next files, until Reset or until you
+     reload the page.
   2. Where the drone armed ("Follow UAV home" ticked).
   3. The planned home in the mission file.
   4. Waypoint 1.
 
   - A saved mission opens with the home it was checked with.
-  - When the drone arms more than 15 m from the home in use, the mission is
-    checked again from there. A dashed white ring shows the new home meanwhile.
-    Without internet this only works inside the city data or a downloaded area;
-    else the old result stays and the page says so.
-  - "Home m ASL" is the height of your ground station, for line of sight and radio
-    only. Empty = the ground at home. Set home on a building and it takes the
-    roof. Heights in the mission always count from the ground.
+  - When the drone arms more than 15 m from the home in use, the mission is checked again
+    from there. A dashed white ring shows the new home meanwhile. Without internet this
+    works only inside the city data or a downloaded area; else the old result stays and
+    the page says so.
+  - "Home m ASL" is the height of your ground station, for line of sight and radio only.
+    Empty = the ground at home. Set home on a building and it takes the roof. Heights in
+    the mission always count from the ground.
 
-INAV does not send its home, so the app takes the GPS position when the flight
-mode goes from disarmed to armed. "Home is set at" in the Telemetry section:
+INAV does not send its home, so uavmap takes the GPS position when the flight mode goes
+from disarmed to armed. "Home is set at" (Telemetry section):
   first arm                  as INAV normally does (after power-on)
   every arm                  if you set inav_reset_home = EACH_ARM
-A new battery (the mode WAIT) clears home. If the app starts when the drone is
-already armed, home is not known: set it on the map.
+A new battery (the mode WAIT) clears home. If uavmap starts when the drone is already
+armed, home is not known: set it on the map.
 
 
-10. MAP AND GRAPH
+11. MAP AND GRAPH
 
 Map
-  - Layers button, top right: black or street background. Streets get blurry
-    beyond zoom 19, the city buildings do not.
   - Colours = height of the roof above sea level. The legend is at the right.
-  - Move the mouse over a building to see the height of the roof under it, from
-    zoom 15: the same height as its colour. For Open Buildings from the internet,
-    hold the mouse still. Click to keep the label; close it with its cross.
+  - Move the mouse over a building to see the height of its roof. For Open Buildings zoom
+    in to 15 or more, and hold the mouse still. Click to keep the label.
   - "GPS coordinates at the mouse" adds the position. A click copies it.
-  - Your drone: white ring, the red dot is the exact position. The line points
-    where it flies; longer = faster. Grey = old data.
-  - The box "Clearance 32 m" in the left panel is the live height above the
-    obstacles within 20 m. Green = at least the margin, orange = less, red =
-    below. More than 20 m from the route it says OFF ROUTE.
+  - Your drone: white ring, the red dot is the exact position. The line points where it
+    flies; longer = faster. Grey = old data.
+  - "Clearance 32 m" in the left panel is the live height above the obstacles within 20 m.
+    Green = at least the margin, orange = less, red = below. More than 20 m from the route
+    it says OFF ROUTE.
+  - Layers button, top right: black or street background, and each kind of building.
 
 Graph
   - Green line: your flight, with the waypoint numbers.
   - Red: what is right under the route, 1 m to each side.
   - Orange ("alert level"): the highest thing within 20 m, plus the margin.
-  - Dotted grey: the link is lost below it. Dashed grey: full signal above it. If
-    a line is too high for the graph, the top edge says how high ("lost ↑320 m").
-  - Your drone is drawn when it is within 30 m of the route.
+  - Dotted grey: the link is lost below it. Dashed grey: full signal above it. If a line is
+    too high for the graph, the top edge says how high ("lost ↑320 m").
   - Move the mouse over it for all the numbers. Click to go there on the map.
 
-Other
-  - Sun / moon button: light or dark. Arrow button: hides the left panel.
+The seven sections of the left panel fold: click the title. A folded one shows its main
+value.
 
 
-11. NEXT WAYPOINT CARD AND TARGET
+12. NEXT WAYPOINT CARD AND TARGET
 
-INAV does not say which waypoint it flies to. The app works it out from where the
-drone is on the route. "direct" = the drone is off the route, so the distance is
-a straight line.
+INAV does not say which waypoint it flies to. uavmap works it out from where the drone is
+on the route. "direct" = the drone is off the route, so the distance is a straight line.
 
-  A orange (automatic)   goes to the next waypoint once the one shown is reached:
-                         within 15 m, and then 25 m away
-  A grey (manual)        stays on the waypoint you chose until you press A.
-                         The arrows choose one and switch to manual
+  A orange (automatic)   goes to the next waypoint once the one shown is reached: within
+                         15 m, and then 25 m away
+  A grey (manual)        stays on the waypoint you chose until you press A. The arrows
+                         choose one and switch to manual
 
-If you press A with a waypoint still ahead, the card stays on it until it is
-reached ("until it is reached").
+If you press A with a waypoint still ahead, the card stays on it until it is reached.
 
-Zoomed view: within 50 m of the waypoint. North is up, green ring 10 m, dashed
-ring 20 m, edge 50 m. Expect 2 to 3 m of error, more between buildings or when
-flying fast. Turn it off with "Approach scope near waypoints".
+Zoomed view: within 50 m of the waypoint. North is up, green ring 10 m, dashed ring 20 m,
+edge 50 m. Expect 2 to 3 m of error, more between buildings or when flying fast. Turn it
+off with "Approach scope near waypoints".
 
-Moving a waypoint in flight changes only the app. The drone keeps flying the
-mission it has.
+Moving a waypoint in flight changes only uavmap. The drone keeps flying the mission it has.
 
-Target, for example a drop zone: middle click on the map, or right click > Target here,
-or the round button on the card (where the drone is now). Drag it to move it,
-right-click it to remove it. While there is a target, the card and the zoomed view
-show it instead of the waypoints. It is not part of the mission and is not saved
-in the file.
+Target, for example a drop zone: middle click on the map, or right click > Target here, or
+the round button on the card (where the drone is now). Drag it to move it, right-click it
+to remove it. While there is a target, the card and the zoomed view show it instead of the
+waypoints. It is not saved in the mission file.
 
 
-12. TELEMETRY
+13. TELEMETRY
 
-The app only listens. It never sends anything to the radio or the drone.
+uavmap only listens. It never sends anything to the radio or the drone.
 
 USB
   - On the radio: USB mode "Serial (VCP)".
   - In EdgeTX: System > Hardware > USB-VCP = Telemetry Mirror.
-  - Linux: usually /dev/ttyACM0. The installer gives you permission; log out and
-    in once. By hand: sudo usermod -aG dialout $USER
+  - Linux: usually /dev/ttyACM0. The installer gives you permission; log out and in once.
+    By hand: sudo usermod -aG dialout $USER
   - Windows: COM3 or similar (Device Manager > Ports).
-
-Choose it in the Telemetry section, "From".
 
 WiFi
   - ELRS backpack telemetry, UDP port 14550 ([telemetry] udp_port).
@@ -486,177 +455,126 @@ With mwp at the same time
   - mwp must not use the same port. Tick "Also send to mwp" and start it with
       mwp -d udp://:3000 -a --no-poll      (choose CRSF in mwp)
 
-Messages while disarmed
+Flight modes while disarmed
   WAIT   waiting for GPS
   OK     ready to arm
-  !ERR   INAV refuses to arm. The radio does not say why: see the OSD, or
-         "status" in the INAV CLI
+  !ERR   INAV refuses to arm. The radio does not say why: see the OSD, or "status" in the
+         INAV CLI
 
-The page follows the radio by itself: faster telemetry, faster page. Limits for a
-slow computer: hud_max_rate, waypoint_max_rate, map_max_rate in [telemetry], and
-[map] uav_icon_rate.
-
-Slow computer: most of the work in flight is the browser putting the page on the
-screen, not uavmap. So:
-  - Use Chrome or Chromium. In flight it needed a third less processor than Firefox
-    (measured without a graphics card).
-  - Let the browser use the graphics chip. Chrome: chrome://gpu, "Compositing" says
-    "Hardware accelerated". Firefox: about:support, "Compositing" says WebRender,
-    without "(Software)".
-  - Fold what you do not look at (flight panel, graph). A smaller window is less work.
-  - FPV video: in its own window, not in the flight panel. In the panel the browser puts
-    the whole page together again for every picture (Firefox: almost twice the work).
-
-STALE = no new position for 10 s. Under 4 satellites the app says there is no fix.
+STALE = no new position for 10 s. Under 4 satellites uavmap says there is no fix.
 
 
-13. FLIGHT PANEL
+14. FLIGHT PANEL
 
-Drag it by the top, fold it with the minus. Resize it by pulling its right edge,
-its bottom edge or the corner: it keeps its shape, only bigger or smaller. Its
-top bar (flight mode, camera, arrow, minus) keeps its normal size. It does not
-grow past the bottom of the window. The arrow (or "Flight panel window"
-in the Telemetry section) opens it in its own window, for a second screen; that
-window can be resized the same way.
+Drag it by the top, fold it with the minus. Pull its right edge, its bottom edge or the
+corner to resize it. The arrow (or "Flight panel window" in the Telemetry section) opens it
+in its own window, for a second screen.
 
   - Horizon with speed (km/h) and altitude (m above sea level, from the GPS).
-  - Bar at the right: climb green, sink red, full at 10 m/s. If the drone sends no
-    vario, it is worked out from the GPS height and comes 1 or 2 s late.
+  - Bar at the right: climb green, sink red, full at 10 m/s. If the drone sends no vario, it
+    is worked out from the GPS height and comes 1 or 2 s late.
   - Heading is INAV's compass. Bearing and range are from home.
   - Radio: the bar is blue from 70 % LQ, orange from 40 %, red below.
-  - Battery: volts per cell. Green above 66 % charge, orange above 33 %, red below.
-    Worked out for Molicel P42A cells, with the volts lost under load added back.
-    Set your pack in [battery] (normal: 6S2P).
-  - Magenta mark on the altitude scale: the height of the next waypoint, in WP
-    mode. [horizon] marker_mode = strg shows it always, for the nearest waypoint
-    and then the next ones. altitude_marker = no turns it off.
+  - Battery: volts per cell. Green above 66 % charge, orange above 33 %, red below. Worked
+    out for Molicel P42A cells, with the volts lost under load added back. Set your pack in
+    [battery] (normal: 6S2P).
+  - Magenta mark on the altitude scale: the height of the next waypoint, in WP mode.
+    [horizon] marker_mode = strg shows it always, for the nearest waypoint and then the next
+    ones. altitude_marker = no turns it off.
 
-Pitch is turned round ([horizon] invert_pitch = yes) because INAV sends it that
-way. That is right. panel_style = classic gives a round horizon.
-
-FPV video (Kepyur's kp_live and its Wi-Fi card as a receiver; Linux, and Windows
-with kp_live.exe):
-  - The camera button next to the arrow at the top of the panel starts the receiver;
-    pressed again, it stops it. Closing the app stops it too. While it runs, the
-    picture fills the flight display of every panel (the map's and the pop-out
-    window), with only the speed and altitude numbers (a thin black outline, no
-    box) and the vertical speed bar over it. The panel keeps its size.
-  - The camera button with the arrow (beside it) opens the video alone in its own
-    window: the picture as big as the window, nothing over it, its own camera
-    button in the corner. In Chrome and Edge it stays on top of every other window,
-    also when you click uavmap (Picture-in-Picture); other browsers open an ordinary
-    window (/video). The browser keeps the window on top under about 80 % of the screen
-    and draws its frame itself, so its maximize button (the square, under the camera
-    button) moves the video to an ordinary window as big as the screen: that one has the
-    system's own maximize button beside its X, but does not stay on top. To have it on
-    top again, close it and open the video window from the panel.
-    The video window does not start the receiver by itself; closing it does not
-    stop it. One picture at a time: while it is open (and not minimised), the
-    flight panels (also the one in its own window) show no video. The same button,
-    orange while the window is open, closes it; the video goes back to the panels.
-  - The receiver's signal (kp_live says it once a second, also without a picture):
-    only in the video window, a bar of ▬ as wide as the window (the user's choice:
-    not in the flight panel). Full at 40 dB of signal over noise of the video
-    carrier (the better antenna), green; yellow under 15 dB or when kp_live calls
-    the picture poor; red and empty without a lock. No dB number on it. Over the
-    top of the picture, no background, ending before the camera button.
-  - No lock: kp_live sends no picture, so the picture shows made-up static (as
-    Kepyur's own app does), in every panel.
-  - [video] stats = yes ("Stats box" in Video receiver…): the video window shows at
-    its top left FPS (pictures a second), LAT (delay inside the receiver, ms), CPU
-    (how busy the demodulator is) and DROP (data thrown away since the start: USB /
-    decoder). FPS and LAT only with a lock. Ticking it in the popup saves it at
-    once and shows or hides the box at once: the receiver needs no restart.
-  - Install as app (Chrome and Edge: the browser's menu > Install uavmap; uavmap
-    has no button for it): uavmap becomes an app of the browser. Its windows have their own
-    frame; the video window stays on top, as in the browser. Windows: uavmap.exe (and the uavmap icon) then opens the
-    app's window instead of a tab, and turns the browser's own shortcuts of the app
-    (desktop, Start menu) into shortcuts to uavmap.exe, which starts the program
-    first (alone, they would open the app with nothing behind it). Kept in
-    installed_app.json; when the browser offers to install it again (the app was
-    removed), uavmap opens the browser again.
-  - The button shows when kp_live is found: [video] kepyur_folder (~/kepyur) and
-    program (build/desktop/kp_live). The app switches the card to USB 3 first if it
-    came up on USB 2 (switch_usb3). kp_live's messages: logs/kp_live.log.
-  - kp_live draws only the pictures and dots that are shown (Receiver FPS, half
-    size), since 0.602. One built before still works, with half as much work again:
-    1install.sh builds it again by itself.
-  - Linux: sh packaging/linux/2video_setup.sh builds kp_live in ~/kepyur (or the
-    kepyur_folder of config.ini) and gives
-    you the card (see 1). For TP-Link Archer T4U v3, T3U, T3U Plus and other
-    RTL8812BU cards. The card then works only for video, until "undo".
-  - If the receiver stops with an error, the terminal says why in one short line
-    (for example "Wi-Fi card not found. Is it plugged in?"). The same one again
-    only after 5 minutes. The flight panel shows no error text. All of what
-    kp_live said: logs/uavmap.log.
-  - Telemetry section > "Video receiver…" opens the settings beside the left panel.
-    Hover over one: a box beside the window says what it does. Save writes them to
-    config.ini [video], "Save and restart" uses them at once, Start / Stop works like
-    the camera button. A wrong value is refused, nothing is saved.
-      Channel (MHz)          your VTX's channel (A1 = 5865)
-      Quality                40, 20, 10 or 5 MS/s (million samples a second): more
-                             is sharper and uses more CPU. 40 only on USB 3 (kp_live
-                             goes back to 20 if it cannot keep up); 5 is black and
-                             white only, softer, the least CPU
-      Colour                 off = black and white, a quarter of the data
-      Colour stripe filter   removes colour stripes on edges (comb filter)
-      Fast decoder           less CPU, breaks up sooner with a weak signal
-      Level fix              steady brightness (DC repair); off = less CPU
-      Antennas               2 = both antennas of the card combined
-      Resolution             PAL 720x576, NTSC 720x484
-      Receiver FPS           pictures a second kp_live sends to uavmap (PAL 50, 25,
-                             16.7...). kp_live still decodes all of them; fewer =
-                             less work for uavmap and the browser
-      Panel FPS limit        the most pictures a second the panel draws
-      Size                   half (the default) = a quarter of the data, enough for
-                             the panel; full = sharper in a big window
-    A hidden page or a folded panel gets no pictures.
-  - Windows: when the program is not where the settings say, the app looks for
-    kp_live-avx2.exe (faster, used when it is there) or kp_live.exe (any 64-bit
-    PC) next to it, in kepyur_folder, then the ones the installer brings (the
-    kepyur folder in uavmap's program folder). So the installed app needs no video settings: only the card's
-    WinUSB driver, once, with Zadig (kepyur\README.txt). Kepyur is GPL-2.0: its
-    source link, patches and licences are in that folder too. Without AVX2 in the
-    processor the app changes to kp_live.exe by itself. kp_live.exe switches the
-    card to USB 3 itself. raw_io = yes tries WinUSB RAW_IO (not yet tried).
-  - Before kp_live starts (Linux and Windows): a kp_live of yours still running (a
-    crash, a terminal, another window) is closed, since only one can hold the card.
-    On Windows, "permission denied
-    opening the adapter" means another program has the card, or it still has
-    its Wi-Fi driver: Zadig > WinUSB, then unplug and plug it in again.
-  - No card: [video] program = the full path of test/fake_video.py shows a moving
-    made-up picture.
+INAV sends pitch with the opposite sign: [horizon] invert_pitch = yes is right.
+panel_style = classic gives a round horizon.
 
 
-14. RECORDINGS AND REPLAY
+15. FPV VIDEO
 
-  - Every flight is recorded, from 30 s before arming to 10 s after disarming,
-    with the mission that was open. [recording] record_flights = no stops it.
-  - Replay: Telemetry section > From = Replay a recording. The mission opens by
-    itself. The bar at the bottom of the map has play, speed (1 to 16x) and the
-    timeline: red mark = armed, green = disarmed.
+An RTL8812BU USB Wi-Fi card (TP-Link Archer T4U v3, T3U, T3U Plus and others) receives the
+drone's analog 5.8 GHz video. The receiver program is Kepyur's kp_live. It only listens.
+
+Set up the card, once. After that it is only for video.
+  Linux, with the card plugged in:
+    sh packaging/linux/2video_setup.sh          set it up (asks for your password)
+    sh packaging/linux/2video_setup.sh check    what is ready and what is missing
+    sh packaging/linux/2video_setup.sh undo     a normal Wi-Fi card again
+    sh packaging/linux/2video_setup.sh update   build kp_live again if uavmap has changes
+                                                to it (the installer does this too)
+    It builds kp_live in ~/kepyur. Another folder: KEPYUR_DIR=~/other sh ...
+  Windows: kp_live comes with uavmap (64-bit Windows only). Give the card the WinUSB driver
+    with Zadig (MANUAL.md).
+
+In the flight panel
+  - The camera button starts and stops the receiver. Closing uavmap stops it too.
+  - The picture fills the flight display. Only speed, altitude and the climb bar stay on it.
+  - Without a signal the picture is made-up static.
+
+In its own window (the camera button with the arrow)
+  - It stays on top of every other window in Chrome, Edge and the standalone version. Other
+    browsers open an ordinary window.
+  - Browser: the square button moves the video to an ordinary window as big as the screen.
+    That one does not stay on top.
+  - Standalone: F11 or a double-click = the whole screen.
+  - Closing it does not stop the receiver. While it is open, the flight panels show no video.
+  - Signal bar: full at 40 dB over the noise; yellow under 15 dB or when the picture is poor;
+    red and empty without a picture.
+  - Stats box: FPS, LAT (delay in the receiver, ms), CPU (how busy the receiver is), DROP
+    (data thrown away: USB / decoder).
+
+Settings: Telemetry > "Video receiver…". "Save and restart" uses them at once. The Stats box
+changes as soon as you tick it.
+  Channel (MHz)          your VTX's channel (A1 = 5865)
+  Quality                40, 20, 10 or 5 MS/s (million samples a second): more is sharper and
+                         uses more processor. 40 only on USB 3. 5 is black and white only
+  Colour                 off = black and white, less work
+  Colour stripe filter   removes colour stripes on edges
+  Fast decoder           less work, breaks up sooner with a weak signal
+  Level fix              steady brightness. Off = less work
+  Antennas               2 = both antennas of the card combined
+  Resolution             PAL 720x576, NTSC 720x484
+  Receiver FPS           pictures a second from kp_live to uavmap
+  Panel FPS limit        the most pictures a second that are drawn
+  Size                   half is enough for the panel. Full = sharper in a big window
+  Stats box              see above
+  Camera button          when it is shown
+  Kepyur folder, Program where kp_live is
+  Extra options          more kp_live options, as typed in a terminal
+  Force USB 3            switches the card to USB 3 if it came up on USB 2
+
+When it does not work
+  - The terminal says why in one short line. All of it: logs/uavmap.log and
+    logs/kp_live.log.
+  - Windows, "permission denied": another program has the card, or it still has its Wi-Fi
+    driver. Zadig > WinUSB, then unplug it and plug it in again.
+  - Only one kp_live can use the card: uavmap closes one that was left running.
+
+
+16. RECORDINGS AND REPLAY
+
+  - Every flight is recorded, from 30 s before arming to 10 s after disarming, with the
+    mission that was open. [recording] record_flights = no stops it.
+  - Replay: Telemetry section > From = Replay a recording. The mission opens by itself. The bar
+    at the bottom of the map has play, speed (1 to 16x) and the timeline: red mark = armed,
+    green = disarmed.
   - The page says "REPLAY · not live". Choose your radio again when you finish.
   - To delete one, delete its file in recordings/.
-  - "Load demo flight": 5 minutes over Palermo. Its mission is in the controlled
-    airspace of Aeroparque: do not fly it.
+  - "Load demo flight": 5 minutes over Palermo. Its mission is in the controlled airspace of
+    Aeroparque: do not fly it.
 
 
-15. AIRCRAFT (ADS-B)
+17. AIRCRAFT (ADS-B)
 
-Information only, not for avoiding traffic: many aircraft and drones send no
-ADS-B, and not every place has a receiver.
+Information only, not for avoiding traffic: many aircraft and drones send no ADS-B, and not
+every place has a receiver.
 
   - The plane button, bottom right, turns it on and off. Off = nothing is asked.
-  - Airport: [adsb] airport, for example SABE (Aeroparque) or SAEZ (Ezeiza). The
-    list is airports.csv.
+  - Airport: [adsb] airport, for example SABE (Aeroparque) or SAEZ (Ezeiza).
   - You see what is within 10 km and below 3,000 m, not on the ground. To see more:
     fetch_radius_km and display_radius_km (keep them equal), max_altitude_m,
     hide_ground_aircraft = no.
-  - Box at the top left: green = connected, yellow = waiting, red = no data or wrong
-    airport code. Keep the mouse on it to see why something is hidden. Click the
-    airport to go there. Its A button: aircraft glide, or jump, between reports.
-  - Label: direction from your drone, and height above sea level. "~" = the height
-    could not be corrected for air pressure. GND = on the ground.
+  - Box at the top left: green = connected, yellow = waiting, red = no data or wrong airport
+    code. Hold the mouse on it to see why something is hidden. Click the airport to go there.
+    Its A button: aircraft glide, or jump, between reports.
+  - Label: direction from your drone, and height above sea level. "~" = the height could not be
+    corrected for air pressure. GND = on the ground.
   - Faded = old position. It goes away after 15 s.
   - Small cyan diamond, from zoom 17: where the aircraft probably is now.
 
@@ -669,11 +587,10 @@ Networks ([adsb] sources), all asked at the same time:
 An aircraft seen by several is shown once, with its newest position.
 
 
-16. CONFIG.INI
+18. CONFIG.INI
 
-Edit it in the section "All settings (config.ini)" at the bottom of the left
-panel, or with any text editor.
-Most settings work at once, without a restart. An update never replaces it.
+Edit it in "All settings (config.ini)", at the bottom of the left panel, or with any text
+editor. Most settings work at once. An update keeps your values.
 
 The end of the file has a note on every setting, with its limits. The sections:
   [earthengine]    project ID, what is asked inside the city
@@ -686,30 +603,19 @@ The end of the file has a note on every setting, with its limits. The sections:
   [battery]        your battery
   [recording]      record flights or not
   [adsb]           aircraft
-  [video]          FPV video receiver (see 13)
-  [debug]          trace = yes writes what the app does to logs/, to find a problem
-                   (logs/uavmap.log is always written, see 2)
+  [video]          FPV video receiver
+  [debug]          trace = yes writes more to logs/, to find a problem
 
-Save is refused if the text has a mistake, or if the file changed meanwhile: press
-Reload and edit again. If a new version changes the order of the file, your values
-stay and the old file is kept as config.ini.bak.
+Save is refused if the text has a mistake, or if the file changed meanwhile: press Reload and
+edit again.
 
 
-17. A COMPUTER FOR THE FIELD
-
-manuals/FIELD_INSTALL.txt explains how to copy everything to a notebook. In short:
-  - Check your missions before you go: they open without internet.
-  - With the city data and its ground heights on the notebook, new missions inside
-    the city are checked without internet too. Also inside a downloaded area.
-  - The street map needs internet. The black background and the city do not.
-
-
-18. TESTS WITHOUT A DRONE
+19. TESTS WITHOUT A DRONE
 
 Run these in a terminal, in the app folder.
 
-A pretend flight over WiFi. Close mwp, choose Telemetry > From = "Radio over WiFi
-(UDP)", open the mission in the app, then:
+A pretend flight over WiFi. Close mwp, choose Telemetry > From = "Radio over WiFi (UDP)", open
+the mission in uavmap, then:
   python3 test/fake_flight.py                  test/dummy_mission.mission, 4 min.
                                                It arms 40 m from the planned home,
                                                so you see the home move
@@ -717,11 +623,13 @@ A pretend flight over WiFi. Close mwp, choose Telemetry > From = "Radio over WiF
           --turn-speed 10 --slow-dist 20 --arm-away 0
                                                20 waypoints 100 m apart, 8 min
                                                (write it in one line)
-  Add --fast 4 to go 4 times quicker. --help shows the rest. It sends only to this
-  computer.
+  Add --fast 4 to go 4 times quicker. --help shows the rest. It sends only to this computer.
 
-How often GPS positions arrive, to compare ELRS telemetry ratios (Linux). Close the
-app and mwp, and keep the drone moving:
+A made-up video picture, without a card: [video] program = the full path of
+test/fake_video.py.
+
+How often GPS positions arrive, to compare ELRS telemetry ratios (Linux). Close uavmap and
+mwp, and keep the drone moving:
   python3 test/gps_rate_test.py --label 1:16                       WiFi
   python3 test/gps_rate_test.py --usb /dev/ttyACM0 --label 1:16    USB
   Each run adds a line to test/gps_rate_results.csv.
@@ -729,26 +637,25 @@ app and mwp, and keep the drone moving:
 What the radio sends over WiFi: test/WIFI_TEST.txt
 
 
-19. LIMITS
+20. LIMITS
 
   - No data has all the wires, masts, antennas, cranes and trees.
   - The Buenos Aires data is from 2021: newer buildings are missing.
   - Open Buildings is an estimate, and never more than 100 m high.
-  - Inside the city data, Open Buildings is not checked (see 4).
+  - Inside the city data, Open Buildings is not checked (see 5).
   - Home to waypoint 1, the last waypoint to home, and RTH are not checked.
-  - The live height is the GPS height. It was 15 m wrong in a real flight. The
-    margin has to cover that too: 10 m is the default, use more if you can.
+  - The live height is the GPS height. It was 15 m wrong in a real flight. The margin has to
+    cover that too: 10 m is the default, use more if you can.
   - The live clearance works only within 20 m of the route.
   - The radio link is an estimate, not a promise.
 
 
-20. CREDITS AND LICENCES
+21. CREDITS AND LICENCES
 
   FABDEM ground heights       CC BY-NC-SA 4.0, NON-COMMERCIAL use only
-  Google Open Buildings 2.5D  CC BY 4.0
+  Google Open Buildings       CC BY 4.0
   Copernicus DEM              for roofs, and for --ground copernicus
-  Tejido Urbano               (c) Gobierno de la Ciudad de Buenos Aires,
-                              CC BY 2.5 AR
+  Tejido Urbano               (c) Gobierno de la Ciudad de Buenos Aires, CC BY 2.5 AR
   Street map                  (c) OpenStreetMap contributors
   adsb.fi                     https://github.com/adsbfi/opendata#terms
                               (personal, non-commercial)
@@ -756,61 +663,10 @@ What the radio sends over WiFi: test/WIFI_TEST.txt
                               (non-commercial)
   adsb.lol                    ODbL, https://opendatacommons.org/licenses/odbl/
   airplanes.live              https://airplanes.live/api-guide (non-commercial)
-  airports.csv                OurAirports (https://ourairports.com/data/) and EGM96
-                              (NGA), public domain
+  airports.csv                OurAirports (https://ourairports.com/data/) and EGM96 (NGA),
+                              public domain
   Leaflet                     static/LEAFLET_LICENSE
-  This app                    MIT, see LICENSE
-  Standalone window           made with SDL2 (zlib licence), PlutoVG (MIT), parts of
-                              FreeType and stb, DejaVu fonts: native/window/README.txt
-
-
-21. THE STANDALONE VERSION
-
-A small program with its own window (0.602) instead of a browser. The
-rest of uavmap runs behind it as always: same checks, same numbers, same files. It
-starts uavmap and stops it when you close the window.
-
-What it has: map with buildings, outlines and streets, route with the radio signal,
-radio obstacle list, drone, clearance, flight panel, height graph, next-waypoint
-card and scope, target, home, aircraft, FPV video (panel or its own window, always
-on top), recordings, and the page's left panel, with the same seven
-sections: building data, downloaded areas, config.ini and the video receiver settings
-too. ◀ hides it, ☰ shows it again. More than the page has, in Map and graph: Height
-graph, Full screen, Size. Missions are made and changed in it as on the
-page (see the mission editor above): new mission, waypoints, the box of a waypoint, the
-new check after an edit, Save mission (or Ctrl S). It never needs the browser; only the
-Google sign-in for Earth Engine, once, is a web page.
-
-With both versions open at the same time: a mission opened or saved in one is in the
-other a moment later, with the same margin, radio, home and target. If you changed the
-mission in the window and did not save it, the window asks first.
-
-The flight panel's ↗ (or "Flight panel window" in the Telemetry section) opens the panel in
-its own window, for a second screen. The panel fits that window: pull its side or its
-foot, it keeps its shape. F11 = the whole screen. It remembers its place. Close it, and the
-panel on the map unfolds again.
-
-How much work it is (ms of processor in a second, one computer without a graphics
-card; the browser is Chrome):
-                                        browser    standalone
-  in flight, map and panel                  218            52
-  dragging the map                          827           130
-  memory of the window                                  30 MB
-
-  - The mouse and the keys: see MANUAL.md. Arrows move the map.
-  - Map and graph > Size: everything larger or smaller, for a sharp or a small screen.
-  - In the left panel: Tab = the next field, Enter = done, Esc = leave it. A number
-    also goes up and down with the arrow keys.
-  - It remembers the mission, the place on the map and the settings (view.json).
-  - Street map and Open Buildings squares it has shown are kept (map_squares/, a few
-    hundred MB at most) and are there without internet.
-  - Linux: 64-bit PCs, X11 (or Wayland through XWayland, as Mint and Ubuntu have
-    it). Another system: python3 native/window/build.py makes the program (what it
-    needs is at the top of that file). "Choose File" and "Import file…" use zenity or kdialog;
-    you can also drop the file on the window.
-  - If the window cannot be shown, uavmap opens the browser instead.
-  - No window and no message? logs/uavmap.log, and on Linux logs/window_start.txt.
-  - Both versions installed: the second one you start only opens its window or page
-    for the uavmap that runs.
-  - Closing the window stops uavmap, also when its page is still open in a browser.
-    Only a second window keeps it running.
+  Kepyur (kp_live)            GPL-2.0, packaging/windows/kepyur
+  Standalone window           SDL2 (zlib licence), PlutoVG (MIT), parts of FreeType and stb,
+                              DejaVu fonts: native/window/README.txt
+  uavmap                      MIT, see LICENSE

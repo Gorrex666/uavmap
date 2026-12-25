@@ -1,43 +1,46 @@
-UAVMAP: FIELD NOTEBOOK INSTALLATION (Linux Mint)
+UAVMAP: A NOTEBOOK FOR THE FIELD
 
-ON THIS PC (where the app already works), with internet
-  1. Start the app once (icon or ./run.sh). If the terminal says "Drawing
-     ... city map tiles", wait for "City map tiles ready". Then load the
-     missions you will fly (each one is checked as soon as you choose it).
-     Flying outside the city data? Download the area too: Building data >
-     This mission's area > Download. Then stop the app (Ctrl+C).
-  2. Pack everything (it waits for you to stop the app: its files change
-     while it runs):
-       sh packaging/linux/1pack.sh     (in the app folder)
-     -> creates ~/uavmap_field.tar.gz (a few hundred MB, more with large
-        downloaded areas). Copy it to a USB stick.
+How to copy uavmap, with your missions and building data, to a notebook that has no
+internet in the field.
 
-ON THE NOTEBOOK, with internet (once)
-  3. Copy uavmap_field.tar.gz to the home folder, then in a terminal:
+
+LINUX NOTEBOOK
+
+On this PC, with internet
+  1. Start uavmap once. If the terminal says "Drawing ... city map tiles", wait for
+     "City map tiles ready".
+  2. Open each mission you will fly.
+     Flying outside the city data? Building data > This mission's area > Download.
+  3. Stop uavmap.
+  4. In the app folder:
+       sh packaging/linux/1pack.sh
+     It makes uavmap_field.tar.gz in your home folder (a few hundred MB or more). Copy
+     it to a USB stick.
+
+On the notebook, with internet, once
+  5. Copy uavmap_field.tar.gz to the home folder. Then, in a terminal:
        cd ~
        tar -xzf uavmap_field.tar.gz
        sh ~/uavmap/packaging/linux/1install.sh
-                         (use the folder name that 1pack.sh printed)
-     It asks for your password (system packages), installs the Python
-     libraries, adds the desktop and menu icons, and sets up Earth Engine
-     (only needed to analyze NEW missions on the notebook). The project ID
-     comes along in config.ini; it offers the sign-in and checks it works.
-     FPV video with a USB Wi-Fi card: it offers that too (or later:
-       sh packaging/linux/2video_setup.sh    in the app folder;
-       ... check = what is missing, ... undo = a Wi-Fi card again).
-  4. No mwp needed. The installer allows the radio over USB: log out and in
-     once (or restart) before using it.
+     (1pack.sh prints the folder name, if yours is not uavmap.)
+     It asks for your password, adds the icons and offers the Earth Engine sign-in (only
+     for new missions) and the FPV video setup.
+  6. Log out and in once. The radio over USB needs it.
 
-IN THE FIELD (no internet needed)
-  Click "uavmap". A terminal opens and the page opens by itself.
-  Saved missions work offline; the background street map needs internet,
-  the black background and city buildings do not.
-  Clicking the icon again while it runs just opens the page.
-  To stop: Ctrl+C in the terminal window.
-  Something wrong? logs/uavmap.log (in the app folder) has this session,
-  written again at each start.
 
-A WINDOWS NOTEBOOK
-  Run the setup file there. Copy your downloaded areas with Share areas
-  (MANUAL.md, "Copy downloaded areas to another computer"), and open each
-  mission once with internet before you go.
+WINDOWS NOTEBOOK
+
+With internet, once
+  1. Run the setup file.
+  2. Copy your downloaded areas with Share areas: MANUAL.md, "Fly without internet".
+  3. Open each mission you will fly.
+
+
+IN THE FIELD, WITHOUT INTERNET
+
+  - Click the uavmap or the uavmap standalone icon. The standalone version is lighter.
+  - Saved missions, buildings, telemetry, video and recordings work. The street map needs
+    internet.
+  - New missions work inside the city data and inside downloaded areas.
+  - To stop: close the standalone window, or Ctrl+C in the terminal.
+  - Something wrong? See logs/uavmap.log.
