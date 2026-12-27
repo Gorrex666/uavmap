@@ -26,7 +26,7 @@ async function numbers(check, los, { src, radio, margin, homeAlt, mode }, shapes
         + "; let M, LOS, graphVer = 0, peaks = [], home; const osdMark = () => {};\n"
         + part("function obsFor(", "function render() {") + part("// Each sample stands for the route", "// The part of the route of samples")
         + part("function clearances(", "// The checked route on the map") + part("function rayGeom(", "// click a radio obstacle")
-        + part("let obSel = null, chosenOb", "function obStretches(") + part("function radioNow(", "function extras(")
+        + part("let obSel = null, chosenOb", "function obStretches(") + part("function radioNow(", "map.on('zoomend', () => { if (M?.clear)")
         + part("class Sample {", "// runs of equal height") + `
         let done = null;
         function render() { radioNow(home); if (!shapesAsked && done) done(); }
@@ -34,7 +34,7 @@ async function numbers(check, los, { src, radio, margin, homeAlt, mode }, shapes
             M = checkFile(check); LOS = los && losFile(los); M.homePt = M.home_pt;
             home = homeAlt ?? M.home; const ground = M.home ?? home;
             M.wps.forEach(w => { w.asl = mode === 'asl' || (mode === 'auto' && (w.p3 & 1)) ? w.alt : ground + w.alt; });
-            const c = clearances(source(), margin), finish = () => { exactProfile(); ok({ M, LOS, peaks, clear: c, links: LOS && LOS._links.at }); };
+            const c = clearances(source(), margin), finish = () => { exactProfile(); ok({ M, LOS, peaks, peakShift, clear: c, links: LOS && LOS._links.at }); };
             done = finish; radioNow(home);
             if (!shapesAsked) finish();
         });`, ctx);
@@ -49,6 +49,8 @@ async function numbers(check, los, { src, radio, margin, homeAlt, mode }, shapes
             peak_db: r.peaks.map(p => p.db), peak_len: r.peaks.map(p => p.len),
             peak_lost: r.peaks.map(p => p.lost), peak_fix: r.peaks.map(p => (p.fix === Infinity ? "inf" : p.fix)), peak_weak: r.peaks.map(p => p.weakRuns.length),
             peak_gone: r.peaks.map(p => p.lostRuns.length), peak_worst: r.peaks.map(p => M.pts.indexOf(p.worst)) });
+        const to = towers.flatMap(g => [12, 13.5, 15].map(z => r.peakShift(g, z)));
+        Object.assign(out, { shift_x: to.map(v => v[0]), shift_y: to.map(v => v[1]) });
     }
     const sum = M.radio.sum;
     return { ...out, min: clear.min === Infinity ? -1 : clear.min, missing: clear.missing, unsafe: worst.filter(p => p.st === 2).length, worst: worst.length,

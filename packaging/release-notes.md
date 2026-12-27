@@ -19,6 +19,16 @@ The 32-bit version can use at most 2 GB of memory on 32-bit Windows (4 GB on 64-
 
 ### New in VERSION
 
+- **The same signs everywhere.** The route looks the same on the map, on the graph and in "Worst for radio":
+  - **The line is the radio:** whole = full signal, dashes = weak, dots = lost.
+  - **The colour is the buildings:** orange = too close, red = would hit.
+  - Purple = a building that blocks the radio, and its shadow.
+  - Before, orange and red were buildings on the map, but radio signal on the graph and in the list.
+- **The graph now shows where the route would hit a building**: red on the flight line. The flight line is white (black in the light theme), no longer green.
+- The purple numbers no longer cover an orange or red part of the route.
+
+### New in 0.607
+
 - **FPV video with sound**, if your video transmitter has a microphone. **Telemetry > Video receiver…**: tick **Sound**, set **Quality** to 20 or 40 MS/s, **Save and restart**. It comes out of the computer's speakers, in both versions. It is off until you tick it.
   - 10 and 5 MS/s cannot have sound: the transmitter sends it too far beside the picture.
   - The terminal says "Sound: 6.5 MHz" when it hears the transmitter, or why there is no sound.

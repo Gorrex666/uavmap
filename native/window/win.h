@@ -109,7 +109,7 @@ void world(double lat, double lon, double zoom, double *x, double *y);    // pix
 void unworld(double x, double y, double zoom, double *lat, double *lon);
 
 // ---- look (theme.c)
-typedef struct { u32 grid_text, num_edge, legend, sel, cross, plan, tick, ok, caution, bad, here, peak, floor, grid; double grid_alpha;
+typedef struct { u32 grid_text, num_edge, legend, sel, cross, line[3], tick, ok, caution, bad, here, peak, floor, grid; double grid_alpha;
   u32 card, card_line, ink, soft, row_line, chart, chart_line; } Theme;
 extern Theme T;
 extern bool LIGHT;
@@ -197,6 +197,7 @@ typedef struct {                       // everything the map and the graph show 
 } Work;
 void halfway(const Mission *M, int i, double *lat, double *lon);   // between sample i and the next one
 Source source_of(const char *name);
+void peak_shift(const Work *w, int tower, double zoom, int *to);   // route.c: how far its number is beside it on the map, page pixels
 Work *work_do(int seq, Mission *m, Los *l, const Choice *c, bool (*old)(int seq));     // old(): a newer one was asked: stop, NULL
 void work_drop(Work *w);
 void obstacles_do(Work *w, bool (*old)(int seq));

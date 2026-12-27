@@ -34,7 +34,7 @@ setInterval(() => {
 }, 2000);
 window.addEventListener('pagehide', () => traceSend(true));
 trace('page_load', { agent: navigator.userAgent.slice(0, 120) });
-const ROUTE_COL = ['#f5f5f5', '#ffa726', '#ff5252'], ROUTE_W = 2;   // map route: OK white, caution, unsafe (+ 1 px dark edge each side)
+const ROUTE_COL = ['#f5f5f5', '#ffa726', '#ff5252'], ROUTE_W = 2;   // route on the map: OK white, too close, would hit (+ 1 px dark edge each side); on the graph: TH().line
 // home: helipad (dark disc, white ring with dark edge, white H), same family as the UAV icon
 const HOME_SVG = `<svg width="28" height="28" viewBox="-14 -14 28 28" style="display:block">`
   + `<circle r="11" fill="#111" stroke="#000" stroke-width="5"/><circle r="11" fill="#111" stroke="#fff" stroke-width="2.5"/>`
@@ -93,15 +93,14 @@ let LIGHT = false;
 try { LIGHT = localStorage.getItem('uavmap-theme') === 'light'; } catch (e) { /* no storage */ }
 const THEMES = {
   dark: { gridText: '#9e9e9e', gridLine: 'rgba(236,239,241,.28)', numOutline: '#161616', legend: '#bdbdbd', sel: '#b0bec5',
-    cross: '#cfd8dc', plan: '#26c6a6', tick: '#9e9e9e', ok: '#66bb6a', caution: '#ffa726', bad: '#ef5350', uavHere: '#4fc3f7', peak: '#ce93d8',
+    cross: '#cfd8dc', line: ROUTE_COL, tick: '#9e9e9e', ok: '#66bb6a', caution: '#ffa726', bad: '#ef5350', uavHere: '#4fc3f7', peak: '#ce93d8',
     floor: '#9e9e9e' },
   light: { gridText: '#555', gridLine: 'rgba(0,0,0,.14)', numOutline: '#ffffff', legend: '#222', sel: '#455a64',
-    cross: '#263238', plan: '#00897b', tick: '#808080', ok: '#2e7d32', caution: '#e65100', bad: '#c62828', uavHere: '#0277bd', peak: '#8e24aa',
+    cross: '#263238', line: ['#212121', '#e65100', '#c62828'], tick: '#808080', ok: '#2e7d32', caution: '#e65100', bad: '#c62828', uavHere: '#0277bd', peak: '#8e24aa',
     floor: '#808080' },
 };
 const TH = () => THEMES[LIGHT ? 'light' : 'dark'];
-let PLAN_COL = TH().plan;   // planned flight line on the graph (light enough for the dark background)
-const LINK_COL = ['#42a5f5', '#ffa726', '#ff1744'], LINK_TXT = ['OK', 'WEAK', 'LOST'];   // OK blue, weak amber, lost red
+const LINK_TXT = ['OK', 'WEAK', 'LOST'];   // the link has no colour of its own: orange and red are the buildings'
 // link shown as estimated % of packets received, from the dB margin, assuming Rayleigh
 // fading (cautious): 20 dB ~ 99 %, 10 dB ~ 90 % (OK/weak), 0 dB ~ 37 % (weak/lost)
 function linkPct(m) { return Math.round(100 * Math.exp(-Math.pow(10, -m / 10))); }
@@ -346,6 +345,9 @@ function routeLine(i, k) {
   return out;
 }
 // ---- the radio link on the route line (0.588, the user's choice of four sketches) ----
+// The same signs wherever the route is drawn (0.608, the user's choice of four sketches): map, graph, "Worst for
+// radio". The kind of line is the radio, its colour is the buildings (orange too close, red would hit), purple is a
+// radio obstacle and its shadow. Nothing else may use them.
 // Whole line = full signal. Weak: dashes, the gaps between them grow from GAP_MIN to GAP_MAX as the signal gets
 // weaker. Lost: dots. The colour stays the one of the buildings (white, orange, red); orange and red go on as a
 // thin line between the dashes, so that warning is never broken. No line of sight yet: whole, as without radio.
@@ -359,7 +361,8 @@ function weakness(p) {   // 0 full signal ... 1 nearly lost (also: not known, mi
   if (!LOS) return 0;
   return p.lst === 2 ? LOST : p.link === null ? 1 : Math.min(1, Math.max(0, 1 - p.link / WEAK_DB));
 }
-function signalLegs() {   // per leg of the route: its line on the map, how weak and which colour every sample is
+function signalLegs(merge = true) {   // per leg of the route: its line on the map, how weak and which colour every sample is
+  // of: the samples its line is drawn through. The graph shows every leg by itself, also one flown twice (merge false)
   const legs = [], seen = new Map(), pts = M.pts;
   for (let i = 0, k; i < pts.length; i = k) {
     for (k = i + 1; k < pts.length && pts[k].leg === pts[i].leg;) k++;
@@ -367,16 +370,16 @@ function signalLegs() {   // per leg of the route: its line on the map, how weak
     for (let j = 0; j < n; j++) { weak[j] = weakness(pts[i + j]); st[j] = pts[i + j].st; }
     const ends = [M.wps[pts[i].leg], M.wps[pts[i].leg + 1]].map(w => `${w.lat},${w.lon}`);
     const same = seen.get(ends.join()), back = seen.get([...ends].reverse().join()), old = same || back;
-    if (old) {
+    if (old && merge) {
       for (let j = 0; j < n; j++) {
         const at = n < 2 ? 0 : Math.round((same ? j : n - 1 - j) * (old.weak.length - 1) / (n - 1));
         old.weak[at] = Math.max(old.weak[at], weak[j]); old.st[at] = Math.max(old.st[at], st[j]);
       }
       continue;
     }
-    const from = i ? i - 1 : 0, line = [], at = [];   // from the waypoint (the last sample of the leg before)
-    for (let j = from; j < k; j++) if (j === from || j === k - 1 || (j - from) % ROUTE_EVERY === 0) { line.push([pts[j].lat, pts[j].lon]); at.push(j - i); }
-    const leg = { line, at, weak, st };
+    const from = i ? i - 1 : 0, line = [], at = [], of = [];   // from the waypoint (the last sample of the leg before)
+    for (let j = from; j < k; j++) if (j === from || j === k - 1 || (j - from) % ROUTE_EVERY === 0) { line.push([pts[j].lat, pts[j].lon]); at.push(j - i); of.push(j); }
+    const leg = { line, at, of, weak, st };
     seen.set(ends.join(), leg); legs.push(leg);
   }
   return legs;
@@ -418,44 +421,51 @@ function signalMarks({ at, weak, st }, len) {
   }
   return out;
 }
+const WARN_W = 1.8;   // the thin line that goes on between the dashes and dots of a warning
+function signalDrawn(leg, ring) {   // ring: its line in pixels
+  const len = [0];
+  for (let k = 1; k < ring.length; k++) len.push(len[k - 1] + Math.hypot(ring[k].x - ring[k - 1].x, ring[k].y - ring[k - 1].y));
+  return { ring, len, marks: signalMarks(leg, len) };
+}
+function drawSignal(g, drawn, colours, weight, inView = () => true) {
+  g.save(); g.lineJoin = 'round'; g.lineCap = 'butt';
+  for (const st of [0, 1, 2]) {   // warnings last: on top
+    const thick = new Path2D(), thin = new Path2D(), dots = new Path2D();
+    for (const { ring, len, marks } of drawn) {
+      let v = 1;
+      const go = s => { while (v < len.length - 1 && len[v] < s) v++; };
+      const at = s => { const a = ring[v - 1], b = ring[v] || a, t = len[v] > len[v - 1] ? (s - len[v - 1]) / (len[v] - len[v - 1]) : 0; return [a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t]; };
+      const line = (path, s0, s1) => { go(s0); const keep = v; path.moveTo(...at(s0)); while (v < len.length - 1 && len[v] < s1) { path.lineTo(ring[v].x, ring[v].y); v++; } path.lineTo(...at(s1)); v = keep; };
+      for (const m of marks) {
+        if (m.st !== st) continue;
+        go(m.s0);
+        if (m.e - m.s0 < 50 && !inView(at(m.s0))) continue;
+        if (st) line(thin, m.s0, m.e);
+        if (!m.dot) { line(thick, m.s0, m.s1); continue; }
+        go((m.s0 + m.s1) / 2);
+        const [x, y] = at((m.s0 + m.s1) / 2);
+        dots.moveTo(x + 2, y); dots.arc(x, y, 2, 0, 7);
+      }
+    }
+    g.strokeStyle = g.fillStyle = colours[st];
+    g.lineWidth = WARN_W; g.stroke(thin); g.lineWidth = weight; g.stroke(thick); g.fill(dots);
+  }
+  g.restore();
+}
 const SignalLine = L.Polyline.extend({   // drawn by itself on the map's canvas
   options: { interactive: false, weight: ROUTE_W, opacity: 1 },
   initialize(legs) { this._legs = legs; L.setOptions(this, {}); this._setLatLngs(legs.map(l => l.line)); },
   _project() {
     L.Polyline.prototype._project.call(this);
-    this._drawn = this._rings.map((ring, i) => {
-      const len = [0];
-      for (let k = 1; k < ring.length; k++) len.push(len[k - 1] + ring[k].distanceTo(ring[k - 1]));
-      return { ring, len, marks: signalMarks(this._legs[i], len) };
-    });
+    this._drawn = this._rings.map((ring, i) => signalDrawn(this._legs[i], ring));
   },
   _update() { if (this._map) this._updatePath(); },
   _updatePath() {
     const R = this._renderer;
     if (!R._drawing) return;
     const g = R._ctx, box = R._bounds.pad(0.1);
-    g.save(); g.globalAlpha = this.options.opacity; g.lineJoin = 'round'; g.lineCap = 'butt';
-    for (const st of [0, 1, 2]) {   // warnings last: on top
-      const thick = new Path2D(), thin = new Path2D(), dots = new Path2D();
-      for (const { ring, len, marks } of this._drawn) {
-        let v = 1;
-        const go = s => { while (v < len.length - 1 && len[v] < s) v++; };
-        const at = s => { const a = ring[v - 1], b = ring[v] || a, t = len[v] > len[v - 1] ? (s - len[v - 1]) / (len[v] - len[v - 1]) : 0; return [a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t]; };
-        const line = (path, s0, s1) => { go(s0); const keep = v; path.moveTo(...at(s0)); while (v < len.length - 1 && len[v] < s1) { path.lineTo(ring[v].x, ring[v].y); v++; } path.lineTo(...at(s1)); v = keep; };
-        for (const m of marks) {
-          if (m.st !== st) continue;
-          go(m.s0);
-          if (m.e - m.s0 < 50 && !box.contains(at(m.s0))) continue;
-          if (st) line(thin, m.s0, m.e);
-          if (!m.dot) { line(thick, m.s0, m.s1); continue; }
-          go((m.s0 + m.s1) / 2);
-          const [x, y] = at((m.s0 + m.s1) / 2);
-          dots.moveTo(x + 2, y); dots.arc(x, y, 2, 0, 7);
-        }
-      }
-      g.strokeStyle = g.fillStyle = ROUTE_COL[st];
-      g.lineWidth = 1; g.stroke(thin); g.lineWidth = this.options.weight; g.stroke(thick); g.fill(dots);
-    }
+    g.save(); g.globalAlpha = this.options.opacity;
+    drawSignal(g, this._drawn, ROUTE_COL, this.options.weight, at => box.contains(at));
     g.restore();
   },
 });
@@ -1028,8 +1038,8 @@ function radioObstacles(home, lk) {
 
 // click a radio obstacle (list row or map triangle): draw the area it ruins. For every route
 // stretch it makes weak or lost, a fan from each building to its part (the radio shadow it
-// casts), and the stretch itself thick on the route: amber weak, red lost. Click again, ✕ or Esc
-// to remove it. Stays drawn through new route checks.
+// casts), in the purple of the obstacles: how weak the signal is there, the route line shows. Click
+// again, ✕ or Esc to remove it. Stays drawn through new route checks.
 const obLayer = L.layerGroup().addTo(map);
 let obSel = null, chosenOb = null;   // the number in the list, and that obstacle
 const SHADOW = 0.35;   // how solid the area between the building and the route is (the user chose it out of six sketches)
@@ -1067,25 +1077,17 @@ function drawObstacle() {
   const o = obSel === null || !M ? null : peaks[obSel];
   osdMark();
   if (!o) return null;
-  const t = TH(), bounds = L.latLngBounds([]), ll = p => [p.lat, p.lon];
-  const fans = { weak: [], lost: [] }, lines = { weak: [], lost: [] };   // weak parts amber, lost parts red on top
-  const line = pts => (pts.length > 1 ? pts : [pts[0], pts[0]]);
+  const bounds = L.latLngBounds([]), fans = [];
   o.parts.forEach(g => {
     bounds.extend([g.lat, g.lon]);
     obStretches(g).forEach(run => {
-      const pts = run.map(ll);
+      const pts = run.map(p => [p.lat, p.lon]);
       pts.forEach(q => bounds.extend(q));
-      fans[run.some(p => p.lst === 2) ? 'lost' : 'weak'].push(...fanOf([g.lat, g.lon], pts));
-      lines.weak.push(line(pts));
-      let seg = [];
-      const flush = () => { if (seg.length) lines.lost.push(line(seg)); seg = []; };
-      run.forEach(p => { if (p.lst === 2) seg.push(ll(p)); else flush(); });
-      flush();
+      fans.push(...fanOf([g.lat, g.lon], pts));
     });
   });
-  const col = { weak: t.caution, lost: t.bad };
-  for (const k of ['weak', 'lost']) if (fans[k].length) L.polygon(fans[k], { stroke: false, fillColor: col[k], fillOpacity: SHADOW, fillRule: 'nonzero', interactive: false }).addTo(obLayer);
-  for (const k of ['weak', 'lost']) if (lines[k].length) L.polyline(lines[k], { color: col[k], weight: 7, opacity: k === 'weak' ? 0.85 : 0.95, interactive: false }).addTo(obLayer);
+  // under the route line
+  if (fans.length) L.polygon(fans, { stroke: false, fillColor: PEAK_COL, fillOpacity: SHADOW, fillRule: 'nonzero', interactive: false }).addTo(obLayer).bringToBack();
   o.parts.forEach(g => {
     if (g.shape) shapeOutline(g, 3, 0.35).addTo(obLayer);
     else L.circle([g.lat, g.lon], { radius: OBST_MERGE_M / 2, color: PEAK_COL, weight: 2, fillOpacity: 0.15, interactive: false }).addTo(obLayer);
@@ -1129,16 +1131,45 @@ function radioNow(home) {
   radioObstacles(home, lk);
   return lk;
 }
+// A number that would lie on a part of the route that is too close to a building or would hit one goes beside it:
+// that warning is never covered (0.608). -> how far, in pixels of the map
+const PEAK_CLEAR = 13;
+let peakMarks = [];   // [marker, number in the list, building]
+const peakIcon = (k, [x, y]) => L.divIcon({ className: 'peakicon', iconSize: [22, 22], iconAnchor: [11 - x, 13 - y], html: peakSvg(k + 1) });
+function peakShift(g, zoom = map.getZoom()) {
+  const px = 156543.034 * Math.cos(g.lat * Math.PI / 180) / 2 ** zoom;   // metres of one pixel there
+  const kx = 111320 * Math.cos(g.lat * Math.PI / 180) / px, ky = 111320 / px, near = [];
+  for (const p of M.clear.warn ??= M.pts.filter(p => p.st)) {
+    const x = (p.lon - g.lon) * kx, y = (g.lat - p.lat) * ky;
+    if (Math.abs(x) < 3 * PEAK_CLEAR && Math.abs(y) < 3 * PEAK_CLEAR) near.push([x, y]);
+  }
+  let to = [0, 0], best = -1;
+  const route = near.length;
+  if (!route) return to;
+  for (const o of peaks) for (const t of o.parts) {   // nor on another number
+    const x = (t.lon - g.lon) * kx, y = (g.lat - t.lat) * ky;
+    if (t !== g && Math.abs(x) < 4 * PEAK_CLEAR && Math.abs(y) < 4 * PEAK_CLEAR) near.push([x, y]);
+  }
+  search: for (const far of [0, 0.5, 1, 1.5, 2]) for (let a = 0; a < (far ? 12 : 1); a++) {   // the nearest place that is free, else the freest
+    const x = far * PEAK_CLEAR * Math.cos(a * Math.PI / 6), y = far * PEAK_CLEAR * Math.sin(a * Math.PI / 6);
+    let free = Infinity;
+    for (let i = 0; i < (far ? near.length : route); i++) free = Math.min(free, Math.hypot(near[i][0] - x, near[i][1] - y) - (i < route ? 0 : 7));
+    if (free > best + 1e-6) { best = free; to = [Math.round(x + 1e-6), Math.round(y + 1e-6)]; }
+    if (free >= PEAK_CLEAR) break search;
+  }
+  return to;
+}
+map.on('zoomend', () => { if (M?.clear) peakMarks.forEach(([mark, k, g]) => { if (mark._map) mark.setIcon(peakIcon(k, peakShift(g))); }); });
 function extras(home, line) {
   const lk = radioNow(home);
   const km = m => (m / 1000).toFixed(2);
   peaks.forEach(o => o.parts.forEach(g => { if (g.shape) shapeOutline(g, 2, 0.2).addTo(routeLayer); }));
   // every building of an obstacle has its number
-  peaks.forEach((o, k) => o.parts.forEach(g => L.marker([g.lat, g.lon], { keyboard: false, zIndexOffset: 500 - Math.min(k, 300),
-    icon: L.divIcon({ className: 'peakicon', iconSize: [22, 22], iconAnchor: [11, 13], html: peakSvg(k + 1) }) })
+  peakMarks = [];
+  peaks.forEach((o, k) => o.parts.forEach(g => { const mark = L.marker([g.lat, g.lon], { keyboard: false, zIndexOffset: 500 - Math.min(k, 300), icon: peakIcon(k, peakShift(g)) }); peakMarks.push([mark, k, g]); mark
     .bindTooltip(`Radio obstacle ${k + 1}${o.parts.length > 1 ? `, one of its ${o.parts.length} buildings` : ''}: −${Math.round(g.db)} dB, roof ${Math.round(g.H)} m ASL, `
       + `ruins ${km(g.len)} km of route${o.parts.length > 1 ? ` (all of them ${km(o.len)} km)` : ''}`)
-    .on('click', () => pickObstacle(k)).addTo(routeLayer)));
+    .on('click', () => pickObstacle(k)).addTo(routeLayer); }));
   drawObstacle();   // keep the chosen area up to date
   const name = RADIOS[$('radio').selectedIndex].name;
   if (!lk) { line(losMsg); $('report').lastChild.id = 'losline'; return; }
@@ -1169,7 +1200,7 @@ function losNotes() {
   if (i.below_5m) out.push(`Line of sight below 5 m: rays every ${i.step_m} m, steps of ${i.bin_m} m (route longer than the precision's ${i.full_km} km, or Custom). Automatic keeps 2 m.`);
   else if (i.widened) out.push(`Very long check: rays every ${i.step_m} m (not 2 m), so it stays within the work limit.`);
   if (i.alt_margin != null) {
-    out.push(`Radio lines ("lost below", "full signal from") are exact down to ${i.alt_margin} m below the planned altitude; approximate lower down.`);
+    out.push(`Radio lines ("lost below", "weak below") are exact down to ${i.alt_margin} m below the planned altitude; approximate lower down.`);
     if (staleHeights(i))
       out.push('Altitudes changed since the line of sight was worked out: Calculate now places the rays for them.');
   }
@@ -1206,11 +1237,10 @@ function osd() {
   const total = M.pts[M.pts.length - 1].d || 1, t = TH();
   const rows = peaks.map((o, k) => {
     const fix = o.fix === Infinity ? `> ${LINK_FLOOR_MAX} m` : `≥ ${Math.round(o.fix)} m`;
-    const seg = (runs, c) => runs.map(r => `<i style="left:${(100 * r[0] / total).toFixed(2)}%;width:${Math.max(0.6, 100 * (r[1] - r[0]) / total).toFixed(2)}%;`
-      + `background:${c}"></i>`).join('');
-    const strip = seg(o.weakRuns, t.caution) + seg(o.lostRuns, t.bad);   // weak (amber) under lost (red)
+    const seg = (runs, c) => runs.map(r => `<i class="${c}" style="left:min(${(100 * r[0] / total).toFixed(2)}%,100% - 6px);width:${(100 * (r[1] - r[0]) / total).toFixed(2)}%"></i>`).join('');
+    const strip = seg(o.weakRuns, 'weak') + seg(o.lostRuns, 'lost');   // dashes and dots, as on the route; lost on top
     return `<div class="pk ob" data-k="${k}" title="Click: show the area it ruins on the map (click again or Esc to hide)"><span class="tri">${peakSvg(k + 1)}${o.parts.length > 1 ? `<small title="${o.parts.length} buildings, one after the other: the route is weak or lost all along">×${o.parts.length}</small>` : ''}</span><span class="mid">`
-      + `<span class="l1"><b style="color:${o.lost > 0 ? t.bad : t.caution}">−${Math.round(o.db)} dB</b>`
+      + `<span class="l1"><b>−${Math.round(o.db)} dB</b>`
       + `<small><span class="w">${(o.len / 1000).toFixed(2)} km</span> · fly <span style="color:${t.ok}">${fix}</span></small></span>`
       + `<span class="ostrip">${strip}</span></span></div>`;
   });
@@ -1677,6 +1707,8 @@ function graphLayer(name, key, W, H, r, paint) {   // key: a list of what it sho
 function copyLayer(g, layer, r) { g.setTransform(1, 0, 0, 1, 0, 0); g.drawImage(layer.canvas, 0, 0); g.setTransform(r, 0, 0, r, 0, 0); }
 let GX = 150;   // graph: plot area starts GX px from the left (legend column + heights); set in draw()
 const GR = 10;   // and ends GR px from the right
+const GRAPH_W = 3;   // the flight line
+const WEAK_DASH = [9, 7], LOST_DASH = [2, 6];   // radio lines: the signs of the flight line below them
 const FLOOR_STEP_PX = 14;   // radio lines: one point every this many pixels (the worst ray in it)
 const FLOOR_SMOOTH = 2;    // radio lines: each point is the highest of this many points each side
 const TOP_LABEL_PX = 250;   // radio lines above the graph: at most one "full/lost ↑ m" label per this many pixels
@@ -1700,15 +1732,17 @@ function graphScale(W, H, margin, compare) {
 }
 // legend column on the left of the graph: a sample of each element and a few words
 function legendItems(compare) {
-  const t = TH(), items = [
-    ['plan', g2 => { g2.strokeStyle = PLAN_COL; g2.lineWidth = 1.5; g2.beginPath(); g2.moveTo(0, 0); g2.lineTo(22, 0); g2.stroke(); }],
+  const t = TH(), items = [], ring = [{ x: 0, y: 0 }, { x: 22, y: 0 }];
+  // the flight line as the map and the graph draw it
+  const flight = (name, weak, st) => items.push([name, g2 => drawSignal(g2, [signalDrawn({ at: [0, 1], weak: [weak, weak], st: [st, st] }, ring)], t.line, GRAPH_W)]);
+  const floor = (name, dash) => items.push([name, g2 => { g2.strokeStyle = t.floor; g2.lineWidth = 1.2; g2.setLineDash(dash); g2.beginPath(); g2.moveTo(0, 0); g2.lineTo(22, 0); g2.stroke(); g2.setLineDash([]); }]);
+  flight(LOS ? 'full signal' : 'plan', 0, 0);
+  if (LOS) { flight('weak signal', 0.1, 0); flight('lost signal', LOST, 0); }
+  flight('too close', 0, 1); flight('would hit', 0, 2);
+  items.push(
     ['building', g2 => { g2.fillStyle = 'rgba(229,57,53,.75)'; g2.fillRect(7, -6, 8, 12); }],
-    ['alert level', g2 => { g2.fillStyle = '#fb8c00'; g2.fillRect(0, -1, 22, 2); }],
-  ];
-  if (LOS) items.push(
-    ['100% link', g2 => { g2.strokeStyle = t.floor; g2.lineWidth = 1.2; g2.setLineDash([6, 12]); g2.beginPath(); g2.moveTo(0, 0); g2.lineTo(22, 0); g2.stroke(); g2.setLineDash([]); }],
-    ['0% link', g2 => { g2.strokeStyle = t.floor; g2.lineWidth = 1.6; g2.setLineDash([2, 12]); g2.beginPath(); g2.moveTo(2, 0); g2.lineTo(22, 0); g2.stroke(); g2.setLineDash([]); }]);
-  if (LOS && M && M.radio?.sum.weak) items.push(['weak / lost', g2 => { g2.fillStyle = t.caution; g2.fillRect(0, -2.5, 11, 5); g2.fillStyle = t.bad; g2.fillRect(11, -2.5, 11, 5); }]);
+    ['alert level', g2 => { g2.fillStyle = '#fb8c00'; g2.fillRect(0, -1, 22, 2); }]);
+  if (LOS) { floor('weak below', WEAK_DASH); floor('lost below', LOST_DASH); }
   if (compare) items.push(['Open Bldgs', g2 => { g2.strokeStyle = 'rgba(96,125,139,.9)'; g2.lineWidth = 1; g2.setLineDash([3, 3]); g2.beginPath(); g2.moveTo(0, 0); g2.lineTo(22, 0); g2.stroke(); g2.setLineDash([]); }]);
   if (peaks.length) items.push(['radio obstacle', g2 => { g2.fillStyle = PEAK_COL; g2.strokeStyle = '#000'; g2.lineWidth = 1; g2.beginPath(); g2.moveTo(11, -6); g2.lineTo(17, 5); g2.lineTo(5, 5); g2.closePath(); g2.fill(); g2.stroke(); }]);
   items.push(['UAV', g2 => { [['#000', 4], ['#fff', 2]].forEach(([c, w]) => { g2.strokeStyle = c; g2.lineWidth = w; g2.beginPath(); g2.arc(11, 0, 5, 0, 7); g2.stroke(); }); }]);
@@ -1740,22 +1774,12 @@ function drawLegend(g, H, compare) {
   g.fillStyle = t.gridText; g.textBaseline = 'alphabetic'; g.fillText('m ASL', GX - 40, H - 6);
   g.restore();
 }
-function drawWeak(g, X, Y) {   // weak (amber) and lost (red) link, thick on the plan line: any cause, not only buildings
-  const col = [null, TH().caution, TH().bad];
-  g.save(); g.lineWidth = 5; g.lineJoin = 'round';
-  for (let i = 0; i < M.pts.length;) {
-    const st = M.pts[i].lst || 0;
-    let k = i + 1;
-    while (k < M.pts.length && (M.pts[k].lst || 0) === st) k++;
-    if (st) {
-      const end = M.pts[Math.min(k, M.pts.length - 1)];   // up to the next one: no gaps, and one sample is seen
-      g.strokeStyle = col[st]; g.beginPath(); g.moveTo(X(M.pts[i].d), Y(M.pts[i].plan));
-      for (let q = i + 1; q < k; q++) g.lineTo(X(M.pts[q].d), Y(M.pts[q].plan));
-      g.lineTo(Math.max(X(end.d), X(M.pts[i].d) + 1), Y(end.plan)); g.stroke();
-    }
-    i = k;
-  }
-  g.restore();
+function drawPlan(g, X, Y) {   // the flight line: as on the map, on a dark edge (light in the light theme)
+  const drawn = signalLegs(false).map(leg => signalDrawn(leg, leg.of.map(j => ({ x: X(M.pts[j].d), y: Y(M.pts[j].plan) }))));
+  g.save(); g.strokeStyle = TH().numOutline; g.lineWidth = GRAPH_W + 2; g.lineJoin = 'round'; g.beginPath();
+  drawn.forEach(({ ring }) => ring.forEach((q, i) => g[i ? 'lineTo' : 'moveTo'](q.x, q.y)));
+  g.stroke(); g.restore();
+  drawSignal(g, drawn, TH().line, GRAPH_W);
 }
 // For the radio lines: the highest lostBelow and fullFrom of the rays in each stretch of the graph (bin: its
 // number for a distance). The ray with the worst link goes first: most of the others are then known to be
@@ -1812,7 +1836,7 @@ function drawWalls(g, W, H, X, Y, bottom, top, margin, compare) {
   }
 }
 function drawFlight(g, W, X, Y, top) {
-  if (LOS) {   // radio: lost below the dotted line, full signal above the dashed line (one point per ray)
+  if (LOS) {   // radio: below the dotted line it is lost (dots), below the dashed one weak (dashes); one point per ray
     // one point every FLOOR_STEP_PX, the highest value of the rays in that stretch (you need to be
     // above the worst one). They do not change the graph's scale: where a line is above the top it
     // is cut, and the stretch is marked at the top edge with its highest value ("lost ↑320 m").
@@ -1852,8 +1876,8 @@ function drawFlight(g, W, X, Y, top) {
         return { a, b, parts };
       });
     };
-    const lost = line(lostBins, 1.6, [2, 12]);
-    const full = line(fullBins, 1.2, [6, 12]);
+    const lost = line(lostBins, 1.6, LOST_DASH);
+    const full = line(fullBins, 1.2, WEAK_DASH);
     // marks at the top edge: a short bar over each stretch and its highest value
     const yT = Y(top), val = v => (v === Infinity ? `>${LINK_FLOOR_MAX}` : Math.round(v)) + ' m';
     const bar = (r, h, alpha) => {
@@ -1874,9 +1898,7 @@ function drawFlight(g, W, X, Y, top) {
     full.flatMap(r => r.parts).filter(p => !lostParts.some(l => l.a < p.b && p.a < l.b))
       .forEach(p => label(p, `full ↑${val(p.max)}`));
   }
-  g.strokeStyle = PLAN_COL; g.lineWidth = 1.5; g.beginPath();
-  M.pts.forEach((p, i) => g[i ? 'lineTo' : 'moveTo'](X(p.d), Y(p.plan))); g.stroke();
-  drawWeak(g, X, Y);
+  drawPlan(g, X, Y);
   g.strokeStyle = TH().tick; g.lineWidth = 1.2;   // waypoint ticks across the line
   M.pts.forEach(p => {
     if (!((p.leg === 0 && p.t === 0) || p.t === 1)) return;
@@ -1885,7 +1907,7 @@ function drawFlight(g, W, X, Y, top) {
   // waypoint numbers above the flight line, in its colour (dark outline to stay readable)
   g.save();
   g.font = 'bold 16px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'bottom';
-  g.lineJoin = 'round'; g.lineWidth = 4; g.strokeStyle = TH().numOutline; g.fillStyle = PLAN_COL;
+  g.lineJoin = 'round'; g.lineWidth = 4; g.strokeStyle = TH().numOutline; g.fillStyle = TH().line[0];
   M.pts.forEach(p => {
     if (!((p.leg === 0 && p.t === 0) || p.t === 1)) return;
     const n = String(wpNumber(p.t === 0 ? 0 : p.leg + 1)), x = Math.max(GX + 8, Math.min(X(p.d), W - 18)), y = Math.max(18, Y(p.plan) - 6);
@@ -1893,15 +1915,16 @@ function drawFlight(g, W, X, Y, top) {
   });
   g.restore();
 }
+const MARK_UNDER = 16;
 function drawMarks(g, H, X, Y, compare) {
   g.font = '11px sans-serif';
-  // numbered purple triangles on the plan line where the link is worst behind that obstacle; one that would lie on a
-  // worse one is left out (the list and the map have them all)
+  // numbered purple triangles where the link is worst behind that obstacle, under the flight line: it stays in view.
+  // One that would lie on a worse one is left out (the list and the map have them all)
   const taken = [];
   peaks.forEach((o, k) => {
     if (taken.some(x => Math.abs(x - X(o.worst.d)) < 14)) return;
     taken.push(X(o.worst.d));
-    const p = o.worst, x = X(p.d), y = Y(p.plan) - 1;   // on the plan line
+    const p = o.worst, x = X(p.d), y = Math.min(Y(p.plan) + MARK_UNDER, H - 27);
     g.fillStyle = PEAK_COL; g.strokeStyle = '#000'; g.lineWidth = 1.5; g.lineJoin = 'round';
     g.beginPath(); g.moveTo(x, y - 9); g.lineTo(x + 8.5, y + 6); g.lineTo(x - 8.5, y + 6); g.closePath(); g.fill(); g.stroke();
     g.fillStyle = '#fff'; g.font = 'bold 9px sans-serif'; g.textAlign = 'center'; g.fillText(k + 1, x, y + 4.5); g.textAlign = 'start';
@@ -1944,7 +1967,7 @@ function draw() {
     g.strokeStyle = TH().cross; g.lineWidth = 1; g.setLineDash([4, 3]);
     g.beginPath(); g.moveTo(X(hover.d), 10); g.lineTo(X(hover.d), H - 20); g.stroke(); g.setLineDash([]);
     const dot = (v, col) => { if (v === null || v === undefined) return; g.fillStyle = col; g.strokeStyle = '#000'; g.beginPath(); g.arc(X(hover.d), Y(v), 4, 0, 7); g.fill(); g.stroke(); };
-    dot(hover.obs, '#e53935'); dot(hover.plan, PLAN_COL);
+    dot(hover.obs, '#e53935'); dot(hover.plan, TH().line[0]);
   }
   if (onGraph) {   // the UAV icon, pointing right when flying forward along the route, left when coming back
     // same icon as on the map: ring, red dot, speed line pointing along the route
@@ -2505,7 +2528,7 @@ function tipLines(p) {
   rows.push(['Clearance', clr === null ? 'no data' : (clr >= 0 ? '+' : '') + Math.round(clr) + ' m', clrCol(clr)]);
   if (p.link !== null && p.link !== undefined) {
     const from = p.radio?.lostBelow, ok = from === undefined ? '' : from === null ? ` · ok >${LINK_FLOOR_MAX} m` : ` · ok ≥${Math.round(from)} m`;
-    rows.push(['Radio', `${linkPct(p.link)}%${ok}`, LINK_COL[p.lst]]);
+    rows.push(['Radio', `${linkPct(p.link)}%${p.lst ? ' ' + LINK_TXT[p.lst] : ''}${ok}`]);
   } else rows.push(['Radio', LOS ? 'unknown (missing terrain)' : (losMsg || 'not calculated yet').replace(/^Line of sight: /, '')]);
   const home = M.homePt, km = map.distance([home.lat, home.lon], [p.lat, p.lon]) / 1000;
   rows.push(['Home', `${km.toFixed(2)} km`]);
@@ -3787,7 +3810,6 @@ function applyTheme() {
   document.body.classList.toggle('light', LIGHT);
   $('themebtn').textContent = LIGHT ? '☾' : '☀';
   $('themebtn').title = LIGHT ? 'Dark theme' : 'Light theme';
-  PLAN_COL = TH().plan;
   graphVer++; draw(); osd(); live();
 }
 $('themebtn').onclick = () => {

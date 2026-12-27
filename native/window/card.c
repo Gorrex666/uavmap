@@ -186,7 +186,7 @@ void card_draw(void) {
   double w = !open ? 58 : wide ? 412 : 250, h = !open ? 26 : wide ? 67 + 4 + 392 + 2 : 67;
   board_start(&CARD, w, h, &d);
   pround(&d, 0, 0, w, h, 6, T.card, .96, T.card_line, 1);
-  u32 name = S.have_target ? (LIGHT ? 0xe65100 : 0xff9800) : T.plan;
+  u32 name = S.have_target ? (LIGHT ? 0xe65100 : 0xff9800) : LIGHT ? 0x00897b : TEAL;
   if (!open) {
     ptext(&d, MONOB, 16, 9, 19, name, LEFT, "→");
     board_zone(&CARD, 0, 0, w, h, A_FOLD_CARD, 0, "Show the distance to the next waypoint");

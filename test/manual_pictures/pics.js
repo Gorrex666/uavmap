@@ -25,7 +25,7 @@ const badge = `window.badge = (n, el, dx, dy, c) => { const r = el.getBoundingCl
   await big.evaluate(() => { for (const id of ['sec-report', 'sec-home', 'sec-check']) document.getElementById(id).open = false; document.querySelector('aside').scrollTop = 0; });
   await big.waitForTimeout(400);
   await big.evaluate(() => { const q = s => document.querySelector(s);
-    badge(1, q('#file'), -42, -4); badge(2, q('#banner'), -40, 2); badge(3, q('#map'), 560, 260); badge(4, q('#chart'), 46, 170); badge(5, q('#nextwp'), 262, 22); badge(6, q('#tpanel'), -330, 24);
+    badge(1, q('#file'), -42, -4); badge(2, q('#banner'), -40, 2); badge(3, q('#map'), 560, 260); badge(4, q('#chart'), 89, 78); badge(5, q('#nextwp'), 262, 22); badge(6, q('#tpanel'), -330, 24);
     badge(7, q('#telbox > summary'), -40, -4); badge(8, q('#savemission'), -40, 0); });
   console.log('telemetry box at', await big.evaluate(() => Math.round(document.querySelector('#telbox').getBoundingClientRect().top)));
   await big.screenshot({ path: OUT + '/screen.png' }); fly.kill();

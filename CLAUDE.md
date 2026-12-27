@@ -353,7 +353,11 @@ All Python files except `app.py` (which starts the program and puts `lib/` on th
   time, then redraws once. `routeLine()`: the route on the map with few points. test/test_check_file.js.
   Route line (0.588, the user's choice of four sketches): `SignalLine` draws itself on Leaflet's canvas; `signalMarks()`: whole = full
   signal, dashes with growing gaps = weak, dots = lost, all in screen pixels, each mark the worst of what it covers; the colour is only
-  ever the buildings'. Legs flown twice are one line (`signalLegs()`), or their dashes would fill each other's gaps. Dashes mean the
+  ever the buildings'. The same signs wherever the route is drawn (0.608, the user's choice of four sketches): `drawSignal()` for the map
+  (`SignalLine`), the graph (`drawPlan()`, legs not merged) and its legend, `.ostrip .weak` / `.lost` in "Worst for radio"; in C `legs_draw()`,
+  `signal_graph()`, `signal_sample()`. Orange and red = buildings only, never the radio (no colour for a link anywhere on the route); purple = a radio
+  obstacle and its shadow (under the route line). `peakShift()` / `peak_shift()`: an obstacle's number goes beside an orange or red part, never on it;
+  on the graph it is under the flight line. Legs flown twice are one line (`signalLegs()`), or their dashes would fill each other's gaps. Dashes mean the
   radio: draw nothing else on the route dashed (`UNCHECKED` = thin). test/test_signal_line.js.
   Waypoint popup `wpPopup()`: ‹ › (`jump()`) wait for the edits typed in it, then open the next one; the map slides so the
   popup stays at the same place on the screen.

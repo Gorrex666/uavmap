@@ -497,7 +497,7 @@ act A_CALC 0\ntold {told[4]}\nact A_SECTION 0\nact A_SECTION 0\nwait 1\nact A_SA
 class ProgramTest(WithApp):
     @unittest.skipUnless(shutil.which("node"), "needs node")
     def test_numbers_are_the_pages(self):
-        joined = 0   # obstacles of several buildings
+        joined = beside = 0   # obstacles of several buildings, numbers beside a part that would hit one
         low = "".join(f'<missionitem no="{k}" action="WAYPOINT" lat="{lat}" lon="{lon}" alt="25" parameter1="0" parameter2="0" parameter3="0" flag="{165 if k == 3 else 0}"/>'
                       for k, (lat, lon) in enumerate(((-34.5690, -58.4180), (-34.5640, -58.4030), (-34.5735, -58.4030)), 1))
         for name in ("demo/demo_flight.mission", "test/close_waypoints.mission", "low"):   # low: behind one tower after the other
@@ -516,6 +516,7 @@ class ProgramTest(WithApp):
                     page, here = json.loads(page.stdout), json.loads(here.stdout)
                     self.assertGreater(len(page["clr"]), 100)
                     joined += len(page["tower_lat"]) - len(page["peak_len"])
+                    beside += sum(map(any, zip(page["shift_x"], page["shift_y"])))
                     for key, want in page.items():
                         got, near = here[key], 0.01 if key == "bars" else 1e-5   # bars: 4 byte numbers, only drawn
                         a, b = (want, got) if isinstance(want, list) else ([want], [got])
@@ -524,6 +525,7 @@ class ProgramTest(WithApp):
                             if x != y:
                                 self.assertTrue(isinstance(x, (int, float)) and isinstance(y, (int, float)) and abs(x - y) <= near, f"{key}[{i}]: page {x}, window {y}")
         self.assertGreater(joined, 0)
+        self.assertGreater(beside, 0)
 
     def test_a_flight(self):
         env = self.screen()

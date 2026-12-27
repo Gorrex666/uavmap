@@ -78,3 +78,31 @@ test("there and back on the same line: one line, with the worse signal of both",
     assert.ok(at(900).e > at(900).s1); assert.equal(at(985).st, 2);
     assert.equal(signalMarks(legs[1], along(legs[1], 1000)).length, 1);
 });
+
+test("the graph has every leg by itself, with the same signs as the map", () => {
+    set(route([0, 1, 0], (leg, t) => ({ link: leg === 1 && t > .5 ? -2 : 30, st: leg === 0 && t > .8 ? 2 : 0 })));
+    const legs = signalLegs(false), signs = leg => signalMarks(leg, along(leg, 1000));
+    assert.equal(legs.length, 2);
+    assert.ok(signs(legs[0]).every(m => !m.dot && m.e === m.s1)); assert.equal(signs(legs[0]).at(-1).st, 2);
+    assert.ok(signs(legs[1]).some(m => m.dot)); assert.ok(signs(legs[1]).every(m => m.st === 0));
+    for (const leg of legs) assert.equal(leg.of.length, leg.line.length);
+    assert.deepEqual([legs[0].of[0], legs[0].of.at(-1), legs[1].of[0], legs[1].of.at(-1)], [0, 50, 50, 100]);   // from the waypoint on
+});
+
+test("an obstacle's number never covers a part that is too close to a building or would hit one", () => {
+    const box = vm.createContext({ Math });
+    vm.runInContext("let M, peaks; " + part("const PEAK_CLEAR = 13;", "map.on('zoomend', () => { if (M?.clear)").replace(/const peakIcon = .*\n/, "")
+        + "\nthis.shift = (m, p, g, z) => { M = m; peaks = p; return peakShift(g, z); };", box);
+    const metre = 1 / 111320, g = { lat: 0, lon: 0 }, px = z => 156543.034 / 2 ** z;
+    const M = st => ({ clear: {}, pts: Array.from({ length: 401 }, (_, k) => ({ lat: 4 * metre, lon: (k - 200) * 2 * metre, st })) });
+    const shift = (st, z, others = []) => Array.from(box.shift(M(st), [{ parts: [g, ...others] }], g, z));
+    assert.deepEqual(shift(0, 14), [0, 0]);            // nothing wrong there: on its building
+    assert.deepEqual(shift(2, 20), [0, 0]);            // far enough from the line at this zoom
+    for (const st of [1, 2]) for (const z of [13, 14, 15.5, 17]) {
+        const [x, y] = shift(st, z), line = -4 / px(z);
+        assert.ok(Math.abs(y - line) >= 12.4, `${z}: ${x}, ${y}`); assert.ok(Math.hypot(x, y) < 27);
+    }
+    const [x, y] = shift(2, 14), other = { lat: -y * px(14) * metre, lon: x * px(14) * metre };
+    const [x2, y2] = shift(2, 14, [other]);            // nor on another number, where there is room
+    assert.ok(Math.hypot(x2 - x, y2 - y) >= 19);
+});
