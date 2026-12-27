@@ -23,7 +23,7 @@ The 32-bit version can use at most 2 GB of memory on 32-bit Windows (4 GB on 64-
   - 10 and 5 MS/s cannot have sound: the transmitter sends it too far beside the picture.
   - The line at the top of that window says "Sound: 6.5 MHz" when it hears the transmitter, or why there is no sound.
   - New, and tried only with made-up signals so far: tell us how it sounds with yours.
-- Linux: run `sh packaging/linux/1install.sh` (or `sh packaging/linux/2video_setup.sh update`) to build the video receiver again.
+- Linux: run `sh packaging/linux/1install.sh` (or `sh packaging/linux/2video_setup.sh update`) to build the video receiver again. It now also builds on Mint 21 and Ubuntu 22.04.
 - **Manual:** how to get sharp building outlines where there is no city data, step by step.
 
 ### New in 0.606

@@ -851,6 +851,23 @@ index 0000000..1c1bbcb
 +};
 +
 +}  // namespace kp
+diff --git a/native/dsp/vec.h b/native/dsp/vec.h
+index ad81c94..04a2c6c 100644
+--- a/native/dsp/vec.h
++++ b/native/dsp/vec.h
+@@ -13,6 +13,12 @@ inline f4 load4(const float *p) {
+   __builtin_memcpy(&v, p, sizeof v);
+   return v;
+ }
++// uavmap: GCC 11 (Ubuntu 22.04, Mint 21) has Clang's __builtin_shufflevector under its own name only; the numbers mean
++// the same for two vectors of four
++#if defined(__GNUC__) && !defined(__clang__) && __GNUC__ < 12
++typedef int kp_lanes4 __attribute__((vector_size(16)));
++#define __builtin_shufflevector(a, b, ...) __builtin_shuffle(a, b, ::kp::kp_lanes4{__VA_ARGS__})
++#endif
+ inline float sum4(f4 v) { return (v[0] + v[1]) + (v[2] + v[3]); }
+ inline void store4(float *p, f4 v) { __builtin_memcpy(p, &v, sizeof v); }
+ // fpvDROID's names, for its code taken as it is (dc_restore.cpp)
 diff --git a/native/dsp/video.cpp b/native/dsp/video.cpp
 index e367366..b6c08ad 100644
 --- a/native/dsp/video.cpp
