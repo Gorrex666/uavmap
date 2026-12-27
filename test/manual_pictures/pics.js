@@ -16,7 +16,7 @@ const badge = `window.badge = (n, el, dx, dy, c) => { const r = el.getBoundingCl
 (async () => {
   const b = await chromium.launch(), big = await b.newPage({ viewport: { width: 1440, height: 880 } });
   const prep = async p => { await p.addInitScript(() => localStorage.setItem('uavmap-bg', 'black')); await p.goto(URL); await p.addStyleTag({ content: '#fake{display:none!important}' }); await p.waitForTimeout(1200); await p.setInputFiles('#file', MISSION); await p.waitForTimeout(2500); await p.evaluate(badge); };
-  await prep(big); await big.evaluate(() => map.setView([-34.6143, -58.4545], 15, { animate: false }));
+  await prep(big); await big.evaluate(() => map.setView([34.9857, -39.9645], 15, { animate: false }));
   const fly = spawn(PY, [path.join(REPO, 'test', 'fake_flight.py'), '--mission', MISSION, '--port', '14561', '--arm-away', '0', '--fast', '4', '--ground', '20', '--cruise', '60', '--max', '60'], { stdio: 'ignore' });
   await big.waitForTimeout(43000);
   for (let i = 0; i < 60; i++) { const t = await big.evaluate(() => document.querySelector('#nextwp .wp')?.textContent || ''); if (/WP3/.test(t)) break; await big.waitForTimeout(500); }
