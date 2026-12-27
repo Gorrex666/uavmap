@@ -7,6 +7,7 @@ import shutil
 import struct
 import sys
 import tempfile
+import threading
 import time
 import types
 import unittest
@@ -27,6 +28,20 @@ def values(**more):
     s = {k: v["video", k] for (sec, k) in los_settings.RANGES if sec == "video"}
     s.update(more)
     return s
+
+
+def folder(test):
+    """A folder for one test, removed when the threads that read kp_live are done: they have its log open a moment
+    longer than kp_live runs, and Windows removes no open file (a release build stopped at it)."""
+    tmp = tempfile.TemporaryDirectory()
+
+    def remove():
+        for t in threading.enumerate():
+            if t.name.startswith("kp_live"):
+                t.join(10)
+        tmp.cleanup()
+    test.addCleanup(remove)
+    return tmp.name
 
 
 class VideoSettingsTest(unittest.TestCase):
@@ -215,14 +230,13 @@ class VideoSettingsSaveTest(unittest.TestCase):
 
 class VideoStreamTest(unittest.TestCase):
     def test_stop_kills_a_kp_live_that_does_not_end(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        prog = Path(tmp.name) / "stubborn.py"   # ignores the polite stop, as a kp_live busy with the card may
+        tmp = folder(self)
+        prog = Path(tmp) / "stubborn.py"   # ignores the polite stop, as a kp_live busy with the card may
         prog.write_text("import signal, sys, time\nsignal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
                         "sys.stdout.write('x'); sys.stdout.flush()\nwhile True: time.sleep(0.1)\n")
-        s = values(program=str(prog), kepyur_folder=tmp.name, picture_size="64x48", switch_usb3=False)
+        s = values(program=str(prog), kepyur_folder=tmp, picture_size="64x48", switch_usb3=False)
         with patch.object(video_feed, "settings", lambda: s), \
-                patch.object(video_feed, "LOG", Path(tmp.name) / "kp_live.log"):
+                patch.object(video_feed, "LOG", Path(tmp) / "kp_live.log"):
             v = video_feed.Video()
             v.start()
             time.sleep(0.8)
@@ -234,13 +248,12 @@ class VideoStreamTest(unittest.TestCase):
             self.assertLess(time.monotonic() - t, 5)
 
     def run_fake(self, **more):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        s = values(program=str(FAKE), kepyur_folder=tmp.name, picture_size="64x48", switch_usb3=False)
+        tmp = folder(self)
+        s = values(program=str(FAKE), kepyur_folder=tmp, picture_size="64x48", switch_usb3=False)
         s.update(page_size="full")
         s.update(more)
         for p in (patch.object(video_feed, "settings", lambda: s),
-                  patch.object(video_feed, "LOG", Path(tmp.name) / "kp_live.log")):
+                  patch.object(video_feed, "LOG", Path(tmp) / "kp_live.log")):
             p.start()
             self.addCleanup(p.stop)
         v = video_feed.Video()
@@ -370,10 +383,9 @@ class VideoSignalTest(unittest.TestCase):
             video_feed.parse_status(b'{"open":true,"wat')
 
     def test_the_stream_carries_the_signal_also_without_pictures(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        s = values(program=str(FAKE), kepyur_folder=tmp.name, picture_size="64x48", switch_usb3=False)
-        log = Path(tmp.name) / "kp_live.log"
+        tmp = folder(self)
+        s = values(program=str(FAKE), kepyur_folder=tmp, picture_size="64x48", switch_usb3=False)
+        log = Path(tmp) / "kp_live.log"
         for p in (patch.object(video_feed, "settings", lambda: s), patch.object(video_feed, "LOG", log)):
             p.start()
             self.addCleanup(p.stop)
@@ -384,7 +396,6 @@ class VideoSignalTest(unittest.TestCase):
             out = io.BytesIO()
             handler = type("H", (), {"wfile": out, "send_response": lambda *a: None, "send_header": lambda *a: None,
                                      "end_headers": lambda *a: None})()
-            import threading
             t = threading.Thread(target=video_feed.serve, args=(handler,), daemon=True)
             t.start()
             # the fake says its status once a second; a slow start (Windows CI) must not fail it: wait for two
@@ -417,9 +428,8 @@ class VideoSignalTest(unittest.TestCase):
 class VideoMessagesTest(unittest.TestCase):
     """The terminal: one short line per failure, the same one again only in the log; the page gets no long text."""
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.dir = Path(tmp.name)
+        tmp = folder(self)
+        self.dir = Path(tmp)
         self.out, self.log = io.StringIO(), []
         for p in (patch.object(video_feed, "LOG", self.dir / "kp_live.log"), patch.object(video_feed, "leftovers", lambda log: None),
                   patch.object(video_feed.session_log, "error", self.log.append), patch("sys.stdout", self.out)):
