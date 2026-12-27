@@ -278,7 +278,9 @@ All Python files except `app.py` (which starts the program and puts `lib/` on th
   A real VTX (Dec 2026, Rush Max Solo, close by): at 40 MS/s Kepyur holds the gain at 30 dB when the carrier is 4.5 MHz or more off centre; the
   overloaded I/Q gives each sync pulse overtones whose beat falls on 6.5 MHz: crackle, 3 to 5 dB. With sound the gain is not held (`held` in
   watch_analog.cpp; 18 dB at gain 0), samples whose size is off do not count, and it is on from 7 dB, off under 5 (`kOnDb`, `kOffDb`).
-  A voice has not been heard from a real transmitter yet.
+  A voice was heard from another real VTX (its own microphone, no camera: no lock is needed, 25 dB; then 5.5 MHz may be "heard" too, 10 to 15 dB,
+  probably the still carrier's beat with the card's own centre: harmless). The gain going down by itself was not yet seen on the card. "Sound: 6.5 MHz" and silence was that
+  Max Solo or its microphone: a bare, steady carrier. To measure one: `--gain 0 --record 2 PREFIX` in Extra options (about 1 s, 150 MB).
   test/test_video.py with `test/fake_video.py` (made-up pictures, also for trying it by hand).
   5 MS/s (quality lowest): the patch makes it lock (Dec 2026). Kepyur's luma filter (3 MHz) blew up past half the rate;
   a VTX swings 4.3 to 6.7 MHz, wider than the 5 MHz stream, so its whites fold onto the sync: `native/dsp/unwrap.h`

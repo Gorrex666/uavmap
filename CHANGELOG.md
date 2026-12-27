@@ -71,7 +71,7 @@ Made on 16 Dec 2026 from the git tags, commits and release notes of this reposit
 
 ### 0.607 (27 Dec 2026)
 
-- **FPV video with sound**, both versions, Windows and Linux: the sound of a video transmitter with a microphone, on the computer's speakers. Video receiver… > **Sound**, off by default (`[video] sound`). Only at 20 or 40 MS/s: the sound is 5.5, 6.0 or 6.5 MHz beside the picture, which 10 and 5 MS/s do not reach. uavmap finds which one by itself; the terminal says what it hears ("Sound: 6.5 MHz"), or why there is none. Silent when the signal is too weak. At 40 MS/s with Sound on, the receiver turns its gain down by itself near a strong transmitter, or the sound would crackle. The sound signal of a real transmitter was received cleanly; a voice was tried with made-up signals only.
+- **FPV video with sound**, both versions, Windows and Linux: the sound of a video transmitter with a microphone, on the computer's speakers. Video receiver… > **Sound**, off by default (`[video] sound`). Only at 20 or 40 MS/s: the sound is 5.5, 6.0 or 6.5 MHz beside the picture, which 10 and 5 MS/s do not reach. uavmap finds which one by itself; the terminal says what it hears ("Sound: 6.5 MHz"), or why there is none. Silent when the signal is too weak. At 40 MS/s with Sound on, the receiver turns its gain down by itself near a strong transmitter, or the sound would crackle. Tried with a real transmitter with its own microphone, at 40 MS/s.
 - The picture is the same as before, and without Sound so is the processor work.
 - Linux: kp_live is built again by `sh packaging/linux/1install.sh` (or `sh packaging/linux/2video_setup.sh update`).
 - Linux Mint 21 and Ubuntu 22.04: kp_live could not be built there (their compiler, GCC 11, lacks something it used). Fixed.

@@ -23,7 +23,7 @@ The 32-bit version can use at most 2 GB of memory on 32-bit Windows (4 GB on 64-
   - 10 and 5 MS/s cannot have sound: the transmitter sends it too far beside the picture.
   - The terminal says "Sound: 6.5 MHz" when it hears the transmitter, or why there is no sound.
   - "Sound: 6.5 MHz" and still silent? Check the microphone's wires at the transmitter.
-  - New: the sound signal of a real transmitter is received cleanly, a voice was tried with made-up signals only. Tell us how it sounds with yours.
+  - Tried with a real transmitter with its own microphone, at 40 MS/s.
 - Linux: run `sh packaging/linux/1install.sh` (or `sh packaging/linux/2video_setup.sh update`) to build the video receiver again. It now also builds on Mint 21 and Ubuntu 22.04.
 - **Manual:** how to get sharp building outlines where there is no city data, step by step.
 
