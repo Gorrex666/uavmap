@@ -554,6 +554,10 @@ Sound (Video receiver… > Sound, off by default)
     picture without it), or what is wrong with the speakers; again when it changes. The
     standalone version from its icon has no terminal: the same lines are in logs/uavmap.log.
   - With a weak signal the sound goes silent, instead of loud noise.
+  - At 40 MS/s with Sound on, the receiver turns its gain down by itself when the VTX is close
+    and strong: too much of it makes the sound crackle. --gain 30 in Extra options holds it.
+  - "Sound: 6.5 MHz" and still silent: the VTX sends its sound carrier with nothing on it.
+    Check the microphone: its 5 V, its ground, its wire to the VTX's audio input.
   - It takes about a fifth more processor work than the video at 20 MS/s alone.
 
 When it does not work

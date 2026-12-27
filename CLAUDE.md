@@ -274,7 +274,13 @@ All Python files except `app.py` (which starts the program and puts `lib/` on th
   (6.5, 6.0, 5.5 MHz above the picture, found by its constant envelope) out of the discriminator's output, so only at 20 and 40 MS/s
   (`SOUND_RATES`); `FrontEnd::demod(wide)` gives it the output without the channel filter, which cuts it off. What it hears is said in the
   terminal only, not in the settings (the user's choice): `sound_note()`, `SoundLine` (when it stays so: 2 s, 10 s for "none"). `KP_SOUND=FILE` writes s16 at 50 kS/s instead; to try it: `fake_vtx.py --sound 6.5 --models raw40`, then kp_replay `--sound FILE`
-  or kp_sim (`KP_SIM_FILE`, `KP_SIM_CENTRE`). The Windows one ran under Wine. Not yet tried with a real transmitter.
+  or kp_sim (`KP_SIM_FILE`, `KP_SIM_CENTRE`). The Windows one ran under Wine.
+  A real VTX (Dec 2026, Rush Max Solo, close by): at 40 MS/s Kepyur holds the gain at 30 dB when the carrier is 4.5 MHz or more off centre; the
+  overloaded I/Q gives each sync pulse overtones whose beat falls on 6.5 MHz: crackle, 3 to 5 dB. With sound the gain is not held (`held` in
+  watch_analog.cpp; 18 dB at gain 0), samples whose size is off do not count, and it is on from 7 dB, off under 5 (`kOnDb`, `kOffDb`).
+  A voice was heard from another real VTX (its own microphone, no camera: no lock is needed, 25 dB; then 5.5 MHz may be "heard" too, 10 to 15 dB,
+  probably the still carrier's beat with the card's own centre: harmless). The gain going down by itself was not yet seen on the card. "Sound: 6.5 MHz" and silence was that
+  Max Solo or its microphone: a bare, steady carrier. To measure one: `--gain 0 --record 2 PREFIX` in Extra options (about 1 s, 150 MB).
   test/test_video.py with `test/fake_video.py` (made-up pictures, also for trying it by hand).
   5 MS/s (quality lowest): the patch makes it lock (Dec 2026). Kepyur's luma filter (3 MHz) blew up past half the rate;
   a VTX swings 4.3 to 6.7 MHz, wider than the 5 MHz stream, so its whites fold onto the sync: `native/dsp/unwrap.h`
