@@ -1,4 +1,4 @@
-// The manual's pictures: manuals/img/screen.png, panel-1.png, panel-2.png. How (folder names are examples):
+// The manual's pictures: manuals/img/screen.png, panel-1.png, panel-2.png, waypoint.png. How (folder names are examples):
 //   1. made-up city and mission: see make_city.py (city.geojson imported into the data folder /tmp/pics/data)
 //   2. in that data folder's config.ini: [telemetry] udp_port = 14561, [adsb] enabled = no
 //   3. the app, in its own data folder, radio over WiFi, no Earth Engine:
@@ -37,5 +37,11 @@ const badge = `window.badge = (n, el, dx, dy, c) => { const r = el.getBoundingCl
     o(1, '#file'); o(2, '#banner', 3); badge(3, q('#sethome').parentNode, -22, 0, 'o'); badge(4, q('#home').closest('.row'), -22, -1, 'o'); o(5, '#mode'); badge(6, q('#clr').closest('.row'), -22, -1, 'o'); o(7, '#src'); o(8, '#radio'); o(9, '#presetSel');
     o(10, '#telsrc'); o(11, '#homerule'); badge(12, q('#vidbtn').parentNode, -22, 0, 'o'); o(13, '#maplayers'); badge(14, q('#bldimp').parentNode, -22, 0, 'o'); badge(15, q('#areamission').parentNode, -22, 0, 'o'); o(16, '#cfgtext', 4); o(17, '#savemission', 3); badge(18, q('#hide'), -62, 2, 'o'); });
   await p.screenshot({ path: OUT + '/panel-1.png', clip: { x: 0, y: 0, width: 320, height: cut } }); await p.screenshot({ path: OUT + '/panel-2.png', clip: { x: 0, y: cut, width: 320, height: H - cut } });
+  const w = await b.newPage({ viewport: { width: 1440, height: 880 }, deviceScaleFactor: 2 }); await prep(w);   // the waypoint box, on waypoint 2
+  await w.evaluate(() => { for (const id of ['nextwp', 'osd', 'tpanel']) document.getElementById(id).style.visibility = 'hidden'; map.setView([M.wps[1].lat, M.wps[1].lon], 16, { animate: false }); }); await w.waitForTimeout(1500);
+  const m = await w.evaluate(() => { const r = map.getContainer().getBoundingClientRect(), q = map.latLngToContainerPoint([M.wps[1].lat, M.wps[1].lon]); return [r.left + q.x, r.top + q.y]; });
+  await w.mouse.click(...m); await w.waitForSelector('.leaflet-popup-content-wrapper'); await w.mouse.move(m[0], m[1] + 150); await w.waitForTimeout(900);
+  const c = await w.evaluate(() => { const r = document.querySelector('.leaflet-popup-content-wrapper').getBoundingClientRect(); return { x: r.left - 30, y: r.top - 14, width: 305, height: 146 }; });
+  await w.screenshot({ path: OUT + '/waypoint.png', clip: c });
   console.log('cut', cut, 'of', H); await b.close();
 })();

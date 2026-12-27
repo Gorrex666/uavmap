@@ -1,6 +1,6 @@
 # uavmap version history
 
-Every version, newest first, and what it changed. Current version: **0.608** (27 Dec 2026).
+Every version, newest first, and what it changed. Current version: **0.609** (27 Dec 2026).
 
 Made on 16 Dec 2026 from the git tags, commits and release notes of this repository, and the author's development notes. Dates are Buenos Aires time. "PR" is the pull request on GitHub. For a new version: add a line to the table and a section above the last one.
 
@@ -8,7 +8,8 @@ Made on 16 Dec 2026 from the git tags, commits and release notes of this reposit
 
 | Version | Date | Main change |
 |---|---|---|
-| **0.608** | 27 Dec | **The same signs on the map, the graph and "Worst for radio"**: dashes and dots = radio, orange and red = buildings |
+| **0.609** | 27 Dec | **Signal lost is a row of very fine dots**: nothing like the dashes of a weak signal |
+| 0.608 | 27 Dec | **The same signs on the map, the graph and "Worst for radio"**: dashes and dots = radio, orange and red = buildings |
 | 0.607 | 27 Dec | **FPV video with sound** (Video receiver… > Sound, off by default) |
 | 0.606 | 25 Dec | Aircraft: adsb.fi no longer refuses uavmap again and again |
 | 0.605 | 24 Dec, 25 Dec | **"Worst for radio": one entry for buildings in a row**. The standalone version has video in the flight panel again after its video window is closed. A trashcan deletes a waypoint |
@@ -69,6 +70,16 @@ Made on 16 Dec 2026 from the git tags, commits and release notes of this reposit
 ---
 
 ## December 14 to 27: speed, fixes, mission making
+
+### 0.609 (27 Dec 2026)
+
+The user's choice of sketches. Both versions. The check results are the same.
+
+- **Signal lost = very fine dots, close together** (one every 4.5 pixels, before every 13). Weak = longer dashes (14 pixels, before 9). Before, the dots of a lost part and the dashes of a very weak one looked much the same. On the map, on the graph and in "Worst for radio".
+- The gaps between dashes still grow as the signal gets weaker, but less (6 to 12 pixels, before 4 to 18).
+- Where a lost part is also too close to a building or would hit one, its orange or red dots are thicker, without the thin line through them.
+- The dots end exactly where the signal comes back.
+- The grey lines "weak below" and "lost below" of the graph have the same dashes and dots.
 
 ### 0.608 (27 Dec 2026)
 

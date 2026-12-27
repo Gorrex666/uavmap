@@ -352,7 +352,8 @@ All Python files except `app.py` (which starts the program and puts `lib/` on th
   same numbers and floors (test/test_link_takeover.js); `beginDocument()` drops it. `askShapes()` asks all marks, `SHAPE_MARKS` at a
   time, then redraws once. `routeLine()`: the route on the map with few points. test/test_check_file.js.
   Route line (0.588, the user's choice of four sketches): `SignalLine` draws itself on Leaflet's canvas; `signalMarks()`: whole = full
-  signal, dashes with growing gaps = weak, dots = lost, all in screen pixels, each mark the worst of what it covers; the colour is only
+  signal, dashes with growing gaps = weak, very fine dots = lost (0.609, the user's choice: nothing like the dashes; one mark = a whole lost part, `dot` = how many; orange and
+  red ones thicker, `DOT_R`), all in screen pixels, each mark the worst of what it covers; the colour is only
   ever the buildings'. The same signs wherever the route is drawn (0.608, the user's choice of four sketches): `drawSignal()` for the map
   (`SignalLine`), the graph (`drawPlan()`, legs not merged) and its legend, `.ostrip .weak` / `.lost` in "Worst for radio"; in C `legs_draw()`,
   `signal_graph()`, `signal_sample()`. Orange and red = buildings only, never the radio (no colour for a link anywhere on the route); purple = a radio

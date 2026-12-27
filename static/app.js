@@ -349,12 +349,14 @@ function routeLine(i, k) {
 // radio". The kind of line is the radio, its colour is the buildings (orange too close, red would hit), purple is a
 // radio obstacle and its shadow. Nothing else may use them.
 // Whole line = full signal. Weak: dashes, the gaps between them grow from GAP_MIN to GAP_MAX as the signal gets
-// weaker. Lost: dots. The colour stays the one of the buildings (white, orange, red); orange and red go on as a
-// thin line between the dashes, so that warning is never broken. No line of sight yet: whole, as without radio.
+// weaker. Lost: very fine dots, close together (0.609, the user's choice of sketches: nothing like the dashes). The
+// colour stays the one of the buildings (white, orange, red); orange and red go on as a thin line between the dashes,
+// and their dots are thicker, so that warning is never broken. No line of sight yet: whole, as without radio.
 // All lengths in pixels of the screen, at every zoom. One mark covers many samples when zoomed out: it shows the
 // worst of them. Legs flown twice (there and back, a JUMP) are one line, with the worse signal of the two: the
 // dashes of one would fill the gaps of the other.
-const DASH = 9, GAP_MIN = 4, GAP_MAX = 18, DOT_EVERY = 13;
+const DASH = 14, GAP_MIN = 6, GAP_MAX = 12, DOT_EVERY = 4.5;
+const DOT_R = [1.1, 1.8, 1.8];   // how thick the dots are: white, orange, red
 const UNCHECKED = { color: '#fff', weight: 1, opacity: .9, interactive: false };   // a route not checked yet
 const LOST = 2;
 function weakness(p) {   // 0 full signal ... 1 nearly lost (also: not known, missing terrain), LOST
@@ -384,8 +386,8 @@ function signalLegs(merge = true) {   // per leg of the route: its line on the m
   }
   return legs;
 }
-// The marks of one leg. len: where each point of its line is, in pixels along it. -> [{s0, s1: the dash (or the dot
-// in the middle of it), e: up to the next mark, st, dot}]
+// The marks of one leg. len: where each point of its line is, in pixels along it. -> [{s0, s1: the dash (or the row
+// of dots), e: up to the next mark, st, dot: how many dots, 0 = a dash}]
 function signalMarks({ at, weak, st }, len) {
   const n = weak.length, end = len[len.length - 1], to = new Float64Array(n), out = [];   // to: where sample j ends
   for (let j = 0, v = 1; j < n; j++) {   // halfway to the next one
@@ -398,30 +400,32 @@ function signalMarks({ at, weak, st }, len) {
       let k = j;
       while (k + 1 < n && weak[k + 1] === 0 && st[k + 1] === st[j]) k++;
       if (to[k] - s < 3 && k + 1 < n && weak[k + 1] > 0) { left = Math.max(left, st[j]); j = k + 1; continue; }
-      if (to[k] > s) out.push({ s0: s, s1: to[k], e: to[k], st: st[j], dot: false });
+      if (to[k] > s) out.push({ s0: s, s1: to[k], e: to[k], st: st[j], dot: 0 });
       s = Math.max(s, to[k]); j = k + 1;
       continue;
     }
     let k = j, worst = weak[j], colour = Math.max(st[j], left), e = s + DOT_EVERY;
     const take = () => { worst = Math.max(worst, weak[k]); colour = Math.max(colour, st[k]); };
     while (k + 1 < n && to[k] < e) { k++; take(); }
-    const dot = worst === LOST;
-    if (!dot) {
+    const lost = worst === LOST;
+    if (lost) {   // all of a lost part is one row of dots
+      if (weak[k] === LOST && st[k] === colour) { while (k + 1 < n && weak[k + 1] === LOST && st[k + 1] === colour) k++; e = Math.max(e, to[k]); }
+    } else {
       e = s + DASH + GAP_MIN + (GAP_MAX - GAP_MIN) * worst;
-      while (k + 1 < n && to[k] < e) {   // the rest of the gap; a lost part in it starts with its dot
+      while (k + 1 < n && to[k] < e) {   // the rest of the gap; a lost part in it starts with its dots
         if (weak[k + 1] === LOST) { e = to[k]; break; }
         k++; take();
       }
     }
     e = Math.min(e, end);
-    out.push({ s0: s, s1: dot ? e : Math.min(s + DASH, e), e, st: colour, dot });
+    out.push({ s0: s, s1: lost ? e : Math.min(s + DASH, e), e, st: colour, dot: lost ? Math.max(1, Math.round((e - s) / DOT_EVERY)) : 0 });
     s = e; left = 0;
     while (j < n && to[j] <= s) j++;
     if (s >= end) break;
   }
   return out;
 }
-const WARN_W = 1.8;   // the thin line that goes on between the dashes and dots of a warning
+const WARN_W = 1.8;   // the thin line that goes on between the dashes of a warning
 function signalDrawn(leg, ring) {   // ring: its line in pixels
   const len = [0];
   for (let k = 1; k < ring.length; k++) len.push(len[k - 1] + Math.hypot(ring[k].x - ring[k - 1].x, ring[k].y - ring[k - 1].y));
@@ -440,11 +444,15 @@ function drawSignal(g, drawn, colours, weight, inView = () => true) {
         if (m.st !== st) continue;
         go(m.s0);
         if (m.e - m.s0 < 50 && !inView(at(m.s0))) continue;
-        if (st) line(thin, m.s0, m.e);
-        if (!m.dot) { line(thick, m.s0, m.s1); continue; }
-        go((m.s0 + m.s1) / 2);
-        const [x, y] = at((m.s0 + m.s1) / 2);
-        dots.moveTo(x + 2, y); dots.arc(x, y, 2, 0, 7);
+        if (!m.dot) { if (st) line(thin, m.s0, m.e); line(thick, m.s0, m.s1); continue; }
+        const keep = v, step = (m.s1 - m.s0) / m.dot, r = DOT_R[st];
+        for (let k = 0; k < m.dot; k++) {
+          const s = m.s0 + (k + .5) * step;
+          go(s);
+          const [x, y] = at(s);
+          if (inView([x, y])) { dots.moveTo(x + r, y); dots.arc(x, y, r, 0, 7); }
+        }
+        v = keep;
       }
     }
     g.strokeStyle = g.fillStyle = colours[st];
@@ -1708,7 +1716,7 @@ function copyLayer(g, layer, r) { g.setTransform(1, 0, 0, 1, 0, 0); g.drawImage(
 let GX = 150;   // graph: plot area starts GX px from the left (legend column + heights); set in draw()
 const GR = 10;   // and ends GR px from the right
 const GRAPH_W = 3;   // the flight line
-const WEAK_DASH = [9, 7], LOST_DASH = [2, 6];   // radio lines: the signs of the flight line below them
+const WEAK_DASH = [13, 6], LOST_DASH = [1, 2.5];   // radio lines: the signs of the flight line below them
 const FLOOR_STEP_PX = 14;   // radio lines: one point every this many pixels (the worst ray in it)
 const FLOOR_SMOOTH = 2;    // radio lines: each point is the highest of this many points each side
 const TOP_LABEL_PX = 250;   // radio lines above the graph: at most one "full/lost ↑ m" label per this many pixels
@@ -1735,14 +1743,18 @@ function legendItems(compare) {
   const t = TH(), items = [], ring = [{ x: 0, y: 0 }, { x: 22, y: 0 }];
   // the flight line as the map and the graph draw it
   const flight = (name, weak, st) => items.push([name, g2 => drawSignal(g2, [signalDrawn({ at: [0, 1], weak: [weak, weak], st: [st, st] }, ring)], t.line, GRAPH_W)]);
+  const cut = (name, draw) => items.push([name, g2 => { g2.save(); g2.beginPath(); g2.rect(0, -8, 22, 16); g2.clip(); draw(g2); g2.restore(); }]);   // two dashes: the ends of both
   const floor = (name, dash) => items.push([name, g2 => { g2.strokeStyle = t.floor; g2.lineWidth = 1.2; g2.setLineDash(dash); g2.beginPath(); g2.moveTo(0, 0); g2.lineTo(22, 0); g2.stroke(); g2.setLineDash([]); }]);
   flight(LOS ? 'full signal' : 'plan', 0, 0);
-  if (LOS) { flight('weak signal', 0.1, 0); flight('lost signal', LOST, 0); }
+  if (LOS) {
+    cut('weak signal', g2 => drawSignal(g2, [signalDrawn({ at: [0, 1], weak: [.01, .01], st: [0, 0] }, [{ x: -6, y: 0 }, { x: 28, y: 0 }])], t.line, GRAPH_W));
+    flight('lost signal', LOST, 0);
+  }
   flight('too close', 0, 1); flight('would hit', 0, 2);
   items.push(
     ['building', g2 => { g2.fillStyle = 'rgba(229,57,53,.75)'; g2.fillRect(7, -6, 8, 12); }],
     ['alert level', g2 => { g2.fillStyle = '#fb8c00'; g2.fillRect(0, -1, 22, 2); }]);
-  if (LOS) { floor('weak below', WEAK_DASH); floor('lost below', LOST_DASH); }
+  if (LOS) { floor('weak below', [8, 6]); floor('lost below', LOST_DASH); }
   if (compare) items.push(['Open Bldgs', g2 => { g2.strokeStyle = 'rgba(96,125,139,.9)'; g2.lineWidth = 1; g2.setLineDash([3, 3]); g2.beginPath(); g2.moveTo(0, 0); g2.lineTo(22, 0); g2.stroke(); g2.setLineDash([]); }]);
   if (peaks.length) items.push(['radio obstacle', g2 => { g2.fillStyle = PEAK_COL; g2.strokeStyle = '#000'; g2.lineWidth = 1; g2.beginPath(); g2.moveTo(11, -6); g2.lineTo(17, 5); g2.lineTo(5, 5); g2.closePath(); g2.fill(); g2.stroke(); }]);
   items.push(['UAV', g2 => { [['#000', 4], ['#fff', 2]].forEach(([c, w]) => { g2.strokeStyle = c; g2.lineWidth = w; g2.beginPath(); g2.arc(11, 0, 5, 0, 7); g2.stroke(); }); }]);

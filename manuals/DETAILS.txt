@@ -1,4 +1,4 @@
-UAVMAP: THE DETAILS (version 0.608)
+UAVMAP: THE DETAILS (version 0.609)
 
 You do not need this to use uavmap: MANUAL.md, in this folder, is the manual.
 Look here to know exactly how something works.
@@ -292,15 +292,15 @@ The route line shows the link, with the same signs on the map and on the graph:
   whole line       full signal, or no line of sight yet
   dashes           weak: the wider the gaps, the weaker. Also where the ground height
                    is missing and the link is not known
-  dots             lost
+  fine dots        lost: small dots, close together
   thin white line  not checked yet
 Its colour is never the radio, only the buildings:
   white            at least the margin above everything (black on the graph in the
                    light theme)
   orange           too close: less than the margin, or no building data
   red              would hit a building or the ground
-Between orange or red dashes and dots a thin line goes on, so that no part of a warning
-is missing.
+Between orange or red dashes a thin line goes on, and orange or red dots are thicker, so
+that no part of a warning is missing.
 Zoomed out, each dash or dot shows the worst of the route it stands for. A part flown
 twice shows the worse of the two.
 
@@ -313,7 +313,7 @@ worst first. For example "-32 dB  0.95 km  fly >= 658 m":
   0.95 km       how much of the route is weak or lost because of it
   fly >= 658 m  the height with full signal everywhere behind it
   the strip     the whole route, from start to end: dashes where the signal is weak
-                because of it, dots where it is lost
+                because of it, fine dots where it is lost
 Click one to see its shadow on the map, in purple. Esc hides it.
   - Its number on the map lies on the building, or beside it when it would cover an orange
     or red part of the route.

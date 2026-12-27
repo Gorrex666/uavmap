@@ -19,6 +19,11 @@ The 32-bit version can use at most 2 GB of memory on 32-bit Windows (4 GB on 64-
 
 ### New in VERSION
 
+- **Signal lost is now a row of very fine dots, close together**, and weak signal has longer dashes. Before, they looked much the same. On the map, on the graph and in "Worst for radio".
+- Orange or red dots are thicker: no signal there, and too close to a building or would hit one.
+
+### New in 0.608
+
 - **The same signs everywhere.** The route looks the same on the map, on the graph and in "Worst for radio":
   - **The line is the radio:** whole = full signal, dashes = weak, dots = lost.
   - **The colour is the buildings:** orange = too close, red = would hit.
