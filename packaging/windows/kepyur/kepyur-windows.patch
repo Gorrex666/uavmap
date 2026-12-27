@@ -353,10 +353,10 @@ index 8542d3e..c9561bb 100644
  std::optional<Burst> PictureFilters::burst(const SampleRings &R, double ls) const {
 diff --git a/native/dsp/sound.cpp b/native/dsp/sound.cpp
 new file mode 100644
-index 0000000..96bd3c9
+index 0000000..c5655bc
 --- /dev/null
 +++ b/native/dsp/sound.cpp
-@@ -0,0 +1,130 @@
+@@ -0,0 +1,142 @@
 +// uavmap: the transmitter's sound. See sound.h.
 +#include "sound.h"
 +
@@ -399,7 +399,7 @@ index 0000000..96bd3c9
 +    }
 +    // (every 40th sample at 20 MS/s: a whole number of turns of 5.5, 6.0 and 6.5 MHz, so the filter's output needs no
 +    // turning back)
-+    c.f.assign(kTaps2, 0.f);
++    c.f.assign(kTaps2, 0.f), c.w.assign(kTaps2, 0.f);
 +  }
 +  // the sound to 10 kHz; nothing of the picture's lines (15.6 kHz)
 +  for (double v : low_pass(kTaps2, 12e3 / (kFs / kStep))) _h2.push_back(static_cast<float>(v));
@@ -439,7 +439,7 @@ index 0000000..96bd3c9
 +    for (int p = 0; p < kPlaces; p++) {
 +      Place &c = _p[p];
 +      if (!c.on && p != _probe && c.gain <= 0) {
-+        c.f.push_back(0.f);
++        c.f.push_back(0.f), c.w.push_back(0.f);
 +        continue;
 +      }
 +      f4 a0{}, a1{}, b0{}, b1{};
@@ -454,7 +454,15 @@ index 0000000..96bd3c9
 +      if (c.on || p == _probe) c.m2 += e, c.m4 += static_cast<double>(e) * e;
 +      constexpr float k = static_cast<float>(kFs / kStep / (2 * M_PI) / 1e3);  // rad/sample -> kHz
 +      c.gain = std::clamp(c.gain + (c.on ? 1.f : -1.f) / 5000, 0.f, 1.f);      // 10 ms
-+      c.f.push_back(c.gain > 0 ? std::atan2(q * c.pr - r * c.pi, r * c.pr + q * c.pi) * k * c.gain : 0.f);
++      // its size, the one half of the samples are over: up or down a little with each. Where the picture gets into this
++      // place (each sync pulse of a signal that overloads the card), or the carrier goes under in the noise, it is
++      // another: those samples do not count
++      if (c.size <= 0) c.size = e;
++      c.size *= e > c.size ? 1.005f : 1 / 1.005f;
++      const bool ok = e > 0.5f * c.size && e < 1.7f * c.size;
++      c.f.push_back(c.gain > 0 && ok && c.ok ? std::atan2(q * c.pr - r * c.pi, r * c.pr + q * c.pi) * k * c.gain : 0.f);
++      c.w.push_back(c.gain > 0 && ok && c.ok ? 1.f : 0.f);
++      c.ok = ok;
 +      c.pr = r, c.pi = q;
 +    }
 +    if (++_n == kLook) look();
@@ -466,10 +474,13 @@ index 0000000..96bd3c9
 +    float s = 0;
 +    for (const Place &c : _p) {
 +      if (c.gain <= 0) continue;
-+      f4 a{};
-+      const float *x = c.f.data() + _at2;
-+      for (int i = 0; i < kTaps2; i += 4) a += load4(x + i) * load4(_h2.data() + i);
-+      s += sum4(a);
++      f4 a{}, b{};
++      const float *x = c.f.data() + _at2, *w = c.w.data() + _at2;
++      for (int i = 0; i < kTaps2; i += 4) {
++        const f4 h = load4(_h2.data() + i);
++        a += load4(x + i) * h, b += load4(w + i) * h;
++      }
++      s += sum4(a) / std::max(sum4(b), 0.2f);   // the mean of those that count
 +    }
 +    _dc += (s - _dc) * 0.004f;            // the transmitter's carrier a few kHz off its place, and what is under 30 Hz
 +    _de += (s - _dc - _de) * 0.33f;       // de-emphasis, 50 us
@@ -481,7 +492,8 @@ index 0000000..96bd3c9
 +    out.push_back(std::clamp(0.7f * _de / _peak, -1.f, 1.f));
 +  }
 +  if (_at2 > 4096) {
-+    for (Place &c : _p) c.f.erase(c.f.begin(), c.f.begin() + static_cast<std::ptrdiff_t>(_at2));
++    for (Place &c : _p)
++      for (std::vector<float> *v : {&c.f, &c.w}) v->erase(v->begin(), v->begin() + static_cast<std::ptrdiff_t>(_at2));
 +    _at2 = 0;
 +  }
 +}
@@ -489,10 +501,10 @@ index 0000000..96bd3c9
 +}  // namespace kp
 diff --git a/native/dsp/sound.h b/native/dsp/sound.h
 new file mode 100644
-index 0000000..6a5af7b
+index 0000000..a2f9aec
 --- /dev/null
 +++ b/native/dsp/sound.h
-@@ -0,0 +1,63 @@
+@@ -0,0 +1,67 @@
 +// uavmap: the sound of an analog FPV transmitter (KP_SOUND). A transmitter with a microphone adds a second, small
 +// carrier to the picture before it modulates the 5.8 GHz one: 6.5 or 6.0 MHz above the picture's 0 Hz (some have both,
 +// for left and right; older ones 5.5), itself frequency modulated with the sound, some 25 to 75 kHz to each side. So it
@@ -532,13 +544,17 @@ index 0000000..6a5af7b
 +  static constexpr int kLookAgain = 25;                  // one of the silent places again after so many of those
 +  // A carrier is there from kOnDb on, and gone when it was under kOffDb kGone looks on end. (Made-up signals: 9 dB and
 +  // more where the picture is good, also 2.5 MHz beside the stream's centre, where one side of it is half cut off; -7
-+  // and less where there is none.)
-+  static constexpr float kOnDb = 5, kOffDb = 2;
++  // and less where there is none. A tone is 10 dB over the hiss at 6 dB, 20 at 10; what an overloaded card leaves of a
++  // sound is 3 to 5 dB and only crackles: silence is better.)
++  static constexpr float kOnDb = 7, kOffDb = 5;
 +  static constexpr int kGone = 5;
 +  struct Place {
 +    std::vector<float> hr, hi;       // its filter: a low-pass moved up to it
 +    std::vector<float> f;            // its discriminator's output (kHz), with kTaps2 of history in front
++    std::vector<float> w;            // 1 for each of those that counts, 0 for a disturbed one
 +    float pr = 1, pi = 0;            // the sample before
++    float size = 0;                  // the carrier's usual size (squared), and whether the sample before had it
++    bool ok = false;
 +    double m2 = 0, m4 = 0;           // the envelope's moments since the last look
 +    bool on = false;
 +    int weak = 0;                    // looks under kOffDb on end
@@ -1182,7 +1198,7 @@ index ab6156c..92fd48a 100644
  double analog_centre(double hz, double fs);
  
 diff --git a/native/radio/watch_analog.cpp b/native/radio/watch_analog.cpp
-index c70f7fa..dc0f15a 100644
+index c70f7fa..fd506ad 100644
 --- a/native/radio/watch_analog.cpp
 +++ b/native/radio/watch_analog.cpp
 @@ -3,6 +3,7 @@
@@ -1201,7 +1217,26 @@ index c70f7fa..dc0f15a 100644
    _vstats = {}, _fps = 0;  // the last channel's lock until the new decoder's first second: not this one's
    _picture_poor = false;
    return (_fallback || !_superspeed) && _watch_rate == 1 ? 2 : _watch_rate;
-@@ -175,7 +177,15 @@ void Radio::watch_analog(Bank &b) {
+@@ -104,14 +106,16 @@ bool Radio::watch_fault(double hz) {
+ // both antennas when both are in use (they share the gain; the stronger decides), from the banks the chip took at
+ // the pick alone (its stamp: a bank taken while a change was under way is not read). At 40 MS/s with the carrier
+ // 4.5 MHz or more off the stream's centre the pick is held at the top rung, where the limiter's harm to the colour is
+-// small. A change goes to the receiver as the gain alone, which the stream applies while it runs.
++// small (uavmap: not with the sound). A change goes to the receiver as the gain alone, which the stream applies while it runs.
+ void Radio::watch_gain_analog(const Bank &b) {
+   {
+     std::lock_guard<std::mutex> l(_m);
+     if (_gain_db < kGainAuto || _gain_max <= 0) return;  // by hand, the chip's own, or no gain range (the simulator)
+   }
+   const int64_t t = now_ms();
+-  const bool held = b.fs >= 40e6 && std::fabs(b.shift_hz) >= 4.5e6;
++  // not with the sound: the limiter gives each sync pulse overtones of its place beside the centre, and the fourth
++  // one's beat falls on the sound's carrier (1.6 MHz beside it: 6.5 MHz), louder than that is
++  const bool held = b.fs >= 40e6 && std::fabs(b.shift_hz) >= 4.5e6 && !_sound_sink;
+   bool changed = false;
+   float size = 0;
+   if (held != _again_held) _again_held = held, _again.forget(), _level.restart();
+@@ -175,7 +179,15 @@ void Radio::watch_analog(Bank &b) {
    if (std::fabs(b.centre_hz + b.shift_hz - req) > 1e3 || b.fs != wsdr::Receiver::rate_of(req_rate)) return;
    if (req_centre > 0 && b.centre_hz != req_centre) return;
    if (!_fe || b.fs != _fe_fs || b.shift_hz != _fe_shift) {
@@ -1218,7 +1253,7 @@ index c70f7fa..dc0f15a 100644
                                       PictureOpts{.comb = _watch_comb.load(), .strips = _strips.load()});
      _fe_fs = b.fs;
      _fe_shift = b.shift_hz;
-@@ -217,22 +227,20 @@ void Radio::watch_analog(Bank &b) {
+@@ -217,22 +229,20 @@ void Radio::watch_analog(Bank &b) {
      if (_rec_b) write(_iq_b, _rec_b);
      record_wrote(ns);
    }
@@ -1249,7 +1284,7 @@ index c70f7fa..dc0f15a 100644
    std::vector<float> d;
    {
      std::lock_guard<std::mutex> l(_dqm);
-@@ -241,7 +249,10 @@ void Radio::watch_analog(Bank &b) {
+@@ -241,7 +251,10 @@ void Radio::watch_analog(Bank &b) {
        _dpool.pop_back();
      }
    }
@@ -1261,7 +1296,7 @@ index c70f7fa..dc0f15a 100644
    {
      std::lock_guard<std::mutex> l(_dqm);
      if (_dq.size() >= 128) {  // ~26 ms behind: drop the oldest (the decoder re-phases)
-@@ -250,10 +261,11 @@ void Radio::watch_analog(Bank &b) {
+@@ -250,10 +263,11 @@ void Radio::watch_analog(Bank &b) {
        _ddropped++;
      }
      const auto t_done = Clock::now();
@@ -1275,7 +1310,7 @@ index c70f7fa..dc0f15a 100644
  }
  
  void Radio::decode_analog_loop() {
-@@ -262,6 +274,8 @@ void Radio::decode_analog_loop() {
+@@ -262,6 +276,8 @@ void Radio::decode_analog_loop() {
    double busy = 0, cpu_t0 = thread_cpu_s();
    int64_t t0 = now_ms(), graded_ms = 0;
    PictureGrade grade(kPoorSyncSnr, kOkSyncSnr);
@@ -1284,7 +1319,7 @@ index c70f7fa..dc0f15a 100644
    while (!_stop) {
      DBlock blk;
      {
-@@ -279,12 +293,19 @@ void Radio::decode_analog_loop() {
+@@ -279,12 +295,19 @@ void Radio::decode_analog_loop() {
        for (auto &s : _lat_sum) s = 0;
        _lat_n = 0;
        grade.reset(), _picture_poor = false;
@@ -1304,7 +1339,7 @@ index c70f7fa..dc0f15a 100644
      busy += std::chrono::duration<double>(Clock::now() - ta).count();
      if (const int64_t now = now_ms(); now - graded_ms >= 100) {  // the sync's noise, 10 times a second (0: not known)
        graded_ms = now;
-@@ -297,7 +318,16 @@ void Radio::decode_analog_loop() {
+@@ -297,7 +320,16 @@ void Radio::decode_analog_loop() {
      const int64_t t = now_ms();
      if (t - _fps_t0_ms >= 1000) {
        const auto s = cur->stats();
@@ -1321,7 +1356,7 @@ index c70f7fa..dc0f15a 100644
        _vstats = s;
        for (int i = 0; i < 5; i++) _lat[i] = _lat_n ? static_cast<float>(_lat_sum[i] / _lat_n) : 0, _lat_sum[i] = 0;
        _lat_n = 0;
-@@ -424,6 +454,12 @@ void Radio::log_status_analog() {
+@@ -424,6 +456,12 @@ void Radio::log_status_analog() {
  // fold of the lines (holding; lock_recent is then the few lines that still find theirs).
  static bool locked(const DecoderStats &s) { return !s.acquiring && (s.lock_recent > 0.5f || s.holding); }
  
@@ -1334,7 +1369,7 @@ index c70f7fa..dc0f15a 100644
  Radio::WatchNow Radio::now_analog() {
    WatchNow w;
    w.locked = locked(_vstats);
-@@ -439,13 +475,18 @@ void Radio::status_analog(std::ostream &o) {
+@@ -439,13 +477,18 @@ void Radio::status_analog(std::ostream &o) {
    const bool watching = _mode == Mode::Watch;
    o << ",\"decode_load\":" << _dload;
    if (watching && _ants == 2) o << ",\"ant_snr_db\":[" << _ant_snr[0] << "," << _ant_snr[1] << "]";

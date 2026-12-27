@@ -296,6 +296,7 @@ These are in **All settings (config.ini)**, at the bottom of the left panel:
 | Video: "permission denied" | Set up the card (see FPV video), then unplug it and plug it in |
 | Video: no picture, or snow | The channel must match the VTX. Card in a blue USB 3 port |
 | Video: no sound | The terminal says why. It needs Quality 20 or 40 MS/s, and a VTX with a microphone |
+| Video: "Sound: 6.5 MHz", but silent | Check the microphone's wires at the VTX: 5 V, ground, audio |
 | Video breaks up | Settings for a slow computer, above. Close other programs |
 
 Something else? `logs/uavmap.log` in the app folder (Windows: Start menu > *uavmap data folder*) has everything
