@@ -22,7 +22,7 @@ variables of the user's patched kp_live; an unpatched one ignores them. Listen o
 
 Sound (KP_SOUND, off by default): kp_live plays it on this computer's speakers itself, so it is the same with the
 page and the standalone window, once however many of them show the video, and no browser can block it. sound_note()
-says what came of it.
+and SoundLine say what came of it, in the terminal only (the user's choice).
 """
 import functools
 import json
@@ -49,6 +49,8 @@ MAGIC = b"UMV1"
 MAGIC_STATUS = b"UMS1"
 RATES = {"max": "1", "full": None, "low": "3", "lowest": "4"}   # quality -> KP_RATE (1 = 40 MS/s, 2 = 20, 3 = 10, 4 = 5)
 SOUND_RATES = ("max", "full")   # the sound is 5.5 to 6.5 MHz beside the picture: 10 MS/s has 5 MHz to each side
+NO_SOUND = "Sound: the transmitter sends none, or the signal is too weak"
+SOUND_S, NO_SOUND_S = 2, 10   # the terminal says what it hears after so many seconds, and that there is none
 LOG = DATA / "logs" / "kp_live.log"
 SETUP = "sh packaging/linux/2video_setup.sh"   # Linux: makes kp_live and gives this user the card
 PATCH = APP / "packaging" / "windows" / "kepyur" / "kepyur-windows.patch"   # what SETUP builds kp_live with
@@ -217,7 +219,7 @@ def makes_small(prog):
 
 
 def sound_note(s, prog, said=None):
-    """One line on the sound for the settings window, None when it is off. said = kp_live's last status while it runs:
+    """One line on the sound for the terminal, None when it is off. said = kp_live's last status while it runs:
     "sound" = the carriers it hears (MHz), "speaker" = why it cannot play ("" = it plays)."""
     if not s["sound"]:
         return None
@@ -230,7 +232,29 @@ def sound_note(s, prog, said=None):
     if said.get("speaker"):
         return f"Sound: {said['speaker']}"
     mhz = [f"{x:.1f}" for x in said["sound"].get("mhz") or [] if number(x) is not None]
-    return f"Sound: {' + '.join(mhz)} MHz" if mhz else "Sound: the transmitter sends none, or the signal is too weak"
+    return f"Sound: {' + '.join(mhz)} MHz" if mhz else NO_SOUND
+
+
+class SoundLine:
+    """sound_note(), one per start of kp_live: said when it changes and stays so (a weak signal comes and goes).
+    Without a picture nothing is said of the transmitter's sound: there is none then."""
+    def __init__(self, s):
+        self.s, self.prog = s, program(s)
+        self.said = self.new = None   # the line in the terminal, and the one that may follow it
+        self.times = 0                # how many statuses in a row had the new one
+
+    def next(self, st):
+        """A status of kp_live (once a second): the line to print now, or None."""
+        note = sound_note(self.s, self.prog, st)
+        always = sound_note(self.s, self.prog)   # the quality, an old kp_live: known without listening
+        if note is None or not (always or st.get("speaker") or (st.get("watch") or {}).get("locked")):
+            return None
+        self.times = self.times + 1 if note == self.new else 1
+        self.new = note
+        if note == self.said or self.times < (1 if always else NO_SOUND_S if note == NO_SOUND else SOUND_S):
+            return None
+        self.said = note
+        return note
 
 
 def available(s=None):
@@ -301,7 +325,6 @@ class Video:
         self.told_old = False  # outdated() said in the terminal (once a run)
         self._times = []
         self.radio = None      # (number, packet for the page) of kp_live's last status, None before the first
-        self.heard = None      # kp_live's last status, for sound_note()
         self.radio_n = 0       # grows with every status, never goes back (the pages compare it)
 
     # ---- the kp_live process -----------------------------------------------------------------
@@ -309,7 +332,7 @@ class Video:
         """Under the lock. Only what takes no time: the rest is done by _run(), so pages are answered meanwhile."""
         s = settings()
         size = size_of(s["picture_size"])
-        self.number, self.frame, self.fps, self._times, self.radio, self.heard = 0, None, None, [], None, None
+        self.number, self.frame, self.fps, self._times, self.radio = 0, None, None, [], None
         if not size:
             return self._failed(f"picture size {s['picture_size']}: use width x height, like 720x576")
         if not program(s).is_file():
@@ -342,7 +365,7 @@ class Video:
             with self.launch:
                 proc, small = self._open(mark, s) or (None, False)
             if proc:
-                errs = threading.Thread(target=self._errors, args=(mark, proc), daemon=True, name="kp_live errors")
+                errs = threading.Thread(target=self._errors, args=(mark, proc, SoundLine(s)), daemon=True, name="kp_live errors")
                 errs.start()
                 self._read(mark, proc, size, not s["colour"], s["page_size"] == "half", small, int(s["channel_mhz"]), errs)
         except (OSError, ValueError) as e:   # ValueError: command()
@@ -392,9 +415,9 @@ class Video:
             pass
         return proc, "KP_SMALL" in env or "KP_BYTES" in env
 
-    def _errors(self, mark, proc):
+    def _errors(self, mark, proc, sound):
         """kp_live's standard error: into its log, as it says it; its status (a line of JSON once a second) also
-        kept for the pages (radio_status())."""
+        kept for the pages (radio_status()), and what it says of the sound goes to the terminal."""
         with open(LOG, "ab") as log:
             for line in iter(proc.stderr.readline, b""):
                 log.write(line)
@@ -404,13 +427,15 @@ class Video:
                 try:
                     st = parse_status(line)
                     body = json.dumps(radio_status(st), separators=(",", ":")).encode()
+                    heard = sound.next(st)
                 except (ValueError, TypeError, AttributeError):
                     continue   # cut, or another program's: not a status
                 with self.lock:
                     if self.on is mark:
-                        self.heard = st
                         self.radio_n += 1
                         self.radio = self.radio_n, HEADER.pack(MAGIC_STATUS, 0, 0, 0, 0, 0, len(body)) + body
+                        if heard:
+                            print(heard)
         proc.stderr.close()
 
     def _read(self, mark, proc, size, grey, half, small, mhz, errs):
@@ -525,7 +550,7 @@ class Video:
                     "size": s["picture_size"], "colour": s["colour"], "quality": s["quality"],
                     "max_fps": s["max_fps"], "error": None if running else self.error,
                     "program": str(prog), "found": prog.is_file(), "old": OLD if outdated(s) else None,
-                    "sound": sound_note(s, prog, self.heard if running else None), "windows": WINDOWS, "setup": None if WINDOWS else SETUP,
+                    "windows": WINDOWS, "setup": None if WINDOWS else SETUP,
                     "settings": s, "warnings": [w for w in los_settings.get()[1] if w.startswith("[video]")]}
 
 

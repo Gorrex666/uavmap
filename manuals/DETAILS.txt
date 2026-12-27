@@ -550,8 +550,9 @@ Sound (Video receiver… > Sound, off by default)
   - kp_live plays it on this computer's speakers while the receiver runs, about 0.1 s late,
     also when the video is hidden. Louder or quieter: the computer's own volume.
   - A sound that is quiet at the VTX is made louder, up to about four times.
-  - The line at the top of the Video receiver window says "Sound: 6.5 MHz" (heard), that the
-    VTX sends none, or what is wrong with the speakers.
+  - The terminal says "Sound: 6.5 MHz" (heard), that the VTX sends none (after 10 seconds of
+    picture without it), or what is wrong with the speakers; again when it changes. The
+    standalone version from its icon has no terminal: the same lines are in logs/uavmap.log.
   - With a weak signal the sound goes silent, instead of loud noise.
   - It takes about a fifth more processor work than the video at 20 MS/s alone.
 

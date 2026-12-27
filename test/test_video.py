@@ -80,7 +80,7 @@ class VideoSettingsTest(unittest.TestCase):
             env = video_feed.command(values(sound=True, quality=quality))[1]
             self.assertEqual("KP_SOUND" in env, there, quality)
 
-    def test_what_the_settings_say_of_the_sound(self):
+    def test_what_is_said_of_the_sound(self):
         with tempfile.TemporaryDirectory() as d:
             new, old, none = Path(d) / "new", Path(d) / "old", Path(d) / "none"
             new.write_bytes(b"..KP_SOUND..")
@@ -97,6 +97,30 @@ class VideoSettingsTest(unittest.TestCase):
             self.assertEqual(say(on, new, {"sound": {"mhz": [6.5, 6]}, "speaker": ""}), "Sound: 6.5 + 6.0 MHz")
             self.assertIn("none", say(on, new, {"sound": {"mhz": []}, "speaker": ""}))
             self.assertEqual(say(on, new, {"sound": {"mhz": [6.5]}, "speaker": "no sound device"}), "Sound: no sound device")
+
+    def test_the_sound_in_the_terminal(self):
+        with tempfile.TemporaryDirectory() as d:
+            prog = Path(d) / "kp_live"
+            prog.write_bytes(b"KP_SOUND")
+
+            def st(*mhz, locked=True, speaker=""):
+                return {"watch": {"locked": locked}, "sound": {"mhz": list(mhz)}, "speaker": speaker}
+
+            def lines(statuses, **more):
+                sound = video_feed.SoundLine(values(sound=True, program=str(prog), **{"quality": "full", **more}))
+                return [x for x in map(sound.next, statuses) if x]
+            none, on = video_feed.NO_SOUND, "Sound: 6.5 MHz"
+            self.assertEqual(lines([st()] * 3 + [st(6.5)] * 60), [on])   # once, and not "none" while it looks for it
+            self.assertEqual(lines([st()] * 30), [none])
+            self.assertEqual(lines([st(6.5)] * 5 + [st()] * 3 + [st(6.5)] * 5), [on])   # gone for a moment
+            self.assertEqual(lines([st(6.5)] * 5 + [st()] * 30 + [st(6.5)] * 5), [on, none, on])
+            self.assertEqual(lines([st(locked=False)] * 30), [])   # no picture: the transmitter is off or too far
+            self.assertEqual(lines([st(locked=False, speaker="no sound device")] * 5), ["Sound: no sound device"])
+            self.assertEqual(lines([st()] * 5, quality="low"), ["Sound needs Quality 20 or 40 MS/s"])
+            self.assertEqual(lines([{"sound": None}, {}, {"watch": None}] * 9), [])
+            prog.write_bytes(b"KP_SMALL!")
+            self.assertEqual(lines([{}] * 5), ["Sound: this kp_live is too old for it"])
+            self.assertNotIn("sound", video_feed.Video().status())   # the settings window does not say it (the user's choice)
 
     def test_kp_settings_of_the_app_terminal_are_not_passed_on(self):
         with patch.dict(os.environ, {"KP_LITE": "1"}):
