@@ -1,6 +1,6 @@
 # uavmap version history
 
-Every version, newest first, and what it changed. Current version: **0.607** (27 Dec 2026).
+Every version, newest first, and what it changed. Current version: **0.608** (27 Dec 2026).
 
 Made on 16 Dec 2026 from the git tags, commits and release notes of this repository, and the author's development notes. Dates are Buenos Aires time. "PR" is the pull request on GitHub. For a new version: add a line to the table and a section above the last one.
 
@@ -8,7 +8,8 @@ Made on 16 Dec 2026 from the git tags, commits and release notes of this reposit
 
 | Version | Date | Main change |
 |---|---|---|
-| **0.607** | 27 Dec | **FPV video with sound** (Video receiver… > Sound, off by default) |
+| **0.608** | 27 Dec | **The same signs on the map, the graph and "Worst for radio"**: dashes and dots = radio, orange and red = buildings |
+| 0.607 | 27 Dec | **FPV video with sound** (Video receiver… > Sound, off by default) |
 | 0.606 | 25 Dec | Aircraft: adsb.fi no longer refuses uavmap again and again |
 | 0.605 | 24 Dec, 25 Dec | **"Worst for radio": one entry for buildings in a row**. The standalone version has video in the flight panel again after its video window is closed. A trashcan deletes a waypoint |
 | 0.604 | 24 Dec | **FPV video lighter**: 5 MS/s with half the work, the other qualities a little lighter. 24 bugs fixed after a review of the whole program |
@@ -68,6 +69,17 @@ Made on 16 Dec 2026 from the git tags, commits and release notes of this reposit
 ---
 
 ## December 14 to 27: speed, fixes, mission making
+
+### 0.608 (27 Dec 2026)
+
+The user's choice of four sketches. Both versions. The check results are the same.
+
+- **One set of signs for the route**, on the map, on the graph and in "Worst for radio". The kind of line is the radio: whole = full signal, dashes = weak, dots = lost. The colour is the buildings: orange = too close, red = would hit. Before, orange and red meant buildings on the map, but the radio on the graph and in the list.
+- The graph shows for the first time where the route is too close to a building or would hit one: orange and red on the flight line, which is white now (black in the light theme), no longer green.
+- "Worst for radio": the strip under each entry has dashes and dots. The shadow of the chosen one is purple, as its triangles, and lies under the route line.
+- A purple number no longer covers an orange or red part of the route: on the map it goes beside it, on the graph it is under the flight line.
+- The two grey lines of the graph are called "weak below" (dashed) and "lost below" (dotted), before "100% link" and "0% link".
+- The thin line between orange or red dashes and dots is almost twice as thick.
 
 ### 0.607 (27 Dec 2026)
 

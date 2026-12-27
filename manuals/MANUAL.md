@@ -1,6 +1,6 @@
 # uavmap manual
 
-For version 0.607. How to use uavmap, short and with pictures. Exactly how it works: [DETAILS.txt](DETAILS.txt).
+For version 0.608. How to use uavmap, short and with pictures. Exactly how it works: [DETAILS.txt](DETAILS.txt).
 
 > **Planning aid only, not collision avoidance.** Wires, masts, antennas, cranes, trees and new
 > buildings can be missing. Always check the route yourself.
@@ -51,28 +51,31 @@ Press **Choose File** and pick your mission. It is checked by itself.
 The 10 m is the **Margin** box. The drone's GPS height can be wrong (15 m in a real flight), and the margin
 has to cover that too. Use more if you can.
 
-**The route on the map (3)**
+**The route line**: the same signs on the map (3) and on the graph (4)
 
 | You see | It is |
 |---|---|
-| White, orange, red | Buildings: OK, caution, unsafe |
 | Whole line | Full radio signal |
 | Dashes | Weak signal: the wider the gaps, the weaker |
 | Dots | Signal lost |
+| Orange | Too close to a building: less than the margin |
+| Red | **Would hit** a building or the ground |
 
-**The graph (4)**
+The kind of line is the radio, the colour is the buildings. Red dots = would hit, and no signal there.
+
+**The rest of the graph (4)**
 
 | You see | It is |
 |---|---|
-| Green line | Your flight. Orange or red on it: the radio link is weak or lost there |
 | Red bars | Buildings under the route |
 | Orange lines | The tallest thing near the route plus the margin: stay above them |
-| Dotted grey line | Below it the radio link is lost |
-| Dashed grey line | Above it the radio signal is full |
+| Dotted grey line | Fly below it and the signal is lost |
+| Dashed grey line | Fly below it and the signal is weak, above it full |
 | Purple triangle | A building that blocks the radio |
 
 **Worst for radio**, top left of the map, lists the buildings that block the radio, the worst first. **×7** under a
-triangle = 7 buildings in a row that block one stretch of the route together. Click one to see its shadow on the map.
+triangle = 7 buildings in a row that block one stretch of the route together. Dashes and dots under it: where the signal is weak and lost. Click one
+to see its shadow on the map, in purple.
 
 ## Make or change a mission
 

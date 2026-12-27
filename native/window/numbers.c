@@ -38,6 +38,10 @@ int numbers_main(char **a) {
     COLUMN("tower_lat", w->tower, w->towers, .lat); COLUMN("tower_lon", w->tower, w->towers, .lon); COLUMN("tower_db", w->tower, w->towers, .db); COLUMN("tower_len", w->tower, w->towers, .len); COLUMN("tower_peak", w->tower, w->towers, .peak);
     COLUMN("peak_db", w->peak, w->peaks, .db); COLUMN("peak_len", w->peak, w->peaks, .len);
     COLUMN("peak_lost", w->peak, w->peaks, .lost); COLUMN("peak_fix", w->peak, w->peaks, .fix); COLUMN("peak_weak", w->peak, w->peaks, .weaks); COLUMN("peak_gone", w->peak, w->peaks, .gones); COLUMN("peak_worst", w->peak, w->peaks, .worst);
+    int (*to)[2] = need((3 * w->towers + 1) * sizeof *to);
+    for (int i = 0; i < 3 * w->towers; i++) peak_shift(w, i / 3, 12 + 1.5 * (i % 3), to[i]);
+    COLUMN("shift_x", to, 3 * w->towers, [0]); COLUMN("shift_y", to, 3 * w->towers, [1]);
+    free(to);
   }
   printf("\"min\":%.10g,\"missing\":%d,\"unsafe\":%d,\"worst\":%d,\"weak\":%d,\"unknown\":%d,\"lost_at\":%d}\n", isinf(w->min) ? -1 : w->min, w->missing, w->unsafe_legs, w->worst_legs, w->weak, w->unknown, w->lost_at);
   work_drop(w); mission_drop(m); los_drop(l);

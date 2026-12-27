@@ -99,8 +99,10 @@
  #osd .ob{align-items:flex-start} #osd .ob .tri{margin-top:1px}
  #osd .ob .l1{display:flex;align-items:baseline;gap:8px} #osd .ob .l1 b{display:inline;font:16px monospace}
  #osd .ob .l1 small{display:inline} #osd .ob .w{font-family:monospace;color:#e0e0e0}
- #osd .ostrip{display:block;position:relative;height:5px;margin-top:4px;background:#333;border-radius:2px;overflow:hidden}
- #osd .ostrip i{position:absolute;top:0;bottom:0}
+ #osd .ostrip{display:block;position:relative;height:6px;margin-top:4px;background:var(--track);border-radius:2px;overflow:hidden}
+ #osd .ostrip{--track:#333;--line:#f5f5f5} #osd .ostrip i{position:absolute;top:0;bottom:0;min-width:6px}   /* dashes = weak, dots = lost: as on the route */
+ #osd .ostrip .weak{background:repeating-linear-gradient(90deg,var(--line) 0 6px,transparent 6px 9px) 0 50%/100% 3px no-repeat}
+ #osd .ostrip .lost{background:radial-gradient(circle at 3px 50%,var(--line) 1.7px,transparent 2.3px) 0 0/6px 6px space no-repeat var(--track)}
  #osd .none{cursor:default} #osd .none:hover{background:none}
  #osd .ob.chosen{background:#3a2a40;outline:1px solid #ab47bc;outline-offset:-1px}
  #osd .ohead + .pk{border-top:0}
@@ -183,7 +185,7 @@
  body.light #osd,body.light #nextwp,body.light #replaybar{background:rgba(255,255,255,.96);border-color:#bbb;color:#212121}
  body.light #osd .pk{border-top-color:#ddd} body.light #osd .pk:hover{background:#f0f0f0} body.light #osd .sel{border-top-color:#999}
  body.light #osd small,body.light #nextwp small,body.light #rtime small{color:#616161}
- body.light #osd .ob.chosen{background:#f3e5f5} body.light #osd .ostrip{background:#ddd} body.light #osd .ob .w{color:#212121} body.light #osd .otitle{color:#616161}
+ body.light #osd .ob.chosen{background:#f3e5f5} body.light #osd .ostrip{--track:#ddd;--line:#212121} body.light #osd .ob .w{color:#212121} body.light #osd .otitle{color:#616161}
  body.light #nextwp .wp{color:#00897b}
  body.light .leaflet-bar a,body.light .leaflet-control-layers{background:#fff;color:#333;border-color:#ccc}
  body.light .leaflet-bar a:hover{background:#f4f4f4}

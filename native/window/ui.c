@@ -67,14 +67,22 @@ void ui_list(void) {
     if (r) prect(&d, 7, y, 236, 1, T.row_line, 1);
     draw_triangle(d.p, 20 * K, (y + (o->towers > 1 ? 13 : 17)) * K, 22 * K, k + 1);
     if (o->towers > 1) ptext(&d, SANS, 10, 20, y + 32, T.soft, MIDDLE, say_to(t, sizeof t, "×%d", o->towers));   // its buildings
-    ptext(&d, MONO, 16, 39, y + 19, o->lost > 0 ? T.bad : T.caution, LEFT, say_to(t, sizeof t, "−%.0f dB", floor(o->db + .5)));
+    ptext(&d, MONO, 16, 39, y + 19, T.ink, LEFT, say_to(t, sizeof t, "−%.0f dB", floor(o->db + .5)));
     double x = 39 + pwide(&d, MONO, 16, t) + 8;
     ptext(&d, MONO, 11, x, y + 19, T.ink, LEFT, say_to(t, sizeof t, "%.2f km", o->len / 1000)); x += pwide(&d, MONO, 11, t);
     ptext(&d, SANS, 11, x, y + 19, T.soft, LEFT, " · fly "); x += pwide(&d, SANS, 11, " · fly ");
     ptext(&d, SANS, 11, x, y + 19, T.ok, LEFT, o->fix == INFINITY ? "> 1000 m" : say_to(t, sizeof t, "≥ %.0f m", floor(o->fix + .5)));
-    pround(&d, 39, y + 27, 202, 5, 2, LIGHT ? 0xdddddd : 0x333333, 1, 0, 0);
+    u32 track = LIGHT ? 0xdddddd : 0x333333;
+    pround(&d, 39, y + 27, 202, 6, 2, track, 1, 0, 0);
     double all = M->d[M->n - 1] > 0 ? M->d[M->n - 1] : 1;
-    for (int c = 0; c < 2; c++) for (int i = 0; i < (c ? o->gones : o->weaks); i++) { Run q = (c ? o->gone : o->weak)[i]; prect(&d, 39 + 202 * q.from / all, y + 27, fmax(1.2, 202 * (q.to - q.from) / all), 5, c ? T.bad : T.caution, 1); }
+    for (int c = 0; c < 2; c++) for (int i = 0; i < (c ? o->gones : o->weaks); i++) {   // dashes and dots, as on the route; lost on top
+      Run q = (c ? o->gone : o->weak)[i];
+      double x0 = 39 + fmin(202 * q.from / all, 196), wide = fmin(fmax(6, 202 * (q.to - q.from) / all), 241 - x0);
+      if (!c) { for (double at = 0; at < wide; at += 9) prect(&d, x0 + at, y + 28.5, fmin(6, wide - at), 3, T.line[0], 1); continue; }
+      prect(&d, x0, y + 27, wide, 6, track, 1);
+      int dots = maxi(1, (int)((wide + .01) / 6));
+      for (int k = 0; k < dots; k++) { plutovg_canvas_new_path(d.p->g); plutovg_canvas_circle(d.p->g, (float)((x0 + 3 + (dots > 1 ? k * (wide - 6) / (dots - 1) : 0)) * K), (float)((y + 30) * K), (float)(2 * K)); ink(d.p->g, T.line[0], 1); plutovg_canvas_fill(d.p->g); }
+    }
     board_zone(&LIST, 7, y, 236, 36, A_PEAK, k, "Click: show the area it ruins on the map (click again or Esc to hide)");
   }
   if (n > rows_seen) { double all = 36 * rows_seen - 4, bar = fmax(14, all * rows_seen / n); pround(&d, 244, 25 + (all - bar) * first_row / (n - rows_seen), 3, bar, 1.5, 0x888888, 1, 0, 0); }
@@ -361,7 +369,7 @@ void details(Form *f) {   // what the page says under "Details of the check"
   if (jbool(i, "below_5m", false)) SAY("Line of sight below 5 m: rays every %g m, steps of %g m (route longer than the precision's %g km, or Custom).", jnum(i, "step_m", 0), jnum(i, "bin_m", 0), jnum(i, "full_km", 0));
   else if (jbool(i, "widened", false)) SAY("Very long check: rays every %g m (not 2 m), so it stays within the work limit.", jnum(i, "step_m", 0));
   if (known(jnum(i, "alt_margin", NONE))) {
-    SAY("Radio lines (\"lost below\", \"full signal from\") are exact down to %g m below the planned altitude; approximate lower down.", jnum(i, "alt_margin", 0));
+    SAY("Radio lines (\"lost below\", \"weak below\") are exact down to %g m below the planned altitude; approximate lower down.", jnum(i, "alt_margin", 0));
     if (calc_offered()) SAY("Altitudes changed since the line of sight was worked out: Calculate now places the rays for them.");
   }
   if (jbool(i, "local_rays", false) && W->c.src == SRC_OB) SAY("Open Buildings is not checked inside the city data (config.ini [earthengine] inside_city = local): the line of sight here uses the city data.");

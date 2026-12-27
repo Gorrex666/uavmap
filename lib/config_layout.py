@@ -50,7 +50,7 @@ SECTIONS = [
          "buildings can reach it, in metres. 0.5-5."),
         ("adaptive_max_gap_m", "100", "Never more than this many metres of route between two rays. 10-500."),
         ("adaptive_alt_margin_m", "50", "Rays are chosen for this many metres below the planned altitude, "
-         "so the 'lost below' and 'full signal from' lines stay right down to there (below it they are "
+         "so the 'lost below' and 'weak below' lines stay right down to there (below it they are "
          "approximate). 0-200."),
     ]]),
     ("custom_preset", "the Custom calculation precision (last in the page's list)", [[

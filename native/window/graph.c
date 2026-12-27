@@ -6,6 +6,10 @@
 #define SMOOTH 2
 #define LABEL_PX 250.
 #define GAP_PX 60.
+#define LINE_W 3.                      // the flight line
+#define UNDER 16.                      // the obstacles' numbers: this far under it, it stays in view
+#define WEAK_DASH 9, 7                 // radio lines: the signs of the flight line below them
+#define LOST_DASH 2, 6
 Thing GRAPH_UAV = {.sub = true}, HOVER_T, SEL_T;
 Board TIP;
 static Pic *pic; static bool stale = true;
@@ -68,15 +72,6 @@ static void radio_line(plutovg_canvas_t *g, bool full, double wide, double on, d
   plutovg_canvas_stroke(g); dash(g, 0, 0);
   free(v); free(e);
 }
-static void plan_line(plutovg_canvas_t *g) {
-  plutovg_canvas_new_path(g);
-  for (int i = 0; i < M->n; i++) {   // straight between the ends of a leg
-    if (i && i < M->n - 1 && M->leg[i] == M->leg[i - 1] && M->leg[i] == M->leg[i + 1]) continue;
-    float x = (float)(X(M->d[i]) * K), y = (float)(Y(W->plan[i]) * K);
-    if (i) plutovg_canvas_line_to(g, x, y); else plutovg_canvas_move_to(g, x, y);
-  }
-  plutovg_canvas_stroke(g);
-}
 static void triangle(Page *d, double x, double y, int number) {
   plutovg_canvas_t *g = d->p->g; char t[12];
   plutovg_canvas_new_path(g);
@@ -89,13 +84,14 @@ static void legend(Page *d) {
   double y = 14;
   #define ITEM(name, ...) do { if (y <= H_ - 26) { __VA_ARGS__; ptext(d, SANS, 11, 36, y + 4, T.legend, LEFT, name); } y += 16; } while (0)
   #define STROKE(c, a, w, x0, x1) do { ink(g, c, a); line(g, (x0) * K, y * K, (x1) * K, y * K, (w) * K); } while (0)
-  ITEM("plan", STROKE(T.plan, 1, 1.5, 8, 30));
+  ITEM(W->L ? "full signal" : "plan", signal_sample(g, 8, y, 22, LINE_W, 0, 0));
+  if (W->L) { ITEM("weak signal", signal_sample(g, 8, y, 22, LINE_W, 1, 0)); ITEM("lost signal", signal_sample(g, 8, y, 22, LINE_W, 2, 0)); }
+  ITEM("too close", signal_sample(g, 8, y, 22, LINE_W, 0, 1)); ITEM("would hit", signal_sample(g, 8, y, 22, LINE_W, 0, 2));
   ITEM("building", prect(d, 15, y - 6, 8, 12, 0xe53935, .75));
   ITEM("alert level", prect(d, 8, y - 1, 22, 2, 0xfb8c00, 1));
   if (W->L) {
-    ITEM("100% link", dash(g, 6, 12); STROKE(T.floor, 1, 1.2, 8, 30); dash(g, 0, 0));
-    ITEM("0% link", dash(g, 2, 12); STROKE(T.floor, 1, 1.6, 10, 30); dash(g, 0, 0));
-    if (W->weak) ITEM("weak / lost", prect(d, 8, y - 2.5, 11, 5, T.caution, 1); prect(d, 19, y - 2.5, 11, 5, T.bad, 1));
+    ITEM("weak below", dash(g, WEAK_DASH); STROKE(T.floor, 1, 1.2, 8, 30); dash(g, 0, 0));
+    ITEM("lost below", dash(g, LOST_DASH); STROKE(T.floor, 1, 1.6, 8, 30); dash(g, 0, 0));
   }
   if (compare) ITEM("Open Bldgs", dash(g, 3, 3); STROKE(0x607d8b, .9, 1, 8, 30); dash(g, 0, 0));
   if (W->peaks) ITEM("radio obstacle", triangle(d, 19, y + 3, 0));
@@ -149,9 +145,9 @@ static void paint(void) {
     }
     plutovg_canvas_stroke(g); dash(g, 0, 0);
   }
-  if (W->L) {   // radio: lost below the dotted line, full signal above the dashed one
+  if (W->L) {   // radio: below the dotted line it is lost (dots), below the dashed one weak (dashes)
     static Over lost, full;
-    radio_line(g, false, 1.6, 2, 12, &lost); radio_line(g, true, 1.2, 6, 12, &full);
+    radio_line(g, false, 1.6, LOST_DASH, &lost); radio_line(g, true, 1.2, WEAK_DASH, &full);
     double y = Y(top);
     for (int i = 0; i < lost.runs; i++) { double a = fmax(lost.run[i][0], GX), b = fmin(lost.run[i][1], W_ - GR); prect(&d, a, y, fmax(2, b - a), 3, T.floor, 1); }
     for (int i = 0; i < full.runs; i++) { double a = fmax(full.run[i][0], GX), b = fmin(full.run[i][1], W_ - GR); prect(&d, a, y, fmax(2, b - a), 2, T.floor, .6); }
@@ -165,29 +161,17 @@ static void paint(void) {
       ptext(&d, SANS, 11, fmin(fmax((a + b) / 2, GX + wide / 2 + 2), W_ - GR - wide / 2 - 2), y + 14, T.legend, MIDDLE, t);
     }
   }
-  ink(g, T.plan, 1); plutovg_canvas_set_line_width(g, (float)(1.5 * K)); plan_line(g);
-  if (W->L) for (int i = 0, n = M->n; i < n;) {   // weak and lost link, thick on the plan line
-    int st = W->lst[i], k = i + 1;
-    while (k < n && W->lst[k] == st) k++;
-    if (st) {
-      int e = mini(k, n - 1);
-      ink(g, st == 2 ? T.bad : T.caution, 1); plutovg_canvas_set_line_width(g, (float)(5 * K)); plutovg_canvas_set_line_join(g, PLUTOVG_LINE_JOIN_ROUND); plutovg_canvas_new_path(g);
-      plutovg_canvas_move_to(g, (float)(X(M->d[i]) * K), (float)(Y(W->plan[i]) * K));
-      for (int q = i + 1; q < k; q++) if (M->leg[q] != M->leg[q - 1]) plutovg_canvas_line_to(g, (float)(X(M->d[q - 1]) * K), (float)(Y(W->plan[q - 1]) * K));
-      plutovg_canvas_line_to(g, (float)(fmax(X(M->d[e]), X(M->d[i]) + 1) * K), (float)(Y(W->plan[e]) * K)); plutovg_canvas_stroke(g);
-    }
-    i = k;
-  }
+  signal_graph(g, W, X, Y, LINE_W, box(0, 0, pic->w, pic->h));
   for (int i = 0; i < M->n; i++) if (leg_end(i)) { ink(g, T.tick, 1); line(g, X(M->d[i]) * K, (Y(W->plan[i]) - 6) * K, X(M->d[i]) * K, (Y(W->plan[i]) + 6) * K, 1.2 * K); }
   for (int i = 0; i < M->n; i++) if (leg_end(i))
-    text_edge(pic, SANSB, (float)(15 * K), (float)(fmax(GX + 8, fmin(X(M->d[i]), W_ - 18)) * K), (float)((fmax(18, Y(W->plan[i]) - 6) - 3) * K), T.plan, T.num_edge, (float)(4 * K), MIDDLE, say_to(t, sizeof t, "%d", wp_number(M->t[i] == 0 ? 0 : M->leg[i] + 1)));
-  // numbered triangles where the link is worst behind each obstacle; one that would lie on a worse one is left out
+    text_edge(pic, SANSB, (float)(15 * K), (float)(fmax(GX + 8, fmin(X(M->d[i]), W_ - 18)) * K), (float)((fmax(18, Y(W->plan[i]) - 6) - 3) * K), T.line[0], T.num_edge, (float)(4 * K), MIDDLE, say_to(t, sizeof t, "%d", wp_number(M->t[i] == 0 ? 0 : M->leg[i] + 1)));
+  // numbered triangles where the link is worst behind each obstacle, under the flight line; one that would lie on a worse one is left out
   double *taken = need((W->peaks + 1) * sizeof *taken); int n = 0;
   for (int k = 0; k < W->peaks; k++) {
     double x = X(M->d[W->peak[k].worst]); bool there = false;
     for (int i = 0; i < n; i++) there |= fabs(taken[i] - x) < 14;
     if (there) continue;
-    taken[n++] = x; triangle(&d, x, Y(W->plan[W->peak[k].worst]) - 1, k + 1);
+    taken[n++] = x; triangle(&d, x, fmin(Y(W->plan[W->peak[k].worst]) + UNDER, H_ - 27), k + 1);
   }
   free(taken);
   legend(&d);
@@ -228,7 +212,7 @@ void graph_draw(Box c) {
       if (!known(v)) continue;
       plutovg_canvas_t *g = SCREEN->g;
       plutovg_canvas_save(g); plutovg_canvas_clip_rect(g, (float)c.x, (float)c.y, (float)c.w, (float)c.h);
-      plutovg_canvas_new_path(g); plutovg_canvas_circle(g, (float)(x + .5), (float)(CHART.y + Y(v) * K), (float)(4 * K)); ink(g, k ? T.plan : 0xe53935, 1); plutovg_canvas_fill_preserve(g); ink(g, 0, 1); plutovg_canvas_set_line_width(g, (float)K); plutovg_canvas_stroke(g);
+      plutovg_canvas_new_path(g); plutovg_canvas_circle(g, (float)(x + .5), (float)(CHART.y + Y(v) * K), (float)(4 * K)); ink(g, k ? T.line[0] : 0xe53935, 1); plutovg_canvas_fill_preserve(g); ink(g, 0, 1); plutovg_canvas_set_line_width(g, (float)K); plutovg_canvas_stroke(g);
       plutovg_canvas_restore(g);
     }
   }
@@ -281,7 +265,7 @@ static void tip_draw(int i) {
     const Link *l = W->links + W->link[i];
     char ok[40];
     if (l->lost == INFINITY) snprintf(ok, sizeof ok, " · ok >1000 m"); else snprintf(ok, sizeof ok, " · ok ≥%.0f m", R(l->lost));
-    ROW("Radio", W->lst[i] == 2 ? T.bad : W->lst[i] ? T.caution : T.ok, "%d%%%s", link_percent(l->m), ok);
+    ROW("Radio", T.ink, "%d%%%s%s", link_percent(l->m), W->lst[i] == 2 ? " LOST" : W->lst[i] ? " WEAK" : "", ok);   // no colour: orange and red are the buildings'
   } else ROW("Radio", T.ink, "%s", W->L ? "unknown (missing terrain)" : "not calculated");
   ROW("Home", T.ink, "%.2f km", metres_between(M->home_lat, M->home_lon, M->lat[i], M->lon[i]) / 1000);
   if (W->of && W->of[i] >= 0 && W->of[i] < W->towers) ROW("Blocked by", T.peak, "%d (−%.0f dB)", W->tower[W->of[i]].peak + 1, R(W->tower[W->of[i]].db));
