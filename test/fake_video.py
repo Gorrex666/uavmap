@@ -2,8 +2,8 @@
 """Made-up FPV pictures in kp_live's --frames format (raw rgb0), to try the panel's video without a card.
 
 config.ini [video]: program = /full/path/to/test/fake_video.py (and enabled = yes or auto). The app passes
-the same options and KP_ settings as to kp_live; this uses KP_FRAME_W, KP_FRAME_H, KP_GREY, KP_SMALL, KP_BYTES and
---antennas only.
+the same options and KP_ settings as to kp_live; this uses KP_FRAME_W, KP_FRAME_H, KP_GREY, KP_SMALL, KP_BYTES,
+KP_SOUND (only said in its status, nothing is played) and --antennas only.
 Like kp_live it says its status on standard error once a second (a line of JSON). The signal goes round every
 CYCLE_S seconds: strong, weaker, lost (no pictures, as kp_live without a lock), back.
 Standalone: python3 test/fake_video.py | ffplay -f rawvideo -pixel_format rgb0 -video_size 720x576 -i -
@@ -52,6 +52,9 @@ def status(t, pictures):
         st["ant_active"] = 0
     else:
         st["snr_db"] = db or 2
+    if os.environ.get("KP_SOUND"):
+        st["sound"] = {"mhz": [6.5] if db and db > 8 else [], "db": [20] if db and db > 8 else []}
+        st["speaker"] = ""
     return json.dumps(st)
 
 

@@ -269,6 +269,12 @@ All Python files except `app.py` (which starts the program and puts `lib/` on th
   `lib/app_window.py`): uavmap.exe opens the app's window (Chromium app id of the origin) and rewrites the browser's
   shortcuts of the app to uavmap.exe (`fix_shortcuts()`, PowerShell); installed too, `openVideo()` uses PiP (on top, the user's choice).
   test/test_app_window.py.
+  Sound (0.607, off by default, the user's choice; `[video] sound` -> `KP_SOUND=1`): kp_live plays it itself (`native/tools/speaker.h`: waveOut;
+  PulseAudio or ALSA by dlopen), so page and window need nothing and nothing plays twice. `native/dsp/sound.h`: the VTX's sound carrier
+  (6.5, 6.0, 5.5 MHz above the picture, found by its constant envelope) out of the discriminator's output, so only at 20 and 40 MS/s
+  (`SOUND_RATES`); `FrontEnd::demod(wide)` gives it the output without the channel filter, which cuts it off. `sound_note()` = the line in the
+  settings. `KP_SOUND=FILE` writes s16 at 50 kS/s instead; to try it: `fake_vtx.py --sound 6.5 --models raw40`, then kp_replay `--sound FILE`
+  or kp_sim (`KP_SIM_FILE`, `KP_SIM_CENTRE`). The Windows one ran under Wine. Not yet tried with a real transmitter.
   test/test_video.py with `test/fake_video.py` (made-up pictures, also for trying it by hand).
   5 MS/s (quality lowest): the patch makes it lock (Dec 2026). Kepyur's luma filter (3 MHz) blew up past half the rate;
   a VTX swings 4.3 to 6.7 MHz, wider than the 5 MHz stream, so its whites fold onto the sync: `native/dsp/unwrap.h`

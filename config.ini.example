@@ -1,4 +1,4 @@
-# uavmap settings (layout 18). Notes on every setting: README at the end of this file.
+# uavmap settings (layout 19). Notes on every setting: README at the end of this file.
 # Edit a value and save (here, or in 'All settings (config.ini)' at the bottom of the page's
 # left panel): the app uses most settings at once, no restart. Updates never replace this file.
 
@@ -143,6 +143,7 @@ comb_filter = no
 light_decoder = no
 dc_repair = yes
 antennas = 1
+sound = no
 picture_every = 2
 max_fps = 25
 page_size = half
@@ -551,6 +552,11 @@ trace = no
 #     no = kp_live --no-undc: less work, a slightly worse picture.
 # antennas = 1
 #     2 = both antennas of the card combined (more processor time). 1-2.
+# sound = no
+#     yes = play the sound of the video transmitter (one with a microphone) on this
+#     computer's speakers while the receiver runs. Only with quality = full or max: 10 and 5
+#     MS/s do not reach the sound, which is 5.5, 6.0 or 6.5 MHz beside the picture (found by
+#     itself). A little more processor time.
 # picture_every = 2
 #     kp_live sends only every Nth picture (2 = 25 a second for PAL). 1-10.
 # max_fps = 25

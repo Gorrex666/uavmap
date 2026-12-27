@@ -19,7 +19,7 @@ SOURCE AND LICENCE
 kp_live is Kepyur, by gilankpam, GPL-2.0 (COPYING.kepyur.txt)
   Source:   https://github.com/gilankpam/kepyur  commit aa1d4ef (v0.1.0)
   Changes:  kepyur-windows.patch (December 2026): Windows build, uavmap's speed and picture
-            settings, USB 3 switch, a picture at 5 MS/s, less processor work
+            settings, USB 3 switch, a picture at 5 MS/s, less processor work, the transmitter's sound
 libusb 1.0.29 is linked in, LGPL-2.1 (COPYING.libusb.txt)
   Source:   https://github.com/libusb/libusb  tag v1.0.29
   Changes:  libusb-raw-io.patch (KP_RAW_IO=1: WinUSB RAW_IO)

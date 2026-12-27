@@ -50,6 +50,7 @@ RANGES = {
     ("video", "light_decoder"): ("yesno", None, None),
     ("video", "dc_repair"): ("yesno", None, None),
     ("video", "antennas"): ("num", 1, 2),
+    ("video", "sound"): ("yesno", None, None),
     ("video", "picture_every"): ("num", 1, 10),
     ("video", "max_fps"): ("num", 1, 60),
     ("video", "page_size"): ("choice:half|full", None, None),

@@ -16,6 +16,7 @@
     ['light_decoder', 'Fast decoder', 'yesno', null, 'Less CPU, but the picture breaks up sooner when the signal is weak (KP_LITE)'],
     ['dc_repair', 'Level fix', 'yesno', null, 'Keeps the picture brightness steady (DC repair). Off = less CPU, a slightly worse picture'],
     ['antennas', 'Antennas', 'choice', [['1', '1'], ['2', '2 combined']], 'Both antennas of the card combined: a steadier picture, more CPU'],
+    ['sound', 'Sound', 'yesno', null, 'Plays the sound of the drone\'s video transmitter (one with a microphone) on this computer\'s speakers. Only at 20 or 40 MS/s (Quality), a little more CPU. The line at the top says whether the transmitter sends any. Louder or quieter: the computer\'s own volume'],
     ['h', 'Picture'],
     ['picture_size', 'Resolution', 'size', null, 'PAL 720x576, NTSC 720x484 (as the camera sends it)'],
     ['picture_every', 'Receiver FPS', 'choice', [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(n => [String(n), '']),
@@ -130,6 +131,7 @@
     const st = $v('vpstate');
     st.textContent = s.starting ? 'Starting…' : s.running ? `Running: ${s.fps ?? 0} FPS` + (s.watchers ? '' : ' (no panel showing it)')
       : s.error ? s.error : s.found ? 'Stopped' : `kp_live not found: ${s.program}` + (s.setup ? `\nTo set it up, in the app folder: ${s.setup}` : '');
+    if (s.sound) st.textContent += '\n' + s.sound;
     if (s.old && s.found) st.textContent += '\n' + s.old;
     st.className = 'vpstate ' + (s.running && !s.old ? 'on' : s.error || !s.found || s.old ? 'bad' : '');
     $v('vprun').textContent = s.running ? 'Stop' : 'Start';

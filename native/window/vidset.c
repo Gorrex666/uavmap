@@ -16,6 +16,7 @@ static const Field FIELD[] = {
   {"light_decoder", "Fast decoder", TICK, .tip = "Less CPU, but the picture breaks up sooner when the signal is weak (KP_LITE)"},
   {"dc_repair", "Level fix", TICK, .tip = "Keeps the picture brightness steady (DC repair). Off = less CPU, a slightly worse picture"},
   {"antennas", "Antennas", CHOICE, LIST_("1", "2"), LIST_("1", "2 combined"), 2, .tip = "Both antennas of the card combined: a steadier picture, more CPU"},
+  {"sound", "Sound", TICK, .tip = "Plays the sound of the drone's video transmitter (one with a microphone) on this computer's speakers. Only at 20 or 40 MS/s (Quality), a little more CPU. The line at the top says whether the transmitter sends any. Louder or quieter: the computer's own volume"},
   {NULL, "Picture", HEAD},
   {"picture_size", "Resolution", TEXT, .tip = "PAL 720x576, NTSC 720x484 (as the camera sends it)"},
   {"picture_every", "Receiver FPS", CHOICE, LIST_("1", "2", "3", "4", "5", "6", "7", "8", "9", "10"), NULL, 10,
@@ -40,7 +41,7 @@ static int camera_fps(void) { const char *s = val[place_of("picture_size")]; ret
 
 void vid_state(const J *j) {           // /api/video: also comes every second
   char was[1000]; memcpy(was, state, sizeof was); int look_was = look; bool run_was = running;
-  const J *s = jget(j, "settings"), *w = jget(j, "warnings"); const char *err = jstr(j, "error", ""), *old = jstr(j, "old", ""), *setup = jstr(j, "setup", "");
+  const J *s = jget(j, "settings"), *w = jget(j, "warnings"); const char *err = jstr(j, "error", ""), *old = jstr(j, "old", ""), *sound = jstr(j, "sound", ""), *setup = jstr(j, "setup", "");
   bool found = jbool(j, "found", false);
   if (!open_) return;
   running = jbool(j, "running", false); windows = jbool(j, "windows", false);
@@ -53,6 +54,7 @@ void vid_state(const J *j) {           // /api/video: also comes every second
   else if (running) snprintf(state, sizeof state, "Running: %g FPS%s", jnum(j, "fps", 0), jnum(j, "watchers", 0) > 0 ? "" : " (no panel showing it)");
   else if (*err) snprintf(state, sizeof state, "%s", err); else if (found) snprintf(state, sizeof state, "Stopped");
   else snprintf(state, sizeof state, "kp_live not found: %s%s%s", jstr(j, "program", ""), *setup ? "\nTo set it up, in the app folder: " : "", setup);
+  if (*sound) snprintf(state + strlen(state), sizeof state - strlen(state), "\n%s", sound);
   if (*old && found) snprintf(state + strlen(state), sizeof state - strlen(state), "\n%s", old);
   look = running && !*old ? 1 : *err || !found || *old ? 2 : 0;
   if (jcount(w)) { Str t = {0}; for (const J *k = w->kids; k; k = k->next) add(&t, "%s%s", t.n ? "\n" : "", jstr(k, NULL, "")); if (strcmp(msg, t.s)) { snprintf(msg, sizeof msg, "%s", t.s); msg_bad = true; vid_again(); } free(t.s); }

@@ -1,6 +1,6 @@
 # uavmap manual
 
-For version 0.606. How to use uavmap, short and with pictures. Exactly how it works: [DETAILS.txt](DETAILS.txt).
+For version 0.607. How to use uavmap, short and with pictures. Exactly how it works: [DETAILS.txt](DETAILS.txt).
 
 > **Planning aid only, not collision avoidance.** Wires, masts, antennas, cranes, trees and new
 > buildings can be missing. Always check the route yourself.
@@ -156,6 +156,13 @@ receiver. Nothing is sent to the drone.
 - As big as the screen: the square button in the browser (that window does not stay on top), a double-click or **F11** in the standalone version.
 - **Video receiver… > Stats box** shows pictures a second, delay, processor use and lost data.
 
+**Sound** (off until you tick it, for a VTX with a microphone)
+
+1. **Video receiver…**: **Quality** 20 or 40 MS/s, tick **Sound**, press **Save**.
+2. Start the video. The sound comes out of the computer's speakers.
+
+The line at the top of **Video receiver…** says what it hears: "Sound: 6.5 MHz", or that the VTX sends none.
+
 No signal looks like static, as in goggles.
 
 **Slow computer?** Quality 10 or 5 MS/s, Colour off, Fast decoder on, Level fix off, Panel FPS limit 12. Hover over
@@ -288,6 +295,7 @@ These are in **All settings (config.ini)**, at the bottom of the left panel:
 | No camera button | Linux: `sh packaging/linux/2video_setup.sh check` says what is missing. Windows: **Video receiver… > Camera button** = when kp_live is found |
 | Video: "permission denied" | Set up the card (see FPV video), then unplug it and plug it in |
 | Video: no picture, or snow | The channel must match the VTX. Card in a blue USB 3 port |
+| Video: no sound | **Video receiver…** says why, at the top. It needs Quality 20 or 40 MS/s, and a VTX with a microphone |
 | Video breaks up | Settings for a slow computer, above. Close other programs |
 
 Something else? `logs/uavmap.log` in the app folder (Windows: Start menu > *uavmap data folder*) has everything

@@ -17,8 +17,12 @@ When it fails, the terminal gets one short line (cause(); the same one again onl
 the state (the flight panel shows no error text, the user's choice); what kp_live said goes to the session log.
 
 Settings: config.ini [video] (config_layout.py; read through los_settings.py). The kp_live options
-KP_GREY, KP_RATE, KP_EVERY, KP_FRAME_H, KP_LITE, KP_COMB, KP_SMALL, KP_BYTES and KP_GROUP are environment variables
-of the user's patched kp_live; an unpatched one ignores them. Listen only: nothing is sent to the aircraft.
+KP_GREY, KP_RATE, KP_EVERY, KP_FRAME_H, KP_LITE, KP_COMB, KP_SMALL, KP_BYTES, KP_GROUP and KP_SOUND are environment
+variables of the user's patched kp_live; an unpatched one ignores them. Listen only: nothing is sent to the aircraft.
+
+Sound (KP_SOUND, off by default): kp_live plays it on this computer's speakers itself, so it is the same with the
+page and the standalone window, once however many of them show the video, and no browser can block it. sound_note()
+says what came of it.
 """
 import functools
 import json
@@ -44,6 +48,7 @@ HEADER = struct.Struct("<4sHHBBHI")   # 16 bytes: b"UMV1", width, height, bytes 
 MAGIC = b"UMV1"
 MAGIC_STATUS = b"UMS1"
 RATES = {"max": "1", "full": None, "low": "3", "lowest": "4"}   # quality -> KP_RATE (1 = 40 MS/s, 2 = 20, 3 = 10, 4 = 5)
+SOUND_RATES = ("max", "full")   # the sound is 5.5 to 6.5 MHz beside the picture: 10 MS/s has 5 MHz to each side
 LOG = DATA / "logs" / "kp_live.log"
 SETUP = "sh packaging/linux/2video_setup.sh"   # Linux: makes kp_live and gives this user the card
 PATCH = APP / "packaging" / "windows" / "kepyur" / "kepyur-windows.patch"   # what SETUP builds kp_live with
@@ -141,6 +146,8 @@ def command(s=None):
         env["KP_LITE"] = "1"
     if s["comb_filter"]:
         env["KP_COMB"] = "1"
+    if s["sound"] and s["quality"] in SOUND_RATES:
+        env["KP_SOUND"] = "1"
     if s["raw_io"] and WINDOWS:
         env["KP_RAW_IO"] = "1"
     return argv, env, Path(os.path.expanduser(s["kepyur_folder"]))
@@ -190,18 +197,40 @@ def outdated(s=None):
 
 
 @functools.lru_cache(maxsize=8)
-def _knows(path, stamp):
-    return b"KP_SMALL" in Path(path).read_bytes()
+def _knows(path, stamp, what):
+    return what in Path(path).read_bytes()
+
+
+def knows(prog, what):
+    """Whether this kp_live reads the KP_ setting `what` (its name is in the program's file)."""
+    try:
+        st = prog.stat()
+        return _knows(str(prog), (st.st_mtime_ns, st.st_size), what)
+    except OSError:
+        return False
 
 
 def makes_small(prog):
     """kp_live sends the pictures as the page gets them (KP_SMALL, KP_BYTES; since 0.602), and draws no more than
     that. One built before knows nothing of it: it sends whole ones, and shrink() makes them small here."""
-    try:
-        st = prog.stat()
-        return _knows(str(prog), (st.st_mtime_ns, st.st_size))
-    except OSError:
-        return False
+    return knows(prog, b"KP_SMALL")
+
+
+def sound_note(s, prog, said=None):
+    """One line on the sound for the settings window, None when it is off. said = kp_live's last status while it runs:
+    "sound" = the carriers it hears (MHz), "speaker" = why it cannot play ("" = it plays)."""
+    if not s["sound"]:
+        return None
+    if s["quality"] not in SOUND_RATES:
+        return "Sound needs Quality 20 or 40 MS/s"
+    if prog.is_file() and not knows(prog, b"KP_SOUND"):
+        return "Sound: this kp_live is too old for it"
+    if not isinstance(said, dict) or not isinstance(said.get("sound"), dict):   # not running, or no picture yet
+        return None
+    if said.get("speaker"):
+        return f"Sound: {said['speaker']}"
+    mhz = [f"{x:.1f}" for x in said["sound"].get("mhz") or [] if number(x) is not None]
+    return f"Sound: {' + '.join(mhz)} MHz" if mhz else "Sound: the transmitter sends none, or the signal is too weak"
 
 
 def available(s=None):
@@ -272,6 +301,7 @@ class Video:
         self.told_old = False  # outdated() said in the terminal (once a run)
         self._times = []
         self.radio = None      # (number, packet for the page) of kp_live's last status, None before the first
+        self.heard = None      # kp_live's last status, for sound_note()
         self.radio_n = 0       # grows with every status, never goes back (the pages compare it)
 
     # ---- the kp_live process -----------------------------------------------------------------
@@ -279,7 +309,7 @@ class Video:
         """Under the lock. Only what takes no time: the rest is done by _run(), so pages are answered meanwhile."""
         s = settings()
         size = size_of(s["picture_size"])
-        self.number, self.frame, self.fps, self._times, self.radio = 0, None, None, [], None
+        self.number, self.frame, self.fps, self._times, self.radio, self.heard = 0, None, None, [], None, None
         if not size:
             return self._failed(f"picture size {s['picture_size']}: use width x height, like 720x576")
         if not program(s).is_file():
@@ -372,11 +402,13 @@ class Video:
                 if not line.startswith(b"{"):
                     continue
                 try:
-                    body = json.dumps(radio_status(parse_status(line)), separators=(",", ":")).encode()
+                    st = parse_status(line)
+                    body = json.dumps(radio_status(st), separators=(",", ":")).encode()
                 except (ValueError, TypeError, AttributeError):
                     continue   # cut, or another program's: not a status
                 with self.lock:
                     if self.on is mark:
+                        self.heard = st
                         self.radio_n += 1
                         self.radio = self.radio_n, HEADER.pack(MAGIC_STATUS, 0, 0, 0, 0, 0, len(body)) + body
         proc.stderr.close()
@@ -492,7 +524,8 @@ class Video:
                     "fps": self.fps if running else None, "pictures": self.number if running else 0,
                     "size": s["picture_size"], "colour": s["colour"], "quality": s["quality"],
                     "max_fps": s["max_fps"], "error": None if running else self.error,
-                    "program": str(prog), "found": prog.is_file(), "old": OLD if outdated(s) else None, "windows": WINDOWS, "setup": None if WINDOWS else SETUP,
+                    "program": str(prog), "found": prog.is_file(), "old": OLD if outdated(s) else None,
+                    "sound": sound_note(s, prog, self.heard if running else None), "windows": WINDOWS, "setup": None if WINDOWS else SETUP,
                     "settings": s, "warnings": [w for w in los_settings.get()[1] if w.startswith("[video]")]}
 
 
