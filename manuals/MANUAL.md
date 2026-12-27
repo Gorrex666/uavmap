@@ -1,6 +1,6 @@
 # uavmap manual
 
-For version 0.608. How to use uavmap, short and with pictures. Exactly how it works: [DETAILS.txt](DETAILS.txt).
+For version 0.609. How to use uavmap, short and with pictures. Exactly how it works: [DETAILS.txt](DETAILS.txt).
 
 > **Planning aid only, not collision avoidance.** Wires, masts, antennas, cranes, trees and new
 > buildings can be missing. Always check the route yourself.
@@ -57,7 +57,7 @@ has to cover that too. Use more if you can.
 |---|---|
 | Whole line | Full radio signal |
 | Dashes | Weak signal: the wider the gaps, the weaker |
-| Dots | Signal lost |
+| Fine dots, close together | Signal lost |
 | Orange | Too close to a building: less than the margin |
 | Red | **Would hit** a building or the ground |
 

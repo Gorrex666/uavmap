@@ -2,18 +2,19 @@
 // lost; the colour is the buildings': orange too close, red would hit), waypoints, home, radio obstacles. As the page draws
 // them (static/app.js: SignalLine, drawObstacle()). The graph draws its flight line with the same code (signal_graph()).
 #include "ui.h"
-#define DASH 9.
-#define GAP_MIN 4.
-#define GAP_MAX 18.
-#define DOT_EVERY 13.
+#define DASH 14.
+#define GAP_MIN 6.
+#define GAP_MAX 12.
+#define DOT_EVERY 4.5
 #define LOST 2.f
 #define EVERY 100
 #define ROUTE_W 2.
-#define WARN_W 1.8                      // the thin line that goes on between the dashes and dots of a warning
+#define WARN_W 1.8                      // the thin line that goes on between the dashes of a warning
 #define PEAK_CLEAR 13.
+static const double DOT_R[3] = {1.1, 1.8, 1.8};   // how thick the dots of a lost part are: white, orange, red
 static const u32 COLOUR[3] = {0xf5f5f5, 0xffa726, 0xff5252};
 
-typedef struct { double s0, s1, e; int st; bool dot; } Dash;
+typedef struct { double s0, s1, e; int st, dot; } Dash;   // dot: how many dots, 0 = a dash
 typedef struct {
   int n; float *weak; u8 *st;          // per sample
   int points; double (*ll)[2], *at; int *of;   // its line on the map, and the sample of each point (at: in the leg, of: in the route)
@@ -83,7 +84,7 @@ static void marks_make(Leg *l, double k) {   // signalMarks(); k: pixels of one 
       int q = j;
       while (q + 1 < n && l->weak[q + 1] == 0 && l->st[q + 1] == l->st[j]) q++;
       if (to[q] - s < 3 * k && q + 1 < n && l->weak[q + 1] > 0) { left = maxi(left, l->st[j]); j = q + 1; continue; }
-      if (to[q] > s) PUSH(s, to[q], to[q], l->st[j], false);
+      if (to[q] > s) PUSH(s, to[q], to[q], l->st[j], 0);
       s = fmax(s, to[q]); j = q + 1;
       continue;
     }
@@ -92,16 +93,18 @@ static void marks_make(Leg *l, double k) {   // signalMarks(); k: pixels of one 
     double e = s + DOT_EVERY * k;
     #define TAKE() do { worst = fmaxf(worst, l->weak[q]); colour = maxi(colour, l->st[q]); } while (0)
     while (q + 1 < n && to[q] < e) { q++; TAKE(); }
-    bool dot = worst == LOST;
-    if (!dot) {
+    bool lost = worst == LOST;
+    if (lost) {   // all of a lost part is one row of dots
+      if (l->weak[q] == LOST && l->st[q] == colour) { while (q + 1 < n && l->weak[q + 1] == LOST && l->st[q + 1] == colour) q++; e = fmax(e, to[q]); }
+    } else {
       e = s + (DASH + GAP_MIN + (GAP_MAX - GAP_MIN) * worst) * k;
-      while (q + 1 < n && to[q] < e) {   // the rest of the gap; a lost part in it starts with its dot
+      while (q + 1 < n && to[q] < e) {   // the rest of the gap; a lost part in it starts with its dots
         if (l->weak[q + 1] == LOST) { e = to[q]; break; }
         q++; TAKE();
       }
     }
     e = fmin(e, end);
-    PUSH(s, dot ? e : fmin(s + DASH * k, e), e, colour, dot);
+    PUSH(s, lost ? e : fmin(s + DASH * k, e), e, colour, lost ? maxi(1, (int)floor((e - s) / (DOT_EVERY * k) + .5)) : 0);
     s = e; left = 0;
     while (j < n && to[j] <= s) j++;
     if (s >= end) break;
@@ -166,13 +169,18 @@ static void legs_draw(plutovg_canvas_t *g, const Legs *s, double ox, double oy, 
       Walk w = {l, 1, ox, oy};
       for (int k = 0; k < l->marks; k++) {
         const Dash *m = l->mark + k;
-        if (m->st != st || (pass == 1 && m->dot) || (pass == 2 && !m->dot)) continue;
+        if (m->st != st || (pass == 2) != (m->dot > 0)) continue;
         float x, y;
         walk_to(&w, m->s0); spot(&w, m->s0, &x, &y);
         if (m->e - m->s0 < 50 * K && !near_box(b, x, y, 60 * K)) continue;
-        any = true;
-        if (pass == 2) { double at = (m->s0 + m->s1) / 2; walk_to(&w, at); spot(&w, at, &x, &y); plutovg_canvas_circle(g, x, y, (float)(2 * K)); }
-        else run(g, &w, m->s0, pass ? m->s1 : m->e);
+        if (pass < 2) { run(g, &w, m->s0, pass ? m->s1 : m->e); any = true; continue; }
+        int keep = w.v; double step = (m->s1 - m->s0) / m->dot;
+        for (int q = 0; q < m->dot; q++) {
+          double at = m->s0 + (q + .5) * step;
+          walk_to(&w, at); spot(&w, at, &x, &y);
+          if (near_box(b, x, y, 4 * K)) { plutovg_canvas_circle(g, x, y, (float)(DOT_R[st] * K)); any = true; }
+        }
+        w.v = keep;
       }
     }
     if (!any) continue;
@@ -193,12 +201,18 @@ void signal_graph(plutovg_canvas_t *g, const Work *w, double (*X)(double), doubl
   legs_free(&s);
 }
 void signal_sample(plutovg_canvas_t *g, double x, double y, double len, double wide, int link, int st) {   // for the legend. link: 0 full, 1 weak, 2 lost
-  float weak[2]; weak[0] = weak[1] = link == 2 ? LOST : link ? .1f : 0;
+  float weak[2]; weak[0] = weak[1] = link == 2 ? LOST : link ? .01f : 0;
+  Box all = box(0, 0, 1 << 20, 1 << 20);
+  if (link == 1) {   // two dashes: the ends of both
+    plutovg_canvas_save(g); plutovg_canvas_clip_rect(g, (float)(x * K), (float)((y - 8) * K), (float)(len * K), (float)(16 * K));
+    x -= 6; len += 12;
+  }
   u8 state[2] = {(u8)st, (u8)st}; double at[2] = {0, 1}, xy[2][2] = {{x * K, y * K}, {(x + len) * K, y * K}}, along[2];
   Leg l = {.n = 2, .weak = weak, .st = state, .points = 2, .at = at, .xy = xy, .len = along};
   leg_place(&l);
   Legs s = {&l, 1};
-  legs_draw(g, &s, 0, 0, box(0, 0, 1 << 20, 1 << 20), 1, wide, T.line, T.chart);
+  legs_draw(g, &s, 0, 0, all, 1, wide, T.line, T.chart);
+  if (link == 1) plutovg_canvas_restore(g);
   free(l.mark);
 }
 static void put(double lat, double lon, double z, double ox, double oy, float *x, float *y) { double a, b; world(lat, lon, z, &a, &b); *x = (float)(a - ox); *y = (float)(b - oy); }

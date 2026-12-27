@@ -8,8 +8,8 @@
 #define GAP_PX 60.
 #define LINE_W 3.                      // the flight line
 #define UNDER 16.                      // the obstacles' numbers: this far under it, it stays in view
-#define WEAK_DASH 9, 7                 // radio lines: the signs of the flight line below them
-#define LOST_DASH 2, 6
+#define WEAK_DASH 13, 6                // radio lines: the signs of the flight line below them
+#define LOST_DASH 1, 2.5
 Thing GRAPH_UAV = {.sub = true}, HOVER_T, SEL_T;
 Board TIP;
 static Pic *pic; static bool stale = true;
@@ -90,7 +90,7 @@ static void legend(Page *d) {
   ITEM("building", prect(d, 15, y - 6, 8, 12, 0xe53935, .75));
   ITEM("alert level", prect(d, 8, y - 1, 22, 2, 0xfb8c00, 1));
   if (W->L) {
-    ITEM("weak below", dash(g, WEAK_DASH); STROKE(T.floor, 1, 1.2, 8, 30); dash(g, 0, 0));
+    ITEM("weak below", dash(g, 8, 6); STROKE(T.floor, 1, 1.2, 8, 30); dash(g, 0, 0));
     ITEM("lost below", dash(g, LOST_DASH); STROKE(T.floor, 1, 1.6, 8, 30); dash(g, 0, 0));
   }
   if (compare) ITEM("Open Bldgs", dash(g, 3, 3); STROKE(0x607d8b, .9, 1, 8, 30); dash(g, 0, 0));

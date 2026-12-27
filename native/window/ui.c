@@ -80,8 +80,8 @@ void ui_list(void) {
       double x0 = 39 + fmin(202 * q.from / all, 196), wide = fmin(fmax(6, 202 * (q.to - q.from) / all), 241 - x0);
       if (!c) { for (double at = 0; at < wide; at += 9) prect(&d, x0 + at, y + 28.5, fmin(6, wide - at), 3, T.line[0], 1); continue; }
       prect(&d, x0, y + 27, wide, 6, track, 1);
-      int dots = maxi(1, (int)((wide + .01) / 6));
-      for (int k = 0; k < dots; k++) { plutovg_canvas_new_path(d.p->g); plutovg_canvas_circle(d.p->g, (float)((x0 + 3 + (dots > 1 ? k * (wide - 6) / (dots - 1) : 0)) * K), (float)((y + 30) * K), (float)(2 * K)); ink(d.p->g, T.line[0], 1); plutovg_canvas_fill(d.p->g); }
+      int dots = maxi(1, (int)((wide + .01) / 3));
+      for (int k = 0; k < dots; k++) { plutovg_canvas_new_path(d.p->g); plutovg_canvas_circle(d.p->g, (float)((x0 + 1.5 + (dots > 1 ? k * (wide - 3) / (dots - 1) : 0)) * K), (float)((y + 30) * K), (float)(.85 * K)); ink(d.p->g, T.line[0], 1); plutovg_canvas_fill(d.p->g); }
     }
     board_zone(&LIST, 7, y, 236, 36, A_PEAK, k, "Click: show the area it ruins on the map (click again or Esc to hide)");
   }
