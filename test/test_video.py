@@ -59,6 +59,30 @@ class VideoSettingsTest(unittest.TestCase):
         self.assertEqual(video_feed.command(values(quality="lowest"))[1]["KP_RATE"], "4")
         self.assertEqual(video_feed.command(values(quality="max"))[1]["KP_RATE"], "1")
 
+    def test_sound_is_off_and_only_asked_for_where_it_can_be(self):
+        self.assertNotIn("KP_SOUND", video_feed.command(values(quality="full"))[1])
+        for quality, there in (("max", True), ("full", True), ("low", False), ("lowest", False)):
+            env = video_feed.command(values(sound=True, quality=quality))[1]
+            self.assertEqual("KP_SOUND" in env, there, quality)
+
+    def test_what_the_settings_say_of_the_sound(self):
+        with tempfile.TemporaryDirectory() as d:
+            new, old, none = Path(d) / "new", Path(d) / "old", Path(d) / "none"
+            new.write_bytes(b"..KP_SOUND..")
+            old.write_bytes(b"..KP_SMALL..")
+            on = values(sound=True, quality="full")
+            say = video_feed.sound_note
+            self.assertIsNone(say(values(quality="full"), new, {"sound": {"mhz": [6.5]}, "speaker": ""}))
+            self.assertIn("20 or 40", say(values(sound=True), new))   # the default quality is 10 MS/s
+            self.assertIn("too old", say(on, old))
+            self.assertIsNone(say(on, none))   # no kp_live at all: said elsewhere
+            self.assertIsNone(say(on, new))
+            self.assertIsNone(say(on, new, {"sound": None, "speaker": ""}))
+            self.assertEqual(say(on, new, {"sound": {"mhz": [6.5]}, "speaker": ""}), "Sound: 6.5 MHz")
+            self.assertEqual(say(on, new, {"sound": {"mhz": [6.5, 6]}, "speaker": ""}), "Sound: 6.5 + 6.0 MHz")
+            self.assertIn("none", say(on, new, {"sound": {"mhz": []}, "speaker": ""}))
+            self.assertEqual(say(on, new, {"sound": {"mhz": [6.5]}, "speaker": "no sound device"}), "Sound: no sound device")
+
     def test_kp_settings_of_the_app_terminal_are_not_passed_on(self):
         with patch.dict(os.environ, {"KP_LITE": "1"}):
             env = video_feed.command(values())[1]
@@ -152,6 +176,9 @@ class VideoSettingsSaveTest(unittest.TestCase):
         for f in ("kp_live-avx2.exe", "kp_live.exe", "COPYING.kepyur.txt", "kepyur-windows.patch"):
             self.assertTrue((kp / f).is_file(), f)
         self.assertEqual((kp / "kp_live.exe").read_bytes()[:2], b"MZ")
+        for f in ("kp_live-avx2.exe", "kp_live.exe"):
+            for setting in (b"KP_SMALL", b"KP_SOUND"):
+                self.assertTrue(video_feed.knows(kp / f, setting), f"{f}: {setting}")
         # built from the patches as they are (a patch changed, the programs not built again: the release would not
         # have the change on Windows). Lines with Windows' ends are the same file.
         built = dict(line.split(None, 1) for line in (kp / "built-from.txt").read_text().splitlines() if line.strip() and line[0] != "#")

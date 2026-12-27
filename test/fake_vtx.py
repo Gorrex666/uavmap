@@ -5,6 +5,9 @@ Not a test: a hand-run tool. Needs numpy and scipy. Kepyur's kp_replay (built in
   python3 test/fake_vtx.py /tmp/vtx --depth 1.6 --off 0.3 --secs 1
   ~/kepyur/build/desktop/kp_replay /tmp/vtx/n5.cs16 --offset 0.3e6      (lines locked: 97 % is all of them)
 
+--sound 6.5 (or 6.0 6.5): the transmitter's sound too, on carriers so many MHz above the picture: tones of 1 kHz (the first
+one) and 1.6 kHz; --level: how far a sound carrier swings the picture's, MHz; --swing: how far the tone swings the
+sound's, kHz. kp_replay --sound FILE writes what is heard (s16, 50 kS/s). Made for sound.h of Dec 2026.
 --depth: the sync depth in MHz (transmitters have 1.3 to 2.0), --off: the carrier's distance from the card's centre
 in MHz (what kp_live calls "beside it"), --cnr: carrier to noise in dB in 18 MHz. Files (.cs16 + .json), one per model
 of the card: r20 = 20 MS/s (BW20 filter, every 2nd sample), n10 = 10 MS/s (the 10 MHz channel), n5 = 5 MS/s (the
@@ -24,6 +27,8 @@ ap.add_argument("--off", type=float, default=0.3); ap.add_argument("--peak", typ
 ap.add_argument("--seed", type=int, default=1); ap.add_argument("--models", default="r20,n10,n5,w5")
 ap.add_argument("--floor", type=float, default=-18); ap.add_argument("--taps", type=int, default=255)
 ap.add_argument("--cut5", type=float, default=2.5)
+ap.add_argument("--sound", type=float, nargs="*", default=[]); ap.add_argument("--level", type=float, default=1.0)
+ap.add_argument("--swing", type=float, default=25)
 a = ap.parse_args()
 FS = 40e6
 us = FS * 1e-6
@@ -75,10 +80,13 @@ if a.peak:
 fdev = v * a.depth * 1e6
 fdev -= fdev.mean()                 # the carrier sits at the mean (AC coupled)
 print("swing: tip %.2f MHz, white %.2f MHz around the carrier" % ((-a.depth - (v * a.depth).mean()), (7 / 3 * a.depth - (v * a.depth).mean())))
+t = np.arange(N) / FS
+for mhz, tone in zip(a.sound, (1000, 1600)):   # the sound's own FM: its phase is the tone's integral
+    fdev += a.level * 1e6 * np.cos(2 * np.pi * mhz * 1e6 * t - a.swing * 1e3 / tone * np.cos(2 * np.pi * tone * t))
 f = fdev + a.off * 1e6              # the carrier off the chip's centre
 ph = 2 * np.pi * np.cumsum(f) / FS
 z = np.exp(1j * ph).astype(np.complex64)
-del ph, f, fdev, v
+del ph, f, fdev, v, t
 n0 = 1.0 / (10 ** (a.cnr / 10) * 18e6)          # noise power per Hz (signal power 1)
 z += ((rng.standard_normal(N) + 1j * rng.standard_normal(N)) * np.sqrt(n0 * FS / 2)).astype(np.complex64)
 

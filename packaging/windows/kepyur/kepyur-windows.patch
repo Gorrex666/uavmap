@@ -1,5 +1,5 @@
 diff --git a/native/CMakeLists.txt b/native/CMakeLists.txt
-index 7fb9630..46ffd43 100644
+index 7fb9630..a250b8a 100644
 --- a/native/CMakeLists.txt
 +++ b/native/CMakeLists.txt
 @@ -39,6 +39,7 @@ if(KEPYUR_RADIO)
@@ -10,8 +10,31 @@ index 7fb9630..46ffd43 100644
  endif()
  
  # ---- the decoders on a recording. Desktop, and on a device for their speed (scripts/phone.sh bench) ----
+@@ -118,14 +119,20 @@ if(NOT ANDROID)
+     add_executable(wsdr_usbmode ${KEPYUR_ROOT}/third_party/wifi-sdr/src/wsdr_usbmode.cpp)
+     target_link_libraries(wsdr_usbmode PRIVATE wsdrcore)
+     add_executable(kp_live tools/kp_live.cpp)
+-    target_link_libraries(kp_live PRIVATE kepyur_radio Threads::Threads)
++    # (uavmap: speaker.h) Windows' own sound, or dlopen
++    if(WIN32)
++      set(KP_SPEAKER winmm)
++    else()
++      set(KP_SPEAKER ${CMAKE_DL_LIBS})
++    endif()
++    target_link_libraries(kp_live PRIVATE kepyur_radio Threads::Threads ${KP_SPEAKER})
+     target_compile_options(kp_live PRIVATE -O2 -Wall)
+     # kp_live with a simulated receiver that plays a recording back as a tunable adapter (KP_SIM_FILE):
+     # the scan -> pick -> watch flow end to end without hardware. sim_receiver.o supplies every
+     # wsdr::Receiver symbol, so the archive's receiver.o is never pulled in.
+     add_executable(kp_sim tools/kp_live.cpp ${KEPYUR_RADIO_SOURCES} tools/sim_receiver.cpp)
+     target_include_directories(kp_sim PRIVATE radio)
+-    target_link_libraries(kp_sim PRIVATE kepyur_dsp wsdrcore Threads::Threads)
++    target_link_libraries(kp_sim PRIVATE kepyur_dsp wsdrcore Threads::Threads ${KP_SPEAKER})
+     target_compile_options(kp_sim PRIVATE -O2 -Wall)
+     # the radio end to end on recordings from rec/ (skipped where they are not)
+     add_test(NAME sim COMMAND ${PY} ${T}/check_sim.py ${CMAKE_BINARY_DIR}/kp_sim)
 diff --git a/native/dsp/demod.cpp b/native/dsp/demod.cpp
-index 7279646..c263f8d 100644
+index 7279646..b7c89fb 100644
 --- a/native/dsp/demod.cpp
 +++ b/native/dsp/demod.cpp
 @@ -5,8 +5,13 @@
@@ -28,7 +51,7 @@ index 7279646..c263f8d 100644
  #include "channel_filter.h"
  #include "vec.h"
  #include "video.h"
-@@ -33,20 +38,146 @@ void FrontEnd::tune(double hz) {
+@@ -33,26 +38,176 @@ void FrontEnd::tune(double hz) {
  }
  
  namespace {
@@ -71,6 +94,7 @@ index 7279646..c263f8d 100644
  }
  }  // namespace
  
+-void FrontEnd::demod(const cf *xs, size_t n, std::vector<float> &out) {
 +// 5 MS/s (Unwrap): no mixer, no halfband and no channel filter. The discriminator reads the stream as it comes, each
 +// reading from the stream's centre, and the unwrap puts it around the carrier, as it must anyway: the same as mixing
 +// first, without the mixing (Dec 2026: with the unwrap's own work, less than half the instructions of the 5 MS/s
@@ -179,13 +203,44 @@ index 7279646..c263f8d 100644
 +  if (_unwrap) _unwrap->gain(db);
 +}
 +
- void FrontEnd::demod(const cf *xs, size_t n, std::vector<float> &out) {
++// The discriminator, four at a time (the sample before each in lane 3: the last one of the chunk before).
++void FrontEnd::discriminate(const float *yr, const float *yi, int ny, cf &prev, float centre, float *d) const {
++  const float k = static_cast<float>(_fs_out / (2 * M_PI) / 1e6);  // rad/sample -> MHz
++  f4 pr = all4(prev.real()), pq = all4(prev.imag());
++  const auto four = [&](f4 r, f4 q) __attribute__((always_inline)) {
++    const f4 r0 = __builtin_shufflevector(pr, r, 3, 4, 5, 6), q0 = __builtin_shufflevector(pq, q, 3, 4, 5, 6);
++    pr = r, pq = q;
++    return atan2_4(q * r0 - r * q0, r * r0 + q * q0) * k;
++  };
++  int j = 0;
++  for (; j + 4 <= ny; j += 4) store4(d + j, four(load4(yr + j), load4(yi + j)));
++  if (j < ny) {  // (the last few)
++    float lr[4] = {}, lq[4] = {}, v[4];
++    std::memcpy(lr, yr + j, static_cast<size_t>(ny - j) * sizeof(float));
++    std::memcpy(lq, yi + j, static_cast<size_t>(ny - j) * sizeof(float));
++    store4(v, four(load4(lr), load4(lq)));
++    std::memcpy(d + j, v, static_cast<size_t>(ny - j) * sizeof(float));
++  }
++  prev = cf(yr[ny - 1], yi[ny - 1]);
++  if (centre != 0)
++    for (int i = 0; i < ny; i++) d[i] += centre;
++}
++
++void FrontEnd::demod(const cf *xs, size_t n, std::vector<float> &out, std::vector<float> *wide) {
++  if (wide) wide->clear();
 +  if (_unwrap) return demod_narrow(xs, n, out);
 +  if (!_decimate && !_chan) return demod_plain(xs, n, out);
    out.clear();
    // the channel filter as decode() last wanted it: its middle goes to 0 (the mixer), and comes back onto the
    // discriminator's output below
-@@ -106,17 +237,30 @@ void FrontEnd::demod(const cf *xs, size_t n, std::vector<float> &out) {
+   if (_chan && _chan->retune()) tune(_shift + _chan->centre() * 1e6);
+   const float centre = _chan ? _chan->centre() : 0.f;
+-  const float k = static_cast<float>(_fs_out / (2 * M_PI) / 1e6);  // rad/sample -> MHz
++  const bool filtered = _chan && _chan->in_use().width > 0;
+   constexpr int H = kHb - 1;
+   // The channel filter wants room for its history in front of each chunk it is given: the halfband's own in front of
+   // the mixed samples (not used at 20 MS/s), or as much in front of the decimated ones.
+@@ -106,17 +261,30 @@ void FrontEnd::demod(const cf *xs, size_t n, std::vector<float> &out) {
        // outputs at a time (vec.h; past ny the last group works on what the arrays held, and is not used).
        if (ny > 0) {
          float *er = _er.data(), *ei = _ei.data(), *cr = _cr.data(), *ci = _ci.data();
@@ -219,35 +274,36 @@ index 7279646..c263f8d 100644
            }
            store4(fr + P + j, a);
            store4(fq + P + j, b);
-@@ -136,13 +280,22 @@ void FrontEnd::demod(const cf *xs, size_t n, std::vector<float> &out) {
+@@ -131,23 +299,16 @@ void FrontEnd::demod(const cf *xs, size_t n, std::vector<float> &out) {
+     if (_chan && ny > 0) {
+       _chan->look(fr + P, fq + P, ny);  // (now and then, the spectrum: where the carrier goes)
+       const ChannelFilter::Stream f = _chan->run(fr, fq, ny);
++      if (wide && filtered) {
++        const size_t w0 = wide->size();
++        wide->resize(w0 + ny);
++        discriminate(fr + P, fq + P, ny, _prev_wide, centre, wide->data() + w0);
++      }
+       yr = f.r;
+       yi = f.q;
      }
      out.resize(o0 + ny);
-     float *d = out.data() + o0;
+-    float *d = out.data() + o0;
 -    float lr = _prev.real(), li = _prev.imag();
-     if (ny > 0) {
+-    if (ny > 0) {
 -      d[0] = atan2_bf(yi[0] * lr - yr[0] * li, yr[0] * lr + yi[0] * li) * k;
 -      for (int j = 1; j < ny; j++) {
 -        const float re = yr[j] * yr[j - 1] + yi[j] * yi[j - 1];
 -        const float im = yi[j] * yr[j - 1] - yr[j] * yi[j - 1];
 -        d[j] = atan2_bf(im, re) * k;
-+      // the discriminator, four at a time (the sample before each in lane 3: the last one of the chunk before)
-+      f4 pr = all4(_prev.real()), pq = all4(_prev.imag());
-+      const auto four = [&](f4 r, f4 q) __attribute__((always_inline)) {
-+        const f4 r0 = __builtin_shufflevector(pr, r, 3, 4, 5, 6), q0 = __builtin_shufflevector(pq, q, 3, 4, 5, 6);
-+        pr = r, pq = q;
-+        return atan2_4(q * r0 - r * q0, r * r0 + q * q0) * k;
-+      };
-+      int j = 0;
-+      for (; j + 4 <= ny; j += 4) store4(d + j, four(load4(yr + j), load4(yi + j)));
-+      if (j < ny) {  // (the last few)
-+        float lr[4] = {}, lq[4] = {}, v[4];
-+        std::memcpy(lr, yr + j, static_cast<size_t>(ny - j) * sizeof(float));
-+        std::memcpy(lq, yi + j, static_cast<size_t>(ny - j) * sizeof(float));
-+        store4(v, four(load4(lr), load4(lq)));
-+        std::memcpy(d + j, v, static_cast<size_t>(ny - j) * sizeof(float));
-       }
-       _prev = cf(yr[ny - 1], yi[ny - 1]);
-       if (centre != 0)
+-      }
+-      _prev = cf(yr[ny - 1], yi[ny - 1]);
+-      if (centre != 0)
+-        for (int j = 0; j < ny; j++) d[j] += centre;
+-    }
++    if (ny > 0) discriminate(yr, yi, ny, _prev, centre, out.data() + o0);
+     xs += m;
+     n -= m;
+   }
 diff --git a/native/dsp/line_separator.cpp b/native/dsp/line_separator.cpp
 index de64c71..e0067dd 100644
 --- a/native/dsp/line_separator.cpp
@@ -295,6 +351,223 @@ index 8542d3e..c9561bb 100644
  }
  
  std::optional<Burst> PictureFilters::burst(const SampleRings &R, double ls) const {
+diff --git a/native/dsp/sound.cpp b/native/dsp/sound.cpp
+new file mode 100644
+index 0000000..96bd3c9
+--- /dev/null
++++ b/native/dsp/sound.cpp
+@@ -0,0 +1,130 @@
++// uavmap: the transmitter's sound. See sound.h.
++#include "sound.h"
++
++#include <algorithm>
++#include <cmath>
++#include <cstring>
++
++#include "m2m4.h"
++#include "vec.h"
++
++namespace kp {
++
++namespace {
++// A low-pass (Blackman window), `cut` = its middle, of the sample rate; 1 at 0 Hz.
++std::vector<double> low_pass(int taps, double cut) {
++  std::vector<double> h(static_cast<size_t>(taps));
++  double sum = 0;
++  for (int i = 0; i < taps; i++) {
++    const double x = i - (taps - 1) / 2.0, a = 2 * M_PI * (i + 0.5) / taps;
++    const double w = 0.42 - 0.5 * std::cos(a) + 0.08 * std::cos(2 * a);
++    h[i] = (x == 0 ? 2 * cut : std::sin(2 * M_PI * cut * x) / (M_PI * x)) * w;
++    sum += h[i];
++  }
++  for (double &v : h) v /= sum;
++  return h;
++}
++}  // namespace
++
++Sound::Sound() {
++  // 130 kHz to each side whole (75 of swing and the sound's own 15), 330 and more gone: the other carrier's nearest
++  // edge (500 - 90) and all that would fold onto this one
++  const auto h = low_pass(kTaps, 200e3 / kFs);
++  for (int p = 0; p < kPlaces; p++) {
++    Place &c = _p[p];
++    c.hr.resize(kTaps), c.hi.resize(kTaps);
++    for (int i = 0; i < kTaps; i++) {
++      const double a = 2 * M_PI * kMhz[p] * 1e6 / kFs * i;
++      c.hr[i] = static_cast<float>(h[i] * std::cos(a));
++      c.hi[i] = static_cast<float>(-h[i] * std::sin(a));
++    }
++    // (every 40th sample at 20 MS/s: a whole number of turns of 5.5, 6.0 and 6.5 MHz, so the filter's output needs no
++    // turning back)
++    c.f.assign(kTaps2, 0.f);
++  }
++  // the sound to 10 kHz; nothing of the picture's lines (15.6 kHz)
++  for (double v : low_pass(kTaps2, 12e3 / (kFs / kStep))) _h2.push_back(static_cast<float>(v));
++  _in.assign(kTaps, 0.f);
++}
++
++// 20 ms are in: which carriers are there, and which places to listen to next.
++void Sound::look() {
++  for (int p = 0; p < kPlaces; p++) {
++    Place &c = _p[p];
++    if (c.m2 > 0) {
++      const double m2 = c.m2 / _n, m4 = c.m4 / _n, s = m2m4_signal(m2, m4);
++      const double db = s > 0 ? 10 * std::log10(s / std::max(m2 - s, 1e-4 * m2)) : -10;
++      c.weak = db < kOffDb ? c.weak + 1 : 0;
++      c.on = c.on ? c.weak < kGone : db >= kOnDb;
++      _heard[p] = c.on;
++      _cnr[p] = static_cast<float>(db);
++    }
++    c.m2 = c.m4 = 0;
++  }
++  _n = 0;
++  // with a carrier found, a silent place now and then (the second one; the transmitter changed); without one, always
++  const bool any = _p[0].on || _p[1].on || _p[2].on;
++  _probe = -1;
++  if (!any || ++_looks % kLookAgain == 0) {
++    _looks += !any;
++    for (int k = 0; k < kPlaces && _probe < 0; k++)
++      if (const int p = (_looks / (any ? kLookAgain : 1) + k) % kPlaces; !_p[p].on) _probe = p;
++  }
++}
++
++void Sound::feed(const float *d, size_t n, std::vector<float> &out) {
++  _in.insert(_in.end(), d, d + n);
++  size_t at = 0;
++  for (; at + kTaps <= _in.size(); at += kStep) {
++    const float *x = _in.data() + at;
++    for (int p = 0; p < kPlaces; p++) {
++      Place &c = _p[p];
++      if (!c.on && p != _probe && c.gain <= 0) {
++        c.f.push_back(0.f);
++        continue;
++      }
++      f4 a0{}, a1{}, b0{}, b1{};
++      const float *hr = c.hr.data(), *hi = c.hi.data();
++      for (int i = 0; i < kTaps; i += 8) {
++        const f4 v0 = load4(x + i), v1 = load4(x + i + 4);
++        a0 += v0 * load4(hr + i), a1 += v1 * load4(hr + i + 4);
++        b0 += v0 * load4(hi + i), b1 += v1 * load4(hi + i + 4);
++      }
++      const float r = sum4(a0 + a1), q = sum4(b0 + b1);
++      const float e = r * r + q * q;
++      if (c.on || p == _probe) c.m2 += e, c.m4 += static_cast<double>(e) * e;
++      constexpr float k = static_cast<float>(kFs / kStep / (2 * M_PI) / 1e3);  // rad/sample -> kHz
++      c.gain = std::clamp(c.gain + (c.on ? 1.f : -1.f) / 5000, 0.f, 1.f);      // 10 ms
++      c.f.push_back(c.gain > 0 ? std::atan2(q * c.pr - r * c.pi, r * c.pr + q * c.pi) * k * c.gain : 0.f);
++      c.pr = r, c.pi = q;
++    }
++    if (++_n == kLook) look();
++  }
++  _in.erase(_in.begin(), _in.begin() + static_cast<std::ptrdiff_t>(std::min(at, _in.size())));
++
++  const size_t have = _p[0].f.size();
++  for (; _at2 + kTaps2 <= have; _at2 += kStep2) {
++    float s = 0;
++    for (const Place &c : _p) {
++      if (c.gain <= 0) continue;
++      f4 a{};
++      const float *x = c.f.data() + _at2;
++      for (int i = 0; i < kTaps2; i += 4) a += load4(x + i) * load4(_h2.data() + i);
++      s += sum4(a);
++    }
++    _dc += (s - _dc) * 0.004f;            // the transmitter's carrier a few kHz off its place, and what is under 30 Hz
++    _de += (s - _dc - _de) * 0.33f;       // de-emphasis, 50 us
++    // the level: transmitters swing the carrier by 15 to 75 kHz. Full scale is the loudest of the last 20 s or so,
++    // and never less than 12 kHz: a quiet sound stays quiet, and its hiss too
++    const float a = std::fabs(_de);
++    _peak = std::max({_peak * (1 - 1 / (20 * static_cast<float>(kOut))), 12.f});
++    if (a > _peak) _peak += (a - _peak) * 0.05f;
++    out.push_back(std::clamp(0.7f * _de / _peak, -1.f, 1.f));
++  }
++  if (_at2 > 4096) {
++    for (Place &c : _p) c.f.erase(c.f.begin(), c.f.begin() + static_cast<std::ptrdiff_t>(_at2));
++    _at2 = 0;
++  }
++}
++
++}  // namespace kp
+diff --git a/native/dsp/sound.h b/native/dsp/sound.h
+new file mode 100644
+index 0000000..6a5af7b
+--- /dev/null
++++ b/native/dsp/sound.h
+@@ -0,0 +1,63 @@
++// uavmap: the sound of an analog FPV transmitter (KP_SOUND). A transmitter with a microphone adds a second, small
++// carrier to the picture before it modulates the 5.8 GHz one: 6.5 or 6.0 MHz above the picture's 0 Hz (some have both,
++// for left and right; older ones 5.5), itself frequency modulated with the sound, some 25 to 75 kHz to each side. So it
++// is in the discriminator's output, above the picture, as long as the stream is wide enough to hold it: at 20 and 40
++// MS/s, not at 10 and 5 (the card's channel is then 5 or 2.5 MHz to each side).
++//
++//   discriminator output at 20 MS/s -> each sound carrier cut out and brought to 0 (one filter, every 40th sample kept:
++//   500 kS/s) -> its own discriminator -> low-pass, every 10th kept (50 kS/s) -> de-emphasis, level -> out
++//
++// Which carriers are there is found by listening (kLook at a time): a carrier has a constant envelope, and what the
++// picture leaves at that place has not (m2m4.h). Two are added up. Without one the output is silence, always as long
++// as the signal that went in, so whoever plays it keeps time.
++#pragma once
++#include <atomic>
++#include <cstddef>
++#include <vector>
++
++namespace kp {
++
++class Sound {
++public:
++  static constexpr double kFs = 20e6, kOut = 50e3;   // the rates in and out
++  static constexpr int kPlaces = 3;
++  static constexpr float kMhz[kPlaces] = {6.5f, 6.0f, 5.5f};
++  static bool possible(double fs) { return fs == kFs; }  // of the discriminator's output
++
++  Sound();
++  // n samples of discriminator output (MHz); the sound that is finished goes on the end of out, -1 .. 1.
++  void feed(const float *d, size_t n, std::vector<float> &out);
++  // Any thread: carrier i is heard, and how strong each one was over its noise when last listened to (dB).
++  bool heard(int i) const { return _heard[i]; }
++  float cnr(int i) const { return _cnr[i]; }
++
++private:
++  static constexpr int kStep = 40, kTaps = 256, kStep2 = 10, kTaps2 = 384;
++  static constexpr int kLook = 10000;                    // 20 ms of 500 kS/s
++  static constexpr int kLookAgain = 25;                  // one of the silent places again after so many of those
++  // A carrier is there from kOnDb on, and gone when it was under kOffDb kGone looks on end. (Made-up signals: 9 dB and
++  // more where the picture is good, also 2.5 MHz beside the stream's centre, where one side of it is half cut off; -7
++  // and less where there is none.)
++  static constexpr float kOnDb = 5, kOffDb = 2;
++  static constexpr int kGone = 5;
++  struct Place {
++    std::vector<float> hr, hi;       // its filter: a low-pass moved up to it
++    std::vector<float> f;            // its discriminator's output (kHz), with kTaps2 of history in front
++    float pr = 1, pi = 0;            // the sample before
++    double m2 = 0, m4 = 0;           // the envelope's moments since the last look
++    bool on = false;
++    int weak = 0;                    // looks under kOffDb on end
++    float gain = 0;                  // 0 .. 1: fades in and out, no click
++  };
++  void look();
++
++  Place _p[kPlaces];
++  std::atomic<bool> _heard[kPlaces] = {};
++  std::atomic<float> _cnr[kPlaces] = {};
++  std::vector<float> _in, _h2;       // the input not used up yet; the second filter
++  int _n = 0, _looks = 0, _probe = 0;    // samples in this look; looks since a silent place was listened to; which one
++  size_t _at2 = 0;                   // where the second filter's next window starts, in Place::f
++  float _de = 0, _dc = 0, _peak = 0;  // de-emphasis, the carrier's distance from its place, the loudest lately (kHz)
++};
++
++}  // namespace kp
+diff --git a/native/dsp/sources.cmake b/native/dsp/sources.cmake
+index fa3c05f..462ef46 100644
+--- a/native/dsp/sources.cmake
++++ b/native/dsp/sources.cmake
+@@ -1,6 +1,6 @@
+ # The analog decoder, spectrum and combiner: one list for the native build and the web one.
+ set(KEPYUR_DSP_SOURCES)
+ foreach(f video demod acquire burst_lock carrier_span channel_filter deinterlace field_rhythm filter_colour fold line_draw
+-          line_hold line_separator picture_filters sync_levels vert_sync spectrum combine dc_restore log)
++          line_hold line_separator picture_filters sync_levels vert_sync spectrum combine dc_restore log sound)
+   list(APPEND KEPYUR_DSP_SOURCES ${CMAKE_CURRENT_LIST_DIR}/${f}.cpp)
+ endforeach()
 diff --git a/native/dsp/unwrap.h b/native/dsp/unwrap.h
 new file mode 100644
 index 0000000..1c1bbcb
@@ -650,7 +923,7 @@ index e367366..b6c08ad 100644
    delete _dec;
  }
 diff --git a/native/dsp/video.h b/native/dsp/video.h
-index a45087d..a354001 100644
+index a45087d..9055970 100644
 --- a/native/dsp/video.h
 +++ b/native/dsp/video.h
 @@ -13,6 +13,7 @@
@@ -679,9 +952,14 @@ index a45087d..a354001 100644
    // Three things the decoder does to keep its picture, each of which the bench and the tests can turn off to see
    // what the others do by themselves (kp_replay --no-levels, --no-flywheel, --no-hold):
    bool follow_levels = true;   // the sync levels follow a signal that jumps up or down, or slides (sync_levels.h)
-@@ -157,6 +162,9 @@ public:
+@@ -155,8 +160,13 @@ public:
+   // The two halves, for running them on two threads: demod() -> discriminator output (MHz at fs_demod),
+   // decode() -> frames. Each half is single-threaded.
    // t_end: when the adapter took the last sample of d (steady clock, s; 0: not known), for the frames' LineTimes.
-   void demod(const cf *x, size_t n, std::vector<float> &out);
+-  void demod(const cf *x, size_t n, std::vector<float> &out);
++  // wide (uavmap, for the sound: sound.h): while the channel filter is in, which cuts the sound's carriers off, the
++  // discriminator's output without it; else it stays empty: out has all of the stream.
++  void demod(const cf *x, size_t n, std::vector<float> &out, std::vector<float> *wide = nullptr);
    void decode(const std::vector<float> &d, double t_end = 0);
 +  // The receiver's gain the next samples were taken at (dB; below 0: not known): at 5 MS/s the unwrap judges by the
 +  // samples' strength (unwrap.h Unwrap::gain). demod()'s thread.
@@ -689,7 +967,16 @@ index a45087d..a354001 100644
    DecoderStats stats() const;
    double fs_demod() const { return _fs_out; }
  
-@@ -181,6 +189,13 @@ private:
+@@ -167,7 +177,7 @@ private:
+   static constexpr int kTab = 4096;  // mixer table / chunk length
+   float _h[kHb];
+   std::vector<float> _tr, _ti;     // step^i, i < kTab
+-  cf _stepN{1, 0}, _rot{1, 0}, _dc{}, _prev{1, 0};
++  cf _stepN{1, 0}, _rot{1, 0}, _dc{}, _prev{1, 0}, _prev_wide{1, 0};
+   std::vector<float> _wr, _wi;     // mixed samples with kHb-1 of history in front (and one to spare)
+   std::vector<float> _er, _ei;     // the halfband's input at the even places of its windows; _cr, _ci: the odd
+   std::vector<float> _cr, _ci;
+@@ -181,6 +191,15 @@ private:
    void tune(double hz);
    Decoder *_dec;
    ChannelFilter *_chan = nullptr;  // the channel filter (channel_filter.h); null: none (DecoderOpts::channel_filter)
@@ -700,6 +987,8 @@ index a45087d..a354001 100644
 +  // 10 and 20 MS/s without the channel filter: demod() without the mixer, as at 5 MS/s
 +  void demod_plain(const cf *x, size_t n, std::vector<float> &out);
 +  std::vector<float> _nd, _na;
++  // the discriminator: n samples at r, q -> d (MHz); prev: the sample before, kept for the next chunk
++  void discriminate(const float *r, const float *q, int n, cf &prev, float centre, float *d) const;
  };
  
  }  // namespace kp
@@ -786,6 +1075,47 @@ index 0e86090..5fc44f6 100644
  }
  
  void Radio::tune(double hz, int rate_sel) {
+diff --git a/native/radio/radio.h b/native/radio/radio.h
+index 4a2dc7f..a68730d 100644
+--- a/native/radio/radio.h
++++ b/native/radio/radio.h
+@@ -25,6 +25,7 @@
+ #include "analog_gain.h"
+ #include "picture_grade.h"
+ #include "rules.h"
++#include "sound.h"
+ #include "spectrum.h"
+ #include "video.h"
+ 
+@@ -92,6 +93,11 @@ public:
+   // ride out, for more CPU. Best: one at a time, the cleaner one (dsp/combine.h), for about what one antenna costs; the status then says which is receiving ("ant_active": 0 = A, 1 = B).
+   // An adapter with one path runs One and says so in the log.
+   void set_diversity(Diversity d);
++  // uavmap: the transmitter's sound (dsp/sound.h), from the next watch on, at 20 and 40 MS/s: -1 .. 1, Sound::kOut a
++  // second, on the decode thread, silence too. The status then has "sound": the carriers heard. None (the default):
++  // it is not looked for.
++  using SoundSink = std::function<void(const float *, size_t)>;
++  void set_sound(SoundSink sink) { _sound_sink = std::move(sink); }
+   // Debug: save the next `seconds` of watched IQ as PREFIX.cs16 + PREFIX.json (kp_replay reads
+   // them). With two antennas B goes beside it as PREFIX-b.cs16 (kp_replay's --b).
+   void record(double seconds, const std::string &prefix);
+@@ -258,6 +264,8 @@ private:
+   void scan_analog_done();
+   void unpack(const Bank &b, std::vector<cf> &out, std::vector<cf> *out_b = nullptr);
+ 
++  SoundSink _sound_sink;
++  std::string _sound_status;  // under _m: the status's "sound", once a second
+   int _watch_rate = 2;
+   bool _fallback = false;  // 40 MS/s kept faulting during a watch: watch at 20 MS/s until open() / set_watch_rate()
+   bool _comb = false;
+@@ -267,6 +275,7 @@ private:
+   struct DBlock {
+     std::shared_ptr<FrontEnd> fe;
+     std::vector<float> d;
++    std::vector<float> wide;       // for the sound: FrontEnd::demod
+     float usb_q_ms, demod_ms;      // its bank's wait for the DSP thread, its time there
+     Clock::time_point t_done;      // when the DSP thread queued it
+   };
 diff --git a/native/radio/rules.cpp b/native/radio/rules.cpp
 index f96c5e1..2a5bcb9 100644
 --- a/native/radio/rules.cpp
@@ -835,7 +1165,7 @@ index ab6156c..92fd48a 100644
  double analog_centre(double hz, double fs);
  
 diff --git a/native/radio/watch_analog.cpp b/native/radio/watch_analog.cpp
-index c70f7fa..e126777 100644
+index c70f7fa..dc0f15a 100644
 --- a/native/radio/watch_analog.cpp
 +++ b/native/radio/watch_analog.cpp
 @@ -3,6 +3,7 @@
@@ -846,7 +1176,15 @@ index c70f7fa..e126777 100644
  
  #include "log.h"
  #include "radio.h"
-@@ -175,7 +176,15 @@ void Radio::watch_analog(Bank &b) {
+@@ -45,6 +46,7 @@ int Radio::begin_watch_analog() {
+   _level.restart();
+   for (auto &v : _lat) v = 0;
+   _snr_db = -1;
++  _sound_status.clear();
+   _vstats = {}, _fps = 0;  // the last channel's lock until the new decoder's first second: not this one's
+   _picture_poor = false;
+   return (_fallback || !_superspeed) && _watch_rate == 1 ? 2 : _watch_rate;
+@@ -175,7 +177,15 @@ void Radio::watch_analog(Bank &b) {
    if (std::fabs(b.centre_hz + b.shift_hz - req) > 1e3 || b.fs != wsdr::Receiver::rate_of(req_rate)) return;
    if (req_centre > 0 && b.centre_hz != req_centre) return;
    if (!_fe || b.fs != _fe_fs || b.shift_hz != _fe_shift) {
@@ -863,7 +1201,7 @@ index c70f7fa..e126777 100644
                                       PictureOpts{.comb = _watch_comb.load(), .strips = _strips.load()});
      _fe_fs = b.fs;
      _fe_shift = b.shift_hz;
-@@ -217,22 +226,20 @@ void Radio::watch_analog(Bank &b) {
+@@ -217,22 +227,20 @@ void Radio::watch_analog(Bank &b) {
      if (_rec_b) write(_iq_b, _rec_b);
      record_wrote(ns);
    }
@@ -894,19 +1232,24 @@ index c70f7fa..e126777 100644
    std::vector<float> d;
    {
      std::lock_guard<std::mutex> l(_dqm);
-@@ -241,7 +248,9 @@ void Radio::watch_analog(Bank &b) {
+@@ -241,7 +249,10 @@ void Radio::watch_analog(Bank &b) {
        _dpool.pop_back();
      }
    }
+-  _fe->demod(_iq.data(), _iq.size(), d);
 +  _fe->gain(b.gain_db >= 0 ? gain : -1);  // (a bank taken while the gain changed: not known)
-   _fe->demod(_iq.data(), _iq.size(), d);
++  std::vector<float> wide;
++  _fe->demod(_iq.data(), _iq.size(), d, _sound_sink && Sound::possible(_fe->fs_demod()) ? &wide : nullptr);
 +  bool wake;
    {
      std::lock_guard<std::mutex> l(_dqm);
      if (_dq.size() >= 128) {  // ~26 ms behind: drop the oldest (the decoder re-phases)
-@@ -252,8 +261,9 @@ void Radio::watch_analog(Bank &b) {
+@@ -250,10 +261,11 @@ void Radio::watch_analog(Bank &b) {
+       _ddropped++;
+     }
      const auto t_done = Clock::now();
-     _dq.push_back(DBlock{_fe, std::move(d), std::chrono::duration<float, std::milli>(t_in - b.t).count(),
+-    _dq.push_back(DBlock{_fe, std::move(d), std::chrono::duration<float, std::milli>(t_in - b.t).count(),
++    _dq.push_back(DBlock{_fe, std::move(d), std::move(wide), std::chrono::duration<float, std::milli>(t_in - b.t).count(),
                           std::chrono::duration<float, std::milli>(t_done - t_in).count(), t_done});
 +    wake = _dq.size() >= banks_a_time();
    }
@@ -915,7 +1258,53 @@ index c70f7fa..e126777 100644
  }
  
  void Radio::decode_analog_loop() {
-@@ -424,6 +434,12 @@ void Radio::log_status_analog() {
+@@ -262,6 +274,8 @@ void Radio::decode_analog_loop() {
+   double busy = 0, cpu_t0 = thread_cpu_s();
+   int64_t t0 = now_ms(), graded_ms = 0;
+   PictureGrade grade(kPoorSyncSnr, kOkSyncSnr);
++  std::unique_ptr<Sound> sound;
++  std::vector<float> heard;
+   while (!_stop) {
+     DBlock blk;
+     {
+@@ -279,12 +293,19 @@ void Radio::decode_analog_loop() {
+       for (auto &s : _lat_sum) s = 0;
+       _lat_n = 0;
+       grade.reset(), _picture_poor = false;
++      sound = _sound_sink && Sound::possible(cur->fs_demod()) ? std::make_unique<Sound>() : nullptr;
+     }
+     _lat_blk[0] = blk.usb_q_ms, _lat_blk[1] = blk.demod_ms;
+     _lat_blk[2] = std::chrono::duration<float, std::milli>(ta - blk.t_done).count();
+     _lat_t = ta;
+     cur->set_picture({.comb = _watch_comb.load(), .strips = _strips.load()});
+     cur->decode(blk.d);
++    if (sound) {
++      const std::vector<float> &all = blk.wide.empty() ? blk.d : blk.wide;
++      heard.clear();
++      sound->feed(all.data(), all.size(), heard);
++      if (!heard.empty()) _sound_sink(heard.data(), heard.size());
++    }
+     busy += std::chrono::duration<double>(Clock::now() - ta).count();
+     if (const int64_t now = now_ms(); now - graded_ms >= 100) {  // the sync's noise, 10 times a second (0: not known)
+       graded_ms = now;
+@@ -297,7 +318,16 @@ void Radio::decode_analog_loop() {
+     const int64_t t = now_ms();
+     if (t - _fps_t0_ms >= 1000) {
+       const auto s = cur->stats();
++      std::string mhz, db;
++      for (int i = 0; sound && i < Sound::kPlaces; i++)
++        if (sound->heard(i)) {
++          char m[16], c[16];
++          std::snprintf(m, sizeof m, "%s%.1f", mhz.empty() ? "" : ",", Sound::kMhz[i]);
++          std::snprintf(c, sizeof c, "%s%.0f", db.empty() ? "" : ",", sound->cnr(i));
++          mhz += m, db += c;
++        }
+       std::lock_guard<std::mutex> l(_m);
++      _sound_status = sound ? "{\"mhz\":[" + mhz + "],\"db\":[" + db + "]}" : "null";
+       _vstats = s;
+       for (int i = 0; i < 5; i++) _lat[i] = _lat_n ? static_cast<float>(_lat_sum[i] / _lat_n) : 0, _lat_sum[i] = 0;
+       _lat_n = 0;
+@@ -424,6 +454,12 @@ void Radio::log_status_analog() {
  // fold of the lines (holding; lock_recent is then the few lines that still find theirs).
  static bool locked(const DecoderStats &s) { return !s.acquiring && (s.lock_recent > 0.5f || s.holding); }
  
@@ -928,7 +1317,7 @@ index c70f7fa..e126777 100644
  Radio::WatchNow Radio::now_analog() {
    WatchNow w;
    w.locked = locked(_vstats);
-@@ -439,7 +455,11 @@ void Radio::status_analog(std::ostream &o) {
+@@ -439,13 +475,18 @@ void Radio::status_analog(std::ostream &o) {
    const bool watching = _mode == Mode::Watch;
    o << ",\"decode_load\":" << _dload;
    if (watching && _ants == 2) o << ",\"ant_snr_db\":[" << _ant_snr[0] << "," << _ant_snr[1] << "]";
@@ -941,6 +1330,13 @@ index c70f7fa..e126777 100644
    if (watching && _lat[4] > 0) {
      o << ",\"latency\":{\"usb_q\":" << _lat[0] << ",\"demod\":" << _lat[1] << ",\"decode_q\":" << _lat[2]
        << ",\"decode\":" << _lat[3] << ",\"field\":" << _lat[4] << ",\"display\":" << _display_ms.load();
+     if (_screen_ms > 0) o << ",\"screen\":" << _screen_ms.load();
+     o << ",\"total\":" << now_analog().latency_ms << "}";
+   }
++  if (watching && _sound_sink && !_sound_status.empty()) o << ",\"sound\":" << _sound_status;
+   o << ",\"video\":{\"locked\":" << (locked(_vstats) ? "true" : "false")
+     << ",\"holding\":" << (_vstats.holding ? "true" : "false") << ",\"filter_mhz\":" << _vstats.filter_mhz
+     << ",\"lock\":" << _vstats.lock_recent << ",\"std\":\"" << _vstats.std_name << "\",\"fps\":" << _fps
 diff --git a/native/tests/radio_unit.cpp b/native/tests/radio_unit.cpp
 index 5a2d7eb..6c45291 100644
 --- a/native/tests/radio_unit.cpp
@@ -960,10 +1356,10 @@ index 5a2d7eb..6c45291 100644
      const double c = analog_centre(hz, 40e6), d = std::fabs(hz - c);
      assert(std::fmod(c, 5e6) == 0 && d >= 4.5e6 && d <= 7.5e6);
 diff --git a/native/tools/kp_live.cpp b/native/tools/kp_live.cpp
-index 65ba99d..8c73ac0 100644
+index 65ba99d..2b45f11 100644
 --- a/native/tools/kp_live.cpp
 +++ b/native/tools/kp_live.cpp
-@@ -15,7 +15,13 @@
+@@ -15,7 +15,14 @@
  //                                           --frames still writes whole pictures, each put together from its strips
  //   ... --frames | ffplay -f rawvideo -pixel_format rgb0 -video_size 720x484 -framerate 60 -fflags nobuffer -i -
  //                                           (PAL: 720x576)
@@ -971,13 +1367,14 @@ index 65ba99d..8c73ac0 100644
 +// Environment: KP_RATE (watch rate_sel: 2 = 20 MS/s, 3 = 10, 4 = 5), KP_GREY=1 (black and white), KP_LITE=1 (no
 +// hold, no channel filter), KP_COMB=1 (comb filter), KP_EVERY=N (only every Nth picture is drawn), KP_FRAME_H=H
 +// (--frames: only pictures H lines tall), KP_SMALL=1 (--frames: every other dot of every other line, 360x288),
-+// KP_BYTES=1 (--frames: one byte a dot, for black and white). --kind is accepted and ignored (analog only).
++// KP_BYTES=1 (--frames: one byte a dot, for black and white), KP_SOUND=1 (the transmitter's sound on this computer's
++// speakers, at 20 and 40 MS/s: speaker.h). --kind is accepted and ignored (analog only).
  // Status JSON goes to stderr once a second.
 +#include <algorithm>
  #include <map>
  #include <atomic>
  #include <chrono>
-@@ -26,20 +32,82 @@
+@@ -26,20 +33,83 @@
  #include <string>
  #include <thread>
  #include <vector>
@@ -991,6 +1388,7 @@ index 65ba99d..8c73ac0 100644
  #include "log.h"
  #include "radio.h"
 +#include "session.h"
++#include "speaker.h"
 +#include "usbmode.h"
  
  using namespace kp;
@@ -1061,7 +1459,7 @@ index 65ba99d..8c73ac0 100644
    for (int i = 1; i < argc; i++) {
      const std::string k = argv[i];
      if (k == "--scan") mode = "scan";
-@@ -50,7 +118,10 @@ int main(int argc, char **argv) {
+@@ -50,7 +120,10 @@ int main(int argc, char **argv) {
      else if (k == "--stop-after" && i + 1 < argc) stop_after = std::atof(argv[++i]);
      else if (k == "--retune" && i + 2 < argc) { retune_s = std::atof(argv[++i]); retune_mhz = std::atof(argv[++i]); }
      else if (k == "--frames") frames = true;
@@ -1072,7 +1470,7 @@ index 65ba99d..8c73ac0 100644
      else if (k == "--strips") strips = true;
      else if (k == "--antennas" && i + 1 < argc) {
        const std::string v = argv[++i];
-@@ -60,25 +131,55 @@ int main(int argc, char **argv) {
+@@ -60,25 +133,56 @@ int main(int argc, char **argv) {
      else if (k == "-v") set_log_debug(true);
      else {
        std::fprintf(stderr, "usage: kp_live [--scan [--stop-after SECONDS] | --watch MHZ [--retune SECONDS MHZ] | --test RATE_SEL SECONDS] "
@@ -1096,6 +1494,7 @@ index 65ba99d..8c73ac0 100644
 +  // KP_FRAME_H leaves out, and as large as they are with KP_SMALL too (720 x the frame's lines)
 +  std::map<std::pair<int, int>, long> written;
 +  const int only_h = std::getenv("KP_FRAME_H") ? std::atoi(std::getenv("KP_FRAME_H")) : 0;
++  std::unique_ptr<Speaker> speaker;  // KP_SOUND (before the radio, whose decode thread uses it)
    Radio radio([&](const Frame &f) {
      if (!frames || g_stop) return;
 -    const size_t rowb = static_cast<size_t>(f.width) * 4;
@@ -1136,7 +1535,7 @@ index 65ba99d..8c73ac0 100644
    try {
      radio.open(-1);
    } catch (const std::exception &e) {
-@@ -88,7 +189,9 @@ int main(int argc, char **argv) {
+@@ -88,8 +192,14 @@ int main(int argc, char **argv) {
    radio.set_diversity(diversity);
    radio.set_gain(gain);
    radio.set_watch_rate(watch_rate);
@@ -1145,9 +1544,24 @@ index 65ba99d..8c73ac0 100644
 +  if (std::getenv("KP_COMB")) radio.set_comb(true);
 +  radio.set_strips(strips && !std::getenv("KP_SMALL"));  // (a small picture is not made of strips)
    radio.set_blind_spot_repair(undc);
++  if (const char *s = std::getenv("KP_SOUND")) {
++    speaker = std::make_unique<Speaker>(s);
++    radio.set_sound([&](const float *x, size_t n) { speaker->push(x, n); });
++  }
    if (rec_secs > 0) radio.record(rec_secs, rec_prefix);
    if (mode == "scan") radio.scan();
-@@ -118,6 +221,8 @@ int main(int argc, char **argv) {
+   else if (mode == "watch") radio.watch(mhz * 1e6);
+@@ -106,7 +216,8 @@ int main(int argc, char **argv) {
+       retune_s = -1;
+     }
+     if (tick % 10) continue;
+-    const std::string st = radio.status_json();
++    std::string st = radio.status_json();
++    if (speaker && !st.empty()) st.back() = ',', st += "\"speaker\":\"" + speaker->trouble() + "\"}";
+     std::fprintf(stderr, "%s\n", st.c_str());
+     if (mode == "test" && st.find("\"done\":true") != std::string::npos) break;
+     // a recording: stop once its .json is there (written last)
+@@ -118,6 +229,8 @@ int main(int argc, char **argv) {
      if (mode == "test" && std::chrono::steady_clock::now() - t0 > std::chrono::duration<double>(secs + 30)) break;
    }
    radio.close();
@@ -1157,6 +1571,386 @@ index 65ba99d..8c73ac0 100644
 +                 only_h && size.second != only_h ? " (not sent: KP_FRAME_H wants another height)" : "");
    return 0;
  }
+diff --git a/native/tools/kp_replay.cpp b/native/tools/kp_replay.cpp
+index c70cdbf..84c609f 100644
+--- a/native/tools/kp_replay.cpp
++++ b/native/tools/kp_replay.cpp
+@@ -12,6 +12,8 @@
+ //       (dsp/combine.h) and decoded. --only-b: antenna B alone, to compare. --select: the cleaner antenna alone
+ //       instead of the two combined (Diversity: Best). --skew: samples B leads A, instead of the built-in value;
+ //       what the recording itself shows is printed first.
++//   kp_replay REC.cs16 --sound FILE
++//       the transmitter's sound (dsp/sound.h) into FILE: s16, one channel, 50 kS/s
+ //   kp_replay REC.cs16 --frames | ffplay -f rawvideo -pixel_format rgb0 -video_size 720x484 -i -
+ #include <chrono>
+ #include <cmath>
+@@ -26,6 +28,7 @@
+ #include "combine.h"
+ #include "dc_restore.h"
+ #include "log.h"
++#include "sound.h"
+ #include "spectrum.h"
+ #include "video.h"
+ 
+@@ -43,6 +46,7 @@ int main(int argc, char **argv) {
+   double offset = NAN, start = 0, seconds = 0, cnr = 0, fs = 40e6, mix = 0;
+   bool frames = false, woven = false, as20 = false, comb = false, only_b = false, select = false, undc = false;
+   int skew = -1;
++  std::string sound_file;
+   DecoderOpts o;
+   for (int i = 1; i < argc; i++) {
+     const std::string k = argv[i];
+@@ -55,6 +59,7 @@ int main(int argc, char **argv) {
+     else if (k == "--mix") mix = std::atof(v());
+     else if (k == "--as20") as20 = true;  // emulate the adapter at 20 MS/s: ~18.4 MHz filter, decimate by 2  // shift the recording by HZ (scanner edge tests)
+     else if (k == "--frames") frames = true;
++    else if (k == "--sound") sound_file = v();  // uavmap: the transmitter's sound, s16 mono at 50 kS/s
+     else if (k == "--woven") woven = true;
+     else if (k == "--comb") comb = true;
+     else if (k == "--no-levels") o.follow_levels = false;
+@@ -237,7 +242,11 @@ int main(int argc, char **argv) {
+   Combiner combiner(skew >= 0 ? skew : Combiner::skew_for(fs_dec), select, fs_dec, offset);
+   DcRestore dc(fs), dc_b(fs);
+   const bool both = fb && !only_b;
+-  std::vector<float> dbuf;
++  std::vector<float> dbuf, wide, heard;
++  Sound sound;
++  FILE *fsound = sound_file.empty() ? nullptr : std::fopen(sound_file.c_str(), "wb");
++  if (fsound && !Sound::possible(fe.fs_demod())) std::fprintf(stderr, "no sound at this rate (20 and 40 MS/s only)\n"), std::fclose(fsound), fsound = nullptr;
++  double t_sound = 0;
+   double t_demod = 0, t_decode = 0, t_combine = 0;
+   size_t done = 0, next_report = static_cast<size_t>(fs);
+   uint64_t last_frames = 0;
+@@ -263,11 +272,22 @@ int main(int argc, char **argv) {
+     if (both) combiner.process(x.data(), xb.data(), nn);
+     const auto ta = std::chrono::steady_clock::now();
+     t_combine += std::chrono::duration<double>(ta - tc).count();
+-    fe.demod(x.data(), nn, dbuf);
++    fe.demod(x.data(), nn, dbuf, fsound ? &wide : nullptr);
+     const auto tb = std::chrono::steady_clock::now();
+     fe.decode(dbuf);
++    const auto tb2 = std::chrono::steady_clock::now();
+     t_demod += std::chrono::duration<double>(tb - ta).count();
+-    t_decode += std::chrono::duration<double>(std::chrono::steady_clock::now() - tb).count();
++    t_decode += std::chrono::duration<double>(tb2 - tb).count();
++    if (fsound) {
++      const auto &d = wide.empty() ? dbuf : wide;
++      heard.clear();
++      sound.feed(d.data(), d.size(), heard);
++      t_sound += std::chrono::duration<double>(std::chrono::steady_clock::now() - tb2).count();
++      for (float v : heard) {
++        const int16_t i = static_cast<int16_t>(v * 32767);
++        std::fwrite(&i, 2, 1, fsound);
++      }
++    }
+     done += n;
+     if (done >= next_report) {
+       next_report += static_cast<size_t>(fs);
+@@ -292,6 +312,12 @@ int main(int argc, char **argv) {
+                (unsigned long long)s.holds, (unsigned long long)s.filter_changes,
+                s.lines ? 100.0 * s.lines_locked / s.lines : 0.0);
+   if (both && select) std::fprintf(stderr, "select: %lu switches (%.0f a second)\n", combiner.switches(), combiner.switches() / (done / fs));
++  if (fsound) {
++    std::fclose(fsound);
++    for (int i = 0; i < Sound::kPlaces; i++)
++      std::fprintf(stderr, "sound: %.1f MHz %s, %.0f dB over the noise\n", Sound::kMhz[i], sound.heard(i) ? "heard" : "no", sound.cnr(i));
++    std::fprintf(stderr, "sound: %.0f ms of cpu per second of IQ\n", t_sound / (done / fs) * 1e3);
++  }
+   std::fprintf(stderr, "cpu per second of IQ: combine %.0f ms, demod %.0f ms, decode %.0f ms\n",
+                t_combine / (done / fs) * 1e3, t_demod / (done / fs) * 1e3, t_decode / (done / fs) * 1e3);
+   return 0;
+diff --git a/native/tools/speaker.h b/native/tools/speaker.h
+new file mode 100644
+index 0000000..23f203f
+--- /dev/null
++++ b/native/tools/speaker.h
+@@ -0,0 +1,286 @@
++// uavmap: kp_live's sound (dsp/sound.h) on this computer's speakers (KP_SOUND=1): Windows by waveOut, Linux by
++// PulseAudio (PipeWire has it too) or ALSA, looked for when it starts: kp_live needs neither to be built or to run.
++// Or into a file, for the tests (KP_SOUND=FILE: s16, one channel, Sound::kOut a second).
++//
++// The card's clock and the sound device's are not the same: what is waiting (kWait of it, as pictures and sound come in
++// lumps) is kept that long by playing up to half a percent faster or slower. Nobody waits for a sound device here: one
++// that is missing or goes away is tried again every kAgain, and the video never knows.
++#pragma once
++#include <algorithm>
++#include <atomic>
++#include <chrono>
++#include <cmath>
++#include <condition_variable>
++#include <cstdint>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <memory>
++#include <mutex>
++#include <string>
++#include <thread>
++#include <vector>
++#ifdef _WIN32
++#include <windows.h>
++#include <mmsystem.h>
++#else
++#include <dlfcn.h>
++#endif
++
++#include "sound.h"
++
++namespace kp {
++
++// A sound device: s16, one channel, kRate. play() waits until there is room for the block.
++class SoundDevice {
++public:
++  static constexpr int kRate = 48000, kBlock = 480;  // 10 ms
++  virtual ~SoundDevice() = default;
++  virtual bool play(const int16_t *block) = 0;       // false: it is gone
++  static std::unique_ptr<SoundDevice> open(std::string &why);
++};
++
++#ifdef _WIN32
++class WaveOut : public SoundDevice {
++public:
++  static constexpr int kBlocks = 6;  // 60 ms in the device
++  explicit WaveOut(std::string &why) {
++    WAVEFORMATEX f{};
++    f.wFormatTag = WAVE_FORMAT_PCM, f.nChannels = 1, f.nSamplesPerSec = kRate, f.wBitsPerSample = 16;
++    f.nBlockAlign = 2, f.nAvgBytesPerSec = kRate * 2;
++    _done = CreateEventA(nullptr, FALSE, FALSE, nullptr);
++    if (const MMRESULT r = waveOutOpen(&_h, WAVE_MAPPER, &f, reinterpret_cast<DWORD_PTR>(_done), 0, CALLBACK_EVENT)) {
++      _h = nullptr;
++      why = r == MMSYSERR_BADDEVICEID || r == MMSYSERR_NODRIVER ? "no sound device" : "the sound device cannot be opened (waveOut " + std::to_string(r) + ")";
++      return;
++    }
++    for (int i = 0; i < kBlocks; i++) {
++      _w[i].lpData = reinterpret_cast<LPSTR>(_pcm[i]), _w[i].dwBufferLength = kBlock * 2;
++      waveOutPrepareHeader(_h, &_w[i], sizeof _w[i]);
++      _w[i].dwFlags |= WHDR_DONE;
++    }
++  }
++  ~WaveOut() override {
++    if (_h) {
++      waveOutReset(_h);
++      for (WAVEHDR &w : _w) waveOutUnprepareHeader(_h, &w, sizeof w);
++      waveOutClose(_h);
++    }
++    if (_done) CloseHandle(_done);
++  }
++  bool ok() const { return _h; }
++  bool play(const int16_t *block) override {
++    WAVEHDR &w = _w[_next];
++    for (int t = 0; !(*const_cast<volatile DWORD *>(&w.dwFlags) & WHDR_DONE); t++) {
++      if (t >= 20) return false;  // (a second: a device that was unplugged gives nothing back)
++      WaitForSingleObject(_done, 50);
++    }
++    std::memcpy(_pcm[_next], block, kBlock * 2);
++    w.dwFlags &= ~static_cast<DWORD>(WHDR_DONE);
++    _next = (_next + 1) % kBlocks;
++    return waveOutWrite(_h, &w, sizeof w) == MMSYSERR_NOERROR;
++  }
++
++private:
++  HWAVEOUT _h = nullptr;
++  HANDLE _done = nullptr;
++  WAVEHDR _w[kBlocks] = {};
++  int16_t _pcm[kBlocks][kBlock] = {};
++  int _next = 0;
++};
++
++inline std::unique_ptr<SoundDevice> SoundDevice::open(std::string &why) {
++  auto w = std::make_unique<WaveOut>(why);
++  if (!w->ok()) return nullptr;
++  return w;
++}
++#else
++// The few things used of libpulse-simple and libasound, as their headers have them (both have kept them for 15 years).
++class Pulse : public SoundDevice {
++public:
++  explicit Pulse(std::string &why) {
++    static void *lib = dlopen("libpulse-simple.so.0", RTLD_NOW);
++    if (!lib) return;
++    const auto make = reinterpret_cast<void *(*)(const char *, const char *, int, const char *, const char *, const Spec *,
++                                                 const void *, const Attr *, int *)>(dlsym(lib, "pa_simple_new"));
++    _write = reinterpret_cast<int (*)(void *, const void *, size_t, int *)>(dlsym(lib, "pa_simple_write"));
++    _free = reinterpret_cast<void (*)(void *)>(dlsym(lib, "pa_simple_free"));
++    if (!make || !_write || !_free) return;
++    const Spec spec{3 /* s16, little endian */, kRate, 1};
++    const Attr attr{~0u, kBlock * 2 * 5 /* 50 ms in the device */, ~0u, ~0u, ~0u};
++    int err = 0;
++    _s = make(nullptr, "uavmap", 1 /* playback */, nullptr, "UAV sound", &spec, nullptr, &attr, &err);
++    if (!_s) why = "PulseAudio: no sound device (" + std::to_string(err) + ")";
++  }
++  ~Pulse() override {
++    if (_s) _free(_s);
++  }
++  bool ok() const { return _s; }
++  bool play(const int16_t *block) override { return _write(_s, block, kBlock * 2, nullptr) >= 0; }
++
++private:
++  struct Spec { int format; uint32_t rate; uint8_t channels; };
++  struct Attr { uint32_t maxlength, tlength, prebuf, minreq, fragsize; };
++  void *_s = nullptr;
++  int (*_write)(void *, const void *, size_t, int *) = nullptr;
++  void (*_free)(void *) = nullptr;
++};
++
++class Alsa : public SoundDevice {
++public:
++  explicit Alsa(std::string &why) {
++    static void *lib = dlopen("libasound.so.2", RTLD_NOW);
++    if (!lib) {
++      if (why.empty()) why = "neither PulseAudio nor ALSA on this computer";
++      return;
++    }
++    const auto make = reinterpret_cast<int (*)(void **, const char *, int, int)>(dlsym(lib, "snd_pcm_open"));
++    const auto set = reinterpret_cast<int (*)(void *, int, int, unsigned, unsigned, int, unsigned)>(dlsym(lib, "snd_pcm_set_params"));
++    const auto quiet = reinterpret_cast<int (*)(void *)>(dlsym(lib, "snd_lib_error_set_handler"));
++    _write = reinterpret_cast<long (*)(void *, const void *, unsigned long)>(dlsym(lib, "snd_pcm_writei"));
++    _recover = reinterpret_cast<int (*)(void *, int, int)>(dlsym(lib, "snd_pcm_recover"));
++    _close = reinterpret_cast<int (*)(void *)>(dlsym(lib, "snd_pcm_close"));
++    if (!make || !set || !_write || !_recover || !_close) return;
++    if (quiet) quiet(reinterpret_cast<void *>(&silent));
++    if (make(&_h, "default", 0 /* playback */, 0) < 0) _h = nullptr;
++    else if (set(_h, 2 /* s16, little endian */, 3 /* interleaved */, 1, kRate, 1, 60000) < 0) _close(_h), _h = nullptr;
++    if (!_h && why.empty()) why = "no sound device";
++  }
++  ~Alsa() override {
++    if (_h) _close(_h);
++  }
++  bool ok() const { return _h; }
++  bool play(const int16_t *block) override {
++    for (int at = 0, tries = 0; at < kBlock;) {
++      long n = _write(_h, block + at, static_cast<unsigned long>(kBlock - at));
++      if (n < 0) {
++        if (++tries > 3 || _recover(_h, static_cast<int>(n), 1) < 0) return false;
++        n = 0;
++      }
++      at += static_cast<int>(n);
++    }
++    return true;
++  }
++
++private:
++  static void silent(const char *, int, const char *, int, const char *, ...) {}  // (ALSA's own words on stderr)
++  void *_h = nullptr;
++  long (*_write)(void *, const void *, unsigned long) = nullptr;
++  int (*_recover)(void *, int, int) = nullptr;
++  int (*_close)(void *) = nullptr;
++};
++
++inline std::unique_ptr<SoundDevice> SoundDevice::open(std::string &why) {
++  auto p = std::make_unique<Pulse>(why);
++  if (p->ok()) return p;
++  auto a = std::make_unique<Alsa>(why);
++  if (a->ok()) return a;
++  return nullptr;
++}
++#endif
++
++class Speaker {
++public:
++  explicit Speaker(const std::string &where) {
++    if (where != "1") _file = std::fopen(where.c_str(), "wb");
++    else _thread = std::thread([this] { run(); });
++  }
++  ~Speaker() {
++    _stop = true;
++    _cv.notify_one();
++    if (_thread.joinable()) _thread.join();
++    if (_file) std::fclose(_file);
++  }
++  // The decoder's thread: never waits for the device.
++  void push(const float *x, size_t n) {
++    if (_file) {
++      std::vector<int16_t> s(n);
++      for (size_t i = 0; i < n; i++) s[i] = pcm(x[i]);
++      std::fwrite(s.data(), 2, n, _file);
++      return;
++    }
++    std::lock_guard<std::mutex> l(_m);
++    _q.insert(_q.end(), x, x + n);
++    if (_q.size() > kMost) _q.erase(_q.begin(), _q.end() - kWait);  // (no device, or it stood still: the newest)
++    _cv.notify_one();
++  }
++  // Why nothing is played ("" = it is). Any thread.
++  std::string trouble() {
++    std::lock_guard<std::mutex> l(_m);
++    return _trouble;
++  }
++
++private:
++  static constexpr size_t kWait = static_cast<size_t>(Sound::kOut * 0.05), kMost = static_cast<size_t>(Sound::kOut * 0.25);
++  static constexpr auto kAgain = std::chrono::seconds(3);
++  static int16_t pcm(float v) { return static_cast<int16_t>(std::lround(std::clamp(v, -1.f, 1.f) * 32767)); }
++
++  // 10 ms for the device: silence until kWait has come, and again when it ran dry.
++  void block(int16_t *out) {
++    std::lock_guard<std::mutex> l(_m);
++    if (!_going && _q.size() >= kWait) _going = true, _at = 0;
++    // what waits is measured over a second or so: it goes up and down by a bank's worth each time
++    _fill += (static_cast<double>(_q.size()) - _fill) * 0.01;
++    const double step = Sound::kOut / SoundDevice::kRate * (1 + std::clamp((_fill / kWait - 1) * 0.01, -0.005, 0.005));
++    for (int i = 0; i < SoundDevice::kBlock; i++) {
++      const size_t k = static_cast<size_t>(_at);
++      if (_going && k + 3 >= _q.size()) _going = false;
++      if (!_going) {
++        out[i] = pcm(_last *= 0.98f);  // (no click)
++        continue;
++      }
++      // between the two samples in the middle of four (Catmull-Rom)
++      const float t = static_cast<float>(_at - static_cast<double>(k)), a = _q[k], b = _q[k + 1], c = _q[k + 2], d = _q[k + 3];
++      _last = b + 0.5f * t * (c - a + t * (2 * a - 5 * b + 4 * c - d + t * (3 * (b - c) + d - a)));
++      out[i] = pcm(_last);
++      _at += step;
++    }
++    const size_t used = std::min(static_cast<size_t>(_at), _q.size());
++    _q.erase(_q.begin(), _q.begin() + static_cast<std::ptrdiff_t>(used));
++    _at -= static_cast<double>(used);
++  }
++  void run() {
++    std::unique_ptr<SoundDevice> dev;
++    int16_t out[SoundDevice::kBlock];
++    using Clock = std::chrono::steady_clock;
++    const auto ten = std::chrono::milliseconds(10);
++    Clock::time_point t = Clock::now();
++    Clock::duration ahead{};
++    while (!_stop) {
++      if (!dev) {
++        std::string why;
++        dev = SoundDevice::open(why);
++        if (!dev && why.empty()) why = "no sound device";
++        std::unique_lock<std::mutex> l(_m);
++        if (why != _trouble && !dev) std::fprintf(stderr, "kp_live: sound: %s\n", why.c_str());
++        _trouble = dev ? "" : why;
++        if (!dev) {
++          _cv.wait_for(l, kAgain, [&] { return _stop.load(); });
++          continue;
++        }
++        _going = false, _fill = kWait;
++        if (_q.size() > kWait) _q.erase(_q.begin(), _q.end() - kWait);
++      }
++      block(out);
++      if (!dev->play(out)) dev.reset();
++      // (a device that takes all it is given at once, like ALSA's "null", would have this thread run all the time)
++      const auto now = Clock::now();
++      ahead = std::max(ahead + ten - (now - t), Clock::duration::zero());
++      t = now;
++      if (ahead > 20 * ten) std::this_thread::sleep_for(ten);
++    }
++  }
++
++  std::mutex _m;
++  std::condition_variable _cv;
++  std::vector<float> _q;
++  std::string _trouble;
++  double _at = 0, _fill = kWait;  // the place in _q to play next; how much waits there, lately
++  float _last = 0;
++  bool _going = false;
++  FILE *_file = nullptr;
++  std::atomic<bool> _stop{false};
++  std::thread _thread;  // (last: it uses all of the others)
++};
++
++}  // namespace kp
 diff --git a/third_party/wifi-sdr/src/recording.cpp b/third_party/wifi-sdr/src/recording.cpp
 index f4fb53a..b45d5a5 100644
 --- a/third_party/wifi-sdr/src/recording.cpp

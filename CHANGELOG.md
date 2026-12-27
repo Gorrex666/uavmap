@@ -1,6 +1,6 @@
 # uavmap version history
 
-Every version, newest first, and what it changed. Current version: **0.606** (25 Dec 2026).
+Every version, newest first, and what it changed. Current version: **0.607** (27 Dec 2026).
 
 Made on 16 Dec 2026 from the git tags, commits and release notes of this repository, and the author's development notes. Dates are Buenos Aires time. "PR" is the pull request on GitHub. For a new version: add a line to the table and a section above the last one.
 
@@ -8,7 +8,8 @@ Made on 16 Dec 2026 from the git tags, commits and release notes of this reposit
 
 | Version | Date | Main change |
 |---|---|---|
-| **0.606** | 25 Dec | **Aircraft: adsb.fi no longer refuses uavmap again and again** |
+| **0.607** | 27 Dec | **FPV video with sound** (Video receiver… > Sound, off by default) |
+| 0.606 | 25 Dec | Aircraft: adsb.fi no longer refuses uavmap again and again |
 | 0.605 | 24 Dec, 25 Dec | **"Worst for radio": one entry for buildings in a row**. The standalone version has video in the flight panel again after its video window is closed. A trashcan deletes a waypoint |
 | 0.604 | 24 Dec | **FPV video lighter**: 5 MS/s with half the work, the other qualities a little lighter. 24 bugs fixed after a review of the whole program |
 | 0.603 | 24 Dec | **One installer for both versions**, with an icon for each. Buildings sharp three times sooner when zooming in |
@@ -66,7 +67,14 @@ Made on 16 Dec 2026 from the git tags, commits and release notes of this reposit
 
 ---
 
-## December 14 to 25: speed, fixes, mission making
+## December 14 to 27: speed, fixes, mission making
+
+### 0.607 (27 Dec 2026)
+
+- **FPV video with sound**, both versions, Windows and Linux: the sound of a video transmitter with a microphone, on the computer's speakers. Video receiver… > **Sound**, off by default (`[video] sound`). Only at 20 or 40 MS/s: the sound is 5.5, 6.0 or 6.5 MHz beside the picture, which 10 and 5 MS/s do not reach. uavmap finds which one by itself; the line at the top of the settings says what it hears, or why there is none. Silent when the signal is too weak. Tried with made-up signals only, not yet with a real transmitter.
+- The picture is the same as before, and without Sound so is the processor work.
+- Linux: kp_live is built again by `sh packaging/linux/1install.sh` (or `sh packaging/linux/2video_setup.sh update`).
+- Manuals: how to get sharp building outlines where there is only Open Buildings, step by step. The pictures show a made-up place in the ocean (PR #162).
 
 ### 0.606 (25 Dec 2026)
 

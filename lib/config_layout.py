@@ -10,7 +10,7 @@ import textwrap
 
 import adsb_feed
 
-MARK = "# uavmap settings (layout 18)."
+MARK = "# uavmap settings (layout 19)."
 
 # (section, one-line summary for the map of the file, [group of (key, default, note), ...])
 # A blank line separates the groups of a section.
@@ -277,6 +277,9 @@ SECTIONS = [
          "(less work, but the picture breaks up sooner far away)."),
         ("dc_repair", "yes", "no = kp_live --no-undc: less work, a slightly worse picture."),
         ("antennas", "1", "2 = both antennas of the card combined (more processor time). 1-2."),
+        ("sound", "no", "yes = play the sound of the video transmitter (one with a microphone) on this computer's "
+         "speakers while the receiver runs. Only with quality = full or max: 10 and 5 MS/s do not reach the sound, "
+         "which is 5.5, 6.0 or 6.5 MHz beside the picture (found by itself). A little more processor time."),
         ("picture_every", "2", "kp_live sends only every Nth picture (2 = 25 a second for PAL). 1-10."),
         ("max_fps", "25", "Most pictures a second sent to the page (newer ones replace older ones; lower = less "
          "work for the browser). 1-60."),

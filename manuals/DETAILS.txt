@@ -1,4 +1,4 @@
-UAVMAP: THE DETAILS (version 0.606)
+UAVMAP: THE DETAILS (version 0.607)
 
 You do not need this to use uavmap: MANUAL.md, in this folder, is the manual.
 Look here to know exactly how something works.
@@ -531,6 +531,7 @@ changes as soon as you tick it.
   Fast decoder           less work, breaks up sooner with a weak signal
   Level fix              steady brightness. Off = less work
   Antennas               2 = both antennas of the card combined
+  Sound                  see below. Off by default
   Resolution             PAL 720x576, NTSC 720x484
   Receiver FPS           pictures a second from kp_live to uavmap
   Panel FPS limit        the most pictures a second that are drawn
@@ -540,6 +541,19 @@ changes as soon as you tick it.
   Kepyur folder, Program where kp_live is
   Extra options          more kp_live options, as typed in a terminal
   Force USB 3            switches the card to USB 3 if it came up on USB 2
+
+Sound (Video receiver… > Sound, off by default)
+  - For a VTX with a microphone, on it or wired to it. Analog VTXs send the sound on a small
+    carrier of its own, 6.0 or 6.5 MHz beside the picture (older ones 5.5). uavmap finds it by
+    itself; two at once (left and right) are added together.
+  - Only with Quality 20 or 40 MS/s: 10 and 5 MS/s do not reach that far.
+  - kp_live plays it on this computer's speakers while the receiver runs, about 0.1 s late,
+    also when the video is hidden. Louder or quieter: the computer's own volume.
+  - A sound that is quiet at the VTX is made louder, up to about four times.
+  - The line at the top of the Video receiver window says "Sound: 6.5 MHz" (heard), that the
+    VTX sends none, or what is wrong with the speakers.
+  - With a weak signal the sound goes silent, instead of loud noise.
+  - It takes about a fifth more processor work than the video at 20 MS/s alone.
 
 When it does not work
   - The terminal says why in one short line. All of it: logs/uavmap.log and
