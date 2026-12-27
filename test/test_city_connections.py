@@ -82,10 +82,10 @@ class ConnectionTest(unittest.TestCase):
         db.executemany("INSERT INTO b VALUES (?, 1, ?)", ((i, b"x" * 200) for i in range(1, 4001)))
         db.commit()
         db.close()
-        now, end, odd, read = [self.c], time.monotonic() + 2, [], [0]
+        now, odd, read, stop = [self.c], [], [0], threading.Event()
 
         def reader():
-            while time.monotonic() < end:
+            while not stop.is_set():
                 try:
                     rows = list(now[0].conn().execute("SELECT id, h, geom FROM b"))
                     read[0] += 1
@@ -93,13 +93,18 @@ class ConnectionTest(unittest.TestCase):
                         odd.append(len(rows))   # never a part of the answer
                 except sqlite3.ProgrammingError:
                     pass
+        self.addCleanup(stop.set)
         threads = [threading.Thread(target=reader) for _ in range(6)]
         for t in threads:
             t.start()
-        while time.monotonic() < end:
+        start, pause = time.monotonic(), 0.005
+        while (took := time.monotonic() - start) < 2 or (not read[0] and took < 30):
+            if took >= 2:   # a slow computer: not one whole read fitted between two closings
+                pause = min(pause * 2, 1)
             old, now[0] = now[0], city.City(self.path)
             old.close()
-            time.sleep(0.005)
+            time.sleep(pause)
+        stop.set()
         for t in threads:
             t.join()
         now[0].close()
