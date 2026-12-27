@@ -198,14 +198,16 @@ Checks inside it need no Earth Engine and no internet.
   - Up to 5,000 km2 each (70 x 70 km). About 130 MB on the disk per 1,000 km2.
   - Stop, or closing uavmap, keeps what came. The arrow in its row goes on.
 
-Building outlines: the sharp shape of each building, from Google. They come with every
-new area. For an area without them: "+ outlines" in its row.
+Building outlines: the sharp shape of each building. Open Buildings 2.5D has heights but no
+shapes; Google's Open Buildings v3 has the shapes. uavmap gives each shape one height, from
+the 2.5D squares inside it. They come with every new area. For an area without them:
+"+ outlines" in its row.
   - Only for the map and the height at the mouse. The checks do not use them.
   - Many buildings have none: there you see Open Buildings' squares.
   - Where the city data is shown, its buildings win.
   - They lie a few metres off the city data, because the satellite pictures they were
     drawn from do.
-  - On or off: layers button, top right of the map.
+  - On or off: layers button, top right of the map. "Map shows" must include Open Buildings.
 
 Copy areas to another computer, with their outlines
   Linux, in the app folder:

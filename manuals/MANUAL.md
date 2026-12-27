@@ -7,7 +7,7 @@ For version 0.606. How to use uavmap, short and with pictures. Exactly how it wo
 
 [The screen](#the-screen) · [Check a mission](#check-a-mission) · [Make a mission](#make-or-change-a-mission) ·
 [Fly](#fly-with-live-telemetry) · [FPV video](#fpv-video) · [Replay](#replay-a-flight) ·
-[No internet](#fly-without-internet) · [Left panel](#the-left-panel) · [Standalone](#the-standalone-version) ·
+[No internet](#fly-without-internet) · [Building shapes](#sharp-building-shapes) · [Left panel](#the-left-panel) · [Standalone](#the-standalone-version) ·
 [Settings](#settings) · [Problems](#if-something-is-wrong) · [Not checked](#what-is-not-checked)
 
 ## Start
@@ -187,6 +187,17 @@ The street map needs internet. The black background and the buildings do not.
 | **1. Here** | `python3 lib/share_areas.py export` | Start menu > *uavmap - Share areas*, then **E** |
 | **2.** | Copy the file from Downloads to the other computer | The same |
 | **3. There** | `python3 lib/share_areas.py import FILE` | Drop the file on the uavmap icon |
+
+## Sharp building shapes
+
+Outside the city data, buildings are blurred 4 m squares (Google Open Buildings 2.5D). To see their real outlines:
+
+1. **Building data > This mission's area** (or **Draw a box**) > **Download**. The outlines come after the heights.
+2. An area you already have: press **+ outlines** in its row.
+3. On or off: layers button, top right > **Building outlines**.
+
+They are for the map and the height at the mouse. The checks do not use them.
+More: [BUILDING_DATA.md](BUILDING_DATA.md#building-outlines).
 
 ## The left panel
 

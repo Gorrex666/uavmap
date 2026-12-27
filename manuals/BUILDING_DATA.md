@@ -7,7 +7,7 @@ else it uses **Google Open Buildings**, an estimate. All of this is in **Buildin
 > wires, trees) and some heights are estimates. Always check the route yourself.
 
 [Buenos Aires](#buenos-aires) · [Another city](#another-city) · [Several datasets](#several-datasets) ·
-[Downloaded areas](#downloaded-areas) · [Where to get data](#where-to-get-building-data) ·
+[Downloaded areas](#downloaded-areas) · [Building outlines](#building-outlines) · [Where to get data](#where-to-get-building-data) ·
 [Terminal](#from-a-terminal) · [How good is Open Buildings?](#how-good-is-open-buildings)
 
 ## Buenos Aires
@@ -70,13 +70,22 @@ keeps the heights of a box on your computer: checks inside it take seconds, and 
 
 ### Building outlines
 
-Open Buildings is made of 4 m squares, so a roof is a blurred patch. Every new area also brings Google's **outlines**: the
-sharp shape of each building. uavmap gives each one a height from the squares inside it.
+Open Buildings 2.5D has heights but no shapes: it is made of 4 m squares, so a roof is a blurred patch. Google has the sharp
+shapes in another dataset, Open Buildings v3, without heights. uavmap puts the two together: each outline gets one height, from
+the 2.5D squares inside it.
+
+**To get them:**
+
+1. Open a mission in the place you want, or move the map there.
+2. **Building data > This mission's area** or **Draw a box**, then **Download**. The heights come first, then the outlines.
+3. An area you already have, without outlines: press **+ outlines** in its row.
+4. They are on the map at once: zoom in to see them well. To turn them on or off: layers button, top right > **Building outlines (downloaded areas)**.
+
+You do not see them? **Map and graph > Map shows** must include Open Buildings. Inside the city data its own buildings are shown.
 
 - For the map and the height at the mouse only. **The checks do not use them.**
-- For an area without them: **+ outlines** in its row.
 - Many buildings have no outline: there you see the squares.
-- On or off: layers button on the map.
+- Google has outlines for Africa, Latin America, the Caribbean, and South and Southeast Asia.
 
 ## Where to get building data
 
