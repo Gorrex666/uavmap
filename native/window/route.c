@@ -2,19 +2,15 @@
 // lost; the colour is the buildings': orange too close, red would hit), waypoints, home, radio obstacles. As the page draws
 // them (static/app.js: SignalLine, drawObstacle()). The graph draws its flight line with the same code (signal_graph()).
 #include "ui.h"
-#define DASH 14.
-#define GAP_MIN 6.
-#define GAP_MAX 12.
-#define DOT_EVERY 4.5
 #define LOST 2.f
 #define EVERY 100
 #define ROUTE_W 2.
 #define WARN_W 1.8                      // the thin line that goes on between the dashes of a warning
 #define PEAK_CLEAR 13.
-static const double DOT_R[3] = {1.1, 1.8, 1.8};   // how thick the dots of a lost part are: white, orange, red
+static const double DOT_R[3] = {DOT_R0, 1.8, 1.8};   // how thick the dots of a lost part are: white, orange, red
 static const u32 COLOUR[3] = {0xf5f5f5, 0xffa726, 0xff5252};
 
-typedef struct { double s0, s1, e; int st, dot; } Dash;   // dot: how many dots, 0 = a dash
+typedef struct { double s, e, s0, s1; int st, dot; } Dash;   // s, e: the part it stands for; s0, s1: the dash; dot: how many dots, 0 = a dash
 typedef struct {
   int n; float *weak; u8 *st;          // per sample
   int points; double (*ll)[2], *at; int *of;   // its line on the map, and the sample of each point (at: in the leg, of: in the route)
@@ -84,7 +80,7 @@ static void marks_make(Leg *l, double k) {   // signalMarks(); k: pixels of one 
       int q = j;
       while (q + 1 < n && l->weak[q + 1] == 0 && l->st[q + 1] == l->st[j]) q++;
       if (to[q] - s < 3 * k && q + 1 < n && l->weak[q + 1] > 0) { left = maxi(left, l->st[j]); j = q + 1; continue; }
-      if (to[q] > s) PUSH(s, to[q], to[q], l->st[j], 0);
+      if (to[q] > s) PUSH(s, to[q], s, to[q], l->st[j], 0);
       s = fmax(s, to[q]); j = q + 1;
       continue;
     }
@@ -104,7 +100,8 @@ static void marks_make(Leg *l, double k) {   // signalMarks(); k: pixels of one 
       }
     }
     e = fmin(e, end);
-    PUSH(s, lost ? e : fmin(s + DASH * k, e), e, colour, lost ? maxi(1, (int)floor((e - s) / (DOT_EVERY * k) + .5)) : 0);
+    double gap = lost ? 0 : fmax(0, e - s - DASH * k) / 2;   // half of it on each side: the first gap is where the signal gets weak
+    PUSH(s, e, s + gap, e - gap, colour, lost ? maxi(1, (int)floor((e - s) / (DOT_EVERY * k) + .5)) : 0);
     s = e; left = 0;
     while (j < n && to[j] <= s) j++;
     if (s >= end) break;
@@ -171,9 +168,9 @@ static void legs_draw(plutovg_canvas_t *g, const Legs *s, double ox, double oy, 
         const Dash *m = l->mark + k;
         if (m->st != st || (pass == 2) != (m->dot > 0)) continue;
         float x, y;
-        walk_to(&w, m->s0); spot(&w, m->s0, &x, &y);
-        if (m->e - m->s0 < 50 * K && !near_box(b, x, y, 60 * K)) continue;
-        if (pass < 2) { run(g, &w, m->s0, pass ? m->s1 : m->e); any = true; continue; }
+        walk_to(&w, m->s); spot(&w, m->s, &x, &y);
+        if (m->e - m->s < 50 * K && !near_box(b, x, y, 60 * K)) continue;
+        if (pass < 2) { run(g, &w, pass ? m->s0 : m->s, pass ? m->s1 : m->e); any = true; continue; }
         int keep = w.v; double step = (m->s1 - m->s0) / m->dot;
         for (int q = 0; q < m->dot; q++) {
           double at = m->s0 + (q + .5) * step;

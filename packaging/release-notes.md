@@ -19,6 +19,11 @@ The 32-bit version can use at most 2 GB of memory on 32-bit Windows (4 GB on 64-
 
 ### New in VERSION
 
+- **The grey lines of the graph agree with the route.** "Lost below" and "weak below" cross your flight line exactly where it changes to dots or dashes. Before, they crossed it a little too early or too late.
+- They have the same dots and dashes as the route, also in the graph's legend.
+
+### New in 0.609
+
 - **Signal lost is now a row of very fine dots, close together**, and weak signal has longer dashes. Before, they looked much the same. On the map, on the graph and in "Worst for radio".
 - Orange or red dots are thicker: no signal there, and too close to a building or would hit one.
 

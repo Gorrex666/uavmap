@@ -108,8 +108,8 @@ test("the lowest altitudes are the ones found by trying every altitude from scra
         const at = B => everyStep(H, 5, L, 20, radio, B).m;
         const floor = need => {
             let lo = (pts[0].ground ?? 0) + 1, hi = 1000;
-            if (at(lo) >= need) return lo;
-            if (at(hi) < need) return null;
+            const plan = pts[0].plan;   // on its side of the planned altitude
+            if (at(plan) >= need) { if (at(lo) >= need) return lo; hi = plan; } else { if (at(hi) < need) return null; lo = plan; }
             for (let i = 0; i < 12; i++) { const mid = (lo + hi) / 2; if (at(mid) >= need) hi = mid; else lo = mid; }
             return hi;
         };

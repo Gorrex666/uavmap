@@ -62,6 +62,11 @@ extern int TILES_ON_THEIR_WAY;
 
 // ---- route on the map (route.c); all on the picture of the map, whose corner is at (ox, oy) of the world's pixels
 void route_draw(Pic *p, double ox, double oy, double mapz, Box part);
+#define DASH 14.                       // the signs of the radio link, in page pixels: a dash, the gap after it (weaker: wider),
+#define GAP_MIN 6.
+#define GAP_MAX 12.
+#define DOT_EVERY 4.5                  // from dot to dot of a lost part, and how thick the white ones are
+#define DOT_R0 1.1
 void signal_graph(plutovg_canvas_t *g, const Work *w, double (*X)(double), double (*Y)(double), double wide, Box part);   // the flight line of the graph
 void signal_sample(plutovg_canvas_t *g, double x, double y, double len, double wide, int link, int st);
 void draw_home(plutovg_canvas_t *g, Pic *p, double x, double y);

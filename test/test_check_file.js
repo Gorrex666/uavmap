@@ -97,7 +97,7 @@ test("the UAV's place on the route: the same as looking at every sample", () => 
     assert.ok(on > 100);
 });
 
-test("the radio lines: the highest of all rays in each stretch", () => {
+test("the radio lines: the highest of the rays that decide each stretch", () => {
     const rnd = random(12), R = { f: 2440, tx: 20, gt: 2, gr: 2, sens: -95 }, pts = route([[-34.6, -58.4], [-34.6, -58.36]], 12), prof = {};
     const homePt = { lat: -34.61, lon: -58.4 };
     pts.forEach((p, j) => {
@@ -110,8 +110,9 @@ test("the radio lines: the highest of all rays in each stretch", () => {
     set({ pts, homePt }, { rays, prof: { city: prof } });
     const bin = d => Math.floor(d / 300), fresh = () => rays.forEach(j => { pts[j].radio = new Link(j, 12, R); });
     fresh();
-    const want = [new Map(), new Map()];
-    rays.forEach(j => [pts[j].radio.lostBelow, pts[j].radio.fullFrom].forEach((v, i) => {
+    const want = [new Map(), new Map()], own = new Set(rays);
+    pts.forEach((p, j) => { if (!own.has(j)) Object.defineProperty(p, "radio", { get: () => pts[rays.findLast(q => q < j)].radio }); });   // between two rays: one of them
+    pts.forEach((_, j) => [pts[j].radio.lostBelow, pts[j].radio.fullFrom].forEach((v, i) => {
         const k = bin(pts[j].d), b = want[i], h = v === undefined ? NaN : v === null ? Infinity : v;
         b.set(k, !b.has(k) || Number.isNaN(h) || h > b.get(k) ? h : b.get(k));
     }));
@@ -119,6 +120,12 @@ test("the radio lines: the highest of all rays in each stretch", () => {
     const got = floorBins(bin);
     want.forEach((b, i) => { assert.equal(got[i].size, b.size); b.forEach((v, k) => assert.ok(Object.is(got[i].get(k), v), `${i} ${k}: ${got[i].get(k)} ${v}`)); });
     assert.ok([...want[0].values()].some(Number.isNaN));
+    for (const { plan, radio } of rays.map(j => pts[j])) {   // a line is above the route exactly where its own signs say so
+        if (radio.m === null) continue;
+        const lost = (radio.lostBelow ?? Infinity) - plan, weak = (radio.fullFrom ?? Infinity) - plan;
+        assert.equal(lost > 0, radio.st === 2);
+        assert.equal(weak > 0, radio.st > 0);
+    }
     const exact = rays.map(j => [pts[j].radio.lostBelow, pts[j].radio.fullFrom]);   // asked for again: finished, not cut short
     fresh();
     rays.forEach((j, i) => assert.deepEqual([pts[j].radio.lostBelow, pts[j].radio.fullFrom], exact[i]));

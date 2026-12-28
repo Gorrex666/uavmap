@@ -1,4 +1,4 @@
-UAVMAP: THE DETAILS (version 0.609)
+UAVMAP: THE DETAILS (version 0.610)
 
 You do not need this to use uavmap: MANUAL.md, in this folder, is the manual.
 Look here to know exactly how something works.
@@ -304,8 +304,10 @@ that no part of a warning is missing.
 Zoomed out, each dash or dot shows the worst of the route it stands for. A part flown
 twice shows the worse of the two.
 
-The two grey lines of the graph (dotted: lost below it, dashed: weak below it) are exact down to 50 m below your planned
-altitude, and approximate lower down ([performance] adaptive_alt_margin_m).
+The two grey lines of the graph (dotted: lost below it, dashed: weak below it) use the same
+signs. Where one crosses your flight line, the flight line changes too. They are exact down to
+50 m below your planned altitude, and approximate lower down ([performance]
+adaptive_alt_margin_m).
 
 "Worst for radio", top left of the map, lists the buildings that spoil the link, the
 worst first. For example "-32 dB  0.95 km  fly >= 658 m":
