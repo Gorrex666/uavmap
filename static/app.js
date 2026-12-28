@@ -94,10 +94,10 @@ try { LIGHT = localStorage.getItem('uavmap-theme') === 'light'; } catch (e) { /*
 const THEMES = {
   dark: { gridText: '#9e9e9e', gridLine: 'rgba(236,239,241,.28)', numOutline: '#161616', legend: '#bdbdbd', sel: '#b0bec5',
     cross: '#cfd8dc', line: ROUTE_COL, tick: '#9e9e9e', ok: '#66bb6a', caution: '#ffa726', bad: '#ef5350', uavHere: '#4fc3f7', peak: '#ce93d8',
-    floor: '#9e9e9e' },
+    floor: '#9e9e9e', chart: '#161616' },
   light: { gridText: '#555', gridLine: 'rgba(0,0,0,.14)', numOutline: '#ffffff', legend: '#222', sel: '#455a64',
     cross: '#263238', line: ['#212121', '#e65100', '#c62828'], tick: '#808080', ok: '#2e7d32', caution: '#e65100', bad: '#c62828', uavHere: '#0277bd', peak: '#8e24aa',
-    floor: '#808080' },
+    floor: '#808080', chart: '#fff' },
 };
 const TH = () => THEMES[LIGHT ? 'light' : 'dark'];
 const LINK_TXT = ['OK', 'WEAK', 'LOST'];   // the link has no colour of its own: orange and red are the buildings'
@@ -386,8 +386,8 @@ function signalLegs(merge = true) {   // per leg of the route: its line on the m
   }
   return legs;
 }
-// The marks of one leg. len: where each point of its line is, in pixels along it. -> [{s0, s1: the dash (or the row
-// of dots), e: up to the next mark, st, dot: how many dots, 0 = a dash}]
+// The marks of one leg. len: where each point of its line is, in pixels along it. -> [{s, e: the part of the line it
+// stands for, s0, s1: the dash in the middle of it (or the row of dots), st, dot: how many dots, 0 = a dash}]
 function signalMarks({ at, weak, st }, len) {
   const n = weak.length, end = len[len.length - 1], to = new Float64Array(n), out = [];   // to: where sample j ends
   for (let j = 0, v = 1; j < n; j++) {   // halfway to the next one
@@ -400,7 +400,7 @@ function signalMarks({ at, weak, st }, len) {
       let k = j;
       while (k + 1 < n && weak[k + 1] === 0 && st[k + 1] === st[j]) k++;
       if (to[k] - s < 3 && k + 1 < n && weak[k + 1] > 0) { left = Math.max(left, st[j]); j = k + 1; continue; }
-      if (to[k] > s) out.push({ s0: s, s1: to[k], e: to[k], st: st[j], dot: 0 });
+      if (to[k] > s) out.push({ s, e: to[k], s0: s, s1: to[k], st: st[j], dot: 0 });
       s = Math.max(s, to[k]); j = k + 1;
       continue;
     }
@@ -418,7 +418,8 @@ function signalMarks({ at, weak, st }, len) {
       }
     }
     e = Math.min(e, end);
-    out.push({ s0: s, s1: lost ? e : Math.min(s + DASH, e), e, st: colour, dot: lost ? Math.max(1, Math.round((e - s) / DOT_EVERY)) : 0 });
+    const gap = lost ? 0 : Math.max(0, e - s - DASH) / 2;   // half of it on each side: the first gap is where the signal gets weak
+    out.push({ s, e, s0: s + gap, s1: e - gap, st: colour, dot: lost ? Math.max(1, Math.round((e - s) / DOT_EVERY)) : 0 });
     s = e; left = 0;
     while (j < n && to[j] <= s) j++;
     if (s >= end) break;
@@ -442,9 +443,9 @@ function drawSignal(g, drawn, colours, weight, inView = () => true) {
       const line = (path, s0, s1) => { go(s0); const keep = v; path.moveTo(...at(s0)); while (v < len.length - 1 && len[v] < s1) { path.lineTo(ring[v].x, ring[v].y); v++; } path.lineTo(...at(s1)); v = keep; };
       for (const m of marks) {
         if (m.st !== st) continue;
-        go(m.s0);
-        if (m.e - m.s0 < 50 && !inView(at(m.s0))) continue;
-        if (!m.dot) { if (st) line(thin, m.s0, m.e); line(thick, m.s0, m.s1); continue; }
+        go(m.s);
+        if (m.e - m.s < 50 && !inView(at(m.s))) continue;
+        if (!m.dot) { if (st) line(thin, m.s, m.e); line(thick, m.s0, m.s1); continue; }
         const keep = v, step = (m.s1 - m.s0) / m.dot, r = DOT_R[st];
         for (let k = 0; k < m.dot; k++) {
           const s = m.s0 + (k + .5) * step;
@@ -705,7 +706,8 @@ function marginAt(P, D, A, R, lam, B, seen, need = -Infinity) {
 // Everything about one ray: the margin at the planned altitude (m, st: 0 good, 1 weak, 2 lost; null: terrain
 // missing), its main edge (edge: m from home, H its height, v), and the lowest altitude (m ASL) with a margin of
 // 0 dB (lostBelow) and of WEAK_DB (fullFrom: full signal), from 1 m above the ground to LINK_FLOOR_MAX, to about
-// 0.25 m; null if not even that is enough. Those two take most of the time and few are ever needed to the end:
+// 0.25 m; null if not even that is enough. Behind several edges more height can make it worse for a while: the
+// search is on the side of the planned altitude where m says it is, so the two never contradict the route. Those two take most of the time and few are ever needed to the end:
 // floor() works one out when it is asked for, and stops as soon as it is sure not to be above `bar`.
 const LINK_FLOOR_MAX = 1000, FLOOR_TRIES = 12;
 const scratch = { of: null, seen: null, at: new Float64Array(FLOOR_TRIES + 2), m: new Float64Array(FLOOR_TRIES + 2) };   // of the ray worked on last
@@ -742,9 +744,14 @@ class Link {
     };
     if (f.left < 0) {
       const g = M.pts[this.ray].ground, ground = (g !== null && g !== undefined ? g : 0) + 1;
-      f.lo = ground; f.hi = LINK_FLOOR_MAX; f.left = FLOOR_TRIES;
-      if (at(ground, FLOOR_TRIES) >= need) { f.hi = ground; f.left = 0; }
-      else if (at(LINK_FLOOR_MAX, FLOOR_TRIES + 1) < need) { f.hi = Infinity; f.left = 0; }
+      f.left = FLOOR_TRIES;
+      if (this.m >= need) {   // enough at the planned altitude: it is not above that
+        f.lo = ground; f.hi = Math.max(ground, this.plan);
+        if (this.plan <= ground || at(ground, FLOOR_TRIES) >= need) { f.hi = ground; f.left = 0; }
+      } else {   // not enough: it is above that
+        f.lo = Math.max(ground, this.plan); f.hi = LINK_FLOOR_MAX;
+        if (f.lo >= f.hi || at(LINK_FLOOR_MAX, FLOOR_TRIES + 1) < need) { f.hi = Infinity; f.left = 0; }
+      }
     }
     while (f.left && f.hi > bar) {
       const mid = (f.lo + f.hi) / 2;
@@ -1716,10 +1723,11 @@ function copyLayer(g, layer, r) { g.setTransform(1, 0, 0, 1, 0, 0); g.drawImage(
 let GX = 150;   // graph: plot area starts GX px from the left (legend column + heights); set in draw()
 const GR = 10;   // and ends GR px from the right
 const GRAPH_W = 3;   // the flight line
-const WEAK_DASH = [13, 6], LOST_DASH = [1, 2.5];   // radio lines: the signs of the flight line below them
-const FLOOR_STEP_PX = 14;   // radio lines: one point every this many pixels (the worst ray in it)
-const FLOOR_SMOOTH = 2;    // radio lines: each point is the highest of this many points each side
+// radio lines: the signs of the flight line below them (the dots: round, no longer than nothing)
+const WEAK_LINE = { dash: [DASH, GAP_MIN], w: 1.4, cap: 'butt' }, LOST_LINE = { dash: [0, DOT_EVERY], w: 2 * DOT_R[0], cap: 'round' };
+const FLOOR_STEP_PX = 3;   // radio lines: one point every this many pixels (the worst of the route in it)
 const TOP_LABEL_PX = 250;   // radio lines above the graph: at most one "full/lost ↑ m" label per this many pixels
+const LABEL_ROOM_PX = 100;   // between the middles of two of them
 const TOP_GAP_PX = 60;      // and a stretch above the graph only ends at a gap wider than this (no rays)
 function graphScale(W, H, margin, compare) {
   if (!M.scaleCache || M.scaleCache.key !== `${graphVer}|${margin}|${compare}`) {
@@ -1744,7 +1752,7 @@ function legendItems(compare) {
   // the flight line as the map and the graph draw it
   const flight = (name, weak, st) => items.push([name, g2 => drawSignal(g2, [signalDrawn({ at: [0, 1], weak: [weak, weak], st: [st, st] }, ring)], t.line, GRAPH_W)]);
   const cut = (name, draw) => items.push([name, g2 => { g2.save(); g2.beginPath(); g2.rect(0, -8, 22, 16); g2.clip(); draw(g2); g2.restore(); }]);   // two dashes: the ends of both
-  const floor = (name, dash) => items.push([name, g2 => { g2.strokeStyle = t.floor; g2.lineWidth = 1.2; g2.setLineDash(dash); g2.beginPath(); g2.moveTo(0, 0); g2.lineTo(22, 0); g2.stroke(); g2.setLineDash([]); }]);
+  const floor = (name, { dash, w, cap }, x) => cut(name, g2 => { g2.strokeStyle = t.floor; g2.lineWidth = w; g2.lineCap = cap; g2.setLineDash(dash); g2.beginPath(); g2.moveTo(x, 0); g2.lineTo(28, 0); g2.stroke(); });
   flight(LOS ? 'full signal' : 'plan', 0, 0);
   if (LOS) {
     cut('weak signal', g2 => drawSignal(g2, [signalDrawn({ at: [0, 1], weak: [.01, .01], st: [0, 0] }, [{ x: -6, y: 0 }, { x: 28, y: 0 }])], t.line, GRAPH_W));
@@ -1754,7 +1762,7 @@ function legendItems(compare) {
   items.push(
     ['building', g2 => { g2.fillStyle = 'rgba(229,57,53,.75)'; g2.fillRect(7, -6, 8, 12); }],
     ['alert level', g2 => { g2.fillStyle = '#fb8c00'; g2.fillRect(0, -1, 22, 2); }]);
-  if (LOS) { floor('weak below', [8, 6]); floor('lost below', LOST_DASH); }
+  if (LOS) { floor('weak below', WEAK_LINE, -6); floor('lost below', LOST_LINE, 2); }
   if (compare) items.push(['Open Bldgs', g2 => { g2.strokeStyle = 'rgba(96,125,139,.9)'; g2.lineWidth = 1; g2.setLineDash([3, 3]); g2.beginPath(); g2.moveTo(0, 0); g2.lineTo(22, 0); g2.stroke(); g2.setLineDash([]); }]);
   if (peaks.length) items.push(['radio obstacle', g2 => { g2.fillStyle = PEAK_COL; g2.strokeStyle = '#000'; g2.lineWidth = 1; g2.beginPath(); g2.moveTo(11, -6); g2.lineTo(17, 5); g2.lineTo(5, 5); g2.closePath(); g2.fill(); g2.stroke(); }]);
   items.push(['UAV', g2 => { [['#000', 4], ['#fff', 2]].forEach(([c, w]) => { g2.strokeStyle = c; g2.lineWidth = w; g2.beginPath(); g2.arc(11, 0, 5, 0, 7); g2.stroke(); }); }]);
@@ -1793,16 +1801,18 @@ function drawPlan(g, X, Y) {   // the flight line: as on the map, on a dark edge
   g.stroke(); g.restore();
   drawSignal(g, drawn, TH().line, GRAPH_W);
 }
-// For the radio lines: the highest lostBelow and fullFrom of the rays in each stretch of the graph (bin: its
-// number for a distance). The ray with the worst link goes first: most of the others are then known to be
-// lower after a few tries (Link.floor()). NaN: a ray with missing terrain, the line is broken there.
+// For the radio lines: the highest lostBelow and fullFrom in each stretch of the graph (bin: its number for a
+// distance), of the rays that decide its samples (p.radio): so the lines cross the flight line where its own signs
+// change. The ray with the worst link goes first: most of the others are then known to be lower after a few
+// tries (Link.floor()). NaN: a ray with missing terrain, the line is broken there.
 function floorBins(bin) {
   const parts = new Map(), lost = new Map(), full = new Map();
-  LOS.rays.forEach(j => {
-    const p = M.pts[j], k = bin(p.d), a = p.radio;
+  M.pts.forEach(p => {
+    const k = bin(p.d), a = p.radio;
     let t = parts.get(k);
     if (!t) parts.set(k, t = { rays: [], worst: null, gap: false });
     if (!a || a.m === null) { t.gap = true; return; }
+    if (t.rays[t.rays.length - 1] === a) return;
     t.rays.push(a);
     if (!t.worst || a.m < t.worst.m) t.worst = a;
   });
@@ -1848,48 +1858,42 @@ function drawWalls(g, W, H, X, Y, bottom, top, margin, compare) {
   }
 }
 function drawFlight(g, W, X, Y, top) {
-  if (LOS) {   // radio: below the dotted line it is lost (dots), below the dashed one weak (dashes); one point per ray
-    // one point every FLOOR_STEP_PX, the highest value of the rays in that stretch (you need to be
-    // above the worst one). They do not change the graph's scale: where a line is above the top it
-    // is cut, and the stretch is marked at the top edge with its highest value ("lost ↑320 m").
+  if (LOS) {   // radio: below the dotted line it is lost (dots), below the dashed one weak (dashes)
+    // one point every FLOOR_STEP_PX, the highest value in that stretch (you need to be above the worst one),
+    // nothing smoothed: where a line crosses the flight line, the flight line's own signs change too.
+    // They do not change the graph's scale: where a line is above the top it is cut, and the stretch is
+    // marked at the top edge with its highest value ("lost ↑320 m").
     // Rays where even LINK_FLOOR_MAX is not enough count as Infinity (shown as ">1000 m").
     const [lostBins, fullBins] = floorBins(d => Math.floor((X(d) - GX) / FLOOR_STEP_PX));
-    const line = (bins, w, dash) => {
-      const ks = [...bins.keys()].sort((a, b) => a - b);
-      if (!ks.length) return [];
-      // smooth: each point takes the highest of its neighbours (FLOOR_SMOOTH each side): a calm,
-      // safe upper edge instead of a zig-zag from ray to ray
-      const env = k => { let h = bins.get(k); for (let i = -FLOOR_SMOOTH; i <= FLOOR_SMOOTH; i++) if (bins.get(k + i) > h) h = bins.get(k + i); return h; };
-      const xk = k => GX + (k + 0.5) * FLOOR_STEP_PX, over = [];
-      g.strokeStyle = TH().floor; g.lineWidth = w; g.setLineDash(dash); g.beginPath();
-      let pen = false, run = null;
-      ks.forEach(k => {
-        const h = env(k);
-        if (Number.isNaN(h)) { pen = false; run = null; return; }
-        if (h > top) {   // above the graph: lift the pen, remember the stretch and its values
-          pen = false;
-          // the rays are a few bins apart: empty bins in between do not end the stretch,
-          // only a point back inside the graph (or a gap wider than TOP_GAP_PX) does
-          if (run && (k - run.k1) * FLOOR_STEP_PX <= TOP_GAP_PX) { run.k1 = k; run.pts.push([k, h]); }
-          else { run = { k0: k, k1: k, pts: [[k, h]] }; over.push(run); }
-        } else { g[pen ? 'lineTo' : 'moveTo'](xk(k), Y(h)); pen = true; run = null; }
+    const line = (bins, { dash, w, cap }) => {   // -> {bars: the stretches above the top, parts: its labels}
+      const xk = k => GX + (k + 0.5) * FLOOR_STEP_PX, bars = [], over = [];
+      g.save(); g.strokeStyle = TH().floor; g.lineWidth = w; g.lineCap = cap; g.lineJoin = 'round'; g.setLineDash(dash); g.beginPath();
+      let last = null, bar = null, run = null;
+      [...bins.keys()].sort((a, b) => a - b).forEach(k => {
+        const h = bins.get(k), x = xk(k), up = h > top, y = Y(Math.min(h, top));
+        if (Number.isNaN(h)) { last = bar = run = null; return; }
+        if (last && !(up && last.up)) g.lineTo(x, y);   // up to the top edge, and down from it
+        else g.moveTo(x, y);
+        last = { up };
+        if (!up) { bar = null; return; }
+        if (bar) bar.k1 = k; else bars.push(bar = { k0: k, k1: k });
+        // one label for stretches close together (TOP_GAP_PX)
+        if (run && (k - run.k1) * FLOOR_STEP_PX <= TOP_GAP_PX) { run.k1 = k; run.pts.push([k, h]); }
+        else over.push(run = { k0: k, k1: k, pts: [[k, h]] });
       });
-      g.stroke(); g.setLineDash([]);
+      g.stroke(); g.restore();
+      const half = FLOOR_STEP_PX / 2;
       // one label per TOP_LABEL_PX of a stretch, centred on its part, showing that part's highest value
-      return over.map(r => {
-        const a = xk(r.k0) - FLOOR_STEP_PX / 2, b = xk(r.k1) + FLOOR_STEP_PX / 2;
-        const n = Math.max(1, Math.round((b - a) / TOP_LABEL_PX)), w = (b - a) / n;
-        const parts = [];
-        for (let i = 0; i < n; i++) {
+      const parts = over.flatMap(r => {
+        const a = xk(r.k0) - half, b = xk(r.k1) + half, n = Math.max(1, Math.round((b - a) / TOP_LABEL_PX)), w = (b - a) / n;
+        return Array.from({ length: n }, (_, i) => {
           const pa = a + i * w, pb = pa + w;
-          const max = Math.max(...r.pts.filter(([k]) => xk(k) >= pa - 0.01 && xk(k) <= pb + 0.01).map(([, h]) => h), -Infinity);
-          if (max > -Infinity) parts.push({ a: pa, b: pb, max });
-        }
-        return { a, b, parts };
+          return { a: pa, b: pb, max: Math.max(...r.pts.filter(([k]) => xk(k) >= pa - 0.01 && xk(k) <= pb + 0.01).map(([, h]) => h), -Infinity) };
+        }).filter(p => p.max > -Infinity);
       });
+      return { bars: bars.map(r => ({ a: xk(r.k0) - half, b: xk(r.k1) + half })), parts };
     };
-    const lost = line(lostBins, 1.6, LOST_DASH);
-    const full = line(fullBins, 1.2, WEAK_DASH);
+    const lost = line(lostBins, LOST_LINE), full = line(fullBins, WEAK_LINE);
     // marks at the top edge: a short bar over each stretch and its highest value
     const yT = Y(top), val = v => (v === Infinity ? `>${LINK_FLOOR_MAX}` : Math.round(v)) + ' m';
     const bar = (r, h, alpha) => {
@@ -1898,16 +1902,16 @@ function drawFlight(g, W, X, Y, top) {
     };
     const label = (p, txt) => {
       const a = Math.max(p.a, GX), b = Math.min(p.b, W - GR);
-      g.fillStyle = TH().legend; g.font = '11px system-ui,sans-serif'; g.textAlign = 'center'; g.textBaseline = 'top';
+      g.font = '11px system-ui,sans-serif'; g.textAlign = 'center'; g.textBaseline = 'top';
       const tw = g.measureText(txt).width, x = Math.min(Math.max((a + b) / 2, GX + tw / 2 + 2), W - GR - tw / 2 - 2);
-      g.fillText(txt, x, yT + 5); g.textAlign = 'left'; g.textBaseline = 'alphabetic';
+      g.fillStyle = TH().chart; g.fillRect(x - tw / 2 - 2, yT + 4, tw + 4, 13);   // the lines pass behind it
+      g.fillStyle = TH().legend; g.fillText(txt, x, yT + 5); g.textAlign = 'left'; g.textBaseline = 'alphabetic';
     };
-    lost.forEach(r => bar(r, 3, 1));
-    full.forEach(r => bar(r, 2, 0.6));
-    const lostParts = lost.flatMap(r => r.parts);
-    lostParts.forEach(p => label(p, `lost ↑${val(p.max)}`));
-    // full-signal labels only where no "lost" label is already there
-    full.flatMap(r => r.parts).filter(p => !lostParts.some(l => l.a < p.b && p.a < l.b))
+    lost.bars.forEach(r => bar(r, 3, 1));
+    full.bars.forEach(r => bar(r, 2, 0.6));
+    lost.parts.forEach(p => label(p, `lost ↑${val(p.max)}`));
+    // full-signal labels only where there is room beside the "lost" ones
+    full.parts.filter(p => !lost.parts.some(l => Math.abs(l.a + l.b - p.a - p.b) < 2 * LABEL_ROOM_PX))
       .forEach(p => label(p, `full ↑${val(p.max)}`));
   }
   drawPlan(g, X, Y);

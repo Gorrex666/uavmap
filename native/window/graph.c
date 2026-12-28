@@ -2,14 +2,12 @@
 // mouse lie on top of it. Drawn as the page's (static/app.js: draw() and what it calls).
 #include "ui.h"
 #define GR 10.                         // the plot ends this far from the right
-#define STEP_PX 14.                    // radio lines: one point every this many pixels (the worst ray in it)
-#define SMOOTH 2
+#define STEP_PX 3.                     // radio lines: one point every this many pixels (the worst of the route in it)
 #define LABEL_PX 250.
+#define LABEL_ROOM 100.                // between the middles of two labels
 #define GAP_PX 60.
 #define LINE_W 3.                      // the flight line
 #define UNDER 16.                      // the obstacles' numbers: this far under it, it stays in view
-#define WEAK_DASH 13, 6                // radio lines: the signs of the flight line below them
-#define LOST_DASH 1, 2.5
 Thing GRAPH_UAV = {.sub = true}, HOVER_T, SEL_T;
 Board TIP;
 static Pic *pic; static bool stale = true;
@@ -34,43 +32,52 @@ static bool leg_end(int i) { return (M->leg[i] == 0 && M->t[i] == 0) || M->t[i] 
 static void dash(plutovg_canvas_t *g, double on, double off) { float d[2] = {(float)(on * K), (float)(off * K)}; if (on > 0) plutovg_canvas_set_dash_array(g, d, 2); else plutovg_canvas_set_dash_array(g, NULL, 0); }
 
 typedef struct { double a, b, max; } Part;
-typedef struct { Part part[64]; int parts; double run[64][2]; int runs; } Over;
-static void radio_line(plutovg_canvas_t *g, bool full, double wide, double on, double off, Over *o) {
-  // the highest of the rays in each stretch (you need to be above the worst one); above the top it is cut and marked there
+typedef struct { Part part[64]; int parts; double run[1024][2]; int runs; } Over;   // part: the labels, run: the bars at the top edge
+static void radio_pen(plutovg_canvas_t *g, bool full) {   // the signs of the flight line below them
+  ink(g, T.floor, 1); plutovg_canvas_set_line_width(g, (float)((full ? 1.4 : 2 * DOT_R0) * K));
+  plutovg_canvas_set_line_cap(g, full ? PLUTOVG_LINE_CAP_BUTT : PLUTOVG_LINE_CAP_ROUND); plutovg_canvas_set_line_join(g, PLUTOVG_LINE_JOIN_ROUND);
+  if (full) dash(g, DASH, GAP_MIN); else dash(g, .01, DOT_EVERY - .01);
+}
+static void radio_line(plutovg_canvas_t *g, bool full, Over *o) {
+  // the highest in each stretch (you need to be above the worst of it) of the rays that decide its samples, nothing smoothed:
+  // where it crosses the flight line, that one's own signs change too. Above the top it is cut and marked there
   int bins = (int)((W_ - GX) / STEP_PX) + 2;
-  double *v = need(bins * sizeof *v), *e = need(bins * sizeof *e);
+  double *v = need(bins * sizeof *v);
   for (int k = 0; k < bins; k++) v[k] = -INFINITY;
   o->parts = o->runs = 0;
-  for (int i = 0; i < W->L->rays; i++) {
-    int k = mini(bins - 1, maxi(0, (int)((X(M->d[W->links[i].ray]) - GX) / STEP_PX)));
-    double h = full ? W->links[i].full : W->links[i].lost;
-    if (!known(W->links[i].m) || !known(v[k])) v[k] = NONE; else v[k] = fmax(v[k], h);   // terrain missing: the line is broken there
+  for (int j = 0; j < M->n; j++) {
+    int k = mini(bins - 1, maxi(0, (int)((X(M->d[j]) - GX) / STEP_PX)));
+    const Link *a = W->link[j] < 0 ? NULL : W->links + W->link[j];
+    if (!a || !known(a->m) || !known(v[k])) v[k] = NONE; else v[k] = fmax(v[k], full ? a->full : a->lost);   // terrain missing: the line is broken there
   }
-  for (int k = 0; k < bins; k++) { e[k] = v[k]; if (known(v[k]) && v[k] != -INFINITY) for (int i = maxi(0, k - SMOOTH); i <= mini(bins - 1, k + SMOOTH); i++) if (v[i] > e[k]) e[k] = v[i]; }
-  ink(g, T.floor, 1); plutovg_canvas_set_line_width(g, (float)(wide * K)); dash(g, on, off); plutovg_canvas_new_path(g);
-  bool pen = false; int k0 = -1, k1 = -1;
+  plutovg_canvas_save(g); radio_pen(g, full); plutovg_canvas_new_path(g);
+  bool pen = false, was_up = false; int k0 = -1, k1 = -1;
   for (int k = 0; k <= bins; k++) {
-    bool end = k == bins, none = !end && v[k] == -INFINITY, over = !end && !none && e[k] > top;
+    bool end = k == bins, none = !end && v[k] == -INFINITY, up = !end && !none && v[k] > top;
     if (none) continue;
-    if (k0 >= 0 && !(over && (k - k1) * STEP_PX <= GAP_PX)) {   // the stretch above the graph ends: labels, one per LABEL_PX
+    if (k0 >= 0 && (end || !known(v[k]) || (k - k1) * STEP_PX > GAP_PX)) {   // no more above the graph near here: labels, one per LABEL_PX
       double a = GX + k0 * STEP_PX, b = GX + (k1 + 1) * STEP_PX; int n = maxi(1, (int)floor((b - a) / LABEL_PX + .5));
-      if (o->runs < countof(o->run)) { o->run[o->runs][0] = a; o->run[o->runs++][1] = b; }
       for (int i = 0; i < n && o->parts < countof(o->part); i++) {
         double pa = a + i * (b - a) / n, pb = pa + (b - a) / n, m = -INFINITY;
-        for (int q = k0; q <= k1; q++) { double x = GX + (q + .5) * STEP_PX; if (v[q] != -INFINITY && e[q] > top && x >= pa - .01 && x <= pb + .01) m = fmax(m, e[q]); }
+        for (int q = k0; q <= k1; q++) { double x = GX + (q + .5) * STEP_PX; if (v[q] > top && x >= pa - .01 && x <= pb + .01) m = fmax(m, v[q]); }
         if (m > -INFINITY) o->part[o->parts++] = (Part){pa, pb, m};
       }
       k0 = -1;
     }
     if (end) break;
-    if (!known(e[k])) { pen = false; continue; }
-    if (over) { pen = false; if (k0 < 0) k0 = k; k1 = k; continue; }
-    float x = (float)((GX + (k + .5) * STEP_PX) * K), y = (float)(Y(e[k]) * K);
-    if (pen) plutovg_canvas_line_to(g, x, y); else plutovg_canvas_move_to(g, x, y);
-    pen = true;
+    if (!known(v[k])) { pen = was_up = false; continue; }
+    double x = GX + (k + .5) * STEP_PX, y = Y(fmin(v[k], top));
+    if (pen && !(up && was_up)) plutovg_canvas_line_to(g, (float)(x * K), (float)(y * K)); else plutovg_canvas_move_to(g, (float)(x * K), (float)(y * K));   // up to the top edge, and down from it
+    if (up) {
+      if (was_up && o->runs) o->run[o->runs - 1][1] = x + STEP_PX / 2;
+      else if (o->runs < countof(o->run)) { o->run[o->runs][0] = x - STEP_PX / 2; o->run[o->runs++][1] = x + STEP_PX / 2; }
+      if (k0 < 0) k0 = k;
+      k1 = k;
+    }
+    pen = true; was_up = up;
   }
-  plutovg_canvas_stroke(g); dash(g, 0, 0);
-  free(v); free(e);
+  plutovg_canvas_stroke(g); plutovg_canvas_restore(g);
+  free(v);
 }
 static void triangle(Page *d, double x, double y, int number) {
   plutovg_canvas_t *g = d->p->g; char t[12];
@@ -78,6 +85,12 @@ static void triangle(Page *d, double x, double y, int number) {
   plutovg_canvas_move_to(g, (float)(x * K), (float)((y - 9) * K)); plutovg_canvas_line_to(g, (float)((x + 8.5) * K), (float)((y + 6) * K)); plutovg_canvas_line_to(g, (float)((x - 8.5) * K), (float)((y + 6) * K));
   plutovg_canvas_close_path(g); ink(g, PEAK, 1); plutovg_canvas_fill_preserve(g); ink(g, 0, 1); plutovg_canvas_set_line_width(g, (float)(1.5 * K)); plutovg_canvas_stroke(g);
   if (number) ptext(d, SANSB, 9, x, y + 4.5, 0xffffff, MIDDLE, say_to(t, sizeof t, "%d", number));
+}
+static void radio_sample(plutovg_canvas_t *g, double y, bool full) {
+  plutovg_canvas_save(g); plutovg_canvas_clip_rect(g, (float)(8 * K), (float)((y - 8) * K), (float)(22 * K), (float)(16 * K));
+  radio_pen(g, full); plutovg_canvas_new_path(g);   // dashes: the ends of two
+  plutovg_canvas_move_to(g, (float)((full ? 2 : 10) * K), (float)(y * K)); plutovg_canvas_line_to(g, (float)(36 * K), (float)(y * K));
+  plutovg_canvas_stroke(g); plutovg_canvas_restore(g);
 }
 static void legend(Page *d) {
   plutovg_canvas_t *g = d->p->g;
@@ -90,8 +103,8 @@ static void legend(Page *d) {
   ITEM("building", prect(d, 15, y - 6, 8, 12, 0xe53935, .75));
   ITEM("alert level", prect(d, 8, y - 1, 22, 2, 0xfb8c00, 1));
   if (W->L) {
-    ITEM("weak below", dash(g, 8, 6); STROKE(T.floor, 1, 1.2, 8, 30); dash(g, 0, 0));
-    ITEM("lost below", dash(g, LOST_DASH); STROKE(T.floor, 1, 1.6, 8, 30); dash(g, 0, 0));
+    ITEM("weak below", radio_sample(g, y, true));
+    ITEM("lost below", radio_sample(g, y, false));
   }
   if (compare) ITEM("Open Bldgs", dash(g, 3, 3); STROKE(0x607d8b, .9, 1, 8, 30); dash(g, 0, 0));
   if (W->peaks) ITEM("radio obstacle", triangle(d, 19, y + 3, 0));
@@ -147,18 +160,20 @@ static void paint(void) {
   }
   if (W->L) {   // radio: below the dotted line it is lost (dots), below the dashed one weak (dashes)
     static Over lost, full;
-    radio_line(g, false, 1.6, LOST_DASH, &lost); radio_line(g, true, 1.2, WEAK_DASH, &full);
+    radio_line(g, false, &lost); radio_line(g, true, &full);
     double y = Y(top);
     for (int i = 0; i < lost.runs; i++) { double a = fmax(lost.run[i][0], GX), b = fmin(lost.run[i][1], W_ - GR); prect(&d, a, y, fmax(2, b - a), 3, T.floor, 1); }
     for (int i = 0; i < full.runs; i++) { double a = fmax(full.run[i][0], GX), b = fmin(full.run[i][1], W_ - GR); prect(&d, a, y, fmax(2, b - a), 2, T.floor, .6); }
     for (int f = 0; f < 2; f++) for (int i = 0; i < (f ? &full : &lost)->parts; i++) {
       Part *p = (f ? &full : &lost)->part + i;
       bool there = false;
-      for (int k = 0; f && k < lost.parts; k++) there |= lost.part[k].a < p->b && p->a < lost.part[k].b;
+      for (int k = 0; f && k < lost.parts; k++) there |= fabs(lost.part[k].a + lost.part[k].b - p->a - p->b) < 2 * LABEL_ROOM;
       if (there) continue;
       say_to(t, sizeof t, p->max == INFINITY ? "%s ↑>1000 m" : "%s ↑%.0f m", f ? "full" : "lost", floor(p->max + .5));
       double wide = pwide(&d, SANS, 11, t), a = fmax(p->a, GX), b = fmin(p->b, W_ - GR);
-      ptext(&d, SANS, 11, fmin(fmax((a + b) / 2, GX + wide / 2 + 2), W_ - GR - wide / 2 - 2), y + 14, T.legend, MIDDLE, t);
+      double x = fmin(fmax((a + b) / 2, GX + wide / 2 + 2), W_ - GR - wide / 2 - 2);
+      prect(&d, x - wide / 2 - 2, y + 4, wide + 4, 13, T.chart, 1);   // the lines pass behind it
+      ptext(&d, SANS, 11, x, y + 14, T.legend, MIDDLE, t);
     }
   }
   signal_graph(g, W, X, Y, LINE_W, box(0, 0, pic->w, pic->h));

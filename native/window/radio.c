@@ -108,10 +108,15 @@ static void link_one(Link *a, Ray *r, const Prof *p, double D, double home, doub
 }
 #define TRIES 12
 // The lowest altitude with a margin of `need_` dB, from 1 m above the ground to LINK_FLOOR_MAX (Link.floor()).
-static double floor_of(Ray *r, const Link *a, double home, double ground, const Radio *R, double need_, Seen *s) {
+static double floor_of(Ray *r, const Link *a, double home, double plan, double ground, const Radio *R, double need_, Seen *s) {
   double lo = (known(ground) ? ground : 0) + 1, hi = LINK_FLOOR_MAX, A = home + HOME_AGL;
-  if (margin_at(r, a->D, A, R, lo, s, need_) >= need_) return lo;
-  if (margin_at(r, a->D, A, R, hi, s, need_) < need_) return INFINITY;
+  if (a->m >= need_) {   // enough at the planned altitude: it is not above that
+    if (plan <= lo || margin_at(r, a->D, A, R, lo, s, need_) >= need_) return lo;
+    hi = plan;
+  } else {               // not enough: it is above that
+    lo = fmax(lo, plan);
+    if (lo >= hi || margin_at(r, a->D, A, R, hi, s, need_) < need_) return INFINITY;
+  }
   for (int i = 0; i < TRIES; i++) { double mid = (lo + hi) / 2; if (margin_at(r, a->D, A, R, mid, s, need_) >= need_) hi = mid; else lo = mid; }
   return hi;
 }
@@ -199,9 +204,9 @@ static int some_rays(void *data) {
       a->ray = j;
       if (r.incomplete) continue;
       Seen s = NEW;
-      a->lost = floor_of(&r, a, w->home, M->ground[j], q->R, 0, &s);
+      a->lost = floor_of(&r, a, w->home, w->plan[j], M->ground[j], q->R, 0, &s);
       s = NEW;
-      a->full = floor_of(&r, a, w->home, M->ground[j], q->R, WEAK_DB, &s);
+      a->full = floor_of(&r, a, w->home, w->plan[j], M->ground[j], q->R, WEAK_DB, &s);
     }
   }
   ray_free(&r);

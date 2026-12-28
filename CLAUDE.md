@@ -358,7 +358,8 @@ All Python files except `app.py` (which starts the program and puts `lib/` on th
   (`SignalLine`), the graph (`drawPlan()`, legs not merged) and its legend, `.ostrip .weak` / `.lost` in "Worst for radio"; in C `legs_draw()`,
   `signal_graph()`, `signal_sample()`. Orange and red = buildings only, never the radio (no colour for a link anywhere on the route); purple = a radio
   obstacle and its shadow (under the route line). `peakShift()` / `peak_shift()`: an obstacle's number goes beside an orange or red part, never on it;
-  on the graph it is under the flight line. Legs flown twice are one line (`signalLegs()`), or their dashes would fill each other's gaps. Dashes mean the
+  on the graph it is under the flight line. The graph's grey lines (0.610): the same signs (`WEAK_LINE`, `LOST_LINE`), nothing smoothed, of the rays that decide each sample (`floorBins()`), so they cross the
+  flight line where its signs change; `Link.floor()` / `floor_of()` search on the side of the planned altitude where the margin says it is. Legs flown twice are one line (`signalLegs()`), or their dashes would fill each other's gaps. Dashes mean the
   radio: draw nothing else on the route dashed (`UNCHECKED` = thin). test/test_signal_line.js.
   Waypoint popup `wpPopup()`: ‹ › (`jump()`) wait for the edits typed in it, then open the next one; the map slides so the
   popup stays at the same place on the screen.

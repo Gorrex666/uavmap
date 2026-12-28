@@ -1,6 +1,6 @@
 # uavmap version history
 
-Every version, newest first, and what it changed. Current version: **0.609** (27 Dec 2026).
+Every version, newest first, and what it changed. Current version: **0.610** (27 Dec 2026).
 
 Made on 16 Dec 2026 from the git tags, commits and release notes of this repository, and the author's development notes. Dates are Buenos Aires time. "PR" is the pull request on GitHub. For a new version: add a line to the table and a section above the last one.
 
@@ -8,7 +8,8 @@ Made on 16 Dec 2026 from the git tags, commits and release notes of this reposit
 
 | Version | Date | Main change |
 |---|---|---|
-| **0.609** | 27 Dec | **Signal lost is a row of very fine dots**: nothing like the dashes of a weak signal |
+| **0.610** | 27 Dec | **The grey lines of the graph agree with the route**: same dots and dashes, and they cross it where its signal changes |
+| 0.609 | 27 Dec | **Signal lost is a row of very fine dots**: nothing like the dashes of a weak signal |
 | 0.608 | 27 Dec | **The same signs on the map, the graph and "Worst for radio"**: dashes and dots = radio, orange and red = buildings |
 | 0.607 | 27 Dec | **FPV video with sound** (Video receiver… > Sound, off by default) |
 | 0.606 | 25 Dec | Aircraft: adsb.fi no longer refuses uavmap again and again |
@@ -70,6 +71,13 @@ Made on 16 Dec 2026 from the git tags, commits and release notes of this reposit
 ---
 
 ## December 14 to 27: speed, fixes, mission making
+
+### 0.610 (27 Dec 2026)
+- The grey "lost below" and "weak below" lines of the graph cross the flight line exactly where it changes to dots or dashes. Before, they were smoothed and crossed it up to 35 pixels too early or too late. They now show the same height as the box at the mouse ("ok ≥14 m").
+- They have the same dots and dashes as the route, also in the graph's legend.
+- Weak signal starts and ends with a gap, so that the first dash is not taken for full signal.
+- Behind several buildings the lowest good height could come out on the wrong side of the planned one. Fixed.
+- "full ↑ m" at the top of the graph is shown beside "lost ↑ m" where there is room.
 
 ### 0.609 (27 Dec 2026)
 

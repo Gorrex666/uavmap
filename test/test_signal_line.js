@@ -30,13 +30,13 @@ const along = (leg, px) => leg.at.map(a => px * (a - leg.at[0]) / (leg.at[leg.at
 
 test("full signal is a whole line, weaker has wider gaps, lost is a row of fine dots", () => {
     const marks = link => { set(route([0, 1], () => ({ link }))); const [leg] = signalLegs(); return signalMarks(leg, along(leg, 600)); };
-    assert.deepEqual(Array.from(marks(25), m => ({ ...m })), [{ s0: 0, s1: 600, e: 600, st: 0, dot: 0 }]);
+    assert.deepEqual(Array.from(marks(25), m => ({ ...m })), [{ s: 0, e: 600, s0: 0, s1: 600, st: 0, dot: 0 }]);
     assert.equal(marks(10).length, 1);
     let before = 0;
     for (const link of [9.9, 7, 5, 2, 0]) {
-        const m = marks(link), gap = m[0].e - m[0].s1;
+        const m = marks(link), gap = m[1].s0 - m[0].s1;
         assert.ok(Math.abs(m[0].s1 - m[0].s0 - DASH) < 1e-9 && gap > before && gap >= GAP_MIN && gap <= GAP_MAX + 1e-6, `${link} dB: ${gap}`);
-        assert.ok(m.every(x => !x.dot)); before = gap;
+        assert.ok(m.every(x => !x.dot) && Math.abs(m[0].s0 - gap / 2) < 1e-6); before = gap;   // half a gap first
     }
     const lost = marks(-3);
     assert.equal(lost.length, 1); assert.equal(lost[0].dot, Math.round(600 / DOT_EVERY)); assert.equal(lost[0].s1, 600);   // all of it in one
@@ -47,7 +47,7 @@ test("no line of sight yet: whole; missing terrain: never as a good link", () =>
     const m = route([0, 1], () => ({ link: null }));
     set(m, null); assert.equal(weakness(m.pts[0]), 0);
     set(m); const [leg] = signalLegs(), marks = signalMarks(leg, along(leg, 600));
-    assert.ok(Math.abs(marks[0].e - marks[0].s1 - GAP_MAX) < 1e-6 && marks.length > 15);
+    assert.ok(Math.abs(marks[1].s0 - marks[0].s1 - GAP_MAX) < 1e-6 && marks.length > 15);
 });
 
 test("at every zoom: no part missing, no lost, weak or low part hidden", () => {
@@ -58,24 +58,33 @@ test("at every zoom: no part missing, no lost, weak or low part hidden", () => {
         set(route([0, 1], (_, t) => ({ link: link[Math.round(t * 300)], st: st[Math.round(t * 300)] }), 300));
         const [leg] = signalLegs(), px = [3, 40, 200, 900, 6000][n % 5], marks = signalMarks(leg, along(leg, px));
         let s = 0;
-        for (const m of marks) { assert.ok(Math.abs(m.s0 - s) < 1e-6 && m.e > m.s0 && m.s1 <= m.e + 1e-9, `${n}`); s = m.e;
-            if (m.dot) assert.ok((m.e - m.s0) / m.dot < DOT_EVERY * 1.51 && (m.dot === 1 || (m.e - m.s0) / m.dot > DOT_EVERY / 1.51), `${n}: dots of ${m.e - m.s0}`); }
+        for (const m of marks) { assert.ok(Math.abs(m.s - s) < 1e-6 && m.e > m.s && m.s0 >= m.s && m.s1 > m.s0 && m.s1 <= m.e + 1e-9, `${n}`); s = m.e;
+            if (m.dot) assert.ok((m.e - m.s) / m.dot < DOT_EVERY * 1.51 && (m.dot === 1 || (m.e - m.s) / m.dot > DOT_EVERY / 1.51), `${n}: dots of ${m.e - m.s}`); }
         assert.ok(Math.abs(s - px) < 1e-6);
         link.forEach((v, k) => {
-            const x = px * k / 300, m = marks.find(q => x >= q.s0 - 1e-6 && x <= q.e + 1e-6), around = marks.filter(q => x >= q.s0 - .51 * px / 300 - 1e-6 && x <= q.e + .51 * px / 300 + 1e-6);
+            const x = px * k / 300, m = marks.find(q => x >= q.s - 1e-6 && x <= q.e + 1e-6), around = marks.filter(q => x >= q.s - .51 * px / 300 - 1e-6 && x <= q.e + .51 * px / 300 + 1e-6);
             assert.ok(m);
             if (v !== null && v < 0) assert.ok(around.some(q => q.dot), `${n}: lost at ${x}`);
-            if (v === null || v < 10) assert.ok(around.some(q => q.dot || q.e > q.s1 || q.e - q.s0 <= DASH + 1e-6), `${n}: weak at ${x}`);
+            if (v === null || v < 10) assert.ok(around.some(q => q.dot || q.e > q.s1 || q.e - q.s <= DASH + 1e-6), `${n}: weak at ${x}`);
             assert.ok(around.some(q => q.st >= st[k]), `${n}: colour at ${x}`);
         });
     }
+});
+
+test("weak starts and ends with a gap: where the grey line of the graph crosses the route", () => {
+    set(route([0, 1], (_, t) => ({ link: t > .3 && t < .7 ? 9 : 20 }), 1000));
+    const [leg] = signalLegs(), marks = signalMarks(leg, along(leg, 1000)), whole = marks.filter(m => m.e - m.s > 100);
+    assert.equal(whole.length, 2);
+    assert.ok(Math.abs(whole[0].s1 - 300) < 2);
+    const next = marks[marks.indexOf(whole[0]) + 1], last = marks[marks.indexOf(whole[1]) - 1];
+    assert.ok(next.s0 - whole[0].s1 >= GAP_MIN / 2 && whole[1].s0 - last.s1 >= GAP_MIN / 2);
 });
 
 test("there and back on the same line: one line, with the worse signal of both", () => {
     set(route([0, 1, 0, 2], (leg, t) => ({ link: leg === 0 && t > .8 ? 4 : leg === 1 && t > .7 ? -2 : 30, st: leg === 1 && t < .1 ? 2 : 0 })));
     const legs = signalLegs();
     assert.equal(legs.length, 2);   // 0-1 and 0-2
-    const marks = signalMarks(legs[0], along(legs[0], 1000)), at = x => marks.find(m => x >= m.s0 && x < m.e);
+    const marks = signalMarks(legs[0], along(legs[0], 1000)), at = x => marks.find(m => x >= m.s && x < m.e);
     assert.ok(at(100).dot > 1); assert.equal(at(500).dot, 0); assert.equal(at(500).s1, at(500).e);
     assert.ok(at(900).e > at(900).s1); assert.equal(at(985).st, 2);
     assert.equal(signalMarks(legs[1], along(legs[1], 1000)).length, 1);
