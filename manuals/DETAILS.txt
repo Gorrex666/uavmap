@@ -539,7 +539,8 @@ Settings: Telemetry > "Video receiver…". "Save and restart" uses them at once.
 changes as soon as you tick it.
   Channel (MHz)          your VTX's channel (A1 = 5865)
   Quality                40, 20, 10 or 5 MS/s (million samples a second): more is sharper and
-                         uses more processor. 40 only on USB 3. 5 is black and white only
+                         uses more processor. 40 only on USB 3. 5 is black and white only.
+                         Sound only (no picture): see Sound
   Colour                 off = black and white, less work
   Colour stripe filter   removes colour stripes on edges
   Fast decoder           less work, breaks up sooner with a weak signal
@@ -573,6 +574,10 @@ Sound (Video receiver… > Sound, off by default)
   - "Sound: 6.5 MHz" and still silent: the VTX sends its sound carrier with nothing on it.
     Check the microphone: its 5 V, its ground, its wire to the VTX's audio input.
   - It takes about a fifth more processor work than the video at 20 MS/s alone.
+  - Quality = Sound only (no picture): no picture is worked out, for a slow computer that only
+    has to play the sound. About a third of the processor work of 20 MS/s with picture and
+    sound. The camera button starts and stops it. The flight display stays as it is, and the
+    settings of the picture are not shown, as they do not count. It needs no tick on Sound.
 
 When it does not work
   - The terminal says why in one short line. All of it: logs/uavmap.log and

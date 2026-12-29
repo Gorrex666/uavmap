@@ -651,6 +651,21 @@ shot open.bmp\npress A_SIDE 0\nwait .3\nshot hidden.bmp\nquit\n"""), env)
         self.assertNotEqual(panel[2], without[2])   # one picture at a time: the panel has none meanwhile
 
     @unittest.skipIf(window_app.WINDOWS, "the made-up video is a Python file")
+    def test_only_the_sound(self):
+        """Quality = Sound only: the panel keeps its flight display and the video window says why it is black."""
+        env = self.screen()
+        self.addCleanup(self.post, "/api/video", {"on": False, "settings": {"quality": "low"}})
+        self.post("/api/video", {"on": False})
+        steps = "size 1280 800\nwait 2\nact A_VIDEO_WINDOW 0\nwait .7\nvideo {0}.bmp\nwait .5\nvideo {0}2.bmp\nact A_VIDEO_WINDOW 0\nwait .5\nquit\n"
+        self.steps(steps_text(steps.format("off")), env)
+        self.post("/api/video", {"settings": {"quality": "sound"}})
+        self.post("/api/video", {"on": True})
+        self.steps(steps_text(steps.format("only")), env)
+        off, only, later = (colours(self.folder / f"{n}.bmp")[2] for n in ("off", "only", "only2"))
+        self.assertNotEqual(off, only)
+        self.assertEqual(only, later)   # no static, no picture
+
+    @unittest.skipIf(window_app.WINDOWS, "the made-up video is a Python file")
     def test_the_video_comes_back_to_the_panel(self):
         """A window that closes says "hidden" once it is gone: the main window took that for itself, and its panel had no video any more."""
         env = {**self.screen(), "SDL_VIDEODRIVER": "dummy"}   # no "exposed" from the screen, which hid the mistake (Windows sends none either)

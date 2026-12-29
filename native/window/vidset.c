@@ -9,8 +9,8 @@ typedef struct { const char *key, *label; int kind; const char *const *value, *c
 static const Field FIELD[] = {
   {NULL, "Receiver", HEAD},
   {"channel_mhz", "Channel (MHz)", NUM, .lo = 4900, .hi = 6100, .tip = "The frequency of the drone's video transmitter: 5865 = band A channel 1"},
-  {"quality", "Quality", CHOICE, LIST_("max", "full", "low", "lowest"), LIST_("40 MS/s (sharpest, USB 3)", "20 MS/s", "10 MS/s (half the CPU)", "5 MS/s (black and white, least CPU)"), 4,
-    .tip = "MS/s = million samples a second: how finely the card samples the signal. More = a sharper picture and more CPU. 40: only on USB 3, kp_live goes back to 20 if it cannot keep up. 5: black and white only, may give a black screen"},
+  {"quality", "Quality", CHOICE, LIST_("max", "full", "low", "lowest", "sound"), LIST_("40 MS/s (sharpest, USB 3)", "20 MS/s", "10 MS/s (half the CPU)", "5 MS/s (black and white, least CPU)", "Sound only (no picture)"), 5,
+    .tip = "MS/s = million samples a second: how finely the card samples the signal. More = a sharper picture and more CPU. 40: only on USB 3, kp_live goes back to 20 if it cannot keep up. 5: black and white only, may give a black screen. Sound only: the sound of the drone's video transmitter and no picture at all, for about the CPU of 10 MS/s"},
   {"colour", "Colour", TICK, .tip = "Off = black and white: less CPU, a quarter of the data"},
   {"comb_filter", "Colour stripe filter", TICK, .tip = "Removes colour stripes and crawling dots on edges (comb filter); some CPU"},
   {"light_decoder", "Fast decoder", TICK, .tip = "Less CPU, but the picture breaks up sooner when the signal is weak (KP_LITE)"},
@@ -33,10 +33,16 @@ static const Field FIELD[] = {
   {"raw_io", "Fast USB reads", TICK, .tip = "Windows: kp_live.exe reads the card with WinUSB RAW_IO (may take less CPU; not yet tried with the card)"},
 };
 #define FIELDS countof(FIELD)
+static const char *const PICTURE[] = {"colour", "comb_filter", "light_decoder", "dc_repair", "sound", "Picture", "picture_size", "picture_every", "max_fps", "page_size", "stats"};   // with Quality = Sound only these do not count: not shown
 static char val[FIELDS][500], state[1000], msg[500]; static bool open_, stale, filled, running, windows, msg_bad; static int look;     // look: 0 plain, 1 runs, 2 wrong
 static double scroll, content;
 void vid_again(void) { stale = true; }
 static int place_of(const char *key) { for (int i = 0; i < FIELDS; i++) if (FIELD[i].key && !strcmp(FIELD[i].key, key)) return i; return 0; }
+static bool counts(const Field *f) {
+  if (strcmp(val[place_of("quality")], "sound")) return true;
+  for (int i = 0; i < countof(PICTURE); i++) if (!strcmp(f->key ? f->key : f->label, PICTURE[i])) return false;
+  return true;
+}
 static int camera_fps(void) { const char *s = val[place_of("picture_size")]; return strstr(s, "x484") || strstr(s, "x480") ? 60 : 50; }
 
 void vid_state(const J *j) {           // /api/video: also comes every second
@@ -51,6 +57,7 @@ void vid_state(const J *j) {           // /api/video: also comes every second
     vid_again();
   }
   if (jbool(j, "starting", false)) snprintf(state, sizeof state, "Starting…");
+  else if (running && jbool(j, "sound_only", false)) snprintf(state, sizeof state, "Running: only the sound");
   else if (running) snprintf(state, sizeof state, "Running: %g FPS%s", jnum(j, "fps", 0), jnum(j, "watchers", 0) > 0 ? "" : " (no panel showing it)");
   else if (*err) snprintf(state, sizeof state, "%s", err); else if (found) snprintf(state, sizeof state, "Stopped");
   else snprintf(state, sizeof state, "kp_live not found: %s%s%s", jstr(j, "program", ""), *setup ? "\nTo set it up, in the app folder: " : "", setup);
@@ -135,6 +142,7 @@ static double body(Form *f) {          // -> its height
   double lw = 118, x = x0 + lw + 8, w = w0 - lw - 8;
   for (int i = 0; i < FIELDS; i++) {
     const Field *q = FIELD + i; int id = F_VID + i;
+    if (!counts(q)) continue;
     if (q->key && !strcmp(q->key, windows ? "switch_usb3" : "raw_io")) continue;
     if (q->kind == HEAD) { f->y += 5; if (!f->dry) { ptext(&f->d, SANSB, 13, x0, f->y + 13, T.ink, LEFT, q->label); prect(&f->d, x0, f->y + 17, w0, 1, 0x455a64, 1); } f->y += 21; continue; }
     const char *tip = explain(i);

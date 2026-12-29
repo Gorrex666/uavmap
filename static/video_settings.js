@@ -9,8 +9,8 @@
   const FIELDS = [
     ['h', 'Receiver'],
     ['channel_mhz', 'Channel (MHz)', 'num', [4900, 6100, 1], 'The frequency of the drone\'s video transmitter: 5865 = band A channel 1'],
-    ['quality', 'Quality', 'choice', [['max', '40 MS/s (sharpest, USB 3)'], ['full', '20 MS/s'], ['low', '10 MS/s (half the CPU)'], ['lowest', '5 MS/s (black and white, least CPU)']],
-      'MS/s = million samples a second: how finely the card samples the signal. More = a sharper picture and more CPU. 40: only on USB 3, kp_live goes back to 20 if it cannot keep up. 5: black and white only, may give a black screen'],
+    ['quality', 'Quality', 'choice', [['max', '40 MS/s (sharpest, USB 3)'], ['full', '20 MS/s'], ['low', '10 MS/s (half the CPU)'], ['lowest', '5 MS/s (black and white, least CPU)'], ['sound', 'Sound only (no picture)']],
+      'MS/s = million samples a second: how finely the card samples the signal. More = a sharper picture and more CPU. 40: only on USB 3, kp_live goes back to 20 if it cannot keep up. 5: black and white only, may give a black screen. Sound only: the sound of the drone\'s video transmitter and no picture at all, for about the CPU of 10 MS/s'],
     ['colour', 'Colour', 'yesno', null, 'Off = black and white: less CPU, a quarter of the data to the page'],
     ['comb_filter', 'Colour stripe filter', 'yesno', null, 'Removes colour stripes and crawling dots on edges (comb filter); some CPU'],
     ['light_decoder', 'Fast decoder', 'yesno', null, 'Less CPU, but the picture breaks up sooner when the signal is weak (KP_LITE)'],
@@ -32,12 +32,14 @@
     ['switch_usb3', 'Force USB 3', 'yesno', null, 'Before starting, switch the card to USB 3 if it came up on USB 2 (Linux; on Windows kp_live does it)'],
     ['raw_io', 'Fast USB reads', 'yesno', null, 'Windows: kp_live.exe reads the card with WinUSB RAW_IO (may take less CPU; not yet tried with the card)'],
   ];
+  // with Quality = Sound only these do not count: not shown
+  const PICTURE = ['colour', 'comb_filter', 'light_decoder', 'dc_repair', 'sound', 'Picture', 'picture_size', 'picture_every', 'max_fps', 'page_size', 'stats'];
   const esc = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   function form() {
     let h = '<div class="vphead"><b>Video receiver</b><button type="button" id="vpx" title="Close (Esc)">✕</button></div>'
       + '<div id="vpstate" class="vpstate"></div><div class="vpgrid">';
     for (const [key, label, kind, extra, tip] of FIELDS) {
-      if (key === 'h') { h += `<div class="vph">${label}</div>`; continue; }
+      if (key === 'h') { h += `<div class="vph" id="vph_${label}">${label}</div>`; continue; }
       const t = tip ? ` data-tip="${key}"` : '';
       let input;
       if (kind === 'num') input = `<input type="number" id="vp_${key}" min="${extra[0]}" max="${extra[1]}" step="${extra[2]}">`;
@@ -61,6 +63,7 @@
     $v('vp_picture_every').addEventListener('change', tipFlow);
     $v('vp_max_fps').addEventListener('input', tipFlow);
     $v('vp_stats').addEventListener('change', stats);
+    $v('vp_quality').addEventListener('change', soundOnly);
     rates();
     $v('vpx').onclick = close;
     $v('vpsave').onclick = () => save(false);
@@ -79,6 +82,10 @@
       const n = Number(o.value);
       o.textContent = n === 1 ? `${cam} (every frame)` : `${fmt(cam / n)} (1 of ${n})`;
     }
+  }
+  function soundOnly() {
+    const off = $v('vp_quality').value === 'sound';
+    for (const k of PICTURE) for (const id of ['vph_', 'vpl_', 'vpc_']) { const el = $v(id + k); if (el) el.style.display = off ? 'none' : ''; }
   }
   function flow() {   // camera -> receiver -> panel, with the values in the form now
     const cam = camFps(), kept = cam / (Number($v('vp_picture_every').value) || 1);
@@ -110,6 +117,7 @@
       else el.value = kind === 'choice' && (key === 'antennas' || key === 'picture_every') ? String(Math.round(s[key])) : s[key];
     }
     rates();
+    soundOnly();
     filled = true;
   }
   function values() {
@@ -129,7 +137,7 @@
     $v('vpl_switch_usb3').style.display = $v('vpc_switch_usb3').style.display = s.windows ? 'none' : '';
     $v('vpl_raw_io').style.display = $v('vpc_raw_io').style.display = s.windows ? '' : 'none';
     const st = $v('vpstate');
-    st.textContent = s.starting ? 'Starting…' : s.running ? `Running: ${s.fps ?? 0} FPS` + (s.watchers ? '' : ' (no panel showing it)')
+    st.textContent = s.starting ? 'Starting…' : s.sound_only ? 'Running: only the sound' : s.running ? `Running: ${s.fps ?? 0} FPS` + (s.watchers ? '' : ' (no panel showing it)')
       : s.error ? s.error : s.found ? 'Stopped' : `kp_live not found: ${s.program}` + (s.setup ? `\nTo set it up, in the app folder: ${s.setup}` : '');
     if (s.old && s.found) st.textContent += '\n' + s.old;
     st.className = 'vpstate ' + (s.running && !s.old ? 'on' : s.error || !s.found || s.old ? 'bad' : '');

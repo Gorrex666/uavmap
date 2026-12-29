@@ -10,7 +10,7 @@ import textwrap
 
 import adsb_feed
 
-MARK = "# uavmap settings (layout 19)."
+MARK = "# uavmap settings (layout 20)."
 
 # (section, one-line summary for the map of the file, [group of (key, default, note), ...])
 # A blank line separates the groups of a section.
@@ -269,6 +269,9 @@ SECTIONS = [
          "if it cannot keep up). full = 20 (sharp, much work for the processor). "
          "low = 10 (about half the work; a softer picture, colour may show stripes: comb_filter). "
          "lowest = 5 (black and white only, the softest picture, about a third less work than 10). "
+         "sound = only the sound of the video transmitter, no picture: 20 MS/s, but no picture is worked "
+         "out, so about a third of the work of picture and sound (as much as 10); the settings of the picture and "
+         "sound below do not count then. "
          "Needs the KP_RATE change in kp_live."),
         ("colour", "no", "no = black and white: less work for kp_live, and a quarter of the data to the page."),
         ("comb_filter", "no", "yes = kp_live's comb filter: removes colour stripes (useful with quality = low), "

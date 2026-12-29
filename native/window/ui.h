@@ -135,7 +135,7 @@ void camera(Page *d, double x, double y, double size, u32 c);     // the picture
 const char *hud_message(char *buf, size_t n, bool *replay);
 
 // ---- video (video.c)
-typedef struct { bool available, running, stats, window; char error[300]; } VideoState;     // window: it has its own window
+typedef struct { bool available, running, sound, stats, window; char error[300]; } VideoState;     // sound: only the sound, no pictures come; window: it has its own window
 extern VideoState VIDEO;
 void video_status(const J *j);         // /api/video
 void video_event(int code);            // EV_VIDEO
