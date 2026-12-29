@@ -1,6 +1,6 @@
 # uavmap version history
 
-Every version, newest first, and what it changed. Current version: **0.610** (27 Dec 2026).
+Every version, newest first, and what it changed. Current version: **0.611** (29 Dec 2026).
 
 Made on 16 Dec 2026 from the git tags, commits and release notes of this repository, and the author's development notes. Dates are Buenos Aires time. "PR" is the pull request on GitHub. For a new version: add a line to the table and a section above the last one.
 
@@ -8,7 +8,8 @@ Made on 16 Dec 2026 from the git tags, commits and release notes of this reposit
 
 | Version | Date | Main change |
 |---|---|---|
-| **0.610** | 27 Dec | **The grey lines of the graph agree with the route**: same dots and dashes, and they cross it where its signal changes |
+| **0.611** | 29 Dec | **Aircraft glide smoothly again** |
+| 0.610 | 27 Dec | **The grey lines of the graph agree with the route**: same dots and dashes, and they cross it where its signal changes |
 | 0.609 | 27 Dec | **Signal lost is a row of very fine dots**: nothing like the dashes of a weak signal |
 | 0.608 | 27 Dec | **The same signs on the map, the graph and "Worst for radio"**: dashes and dots = radio, orange and red = buildings |
 | 0.607 | 27 Dec | **FPV video with sound** (Video receiver… > Sound, off by default) |
@@ -71,6 +72,10 @@ Made on 16 Dec 2026 from the git tags, commits and release notes of this reposit
 ---
 
 ## December 14 to 27: speed, fixes, mission making
+
+### 0.611 (29 Dec 2026)
+
+- **Aircraft glide smoothly again** (both versions). Since 0.606 they could jump at every update, 65 m on average, on a computer whose clock is a little behind. adsb.fi has new positions every 2 s, so they are up to 2 s old when they come. With the clock 2 s behind, uavmap took them all for brand new. At one request a second the mistake was always the same and nobody saw it; at one every 1.3 s it changed at each update. Now uavmap learns from the answers how wrong the computer's clock is, to a fraction of a second, and knows how old each position is, at any request rate.
 
 ### 0.610 (27 Dec 2026)
 - The grey "lost below" and "weak below" lines of the graph cross the flight line exactly where it changes to dots or dashes. Before, they were smoothed and crossed it up to 35 pixels too early or too late. They now show the same height as the box at the mouse ("ok ≥14 m").

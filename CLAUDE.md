@@ -216,7 +216,10 @@ All Python files except `app.py` (which starts the program and puts `lib/` on th
 - `feed.py`: shared live UAV state, `/latest` and `/stream` (SSE). `snapshot()` sends ages (`pos_age`, `link_age`), not times: the page
   turns them into its own clock (`TelemetryPanel.stamp()`, `age()`). Every wait and age uses `time.monotonic()` / `performance.now()`;
   `time.time()` only for dates: a laptop's clock jumps when it gets time from the internet (0.586, test/test_clock.*).
-  ADS-B ages: `adsb_live.clock_ahead()` takes the network's own clock.
+  ADS-B ages: `adsb_live.Clock` learns from the Date headers how far this computer's clock is off (each answer
+  gives bounds, `common()` = what all of the last 5 min allow), so an answer's `now` is right to about its travel time. adsb.fi
+  has new positions every 2 s (`now` = when they are from): an age that is wrong by a changing amount makes every aircraft jump at
+  each update (0.606 to 0.610: a clock 2 s behind made all of them brand new, 65 m; test/test_clock.py `flight()`).
 - `adsb_feed.py` (settings, fictional aircraft for `--adsb-demo`, airport lookup in `airports.csv`),
   `adsb_live.py` (adsb.fi, airplanes.live, adsb.lol and OpenSky polled in parallel, one thread each, `[adsb] sources`;
   raw answers merged by hex, newest `seen_pos` wins, then one `normalize()`; per-network counts in the status box; default sources `adsb.fi, adsb.lol, opensky`: airplanes.live answers feeder IPs only since Aug 2026 (403 = `refused`, retried every 30 min); adsb.fi allows 1 request a second per IP and refuses (429) when asked exactly that often, so `live_refresh_ms` = 1300 and `LiveFeed.extra()` adds `SLOWER_S` after each 429 (0.606; also two computers behind one IP), never 30 s of nothing; adsb.lol allows 500 requests a day per IP without a key, so `budget()` paces it from its x-ratelimit headers or `DAILY`, `[adsb] adsblol_api_key` is sent as x-api-key to it only and never to the page; OpenSky (`opensky`, no account) answers a box in its own array format, turned into readsb rows by `from_opensky()` (`CONVERT`), 400 credits a day: paced by `budget()` from X-Rate-Limit-Remaining until 00:00 UTC, never under 10 s (`MIN_INTERVAL`); `source_notes` explain them in the status box), `adsb_diagnostics.py` (optional CSV logs): served at `/api/adsb`; page side

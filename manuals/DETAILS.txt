@@ -1,4 +1,4 @@
-UAVMAP: THE DETAILS (version 0.610)
+UAVMAP: THE DETAILS (version 0.611)
 
 You do not need this to use uavmap: MANUAL.md, in this folder, is the manual.
 Look here to know exactly how something works.

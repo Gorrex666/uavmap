@@ -19,6 +19,10 @@ The 32-bit version can use at most 2 GB of memory on 32-bit Windows (4 GB on 64-
 
 ### New in VERSION
 
+- **Aircraft on the map glide smoothly again.** Since 0.606 they could jump at every update when the computer's clock was a second or two behind. Now uavmap works out how old each position really is, whatever the clock says and however often it asks. Nothing to set.
+
+### New in 0.610
+
 - **The grey lines of the graph agree with the route.** "Lost below" and "weak below" cross your flight line exactly where it changes to dots or dashes. Before, they crossed it a little too early or too late.
 - They have the same dots and dashes as the route, also in the graph's legend.
 
