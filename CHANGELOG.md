@@ -8,7 +8,7 @@ Made on 16 Dec 2026 from the git tags, commits and release notes of this reposit
 
 | Version | Date | Main change |
 |---|---|---|
-| **0.611** | 29 Dec | **Aircraft glide smoothly again** |
+| **0.611** | 29 Dec | **Aircraft glide smoothly again**. **Video receiver: sound only**, without the picture (Quality) |
 | 0.610 | 27 Dec | **The grey lines of the graph agree with the route**: same dots and dashes, and they cross it where its signal changes |
 | 0.609 | 27 Dec | **Signal lost is a row of very fine dots**: nothing like the dashes of a weak signal |
 | 0.608 | 27 Dec | **The same signs on the map, the graph and "Worst for radio"**: dashes and dots = radio, orange and red = buildings |
@@ -76,6 +76,7 @@ Made on 16 Dec 2026 from the git tags, commits and release notes of this reposit
 ### 0.611 (29 Dec 2026)
 
 - **Aircraft glide smoothly again** (both versions). Since 0.606 they could jump at every update, 65 m on average, on a computer whose clock is a little behind. adsb.fi has new positions every 2 s, so they are up to 2 s old when they come. With the clock 2 s behind, uavmap took them all for brand new. At one request a second the mistake was always the same and nobody saw it; at one every 1.3 s it changed at each update. Now uavmap learns from the answers how wrong the computer's clock is, to a fraction of a second, and knows how old each position is, at any request rate.
+- **Video receiver: Quality = Sound only (no picture)** (both versions, Windows and Linux): the sound of the drone's video transmitter alone, for a slow computer in the field. No picture is worked out, so it takes about a third of the processor work of picture and sound at 20 MS/s. The camera button starts and stops it, the flight display stays, and settings that only matter to the picture are hidden. The sound decoder itself also does less work.
 
 ### 0.610 (27 Dec 2026)
 - The grey "lost below" and "weak below" lines of the graph cross the flight line exactly where it changes to dots or dashes. Before, they were smoothed and crossed it up to 35 pixels too early or too late. They now show the same height as the box at the mouse ("ok ≥14 m").

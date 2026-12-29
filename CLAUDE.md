@@ -284,6 +284,13 @@ All Python files except `app.py` (which starts the program and puts `lib/` on th
   A voice was heard from another real VTX (its own microphone, no camera: no lock is needed, 25 dB; then 5.5 MHz may be "heard" too, 10 to 15 dB,
   probably the still carrier's beat with the card's own centre: harmless). The gain going down by itself was not yet seen on the card. "Sound: 6.5 MHz" and silence was that
   Max Solo or its microphone: a bare, steady carrier. To measure one: `--gain 0 --record 2 PREFIX` in Extra options (about 1 s, 150 MB).
+  With the Max Solo it was its microphone: another one gave sound, and the gain going down by itself (30, 15, 0 dB) was seen on the card.
+  Quality `sound` (0.611, "Sound only (no picture)", for the field PC; the user's choice: in the Quality menu) -> `KP_SOUND_ONLY=1`, no `--frames`:
+  20 MS/s, nothing is decoded or locked onto (`_sound_only` in watch_analog.cpp), no channel filter, no DC repair (2 dB for the sound at best, as
+  much work as the discriminator), no signal reading: 0.11 of a core where picture and sound at 20 take 0.30 and the picture at 10 takes 0.13.
+  The chip stays on the carrier's centre: 5 MHz beside it the sound is 5 dB worse; only a still carrier (no camera) within some 3 kHz of the centre is lost.
+  `VIDEO.only` / `sound_only` in `/api/video` = how it runs now: panels keep the flight display, the video window says so, nothing reads the
+  stream; it "runs" from its first status on, as no picture comes. `PICTURE` in video_settings.js and vidset.c = the settings not shown then.
   test/test_video.py with `test/fake_video.py` (made-up pictures, also for trying it by hand).
   5 MS/s (quality lowest): the patch makes it lock (Dec 2026). Kepyur's luma filter (3 MHz) blew up past half the rate;
   a VTX swings 4.3 to 6.7 MHz, wider than the 5 MHz stream, so its whites fold onto the sync: `native/dsp/unwrap.h`

@@ -26,3 +26,19 @@ test("in a narrow window (the panel the whole width) the popup stays inside the 
     const left = placed(700, 700);
     assert.ok(left >= 0 && left + 330 <= 700, `left ${left}`);
 });
+
+test("Quality = Sound only: the settings of the picture are not shown, the others stay", () => {
+    const shown = quality => {
+        const els = {};
+        for (const m of src.matchAll(/^    \['(\w+)', '([^']+)'(,?)/gm))
+            for (const id of m[1] === "h" ? [`vph_${m[2]}`] : [`vpl_${m[1]}`, `vpc_${m[1]}`]) els[id] = { style: {} };
+        els.vp_quality = { value: quality };
+        const list = src.match(/  const PICTURE = \[.*\];/)[0], at = src.indexOf("  function soundOnly()");
+        vm.runInNewContext(`${list}\n${src.slice(at, src.indexOf("  function flow()"))}\nsoundOnly();`, { $v: id => els[id] || null });
+        return Object.keys(els).filter(k => k !== "vp_quality" && els[k].style.display !== "none");
+    };
+    const all = shown("full"), only = shown("sound");
+    assert.ok(all.includes("vpl_sound") && all.includes("vph_Picture"));
+    for (const id of ["vpl_channel_mhz", "vpl_quality", "vpc_quality", "vpl_antennas", "vph_Receiver", "vph_Program", "vpl_extra_options"]) assert.ok(only.includes(id), id);
+    for (const id of ["vpl_colour", "vpl_sound", "vpc_sound", "vph_Picture", "vpl_picture_size", "vpl_max_fps", "vpl_stats"]) assert.ok(!only.includes(id), id);
+});

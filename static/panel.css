@@ -84,6 +84,7 @@ body.light .tp .lq .snr{color:#424242}
 .vw.vidmode .off{display:none}
 .vw .off::before{content:'No video receiver here (config.ini [video], see the manual: FPV video)'}
 .vw.vidavail .off::before{content:'Video off. Press the camera button (top right) to start the receiver.'}
+.vw.vidavail.vidsound .off::before{content:'Only the sound, no picture (Video receiver… > Quality).'}
 .vw .vmsg{display:none;position:absolute;left:10px;bottom:10px;font-size:12px;color:#fff;background:rgba(0,0,0,.7);padding:3px 8px;border-radius:4px}
 .vw .vid,.vw .vmax{position:absolute;top:8px;right:8px;display:inline-flex;align-items:center;justify-content:center;width:16px;height:14px;padding:0;
  background:rgba(58,58,58,.8);color:#fff;border:1px solid #555;border-radius:3px;cursor:pointer;box-sizing:border-box}   /* small: the user's choice */

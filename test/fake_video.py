@@ -3,7 +3,7 @@
 
 config.ini [video]: program = /full/path/to/test/fake_video.py (and enabled = yes or auto). The app passes
 the same options and KP_ settings as to kp_live; this uses KP_FRAME_W, KP_FRAME_H, KP_GREY, KP_SMALL, KP_BYTES,
-KP_SOUND (only said in its status, nothing is played) and --antennas only.
+KP_SOUND (only said in its status, nothing is played), KP_SOUND_ONLY (no pictures, as kp_live) and --antennas only.
 Like kp_live it says its status on standard error once a second (a line of JSON). The signal goes round every
 CYCLE_S seconds: strong, weaker, lost (no pictures, as kp_live without a lock), back.
 Standalone: python3 test/fake_video.py | ffplay -f rawvideo -pixel_format rgb0 -video_size 720x576 -i -
@@ -22,6 +22,7 @@ BYTES = 1 if os.environ.get("KP_BYTES") else 4   # one byte a dot: black and whi
 FPS = 25
 CYCLE_S = 40
 TWO = "--antennas" in sys.argv and sys.argv[sys.argv.index("--antennas") + 1] in ("2", "best")
+ONLY = bool(os.environ.get("KP_SOUND_ONLY"))
 grey = bool(os.environ.get("KP_GREY"))
 out = sys.stdout.buffer
 print(f"fake_video: {W}x{H} at {FPS} a second, {'black and white' if grey else 'colour'}", file=sys.stderr)
@@ -45,7 +46,7 @@ def signal(t):
 def status(t, pictures):
     db = signal(t)
     st = {"open": True, "mode": "watch", "dsp_load": 0.46, "dropped": 0, "decode_dropped": int(t // 60),
-          "gain_db": 12, "watch": {"mhz": 5800, "name": "F4", "locked": db is not None, "fps": pictures,
+          "gain_db": 12, "watch": {"mhz": 5800, "name": "F4", "locked": db is not None and not ONLY, "fps": pictures,
                                    "latency_ms": 38 if db is not None else 0, "picture": "poor" if db and db < 12 else "ok"}}
     if TWO:
         st["ant_snr_db"] = [db or 2, (db or 2) * 0.7]
@@ -67,7 +68,7 @@ try:
         if now - said >= 1:
             print(status(now - start, n - shown), file=sys.stderr, flush=True)
             said, shown = now, n
-        if signal(now - start) is None:   # no lock: no pictures
+        if ONLY or signal(now - start) is None:   # no lock: no pictures
             time.sleep(1 / FPS)
             t0 += time.monotonic() - now
             continue

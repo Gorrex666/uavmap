@@ -545,10 +545,11 @@ window.TelemetryPanel = (() => {
     const doc = root.ownerDocument, win = doc.defaultView || window;
     if (pop) pop.onclick = toggleVideo;
     if (!alone) VideoWindows.watch(() => sync());
-    let avail = false, running = false, error = null, ctrl = null, fitted = false, retry = null, img = null, d32 = null, ready = null, drawn = true;
+    let avail = false, running = false, soundOnly = false, error = null, ctrl = null, fitted = false, retry = null, img = null, d32 = null, ready = null, drawn = true;
     let sig = null, lastPic = -1e9, noise = null, noiseTimer = null, noiseN = 0, stats = false;   // the signal: see signalLevel()
     // nothing is fetched or drawn while the page is hidden (another tab, minimised) or the panel folded
-    const showing = () => avail && running && !doc.hidden && !root.classList.contains('collapsed') && (alone || !VideoWindows.open());
+    // (Quality = Sound only: no pictures come, the flight display stays)
+    const showing = () => avail && running && !soundOnly && !doc.hidden && !root.classList.contains('collapsed') && (alone || !VideoWindows.open());
     // nothing shows through the picture: told so, the browser puts it on the screen for a fifth less (0.602)
     const ink = () => cv.getContext('2d', { alpha: false });
     let said = null;
@@ -726,6 +727,7 @@ window.TelemetryPanel = (() => {
           : 'The FPV video in its own window, always on top (Chrome or Edge); the video leaves this panel';
       }
       root.classList.toggle('vidavail', avail);
+      root.classList.toggle('vidsound', avail && running && soundOnly);
       btn.classList.toggle('on', avail && running);
       // it failed: why is in the app's terminal and its log; here only under the mouse on the button (the user's choice)
       btn.title = running ? 'Stop the video receiver' : 'Start the video receiver (FPV video, config.ini [video])' + (error ? `\nLast time: ${error}` : '');
@@ -737,7 +739,7 @@ window.TelemetryPanel = (() => {
     if (alone) VideoWindows.stats(showStats);   // switched in the settings popup: at once, no restart, no wait
     function got(s) {
       if (closed) return;
-      avail = !!s.available; running = !!s.running; error = s.error;
+      avail = !!s.available; running = !!s.running; soundOnly = !!s.sound_only; error = s.error;
       showStats(!!(s.settings && s.settings.stats));
       sync();
     }

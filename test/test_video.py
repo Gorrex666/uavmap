@@ -80,6 +80,17 @@ class VideoSettingsTest(unittest.TestCase):
             env = video_feed.command(values(sound=True, quality=quality))[1]
             self.assertEqual("KP_SOUND" in env, there, quality)
 
+    def test_only_the_sound(self):
+        """Quality = Sound only: no pictures asked for, at 20 MS/s, whatever the other settings say."""
+        argv, env, _ = video_feed.command(values(quality="sound"))
+        self.assertNotIn("--frames", argv)
+        self.assertEqual((env["KP_SOUND"], env["KP_SOUND_ONLY"]), ("1", "1"))
+        self.assertNotIn("KP_RATE", env)
+        for quality in ("max", "full", "low", "lowest"):
+            argv, env, _ = video_feed.command(values(sound=True, quality=quality))
+            self.assertIn("--frames", argv)
+            self.assertNotIn("KP_SOUND_ONLY", env)
+
     def test_what_is_said_of_the_sound(self):
         with tempfile.TemporaryDirectory() as d:
             new, old, none = Path(d) / "new", Path(d) / "old", Path(d) / "none"
@@ -107,7 +118,7 @@ class VideoSettingsTest(unittest.TestCase):
                 return {"watch": {"locked": locked}, "sound": {"mhz": list(mhz)}, "speaker": speaker}
 
             def lines(statuses, **more):
-                sound = video_feed.SoundLine(values(sound=True, program=str(prog), **{"quality": "full", **more}))
+                sound = video_feed.SoundLine(values(program=str(prog), **{"sound": True, "quality": "full", **more}))
                 return [x for x in map(sound.next, statuses) if x]
             none, on = video_feed.NO_SOUND, "Sound: 6.5 MHz"
             self.assertEqual(lines([st()] * 3 + [st(6.5)] * 60), [on])   # once, and not "none" while it looks for it
@@ -116,6 +127,9 @@ class VideoSettingsTest(unittest.TestCase):
             self.assertEqual(lines([st(6.5)] * 5 + [st()] * 30 + [st(6.5)] * 5), [on, none, on])
             self.assertEqual(lines([st(locked=False)] * 30), [])   # no picture: the transmitter is off or too far
             self.assertEqual(lines([st(locked=False, speaker="no sound device")] * 5), ["Sound: no sound device"])
+            only = {"quality": "sound", "sound": False}   # nobody looks for a picture: said without one
+            self.assertEqual(lines([st(locked=False)] * 3 + [st(6.5, locked=False)] * 9, **only), [on])
+            self.assertEqual(lines([st(locked=False)] * 30, **only), [none])
             self.assertEqual(lines([st()] * 5, quality="low"), ["Sound needs Quality 20 or 40 MS/s"])
             self.assertEqual(lines([{"sound": None}, {}, {"watch": None}] * 9), [])
             prog.write_bytes(b"KP_SMALL!")
@@ -331,6 +345,30 @@ class VideoStreamTest(unittest.TestCase):
         self.assertFalse(status["running"])
         self.assertIsNone(status["error"])   # stopped by hand: not an error
         self.assertIsNone(v.next_frame(0, timeout=0.2))
+
+    def test_only_the_sound(self):
+        with patch("sys.stdout", io.StringIO()) as out:
+            v = self.run_fake(quality="sound")
+            self.assertTrue(v.status()["sound_only"])   # at once: the page does not wait for pictures
+            end = time.monotonic() + 10
+            while "Sound:" not in out.getvalue() and time.monotonic() < end:
+                time.sleep(0.05)
+        s = v.status()
+        self.assertEqual((s["running"], s["starting"], s["sound_only"]), (True, False, True))
+        self.assertIsNone(v.next_frame(0, timeout=0.2))
+        self.assertEqual(out.getvalue().splitlines(), ["Video receiver on, 5865 MHz, only the sound", "Sound: 6.5 MHz"])
+        v.stop()
+        self.assertFalse(v.status()["sound_only"])
+
+    def test_only_the_sound_with_an_older_kp_live(self):
+        """It would work out the pictures all the same, and nobody would read them."""
+        old = Path(folder(self)) / "kp_live.py"
+        old.write_text("KP_SOUND = KP_SMALL = 1")
+        with patch("sys.stdout", io.StringIO()), patch.object(video_feed, "settings", lambda: values(program=str(old), quality="sound")):
+            v = video_feed.Video()
+            v.start()
+            self.assertFalse(v.status()["running"])
+        self.assertIn("too old", v.error)
 
     def test_half_size(self):
         v = self.run_fake(colour=False, page_size="half")

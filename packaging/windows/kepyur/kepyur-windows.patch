@@ -353,10 +353,10 @@ index 8542d3e..c9561bb 100644
  std::optional<Burst> PictureFilters::burst(const SampleRings &R, double ls) const {
 diff --git a/native/dsp/sound.cpp b/native/dsp/sound.cpp
 new file mode 100644
-index 0000000..c5655bc
+index 0000000..36dd6de
 --- /dev/null
 +++ b/native/dsp/sound.cpp
-@@ -0,0 +1,142 @@
+@@ -0,0 +1,144 @@
 +// uavmap: the transmitter's sound. See sound.h.
 +#include "sound.h"
 +
@@ -388,14 +388,13 @@ index 0000000..c5655bc
 +Sound::Sound() {
 +  // 130 kHz to each side whole (75 of swing and the sound's own 15), 330 and more gone: the other carrier's nearest
 +  // edge (500 - 90) and all that would fold onto this one
-+  const auto h = low_pass(kTaps, 200e3 / kFs);
++  for (double v : low_pass(kTaps, 200e3 / kFs)) _h.push_back(static_cast<float>(v));
 +  for (int p = 0; p < kPlaces; p++) {
 +    Place &c = _p[p];
-+    c.hr.resize(kTaps), c.hi.resize(kTaps);
-+    for (int i = 0; i < kTaps; i++) {
++    for (int i = 0; i < kTurn; i++) {
 +      const double a = 2 * M_PI * kMhz[p] * 1e6 / kFs * i;
-+      c.hr[i] = static_cast<float>(h[i] * std::cos(a));
-+      c.hi[i] = static_cast<float>(-h[i] * std::sin(a));
++      c.cr[i] = static_cast<float>(std::cos(a));
++      c.ci[i] = static_cast<float>(-std::sin(a));
 +    }
 +    // (every 40th sample at 20 MS/s: a whole number of turns of 5.5, 6.0 and 6.5 MHz, so the filter's output needs no
 +    // turning back)
@@ -433,23 +432,26 @@ index 0000000..c5655bc
 +
 +void Sound::feed(const float *d, size_t n, std::vector<float> &out) {
 +  _in.insert(_in.end(), d, d + n);
-+  size_t at = 0;
-+  for (; at + kTaps <= _in.size(); at += kStep) {
-+    const float *x = _in.data() + at;
++  size_t at = 0, o = _p[0].f.size();
++  const size_t more = _in.size() < kTaps ? 0 : (_in.size() - kTaps) / kStep + 1;
++  for (Place &c : _p) c.f.resize(o + more, 0.f), c.w.resize(o + more, 0.f);  // (silent places stay 0)
++  for (; at + kTaps <= _in.size(); at += kStep, o++) {
++    const float *x = _in.data() + at, *h = _h.data();
++    // Each place is the input times the filter, turned down by its frequency. All three turn round in kTurn samples,
++    // so what is kTurn apart is turned the same way: added up first, once for all places, and that turned.
++    static_assert(kTurn % 4 == 0 && kTaps % 4 == 0 && kStep % kTurn == 0);
++    f4 turn[kTurn / 4];
++    for (int k = 0; k < kTurn; k += 4) {
++      f4 s{};
++      for (int i = k; i < kTaps; i += kTurn) s += load4(x + i) * load4(h + i);
++      turn[k / 4] = s;
++    }
 +    for (int p = 0; p < kPlaces; p++) {
 +      Place &c = _p[p];
-+      if (!c.on && p != _probe && c.gain <= 0) {
-+        c.f.push_back(0.f), c.w.push_back(0.f);
-+        continue;
-+      }
-+      f4 a0{}, a1{}, b0{}, b1{};
-+      const float *hr = c.hr.data(), *hi = c.hi.data();
-+      for (int i = 0; i < kTaps; i += 8) {
-+        const f4 v0 = load4(x + i), v1 = load4(x + i + 4);
-+        a0 += v0 * load4(hr + i), a1 += v1 * load4(hr + i + 4);
-+        b0 += v0 * load4(hi + i), b1 += v1 * load4(hi + i + 4);
-+      }
-+      const float r = sum4(a0 + a1), q = sum4(b0 + b1);
++      if (!c.on && p != _probe && c.gain <= 0) continue;
++      f4 a{}, b{};
++      for (int k = 0; k < kTurn; k += 4) a += turn[k / 4] * load4(c.cr + k), b += turn[k / 4] * load4(c.ci + k);
++      const float r = sum4(a), q = sum4(b);
 +      const float e = r * r + q * q;
 +      if (c.on || p == _probe) c.m2 += e, c.m4 += static_cast<double>(e) * e;
 +      constexpr float k = static_cast<float>(kFs / kStep / (2 * M_PI) / 1e3);  // rad/sample -> kHz
@@ -460,8 +462,8 @@ index 0000000..c5655bc
 +      if (c.size <= 0) c.size = e;
 +      c.size *= e > c.size ? 1.005f : 1 / 1.005f;
 +      const bool ok = e > 0.5f * c.size && e < 1.7f * c.size;
-+      c.f.push_back(c.gain > 0 && ok && c.ok ? std::atan2(q * c.pr - r * c.pi, r * c.pr + q * c.pi) * k * c.gain : 0.f);
-+      c.w.push_back(c.gain > 0 && ok && c.ok ? 1.f : 0.f);
++      if (c.gain > 0 && ok && c.ok)
++        c.f[o] = std::atan2(q * c.pr - r * c.pi, r * c.pr + q * c.pi) * k * c.gain, c.w[o] = 1.f;
 +      c.ok = ok;
 +      c.pr = r, c.pi = q;
 +    }
@@ -501,10 +503,10 @@ index 0000000..c5655bc
 +}  // namespace kp
 diff --git a/native/dsp/sound.h b/native/dsp/sound.h
 new file mode 100644
-index 0000000..a2f9aec
+index 0000000..3342a35
 --- /dev/null
 +++ b/native/dsp/sound.h
-@@ -0,0 +1,67 @@
+@@ -0,0 +1,68 @@
 +// uavmap: the sound of an analog FPV transmitter (KP_SOUND). A transmitter with a microphone adds a second, small
 +// carrier to the picture before it modulates the 5.8 GHz one: 6.5 or 6.0 MHz above the picture's 0 Hz (some have both,
 +// for left and right; older ones 5.5), itself frequency modulated with the sound, some 25 to 75 kHz to each side. So it
@@ -540,6 +542,7 @@ index 0000000..a2f9aec
 +
 +private:
 +  static constexpr int kStep = 40, kTaps = 256, kStep2 = 10, kTaps2 = 384;
++  static constexpr int kTurn = 40;                       // 5.5, 6.0 and 6.5 MHz: 11, 12 and 13 turns in so many samples
 +  static constexpr int kLook = 10000;                    // 20 ms of 500 kS/s
 +  static constexpr int kLookAgain = 25;                  // one of the silent places again after so many of those
 +  // A carrier is there from kOnDb on, and gone when it was under kOffDb kGone looks on end. (Made-up signals: 9 dB and
@@ -549,7 +552,7 @@ index 0000000..a2f9aec
 +  static constexpr float kOnDb = 7, kOffDb = 5;
 +  static constexpr int kGone = 5;
 +  struct Place {
-+    std::vector<float> hr, hi;       // its filter: a low-pass moved up to it
++    float cr[kTurn], ci[kTurn];      // one round of its frequency: a whole number of turns in kTurn samples
 +    std::vector<float> f;            // its discriminator's output (kHz), with kTaps2 of history in front
 +    std::vector<float> w;            // 1 for each of those that counts, 0 for a disturbed one
 +    float pr = 1, pi = 0;            // the sample before
@@ -565,7 +568,7 @@ index 0000000..a2f9aec
 +  Place _p[kPlaces];
 +  std::atomic<bool> _heard[kPlaces] = {};
 +  std::atomic<float> _cnr[kPlaces] = {};
-+  std::vector<float> _in, _h2;       // the input not used up yet; the second filter
++  std::vector<float> _in, _h, _h2;   // the input not used up yet; the two filters
 +  int _n = 0, _looks = 0, _probe = 0;    // samples in this look; looks since a silent place was listened to; which one
 +  size_t _at2 = 0;                   // where the second filter's next window starts, in Place::f
 +  float _de = 0, _dc = 0, _peak = 0;  // de-emphasis, the carrier's distance from its place, the loudest lately (kHz)
@@ -1109,7 +1112,7 @@ index 0e86090..5fc44f6 100644
  
  void Radio::tune(double hz, int rate_sel) {
 diff --git a/native/radio/radio.h b/native/radio/radio.h
-index 4a2dc7f..a68730d 100644
+index 4a2dc7f..b19f229 100644
 --- a/native/radio/radio.h
 +++ b/native/radio/radio.h
 @@ -25,6 +25,7 @@
@@ -1120,28 +1123,30 @@ index 4a2dc7f..a68730d 100644
  #include "spectrum.h"
  #include "video.h"
  
-@@ -92,6 +93,11 @@ public:
+@@ -92,6 +93,12 @@ public:
    // ride out, for more CPU. Best: one at a time, the cleaner one (dsp/combine.h), for about what one antenna costs; the status then says which is receiving ("ant_active": 0 = A, 1 = B).
    // An adapter with one path runs One and says so in the log.
    void set_diversity(Diversity d);
 +  // uavmap: the transmitter's sound (dsp/sound.h), from the next watch on, at 20 and 40 MS/s: -1 .. 1, Sound::kOut a
 +  // second, on the decode thread, silence too. The status then has "sound": the carriers heard. None (the default):
-+  // it is not looked for.
++  // it is not looked for. only: nothing but the sound is worked out, no picture is decoded and none is locked onto
++  // (a third of the work; before the first watch()).
 +  using SoundSink = std::function<void(const float *, size_t)>;
-+  void set_sound(SoundSink sink) { _sound_sink = std::move(sink); }
++  void set_sound(SoundSink sink, bool only = false) { _sound_sink = std::move(sink), _sound_only = only; }
    // Debug: save the next `seconds` of watched IQ as PREFIX.cs16 + PREFIX.json (kp_replay reads
    // them). With two antennas B goes beside it as PREFIX-b.cs16 (kp_replay's --b).
    void record(double seconds, const std::string &prefix);
-@@ -258,6 +264,8 @@ private:
+@@ -258,6 +265,9 @@ private:
    void scan_analog_done();
    void unpack(const Bank &b, std::vector<cf> &out, std::vector<cf> *out_b = nullptr);
  
 +  SoundSink _sound_sink;
++  bool _sound_only = false;
 +  std::string _sound_status;  // under _m: the status's "sound", once a second
    int _watch_rate = 2;
    bool _fallback = false;  // 40 MS/s kept faulting during a watch: watch at 20 MS/s until open() / set_watch_rate()
    bool _comb = false;
-@@ -267,6 +275,7 @@ private:
+@@ -267,6 +277,7 @@ private:
    struct DBlock {
      std::shared_ptr<FrontEnd> fe;
      std::vector<float> d;
@@ -1198,7 +1203,7 @@ index ab6156c..92fd48a 100644
  double analog_centre(double hz, double fs);
  
 diff --git a/native/radio/watch_analog.cpp b/native/radio/watch_analog.cpp
-index c70f7fa..fd506ad 100644
+index c70f7fa..b082312 100644
 --- a/native/radio/watch_analog.cpp
 +++ b/native/radio/watch_analog.cpp
 @@ -3,6 +3,7 @@
@@ -1236,7 +1241,7 @@ index c70f7fa..fd506ad 100644
    bool changed = false;
    float size = 0;
    if (held != _again_held) _again_held = held, _again.forget(), _level.restart();
-@@ -175,7 +179,15 @@ void Radio::watch_analog(Bank &b) {
+@@ -175,7 +179,16 @@ void Radio::watch_analog(Bank &b) {
    if (std::fabs(b.centre_hz + b.shift_hz - req) > 1e3 || b.fs != wsdr::Receiver::rate_of(req_rate)) return;
    if (req_centre > 0 && b.centre_hz != req_centre) return;
    if (!_fe || b.fs != _fe_fs || b.shift_hz != _fe_shift) {
@@ -1249,11 +1254,12 @@ index c70f7fa..fd506ad 100644
 +    if (const char *e = std::getenv("KP_EVERY")) dopts.every = std::max(1, std::atoi(e));
 +    if (std::getenv("KP_SMALL")) dopts.rows = true, dopts.width = dopts.colour ? dopts.width : dopts.width / 2;
 +    if (std::getenv("KP_LITE")) dopts.hold = false, dopts.channel_filter = false;  // KP_LITE=1: lighter decoder
++    if (_sound_only) dopts.hold = false, dopts.channel_filter = false;  // (the filter would cut the sound off: not needed)
 +    _fe = std::make_shared<FrontEnd>(b.fs, b.shift_hz, [this](const Frame &f) { on_frame(f); }, dopts,
                                       PictureOpts{.comb = _watch_comb.load(), .strips = _strips.load()});
      _fe_fs = b.fs;
      _fe_shift = b.shift_hz;
-@@ -217,22 +229,20 @@ void Radio::watch_analog(Bank &b) {
+@@ -217,22 +230,20 @@ void Radio::watch_analog(Bank &b) {
      if (_rec_b) write(_iq_b, _rec_b);
      record_wrote(ns);
    }
@@ -1280,11 +1286,11 @@ index c70f7fa..fd506ad 100644
      if (_ant_active >= 0) _ant_active = _combiner->selected();
    }
 -  measure_snr(_iq, b.fs);
-+  if (b.fs >= 7.5e6) measure_snr(_iq, b.fs);  // (below: status_analog())
++  if (b.fs >= 7.5e6 && !_sound_only) measure_snr(_iq, b.fs);  // (below: status_analog())
    std::vector<float> d;
    {
      std::lock_guard<std::mutex> l(_dqm);
-@@ -241,7 +251,10 @@ void Radio::watch_analog(Bank &b) {
+@@ -241,7 +252,10 @@ void Radio::watch_analog(Bank &b) {
        _dpool.pop_back();
      }
    }
@@ -1296,7 +1302,7 @@ index c70f7fa..fd506ad 100644
    {
      std::lock_guard<std::mutex> l(_dqm);
      if (_dq.size() >= 128) {  // ~26 ms behind: drop the oldest (the decoder re-phases)
-@@ -250,10 +263,11 @@ void Radio::watch_analog(Bank &b) {
+@@ -250,10 +264,11 @@ void Radio::watch_analog(Bank &b) {
        _ddropped++;
      }
      const auto t_done = Clock::now();
@@ -1310,7 +1316,7 @@ index c70f7fa..fd506ad 100644
  }
  
  void Radio::decode_analog_loop() {
-@@ -262,6 +276,8 @@ void Radio::decode_analog_loop() {
+@@ -262,6 +277,8 @@ void Radio::decode_analog_loop() {
    double busy = 0, cpu_t0 = thread_cpu_s();
    int64_t t0 = now_ms(), graded_ms = 0;
    PictureGrade grade(kPoorSyncSnr, kOkSyncSnr);
@@ -1319,7 +1325,7 @@ index c70f7fa..fd506ad 100644
    while (!_stop) {
      DBlock blk;
      {
-@@ -279,12 +295,19 @@ void Radio::decode_analog_loop() {
+@@ -279,12 +296,21 @@ void Radio::decode_analog_loop() {
        for (auto &s : _lat_sum) s = 0;
        _lat_n = 0;
        grade.reset(), _picture_poor = false;
@@ -1328,8 +1334,12 @@ index c70f7fa..fd506ad 100644
      _lat_blk[0] = blk.usb_q_ms, _lat_blk[1] = blk.demod_ms;
      _lat_blk[2] = std::chrono::duration<float, std::milli>(ta - blk.t_done).count();
      _lat_t = ta;
-     cur->set_picture({.comb = _watch_comb.load(), .strips = _strips.load()});
-     cur->decode(blk.d);
+-    cur->set_picture({.comb = _watch_comb.load(), .strips = _strips.load()});
+-    cur->decode(blk.d);
++    if (!_sound_only) {
++      cur->set_picture({.comb = _watch_comb.load(), .strips = _strips.load()});
++      cur->decode(blk.d);
++    }
 +    if (sound) {
 +      const std::vector<float> &all = blk.wide.empty() ? blk.d : blk.wide;
 +      heard.clear();
@@ -1339,7 +1349,7 @@ index c70f7fa..fd506ad 100644
      busy += std::chrono::duration<double>(Clock::now() - ta).count();
      if (const int64_t now = now_ms(); now - graded_ms >= 100) {  // the sync's noise, 10 times a second (0: not known)
        graded_ms = now;
-@@ -297,7 +320,16 @@ void Radio::decode_analog_loop() {
+@@ -297,7 +323,16 @@ void Radio::decode_analog_loop() {
      const int64_t t = now_ms();
      if (t - _fps_t0_ms >= 1000) {
        const auto s = cur->stats();
@@ -1356,7 +1366,7 @@ index c70f7fa..fd506ad 100644
        _vstats = s;
        for (int i = 0; i < 5; i++) _lat[i] = _lat_n ? static_cast<float>(_lat_sum[i] / _lat_n) : 0, _lat_sum[i] = 0;
        _lat_n = 0;
-@@ -424,6 +456,12 @@ void Radio::log_status_analog() {
+@@ -424,6 +459,12 @@ void Radio::log_status_analog() {
  // fold of the lines (holding; lock_recent is then the few lines that still find theirs).
  static bool locked(const DecoderStats &s) { return !s.acquiring && (s.lock_recent > 0.5f || s.holding); }
  
@@ -1369,7 +1379,7 @@ index c70f7fa..fd506ad 100644
  Radio::WatchNow Radio::now_analog() {
    WatchNow w;
    w.locked = locked(_vstats);
-@@ -439,13 +477,18 @@ void Radio::status_analog(std::ostream &o) {
+@@ -439,13 +480,18 @@ void Radio::status_analog(std::ostream &o) {
    const bool watching = _mode == Mode::Watch;
    o << ",\"decode_load\":" << _dload;
    if (watching && _ants == 2) o << ",\"ant_snr_db\":[" << _ant_snr[0] << "," << _ant_snr[1] << "]";
@@ -1408,7 +1418,7 @@ index 5a2d7eb..6c45291 100644
      const double c = analog_centre(hz, 40e6), d = std::fabs(hz - c);
      assert(std::fmod(c, 5e6) == 0 && d >= 4.5e6 && d <= 7.5e6);
 diff --git a/native/tools/kp_live.cpp b/native/tools/kp_live.cpp
-index 65ba99d..2b45f11 100644
+index 65ba99d..ec1a017 100644
 --- a/native/tools/kp_live.cpp
 +++ b/native/tools/kp_live.cpp
 @@ -15,7 +15,14 @@
@@ -1420,7 +1430,7 @@ index 65ba99d..2b45f11 100644
 +// hold, no channel filter), KP_COMB=1 (comb filter), KP_EVERY=N (only every Nth picture is drawn), KP_FRAME_H=H
 +// (--frames: only pictures H lines tall), KP_SMALL=1 (--frames: every other dot of every other line, 360x288),
 +// KP_BYTES=1 (--frames: one byte a dot, for black and white), KP_SOUND=1 (the transmitter's sound on this computer's
-+// speakers, at 20 and 40 MS/s: speaker.h). --kind is accepted and ignored (analog only).
++// speakers, at 20 and 40 MS/s: speaker.h), with KP_SOUND_ONLY=1 too: that alone, no picture is decoded. --kind is accepted and ignored (analog only).
  // Status JSON goes to stderr once a second.
 +#include <algorithm>
  #include <map>
@@ -1587,33 +1597,39 @@ index 65ba99d..2b45f11 100644
    try {
      radio.open(-1);
    } catch (const std::exception &e) {
-@@ -88,8 +192,14 @@ int main(int argc, char **argv) {
+@@ -88,8 +192,16 @@ int main(int argc, char **argv) {
    radio.set_diversity(diversity);
    radio.set_gain(gain);
    radio.set_watch_rate(watch_rate);
 -  radio.set_strips(strips);
-+  if (const char *r = std::getenv("KP_RATE")) radio.set_watch_rate(std::atoi(r));  // 2 = 20 MS/s, 3 = 10, 4 = 5
+-  radio.set_blind_spot_repair(undc);
++  const bool sound_only = std::getenv("KP_SOUND") && std::getenv("KP_SOUND_ONLY");
++  if (const char *r = std::getenv("KP_RATE"))  // 2 = 20 MS/s, 3 = 10, 4 = 5 (which do not reach the sound)
++    radio.set_watch_rate(sound_only ? std::min(std::atoi(r), 2) : std::atoi(r));
 +  if (std::getenv("KP_COMB")) radio.set_comb(true);
 +  radio.set_strips(strips && !std::getenv("KP_SMALL"));  // (a small picture is not made of strips)
-   radio.set_blind_spot_repair(undc);
++  radio.set_blind_spot_repair(undc && !sound_only);  // (2 dB for the sound at best, and as much work as the discriminator)
 +  if (const char *s = std::getenv("KP_SOUND")) {
 +    speaker = std::make_unique<Speaker>(s);
-+    radio.set_sound([&](const float *x, size_t n) { speaker->push(x, n); });
++    radio.set_sound([&](const float *x, size_t n) { speaker->push(x, n); }, sound_only);
 +  }
    if (rec_secs > 0) radio.record(rec_secs, rec_prefix);
    if (mode == "scan") radio.scan();
    else if (mode == "watch") radio.watch(mhz * 1e6);
-@@ -106,7 +216,8 @@ int main(int argc, char **argv) {
+@@ -106,8 +218,10 @@ int main(int argc, char **argv) {
        retune_s = -1;
      }
      if (tick % 10) continue;
 -    const std::string st = radio.status_json();
+-    std::fprintf(stderr, "%s\n", st.c_str());
 +    std::string st = radio.status_json();
 +    if (speaker && !st.empty()) st.back() = ',', st += "\"speaker\":\"" + speaker->trouble() + "\"}";
-     std::fprintf(stderr, "%s\n", st.c_str());
++    // (no pictures go out with the sound alone: that whoever started this is gone shows here, where Windows has no SIGPIPE)
++    if (std::fprintf(stderr, "%s\n", st.c_str()) < 0 && sound_only) break;
      if (mode == "test" && st.find("\"done\":true") != std::string::npos) break;
      // a recording: stop once its .json is there (written last)
-@@ -118,6 +229,8 @@ int main(int argc, char **argv) {
+     if (rec_secs > 0)
+@@ -118,6 +232,8 @@ int main(int argc, char **argv) {
      if (mode == "test" && std::chrono::steady_clock::now() - t0 > std::chrono::duration<double>(secs + 30)) break;
    }
    radio.close();

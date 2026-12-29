@@ -60,7 +60,7 @@ static Own own = {.at = &S.video}; static bool over_button; static int NOISE_N;
 static bool noisy(void) { return on && G.any && !G.locked && now_s() - last_shot > .3; }
 
 static void sync(void) {               // start or stop the stream: nothing is read that nobody sees
-  bool w = VIDEO.available && VIDEO.running && (own_seen(&own) || (!hidden_main && !S.hud_folded) || panel_window_seen());
+  bool w = VIDEO.available && VIDEO.running && !VIDEO.sound && (own_seen(&own) || (!hidden_main && !S.hud_folded) || panel_window_seen());
   if (w == on) return;
   on = w;
   static bool made;
@@ -74,10 +74,10 @@ static void sync(void) {               // start or stop the stream: nothing is r
   hud_draw();
 }
 void video_status(const J *j) {
-  bool was_a = VIDEO.available, was_r = VIDEO.running, was_s = VIDEO.stats;
-  VIDEO.available = jbool(j, "available", false); VIDEO.running = jbool(j, "running", false); VIDEO.stats = jbool(jget(j, "settings"), "stats", false);
+  bool was_a = VIDEO.available, was_r = VIDEO.running, was_s = VIDEO.stats, was_o = VIDEO.sound;
+  VIDEO.available = jbool(j, "available", false); VIDEO.running = jbool(j, "running", false); VIDEO.sound = jbool(j, "sound_only", false); VIDEO.stats = jbool(jget(j, "settings"), "stats", false);
   snprintf(VIDEO.error, sizeof VIDEO.error, "%s", jstr(j, "error", ""));
-  if (was_a != VIDEO.available || was_r != VIDEO.running || was_s != VIDEO.stats) { own.again = true; hud_draw(); }
+  if (was_a != VIDEO.available || was_r != VIDEO.running || was_s != VIDEO.stats || was_o != VIDEO.sound) { own.again = true; hud_draw(); }
   sync();
 }
 static void got(Reply r, J *j, void *with) { (void)with; if (r.status == 200 && j) video_status(j); }
@@ -142,7 +142,7 @@ static void window_draw(void) {
   if (on) picture(p, box(0, 0, p->w, p->h), false);
   else {
     prect(&d, 0, 0, w, h, 0, 1);
-    const char *say = VIDEO.available ? "Video off. Press the camera button (top right) to start the receiver." : "No video receiver here (config.ini [video], see the manual: FPV video)", *cut_ = strchr(say, VIDEO.available ? '.' : '(');
+    const char *say = VIDEO.available && VIDEO.running && VIDEO.sound ? "Only the sound, no picture. (Video receiver… > Quality)" : VIDEO.available ? "Video off. Press the camera button (top right) to start the receiver." : "No video receiver here (config.ini [video], see the manual: FPV video)", *cut_ = strchr(say, VIDEO.available ? '.' : '(');
     char one[100]; snprintf(one, sizeof one, "%.*s", (int)(cut_ - say) + (VIDEO.available ? 1 : 0), say);
     ptext(&d, SANS, 14, w / 2, h / 2 - 4, 0xdddddd, MIDDLE, one); ptext(&d, SANS, 14, w / 2, h / 2 + 16, 0xdddddd, MIDDLE, cut_ + (VIDEO.available ? 2 : 0));
   }

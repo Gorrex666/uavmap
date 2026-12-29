@@ -17,12 +17,14 @@ When it fails, the terminal gets one short line (cause(); the same one again onl
 the state (the flight panel shows no error text, the user's choice); what kp_live said goes to the session log.
 
 Settings: config.ini [video] (config_layout.py; read through los_settings.py). The kp_live options
-KP_GREY, KP_RATE, KP_EVERY, KP_FRAME_H, KP_LITE, KP_COMB, KP_SMALL, KP_BYTES, KP_GROUP and KP_SOUND are environment
-variables of the user's patched kp_live; an unpatched one ignores them. Listen only: nothing is sent to the aircraft.
+KP_GREY, KP_RATE, KP_EVERY, KP_FRAME_H, KP_LITE, KP_COMB, KP_SMALL, KP_BYTES, KP_GROUP, KP_SOUND and KP_SOUND_ONLY are
+environment variables of the user's patched kp_live; an unpatched one ignores them. Listen only: nothing is sent to the aircraft.
 
 Sound (KP_SOUND, off by default): kp_live plays it on this computer's speakers itself, so it is the same with the
 page and the standalone window, once however many of them show the video, and no browser can block it. sound_note()
 and SoundLine say what came of it, in the terminal only (the user's choice).
+Quality "sound" = only the sound (KP_SOUND_ONLY): kp_live decodes no picture, sends none and the pages show none:
+it takes a third of the processor time of 20 MS/s with picture and sound (the user's choice, for a slow computer in the field).
 """
 import functools
 import json
@@ -47,8 +49,8 @@ import numpy as np
 HEADER = struct.Struct("<4sHHBBHI")   # 16 bytes: b"UMV1", width, height, bytes a pixel, 0, 0, picture number
 MAGIC = b"UMV1"
 MAGIC_STATUS = b"UMS1"
-RATES = {"max": "1", "full": None, "low": "3", "lowest": "4"}   # quality -> KP_RATE (1 = 40 MS/s, 2 = 20, 3 = 10, 4 = 5)
-SOUND_RATES = ("max", "full")   # the sound is 5.5 to 6.5 MHz beside the picture: 10 MS/s has 5 MHz to each side
+RATES = {"max": "1", "full": None, "low": "3", "lowest": "4", "sound": None}   # quality -> KP_RATE (1 = 40 MS/s, 2 = 20, 3 = 10, 4 = 5)
+SOUND_RATES = ("max", "full", "sound")   # the sound is 5.5 to 6.5 MHz beside the picture: 10 MS/s has 5 MHz to each side
 NO_SOUND = "Sound: the transmitter sends none, or the signal is too weak"
 SOUND_S, NO_SOUND_S = 2, 10   # the terminal says what it hears after so many seconds, and that there is none
 LOG = DATA / "logs" / "kp_live.log"
@@ -72,6 +74,10 @@ def size_of(text):
     except ValueError:
         return None
     return (w, h) if 16 <= w <= 4096 and 16 <= h <= 4096 else None
+
+
+def sound_only(s):
+    return s["quality"] == "sound"
 
 
 def program(s=None):
@@ -125,7 +131,9 @@ def command(s=None):
         argv += shlex.split(s["extra_options"])
     except ValueError as e:   # typed in config.ini with a quote left open (the page refuses it)
         raise ValueError(f"[video] extra_options: {e}") from None
-    argv.append("--frames")
+    only = sound_only(s)
+    if not only:
+        argv.append("--frames")
     if prog.suffix == ".py":   # a test picture source (test/fake_video.py)
         argv.insert(0, sys.executable)
     env = {k: v for k, v in os.environ.items() if not k.startswith("KP_")}
@@ -143,13 +151,16 @@ def command(s=None):
             env["KP_SMALL"] = "1"
         if not s["colour"]:
             env["KP_BYTES"] = "1"
-    env["KP_GROUP"] = "4"   # its threads take the card's data four pieces at a time (1 ms later, a quarter less work)
+    # its threads take the card's data four pieces at a time (1 ms later, a quarter less work); the sound can wait longer
+    env["KP_GROUP"] = "16" if only else "4"
     if s["light_decoder"]:
         env["KP_LITE"] = "1"
     if s["comb_filter"]:
         env["KP_COMB"] = "1"
-    if s["sound"] and s["quality"] in SOUND_RATES:
+    if only or s["sound"] and s["quality"] in SOUND_RATES:
         env["KP_SOUND"] = "1"
+    if only:
+        env["KP_SOUND_ONLY"] = "1"
     if s["raw_io"] and WINDOWS:
         env["KP_RAW_IO"] = "1"
     return argv, env, Path(os.path.expanduser(s["kepyur_folder"]))
@@ -221,7 +232,7 @@ def makes_small(prog):
 def sound_note(s, prog, said=None):
     """One line on the sound for the terminal, None when it is off. said = kp_live's last status while it runs:
     "sound" = the carriers it hears (MHz), "speaker" = why it cannot play ("" = it plays)."""
-    if not s["sound"]:
+    if not s["sound"] and not sound_only(s):
         return None
     if s["quality"] not in SOUND_RATES:
         return "Sound needs Quality 20 or 40 MS/s"
@@ -237,7 +248,8 @@ def sound_note(s, prog, said=None):
 
 class SoundLine:
     """sound_note(), one per start of kp_live: said when it changes and stays so (a weak signal comes and goes).
-    Without a picture nothing is said of the transmitter's sound: there is none then."""
+    Without a picture nothing is said of the transmitter's sound: there is none then. With only the sound nobody
+    looks for a picture: it is always said."""
     def __init__(self, s):
         self.s, self.prog = s, program(s)
         self.said = self.new = None   # the line in the terminal, and the one that may follow it
@@ -247,7 +259,7 @@ class SoundLine:
         """A status of kp_live (once a second): the line to print now, or None."""
         note = sound_note(self.s, self.prog, st)
         always = sound_note(self.s, self.prog)   # the quality, an old kp_live: known without listening
-        if note is None or not (always or st.get("speaker") or (st.get("watch") or {}).get("locked")):
+        if note is None or not (always or sound_only(self.s) or st.get("speaker") or (st.get("watch") or {}).get("locked")):
             return None
         self.times = self.times + 1 if note == self.new else 1
         self.new = note
@@ -321,6 +333,7 @@ class Video:
         self.watchers = 0      # pages reading the pictures now
         self.error = None
         self.fps = None
+        self.only = False      # this start: only the sound, no pictures come
         self.said = None, 0.0  # the last failure in the terminal, and when it came last
         self.told_old = False  # outdated() said in the terminal (once a run)
         self._times = []
@@ -337,6 +350,9 @@ class Video:
             return self._failed(f"picture size {s['picture_size']}: use width x height, like 720x576")
         if not program(s).is_file():
             return self._failed(f"kp_live not found ({program(s)})" + ("" if WINDOWS else f". To set it up: {SETUP}"))
+        self.only = sound_only(s)
+        if self.only and not knows(program(s), b"KP_SOUND_ONLY"):
+            return self._failed("this kp_live is too old for Sound only" + ("" if WINDOWS else f". Build it again, in the app folder: {SETUP}"))
         self.error = None
         if outdated(s) and not self.told_old:
             self.told_old = True
@@ -415,6 +431,12 @@ class Video:
             pass
         return proc, "KP_SMALL" in env or "KP_BYTES" in env
 
+    def _runs(self, what):
+        """Under the lock: the first picture, or without pictures the first status."""
+        self.number = 1
+        print(f"Video receiver on, {what}")
+        self.said = None, 0.0   # it worked: the next failure is a new one
+
     def _errors(self, mark, proc, sound):
         """kp_live's standard error: into its log, as it says it; its status (a line of JSON once a second) also
         kept for the pages (radio_status()), and what it says of the sound goes to the terminal."""
@@ -433,6 +455,8 @@ class Video:
                 with self.lock:
                     if self.on is mark:
                         self.radio_n += 1
+                        if self.only and not self.number:   # no pictures come: it runs when it says so
+                            self._runs(f"{int(sound.s['channel_mhz'])} MHz, only the sound")
                         self.radio = self.radio_n, HEADER.pack(MAGIC_STATUS, 0, 0, 0, 0, 0, len(body)) + body
                         if heard:
                             print(heard)
@@ -461,10 +485,10 @@ class Video:
             with self.lock:
                 if self.on is not mark:
                     break
-                self.number += 1
-                if self.number == 1:
-                    print(f"Video receiver on, {mhz} MHz")
-                    self.said = None, 0.0   # it worked: the next failure is a new one
+                if not self.number:
+                    self._runs(f"{mhz} MHz")
+                else:
+                    self.number += 1
                 self.frame = (HEADER.pack(MAGIC, pw, ph, 1 if grey else 4, 0, 0, self.number), pixels) \
                     if pixels is not None else None
                 self._times = [t for t in self._times if now - t < 2] + [now]
@@ -545,7 +569,8 @@ class Video:
         prog = program(s)
         with self.lock:
             running = self.on is not None
-            return {"available": available(s), "running": running, "starting": running and not self.number, "watchers": self.watchers,
+            return {"available": available(s), "running": running, "starting": running and not self.number,
+                    "sound_only": running and self.only, "watchers": self.watchers,
                     "fps": self.fps if running else None, "pictures": self.number if running else 0,
                     "size": s["picture_size"], "colour": s["colour"], "quality": s["quality"],
                     "max_fps": s["max_fps"], "error": None if running else self.error,
