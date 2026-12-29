@@ -82,19 +82,63 @@ def payload_time(payload):
     return t / 1000 if t >= 100_000_000_000 else t
 
 
-CLOCK_OK_S = 3   # this computer's clock may be off by this much before it is corrected for
+CLOCK_KEEP_S = 300   # how long an answer is used to learn how wrong this computer's clock is
 
 
-def clock_ahead(headers, received):
-    """Seconds this computer's clock is ahead of the network's (negative: behind), from the answer's
-    Date header; 0 when it is about right or not known. A clock 15 s fast made every position look
-    older than expire_after_ms: no aircraft at all."""
+def clock_bounds(headers, sent, received):
+    """(least, most) seconds this computer's clock can be ahead of the network's (negative: behind), from
+    one answer: the network wrote its Date (whole seconds, so up to a second later) between sent and
+    received. None without a Date."""
     try:
-        sent = parsedate_to_datetime(headers["Date"]).timestamp() + (first_int(headers.get("Age")) or 0)
+        cached = first_int(headers.get("Age"))
+        date = parsedate_to_datetime(headers["Date"]).timestamp() + (cached or 0)
     except (TypeError, ValueError, KeyError, AttributeError, OverflowError, OSError):
-        return 0
-    ahead = received - sent
-    return ahead if abs(ahead) > CLOCK_OK_S else 0
+        return None
+    least, most = sent - date - (1 if cached is None else 2), received - date
+    return (least, most) if least <= most else None   # the clock was set between the two
+
+
+def common(bounds):
+    """What all these (least, most) allow, or None."""
+    least, most = max(b[0] for b in bounds), min(b[1] for b in bounds)
+    return (least, most) if least <= most else None
+
+
+class Clock:
+    """How far ahead of the networks' clocks this computer's is. An answer says how old its positions are
+    by the network's clock ("now"); adsb.fi has new ones every 2 s, so they are 0 to 2 s old when they come.
+    With this clock 2 s behind they all seemed to be brand new, and every aircraft jumped at each update,
+    65 m on average (0.606 to 0.610; at one request a second the error was always the same: no jumps).
+    One answer tells it to about a second; many, each at another part of the second, to about their
+    travel time."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.seen = {}   # network -> [(when, (least, most)), ...], oldest first
+
+    def ahead(self, provider, headers, sent, received):
+        """The smallest correction (seconds) that fits all answers of the last minutes; 0 for a clock that
+        may be right."""
+        now = time.monotonic()
+        with self.lock:
+            own = self.seen.setdefault(provider, [])
+            bounds = clock_bounds(headers, sent, received)
+            if bounds:
+                own.append((now, bounds))
+            for name, kept in self.seen.items():
+                kept[:] = [k for k in kept if now - k[0] < CLOCK_KEEP_S]
+            while own and not common([b for _, b in own]):
+                own.pop(0)   # the clock was set since: only the answers after it count
+            if not own:
+                return 0
+            fits = common([b for _, b in own])
+            for name, kept in self.seen.items():   # the other networks', if they agree
+                other = common([b for _, b in kept]) if kept and name != provider else None
+                fits = other and common([fits, other]) or fits
+        return min(max(0, fits[0]), fits[1])
+
+
+_clock = Clock()
 
 
 def merge(answers, now):
@@ -385,14 +429,15 @@ def fetch_raw(center, settings, provider="adsb.fi"):
     lamin, lomin, lamax, lomax = box(center, radius_km)
     url = PROVIDERS[provider].format(lat=lat, lon=lon, nm=radius_nm,
                                      lamin=lamin, lomin=lomin, lamax=lamax, lomax=lomax)
+    sent = time.time()
     body = _links[provider].get(url, timeout, {"x-api-key": key} if key else None)
+    received = time.time()   # before the answer is read: that takes a moment
     payload = json.loads(body)
     if provider in CONVERT:
         payload = CONVERT[provider](payload)
-    received = time.time()
     if payload_time(payload) is None or not isinstance(payload.get("ac"), list):
         raise ValueError("not an aircraft answer")
-    ahead = clock_ahead(_links[provider].headers, received)
+    ahead = _clock.ahead(provider, _links[provider].headers, sent, received)
     if ahead:   # the answer's time, by this computer's clock
         payload = dict(payload, now=payload_time(payload) + ahead)
     return payload, received
