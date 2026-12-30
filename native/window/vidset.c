@@ -56,9 +56,10 @@ void vid_state(const J *j) {           // /api/video: also comes every second
     for (int i = 0; i < FIELDS; i++) if (FIELD[i].key) { const J *v = jget(s, FIELD[i].key); if (!v) continue; if (v->type == 'n') snprintf(val[i], sizeof val[i], "%.7g", v->num); else snprintf(val[i], sizeof val[i], "%s", v->type == 't' ? "yes" : v->type == 'f' ? "no" : v->str ? v->str : ""); }
     vid_again();
   }
+  const char *sound = jstr(j, "sound", "");   // what is heard and how late it is
   if (jbool(j, "starting", false)) snprintf(state, sizeof state, "Starting…");
-  else if (running && jbool(j, "sound_only", false)) snprintf(state, sizeof state, "Running: only the sound");
-  else if (running) snprintf(state, sizeof state, "Running: %g FPS%s", jnum(j, "fps", 0), jnum(j, "watchers", 0) > 0 ? "" : " (no panel showing it)");
+  else if (running && jbool(j, "sound_only", false)) snprintf(state, sizeof state, *sound ? "Running · %s" : "Running: only the sound", sound);
+  else if (running) snprintf(state, sizeof state, "Running: %g FPS%s%s%s", jnum(j, "fps", 0), *sound ? " · " : "", sound, jnum(j, "watchers", 0) > 0 ? "" : " (no panel showing it)");
   else if (*err) snprintf(state, sizeof state, "%s", err); else if (found) snprintf(state, sizeof state, "Stopped");
   else snprintf(state, sizeof state, "kp_live not found: %s%s%s", jstr(j, "program", ""), *setup ? "\nTo set it up, in the app folder: " : "", setup);
   if (*old && found) snprintf(state + strlen(state), sizeof state - strlen(state), "\n%s", old);

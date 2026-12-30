@@ -42,3 +42,19 @@ test("Quality = Sound only: the settings of the picture are not shown, the other
     for (const id of ["vpl_channel_mhz", "vpl_quality", "vpc_quality", "vpl_antennas", "vph_Receiver", "vph_Program", "vpl_extra_options"]) assert.ok(only.includes(id), id);
     for (const id of ["vpl_colour", "vpl_sound", "vpc_sound", "vph_Picture", "vpl_picture_size", "vpl_max_fps", "vpl_stats"]) assert.ok(!only.includes(id), id);
 });
+
+test("the line at the top: what is heard of the sound beside the frames a second", () => {
+    const says = s => {
+        const els = {}, $v = id => els[id] || (els[id] = { style: {} });
+        const at = src.indexOf("  function show(s) {");
+        vm.runInNewContext(`let state, filled = true;\n${src.slice(at, src.indexOf("  function say("))}\nshow(s);`, { $v, s: { found: true, running: true, watchers: 1, ...s } });
+        return els.vpstate.textContent;
+    };
+    const sound = "Sound: 6.5 MHz, 16 ms late";
+    assert.equal(says({ fps: 25, sound: null }), "Running: 25 FPS");
+    assert.equal(says({ fps: 25, sound }), `Running: 25 FPS · ${sound}`);
+    assert.equal(says({ fps: 25, sound, watchers: 0 }), `Running: 25 FPS · ${sound} (no panel showing it)`);
+    assert.equal(says({ sound_only: true, sound: null }), "Running: only the sound");
+    assert.equal(says({ sound_only: true, sound }), `Running · ${sound}`);
+    assert.equal(says({ running: false, sound: null }), "Stopped");
+});

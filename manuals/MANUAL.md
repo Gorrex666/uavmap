@@ -166,7 +166,7 @@ receiver. Nothing is sent to the drone.
 
 **Only the sound, no picture** (a slow computer): **Quality** = Sound only, **Save**, and the camera button. The sound also comes sooner than with the picture.
 
-The terminal says what it hears: "Sound: 6.5 MHz", or that the VTX sends none.
+**Video receiver…** says at the top what it hears and how late it is, beside the FPS: "Sound: 6.5 MHz, 16 ms late", or that the VTX sends none. The terminal says it too.
 
 No signal looks like static, as in goggles.
 
@@ -300,7 +300,7 @@ These are in **All settings (config.ini)**, at the bottom of the left panel:
 | No camera button | Linux: `sh packaging/linux/2video_setup.sh check` says what is missing. Windows: **Video receiver… > Camera button** = when kp_live is found |
 | Video: "permission denied" | Set up the card (see FPV video), then unplug it and plug it in |
 | Video: no picture, or snow | The channel must match the VTX. Card in a blue USB 3 port |
-| Video: no sound | The terminal says why. It needs Quality 20 or 40 MS/s or Sound only, and a VTX with a microphone |
+| Video: no sound | **Video receiver…** says why, at the top. It needs Quality 20 or 40 MS/s or Sound only, and a VTX with a microphone |
 | Video: "Sound: 6.5 MHz", but silent | Check the microphone's wires at the VTX: 5 V, ground, audio |
 | Video breaks up | Settings for a slow computer, above. Close other programs |
 

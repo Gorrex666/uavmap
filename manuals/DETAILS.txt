@@ -565,9 +565,11 @@ Sound (Video receiver… > Sound, off by default)
   - kp_live plays it on this computer's speakers while the receiver runs, 0.1 to 0.25 s late,
     also when the video is hidden. Louder or quieter: the computer's own volume.
   - A sound that is quiet at the VTX is made louder, up to about four times.
-  - The terminal says "Sound: 6.5 MHz" (heard), that the VTX sends none (after 10 seconds of
-    picture without it), or what is wrong with the speakers; again when it changes. The
-    standalone version from its icon has no terminal: the same lines are in logs/uavmap.log.
+  - "Sound: 6.5 MHz" (heard), that the VTX sends none (after 10 seconds of picture without
+    it), or what is wrong with the speakers: at the top of Video receiver…, beside "Running:
+    25 FPS", with how late the sound is at that moment. Nothing there while there is no
+    picture. The terminal says it too, again when it changes. The standalone version from its
+    icon has no terminal: the same lines are in logs/uavmap.log.
   - With a weak signal the sound goes silent, instead of loud noise.
   - At 40 MS/s with Sound on, the receiver turns its gain down by itself when the VTX is close
     and strong: too much of it makes the sound crackle. --gain 30 in Extra options holds it.
@@ -580,8 +582,8 @@ Sound (Video receiver… > Sound, off by default)
     settings of the picture are not shown, as they do not count. It needs no tick on Sound.
   - Sound only has the shortest delay: about 20 ms in kp_live and the sound system, instead of
     0.1 to 0.25 s. If the computer cannot keep up you hear a click or two, and uavmap makes the
-    delay a few ms longer by itself. The terminal says it at the start: "Sound: 6.5 MHz, 16 ms
-    late". The speakers come on top: Bluetooth ones add 0.1 to 0.3 s, so use a cable.
+    delay a few ms longer by itself. Video receiver… shows it: "Running · Sound: 6.5 MHz, 16
+    ms late". The speakers come on top: Bluetooth ones add 0.1 to 0.3 s, so use a cable.
 
 When it does not work
   - The terminal says why in one short line. All of it: logs/uavmap.log and

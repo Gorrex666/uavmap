@@ -276,7 +276,8 @@ All Python files except `app.py` (which starts the program and puts `lib/` on th
   PulseAudio or ALSA by dlopen), so page and window need nothing and nothing plays twice. `native/dsp/sound.h`: the VTX's sound carrier
   (6.5, 6.0, 5.5 MHz above the picture, found by its constant envelope) out of the discriminator's output, so only at 20 and 40 MS/s
   (`SOUND_RATES`); `FrontEnd::demod(wide)` gives it the output without the channel filter, which cuts it off. What it hears is said in the
-  terminal only, not in the settings (the user's choice): `sound_note()`, `SoundLine` (when it stays so: 2 s, 10 s for "none"). `KP_SOUND=FILE` writes s16 at 50 kS/s instead; to try it: `fake_vtx.py --sound 6.5 --models raw40`, then kp_replay `--sound FILE`
+  terminal and, since 0.612, beside "Running: X FPS" in the settings window with how late it is now (the user's choice; nowhere else): `sound_note()`, `SoundLine`
+  (when it stays so: 2 s, 10 s for "none"; `now` = `sound` in `/api/video`, None without a picture). `KP_SOUND=FILE` writes s16 at 50 kS/s instead; to try it: `fake_vtx.py --sound 6.5 --models raw40`, then kp_replay `--sound FILE`
   or kp_sim (`KP_SIM_FILE`, `KP_SIM_CENTRE`). The Windows one ran under Wine.
   A real VTX (Dec 2026, Rush Max Solo, close by): at 40 MS/s Kepyur holds the gain at 30 dB when the carrier is 4.5 MHz or more off centre; the
   overloaded I/Q gives each sync pulse overtones whose beat falls on 6.5 MHz: crackle, 3 to 5 dB. With sound the gain is not held (`held` in
@@ -291,7 +292,7 @@ All Python files except `app.py` (which starts the program and puts `lib/` on th
   Lowest latency (0.612, the user's choice: as low as possible, and only here; with a picture all is as before): `Speaker(where, low)` in speaker.h
   waits for 8 ms of sound and 10 in the device (20 on Windows, by WASAPI; waveOut is the way with a picture), and grows by itself: `wait_more()` 3 ms
   each time it runs dry, `too_low()` the next `Depth`; `cut()` drops what a stall left waiting (with a picture it still takes half a minute to go).
-  `speaker_ms` in kp_live's status = what waits, said in the terminal (`SoundLine`). `KP_GROUP` 8 for it. Measured with a real PulseAudio (null
+  `speaker_ms` in kp_live's status = what waits (`SoundLine`). `KP_GROUP` 8 for it. Measured with a real PulseAudio (null
   output, the clicks at its monitor): 14 to 18 ms, before 83 to 250. Wine needs a clean environment (`env -i`), or it ends with "invalid pointer".
   The chip stays on the carrier's centre: 5 MHz beside it the sound is 5 dB worse; only a still carrier (no camera) within some 3 kHz of the centre is lost.
   `VIDEO.only` / `sound_only` in `/api/video` = how it runs now: panels keep the flight display, the video window says so, nothing reads the

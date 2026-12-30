@@ -20,10 +20,10 @@ The 32-bit version can use at most 2 GB of memory on 32-bit Windows (4 GB on 64-
 ### New in VERSION
 
 - **Video receiver, Sound only: the shortest delay your computer can do.** About 16 ms in uavmap on Linux, before 80 to 250 ms. If the computer can't keep up, uavmap makes the delay a few ms longer by itself. Nothing to set.
-  - The terminal says how late it is: "Sound: 6.5 MHz, 16 ms late".
   - Bluetooth speakers add 0.1 to 0.3 s of their own: use a cable.
   - Linux: `sh packaging/linux/1install.sh` builds the video receiver again by itself.
-- Sound with a picture is as it was.
+- **Video receiver… shows what it hears of the sound and how late it is**, at the top beside "Running: 25 FPS": "Sound: 6.5 MHz, 16 ms late", or why there is no sound. With a picture too.
+- Sound with a picture sounds as it did.
 
 ### New in 0.611
 
