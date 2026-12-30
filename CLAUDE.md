@@ -237,7 +237,7 @@ All Python files except `app.py` (which starts the program and puts `lib/` on th
   `radio_feed.load_demo()`) copies it to recordings/ as `flight_demo.jsonl` and replays it. Packaged in both builds.
 - `video_feed.py`: FPV video in the telemetry panel from Kepyur's `kp_live` (Wi-Fi card as a 5.8 GHz receiver). Started
   and stopped by hand with the panel's camera button (`POST /api/video`, the user's choice: never start or stop it by
-  itself, except at app exit); `/video/stream` sends raw pictures (16-byte `HEADER`, then 1 byte a pixel grey or 4 rgb0,
+  itself, except at app exit, and again when it ended by itself (`_again()`)); `/video/stream` sends raw pictures (16-byte `HEADER`, then 1 byte a pixel grey or 4 rgb0,
   at most `max_fps`), the page draws them under the flight display (`Video()` and `overlay()` in panel.js: only the speed
   and altitude numbers (a black outline, `OUTLINE`, no box) and the vertical speed bar, nothing behind it, over the picture, the user's choice; the line under it
   stays and the classic style keeps the horizon's height (`fit()`): the panel does not change size). `[video]` settings in config_layout.py, read
@@ -300,8 +300,9 @@ All Python files except `app.py` (which starts the program and puts `lib/` on th
   20 s (`kEnough`, `least`). radio_unit's `test_sound_after_a_gap()`. Sound only takes its own way: `Radio::listen()` with `dsp/sound_fm.h`, on the DSP
   thread, no decoder thread; banks of 4 bytes a sample (`_only_a`), as long as nothing records and one antenna is used. Linux, set by kp_live for it:
   `KP_USB_NAP` (the USB thread looks every 1.5 ms, not at each of 12,000 transfers a second) and `KP_USB_DIRECT` (usbfs mmap: no copy in the kernel; 0 = off).
-  Threads: `boost_thread()` asks rtkit over D-Bus (dlopen) where nice is refused; a realtime one that runs 0.1 s without waiting is made an ordinary one
-  (`ran_too_long()`, else Linux ends the program) and `keep_boost()` asks again. The field PC (Celeron N3450) slows its processor to 200 to 400 MHz
+  Threads: `boost_thread()` asks rtkit over D-Bus (dlopen) for nice -15 where setpriority is refused. Never its realtime: with it Linux killed the
+  program on the field PC when it slowed down (RLIMIT_RTTIME, 0.2 s without waiting). A kp_live that ran and ended by itself is started again
+  (`_again()`, `AGAIN_S`; not one that never ran, nor after the button). The field PC (Celeron N3450) slows its processor to 200 to 400 MHz
   under load: count work, not percent. `LOST` in video_feed.py = 3 restarts of the stream in 10 s.
   `VIDEO.only` / `sound_only` in `/api/video` = how it runs now: panels keep the flight display, the video window says so, nothing reads the
   stream; it "runs" from its first status on, as no picture comes. `PICTURE` in video_settings.js and vidset.c = the settings not shown then.

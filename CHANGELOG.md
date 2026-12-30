@@ -81,6 +81,7 @@ Made on 16 Dec 2026 from the git tags, commits and release notes of this reposit
   - It also comes back as loud as it was: such a gap left it at a third of its loudness for many seconds.
   - After such a gap the receiver took more than twice the processor time, for as long as it ran. Fixed.
 - **Sound only is lighter for the processor**: a third less work for the sound, no second thread, and on Linux fewer wake-ups and copies for the card's data.
+- **The video receiver is started again by itself** when it ends while it runs, for example when the card's plug came loose. uavmap tries for 5 minutes; the camera button stops it. With a picture too.
 - **Linux: the video receiver goes before other programs**, as the sound system does, without a password (through rtkit, which desktops have). A busy computer loses the card's data later.
 - Video receiver… and the terminal say "Sound breaks off: data from the card gets lost (is this computer too busy?)" when that is so. Before, they went on saying "Sound: 6.5 MHz".
 

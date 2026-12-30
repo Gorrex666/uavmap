@@ -21,6 +21,7 @@ The 32-bit version can use at most 2 GB of memory on 32-bit Windows (4 GB on 64-
 
 - **The transmitter's sound no longer goes silent for good.** When the video card's data broke off for a moment, the sound stayed away until you started the receiver again. Now it comes back by itself, as loud as before.
 - **Sound only is lighter for the processor**, and on Linux the video receiver goes before other programs, so a busy computer breaks it off less. Nothing to set.
+- **If the video receiver ends in flight, uavmap starts it again by itself.** With a picture too.
 - **Video receiver… says when the computer is too busy** for the card's data: "Sound breaks off: data from the card gets lost".
   - Linux: `sh packaging/linux/1install.sh` builds the video receiver again by itself.
 
