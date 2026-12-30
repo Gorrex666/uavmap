@@ -80,8 +80,8 @@ Made on 16 Dec 2026 from the git tags, commits and release notes of this reposit
   - It waits for as little sound as it can. Where that is too little for the computer, it adds a few ms by itself.
   - After a stall the late sound is skipped. Before, it caught up very slowly.
   - Windows: it goes straight to Windows' sound engine.
-  - The terminal says how late the sound is: "Sound: 6.5 MHz, 16 ms late".
-- Sound with a picture is as it was.
+- **Video receiver… shows what it hears of the sound and how late it is**, at the top beside "Running: 25 FPS": "Sound: 6.5 MHz, 16 ms late", or why there is no sound. Both versions, with a picture too. The terminal says it as well.
+- Sound with a picture sounds as it did.
 
 ### 0.611 (29 Dec 2026)
 

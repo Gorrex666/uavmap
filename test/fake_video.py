@@ -55,7 +55,7 @@ def status(t, pictures):
         st["snr_db"] = db or 2
     if os.environ.get("KP_SOUND"):
         st["sound"] = {"mhz": [6.5] if db and db > 8 else [], "db": [20] if db and db > 8 else []}
-        st["speaker"] = ""
+        st["speaker"], st["speaker_ms"] = "", 16 if ONLY else 95
     return json.dumps(st)
 
 

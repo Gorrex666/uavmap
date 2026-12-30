@@ -22,10 +22,10 @@ environment variables of the user's patched kp_live; an unpatched one ignores th
 
 Sound (KP_SOUND, off by default): kp_live plays it on this computer's speakers itself, so it is the same with the
 page and the standalone window, once however many of them show the video, and no browser can block it. sound_note()
-and SoundLine say what came of it, in the terminal only (the user's choice).
+and SoundLine say what came of it, in the terminal and beside "Running" in the settings window (the user's choice: nowhere else).
 Quality "sound" = only the sound (KP_SOUND_ONLY): kp_live decodes no picture, sends none and the pages show none:
 it takes a third of the processor time of 20 MS/s with picture and sound (the user's choice, for a slow computer in the field).
-The sound then has the lowest latency the computer can do (kp_live does that by itself: speaker.h); the terminal says how late it is.
+The sound then has the lowest latency the computer can do (kp_live does that by itself: speaker.h).
 """
 import functools
 import json
@@ -233,7 +233,7 @@ def makes_small(prog):
 
 
 def sound_note(s, prog, said=None):
-    """One line on the sound for the terminal, None when it is off. said = kp_live's last status while it runs:
+    """One line on the sound, None when it is off. said = kp_live's last status while it runs:
     "sound" = the carriers it hears (MHz), "speaker" = why it cannot play ("" = it plays)."""
     if not s["sound"] and not sound_only(s):
         return None
@@ -252,27 +252,32 @@ def sound_note(s, prog, said=None):
 class SoundLine:
     """sound_note(), one per start of kp_live: said when it changes and stays so (a weak signal comes and goes).
     Without a picture nothing is said of the transmitter's sound: there is none then. With only the sound nobody
-    looks for a picture: it is always said."""
+    looks for a picture: it is always said. `now` = the same for the settings window: with how late the sound is at
+    this moment (the terminal says that once, and only of the sound alone), None = nothing to say now."""
     def __init__(self, s):
         self.s, self.prog = s, program(s)
         self.said = self.new = None   # the line in the terminal, and the one that may follow it
         self.times = 0                # how many statuses in a row had the new one
+        self.now = None
 
     def next(self, st):
         """A status of kp_live (once a second): the line to print now, or None."""
         note = sound_note(self.s, self.prog, st)
         always = sound_note(self.s, self.prog)   # the quality, an old kp_live: known without listening
         if note is None or not (always or sound_only(self.s) or st.get("speaker") or (st.get("watch") or {}).get("locked")):
+            self.now = None
             return None
         self.times = self.times + 1 if note == self.new else 1
         self.new = note
-        if note == self.said or self.times < (1 if always else NO_SOUND_S if note == NO_SOUND else SOUND_S):
-            return None
-        late = number(st.get("speaker_ms")) if note.endswith("MHz") and sound_only(self.s) else None
-        if late is not None and late < 0 and self.times < LATE_S:   # not known yet
-            return None
-        self.said = note
-        return f"{note}, {late:.0f} ms late" if late is not None and late >= 0 else note
+        late, only = number(st.get("speaker_ms")) if note.endswith("MHz") else None, sound_only(self.s)
+        new = note != self.said and self.times >= (1 if always else NO_SOUND_S if note == NO_SOUND else SOUND_S)
+        if new and only and late is not None and late < 0 and self.times < LATE_S:   # not known yet
+            new = False
+        if new:
+            self.said = note
+        ms = f", {late:.0f} ms late" if late is not None and late >= 0 else ""
+        self.now = self.said and self.said + (ms if self.said.endswith("MHz") else "")
+        return note + (ms if only else "") if new else None
 
 
 def available(s=None):
@@ -343,6 +348,7 @@ class Video:
         self.said = None, 0.0  # the last failure in the terminal, and when it came last
         self.told_old = False  # outdated() said in the terminal (once a run)
         self._times = []
+        self.sound = None      # what the settings window says of the sound (SoundLine.now)
         self.radio = None      # (number, packet for the page) of kp_live's last status, None before the first
         self.radio_n = 0       # grows with every status, never goes back (the pages compare it)
 
@@ -351,7 +357,7 @@ class Video:
         """Under the lock. Only what takes no time: the rest is done by _run(), so pages are answered meanwhile."""
         s = settings()
         size = size_of(s["picture_size"])
-        self.number, self.frame, self.fps, self._times, self.radio = 0, None, None, [], None
+        self.number, self.frame, self.fps, self._times, self.radio, self.sound = 0, None, None, [], None, None
         if not size:
             return self._failed(f"picture size {s['picture_size']}: use width x height, like 720x576")
         if not program(s).is_file():
@@ -445,7 +451,7 @@ class Video:
 
     def _errors(self, mark, proc, sound):
         """kp_live's standard error: into its log, as it says it; its status (a line of JSON once a second) also
-        kept for the pages (radio_status()), and what it says of the sound goes to the terminal."""
+        kept for the pages (radio_status()), and what it says of the sound goes to the terminal and the settings window."""
         with open(LOG, "ab") as log:
             for line in iter(proc.stderr.readline, b""):
                 log.write(line)
@@ -464,6 +470,7 @@ class Video:
                         if self.only and not self.number:   # no pictures come: it runs when it says so
                             self._runs(f"{int(sound.s['channel_mhz'])} MHz, only the sound")
                         self.radio = self.radio_n, HEADER.pack(MAGIC_STATUS, 0, 0, 0, 0, 0, len(body)) + body
+                        self.sound = sound.now
                         if heard:
                             print(heard)
         proc.stderr.close()
@@ -576,7 +583,7 @@ class Video:
         with self.lock:
             running = self.on is not None
             return {"available": available(s), "running": running, "starting": running and not self.number,
-                    "sound_only": running and self.only, "watchers": self.watchers,
+                    "sound_only": running and self.only, "sound": self.sound if running else None, "watchers": self.watchers,
                     "fps": self.fps if running else None, "pictures": self.number if running else 0,
                     "size": s["picture_size"], "colour": s["colour"], "quality": s["quality"],
                     "max_fps": s["max_fps"], "error": None if running else self.error,

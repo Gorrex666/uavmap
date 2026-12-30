@@ -138,7 +138,23 @@ class VideoSettingsTest(unittest.TestCase):
             self.assertEqual(lines([{"sound": None}, {}, {"watch": None}] * 9), [])
             prog.write_bytes(b"KP_SMALL!")
             self.assertEqual(lines([{}] * 5), ["Sound: this kp_live is too old for it"])
-            self.assertNotIn("sound", video_feed.Video().status())   # the settings window does not say it (the user's choice)
+
+            # the settings window: the same line, with how late the sound is now; nothing while there is no picture
+            prog.write_bytes(b"KP_SOUND")
+
+            def window(statuses, **more):
+                sound, out = video_feed.SoundLine(values(program=str(prog), **{"sound": True, "quality": "full", **more})), []
+                for x in statuses:
+                    sound.next(x)
+                    if out[-1:] != [sound.now]:
+                        out.append(sound.now)
+                return out
+            self.assertEqual(window([st(6.5, ms=16)] * 3 + [st(6.5, ms=19)] * 3, **only), [None, on + ", 16 ms late", on + ", 19 ms late"])
+            self.assertEqual(window([st(6.5, ms=95)] * 3 + [st(6.5, ms=95, locked=False)] * 3 + [st(6.5, ms=-1)] * 3), [None, on + ", 95 ms late", None, on])
+            self.assertEqual(window([st(6.5, ms=16)] * 3 + [st(ms=16)] * 12 + [st(6.5, ms=16)], **only), [None, on + ", 16 ms late", on, none])
+            self.assertEqual(window([st(6.5, ms=16, speaker="no sound device")] * 3, **only), [None, "Sound: no sound device"])
+            self.assertEqual(window([st(6.5, ms=16)] * 3, sound=False), [None])
+            self.assertIsNone(video_feed.Video().status()["sound"])
 
     def test_kp_settings_of_the_app_terminal_are_not_passed_on(self):
         with patch.dict(os.environ, {"KP_LITE": "1"}):
@@ -360,9 +376,11 @@ class VideoStreamTest(unittest.TestCase):
         s = v.status()
         self.assertEqual((s["running"], s["starting"], s["sound_only"]), (True, False, True))
         self.assertIsNone(v.next_frame(0, timeout=0.2))
-        self.assertEqual(out.getvalue().splitlines(), ["Video receiver on, 5865 MHz, only the sound", "Sound: 6.5 MHz"])
+        self.assertEqual(out.getvalue().splitlines(), ["Video receiver on, 5865 MHz, only the sound", "Sound: 6.5 MHz, 16 ms late"])
+        self.assertEqual(s["sound"], "Sound: 6.5 MHz, 16 ms late")
         v.stop()
         self.assertFalse(v.status()["sound_only"])
+        self.assertIsNone(v.status()["sound"])
 
     def test_only_the_sound_with_an_older_kp_live(self):
         """It would work out the pictures all the same, and nobody would read them."""

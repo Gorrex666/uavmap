@@ -137,7 +137,8 @@
     $v('vpl_switch_usb3').style.display = $v('vpc_switch_usb3').style.display = s.windows ? 'none' : '';
     $v('vpl_raw_io').style.display = $v('vpc_raw_io').style.display = s.windows ? '' : 'none';
     const st = $v('vpstate');
-    st.textContent = s.starting ? 'Starting…' : s.sound_only ? 'Running: only the sound' : s.running ? `Running: ${s.fps ?? 0} FPS` + (s.watchers ? '' : ' (no panel showing it)')
+    st.textContent = s.starting ? 'Starting…' : s.sound_only ? (s.sound ? `Running · ${s.sound}` : 'Running: only the sound')
+      : s.running ? `Running: ${s.fps ?? 0} FPS` + (s.sound ? ` · ${s.sound}` : '') + (s.watchers ? '' : ' (no panel showing it)')
       : s.error ? s.error : s.found ? 'Stopped' : `kp_live not found: ${s.program}` + (s.setup ? `\nTo set it up, in the app folder: ${s.setup}` : '');
     if (s.old && s.found) st.textContent += '\n' + s.old;
     st.className = 'vpstate ' + (s.running && !s.old ? 'on' : s.error || !s.found || s.old ? 'bad' : '');
