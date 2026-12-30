@@ -27,6 +27,7 @@ Quality "sound" = only the sound (KP_SOUND_ONLY): kp_live decodes no picture, se
 it takes a third of the processor time of 20 MS/s with picture and sound (the user's choice, for a slow computer in the field).
 The sound then has the lowest latency the computer can do (kp_live does that by itself: speaker.h).
 """
+import collections
 import functools
 import json
 import os
@@ -53,6 +54,9 @@ MAGIC_STATUS = b"UMS1"
 RATES = {"max": "1", "full": None, "low": "3", "lowest": "4", "sound": None}   # quality -> KP_RATE (1 = 40 MS/s, 2 = 20, 3 = 10, 4 = 5)
 SOUND_RATES = ("max", "full", "sound")   # the sound is 5.5 to 6.5 MHz beside the picture: 10 MS/s has 5 MHz to each side
 NO_SOUND = "Sound: the transmitter sends none, or the signal is too weak"
+AGAIN_S, AGAIN_WAITS = 300, (0.5, 5)   # a kp_live that ran and ended is started again: for so long, after so many seconds (the first time, later)
+LOST = "Sound breaks off: data from the card gets lost (is this computer too busy?)"   # kp_live began its stream again LOST_N times in LOST_S seconds
+LOST_N, LOST_S = 3, 10
 LATE_S = 6   # ... and so long it waits to know how late the sound alone is ("speaker_ms": what waits in kp_live and the system)
 SOUND_S, NO_SOUND_S = 2, 10   # the terminal says what it hears after so many seconds, and that there is none
 LOG = DATA / "logs" / "kp_live.log"
@@ -258,11 +262,15 @@ class SoundLine:
         self.s, self.prog = s, program(s)
         self.said = self.new = None   # the line in the terminal, and the one that may follow it
         self.times = 0                # how many statuses in a row had the new one
+        self.restarts = collections.deque(maxlen=LOST_S)   # of the card's stream, as the last statuses counted them
         self.now = None
 
     def next(self, st):
         """A status of kp_live (once a second): the line to print now, or None."""
         note = sound_note(self.s, self.prog, st)
+        self.restarts.append(number(st.get("restarts")) or 0)
+        if note and not st.get("speaker") and self.restarts[-1] - self.restarts[0] >= LOST_N:   # also when the carrier is heard: it comes in pieces
+            note = LOST
         always = sound_note(self.s, self.prog)   # the quality, an old kp_live: known without listening
         if note is None or not (always or sound_only(self.s) or st.get("speaker") or (st.get("watch") or {}).get("locked")):
             self.now = None
@@ -343,6 +351,7 @@ class Video:
         self.number = 0
         self.watchers = 0      # pages reading the pictures now
         self.error = None
+        self.ran = None        # when kp_live last ran, if it ended by itself since the button was pressed
         self.fps = None
         self.only = False      # this start: only the sound, no pictures come
         self.said = None, 0.0  # the last failure in the terminal, and when it came last
@@ -520,8 +529,32 @@ class Video:
                 session_log.note("Video receiver: this processor has no AVX2, using kp_live.exe")
                 self.on = self.proc = None
                 return self._start()
-            log = last_lines(12)
-            self._failed(cause(log, code), log)
+            log, now = last_lines(12), time.monotonic()
+            if self.number:
+                self.ran = now
+            if self.ran is not None and now - self.ran < AGAIN_S:
+                self._again(cause(log, code), log)
+            else:
+                self._failed(cause(log, code), log)
+
+    def _again(self, why, log):
+        """Under the lock: kp_live ran and ended by itself. In flight nobody can press the button again: it is started
+        again, at once and then every few seconds, until it runs, the button is pressed or AGAIN_S have passed."""
+        ran = self.number
+        session_log.error("kp_live said:\n" + log)
+        (print if ran else session_log.error)(f"Video receiver stopped: {why}. Starting it again")
+        self.proc = self.frame = self.radio = self.sound = self.fps = None
+        self.number = 0
+        self.on = mark = object()
+        self.lock.notify_all()
+
+        def go():
+            with self.lock:
+                if self.on is mark:   # not turned off meanwhile
+                    self._start()
+        t = threading.Timer(AGAIN_WAITS[0 if ran else 1], go)
+        t.daemon = True
+        t.start()
 
     def _stop(self, wait=False):
         was, proc = self.on and self.number, self.proc
@@ -550,6 +583,7 @@ class Video:
     def start(self):
         with self.lock:
             if self.on is None:
+                self.ran = None
                 self._start()
 
     def watch(self):
