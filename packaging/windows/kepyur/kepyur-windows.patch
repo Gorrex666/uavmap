@@ -1,5 +1,5 @@
 diff --git a/native/CMakeLists.txt b/native/CMakeLists.txt
-index 7fb9630..dbf702e 100644
+index 7fb9630..3ea554f 100644
 --- a/native/CMakeLists.txt
 +++ b/native/CMakeLists.txt
 @@ -39,6 +39,7 @@ if(KEPYUR_RADIO)
@@ -10,6 +10,17 @@ index 7fb9630..dbf702e 100644
  endif()
  
  # ---- the decoders on a recording. Desktop, and on a device for their speed (scripts/phone.sh bench) ----
+@@ -91,8 +92,8 @@ if(NOT ANDROID)
+   add_test(NAME dc COMMAND kp_dc_tests)
+   set_tests_properties(dc PROPERTIES LABELS kp)
+   # the radio's rules (no hardware): the list of pilots, what is watched after a scan, USB faults, gain
+-  add_executable(kp_radio_unit tests/radio_unit.cpp radio/rules.cpp radio/analog_gain.cpp)
+-  target_include_directories(kp_radio_unit PRIVATE radio)
++  add_executable(kp_radio_unit tests/radio_unit.cpp radio/rules.cpp radio/analog_gain.cpp dsp/sound.cpp)
++  target_include_directories(kp_radio_unit PRIVATE radio dsp)
+   target_compile_options(kp_radio_unit PRIVATE -O1 -g -Wall -Wextra)
+   add_test(NAME radio_unit COMMAND kp_radio_unit)
+   # the Quest's pure parts (no OpenXR): the open gesture, the refresh, the layers' sizes
 @@ -118,14 +119,20 @@ if(NOT ANDROID)
      add_executable(wsdr_usbmode ${KEPYUR_ROOT}/third_party/wifi-sdr/src/wsdr_usbmode.cpp)
      target_link_libraries(wsdr_usbmode PRIVATE wsdrcore)
@@ -33,38 +44,23 @@ index 7fb9630..dbf702e 100644
      target_compile_options(kp_sim PRIVATE -O2 -Wall)
      # the radio end to end on recordings from rec/ (skipped where they are not)
      add_test(NAME sim COMMAND ${PY} ${T}/check_sim.py ${CMAKE_BINARY_DIR}/kp_sim)
-diff --git a/native/dsp/demod.cpp b/native/dsp/demod.cpp
-index 7279646..b7c89fb 100644
---- a/native/dsp/demod.cpp
-+++ b/native/dsp/demod.cpp
-@@ -5,8 +5,13 @@
- // the sync is noisy (channel_filter.h, fpvDROID's), discriminator.
- #include <algorithm>
- #include <cmath>
+diff --git a/native/dsp/atan2_4.h b/native/dsp/atan2_4.h
+new file mode 100644
+index 0000000..a0a80a6
+--- /dev/null
++++ b/native/dsp/atan2_4.h
+@@ -0,0 +1,40 @@
++// uavmap: the discriminators' atan2 (demod.cpp, sound_fm.cpp, sound.cpp).
++#pragma once
 +#include <cstdint>
- #include <cstring>
- 
 +#if defined(__SSE__)
 +#include <xmmintrin.h>
 +#endif
 +
- #include "channel_filter.h"
- #include "vec.h"
- #include "video.h"
-@@ -33,26 +38,176 @@ void FrontEnd::tune(double hz) {
- }
- 
- namespace {
--// branch-free atan2 (a polynomial, max error ~1e-4 rad) so the discriminator loop vectorises
--inline float atan2_bf(float y, float x) {
--  const float ax = std::fabs(x), ay = std::fabs(y);
--  const float mx = ax > ay ? ax : ay, mn = ax > ay ? ay : ax;
--  const float a = mn / (mx + 1e-20f);
--  const float s = a * a;
--  float r = ((-0.0464964749f * s + 0.15931422f) * s - 0.327622764f) * s * a + a;
--  r = ay > ax ? 1.57079637f - r : r;
--  r = x < 0 ? 3.14159274f - r : r;
--  return y < 0 ? -r : r;
++#include "vec.h"
++
++namespace kp {
++
 +// The discriminator's atan2, four at a time: a polynomial (max error 2e-4 rad), branch-free; the division as a
 +// reciprocal (a slow processor takes ten to forty times as long for a division as for a multiplication: about 1e-7 of
 +// it apart), and the octants by signs and masks rather than by blends (a slow processor runs a blend from its
@@ -91,10 +87,39 @@ index 7279646..b7c89fb 100644
 +  r = reinterpret_cast<i4>(reinterpret_cast<f4>(r ^ (up & sign)) + reinterpret_cast<f4>(up & reinterpret_cast<i4>(all4(1.57079637f))));
 +  r = reinterpret_cast<i4>(reinterpret_cast<f4>(r ^ (back & sign)) + reinterpret_cast<f4>(back & reinterpret_cast<i4>(all4(3.14159274f))));
 +  return reinterpret_cast<f4>(r ^ (down & sign));
- }
- }  // namespace
++}
++
++}  // namespace kp
+diff --git a/native/dsp/demod.cpp b/native/dsp/demod.cpp
+index 7279646..cb3f026 100644
+--- a/native/dsp/demod.cpp
++++ b/native/dsp/demod.cpp
+@@ -5,8 +5,10 @@
+ // the sync is noisy (channel_filter.h, fpvDROID's), discriminator.
+ #include <algorithm>
+ #include <cmath>
++#include <cstdint>
+ #include <cstring>
  
--void FrontEnd::demod(const cf *xs, size_t n, std::vector<float> &out) {
++#include "atan2_4.h"
+ #include "channel_filter.h"
+ #include "vec.h"
+ #include "video.h"
+@@ -32,27 +34,147 @@ void FrontEnd::tune(double hz) {
+   _rot = cf(1, 0);
+ }
+ 
+-namespace {
+-// branch-free atan2 (a polynomial, max error ~1e-4 rad) so the discriminator loop vectorises
+-inline float atan2_bf(float y, float x) {
+-  const float ax = std::fabs(x), ay = std::fabs(y);
+-  const float mx = ax > ay ? ax : ay, mn = ax > ay ? ay : ax;
+-  const float a = mn / (mx + 1e-20f);
+-  const float s = a * a;
+-  float r = ((-0.0464964749f * s + 0.15931422f) * s - 0.327622764f) * s * a + a;
+-  r = ay > ax ? 1.57079637f - r : r;
+-  r = x < 0 ? 3.14159274f - r : r;
+-  return y < 0 ? -r : r;
 +// 5 MS/s (Unwrap): no mixer, no halfband and no channel filter. The discriminator reads the stream as it comes, each
 +// reading from the stream's centre, and the unwrap puts it around the carrier, as it must anyway: the same as mixing
 +// first, without the mixing (Dec 2026: with the unwrap's own work, less than half the instructions of the 5 MS/s
@@ -146,8 +171,10 @@ index 7279646..b7c89fb 100644
 +    xs += m;
 +    n -= static_cast<size_t>(m);
 +  }
-+}
-+
+ }
+-}  // namespace
+ 
+-void FrontEnd::demod(const cf *xs, size_t n, std::vector<float> &out) {
 +// 10 and 20 MS/s without the channel filter: no mixer, as at 5 MS/s. The mixer turns each sample one step further
 +// than the one before, so what the discriminator reads, each sample against the one before, is turned by that one
 +// step: the samples as they come, and the step on what the discriminator reads (the same readings, to the last bits
@@ -240,7 +267,7 @@ index 7279646..b7c89fb 100644
    constexpr int H = kHb - 1;
    // The channel filter wants room for its history in front of each chunk it is given: the halfband's own in front of
    // the mixed samples (not used at 20 MS/s), or as much in front of the decimated ones.
-@@ -106,17 +261,30 @@ void FrontEnd::demod(const cf *xs, size_t n, std::vector<float> &out) {
+@@ -106,17 +228,30 @@ void FrontEnd::demod(const cf *xs, size_t n, std::vector<float> &out) {
        // outputs at a time (vec.h; past ny the last group works on what the arrays held, and is not used).
        if (ny > 0) {
          float *er = _er.data(), *ei = _ei.data(), *cr = _cr.data(), *ci = _ci.data();
@@ -274,7 +301,7 @@ index 7279646..b7c89fb 100644
            }
            store4(fr + P + j, a);
            store4(fq + P + j, b);
-@@ -131,23 +299,16 @@ void FrontEnd::demod(const cf *xs, size_t n, std::vector<float> &out) {
+@@ -131,23 +266,16 @@ void FrontEnd::demod(const cf *xs, size_t n, std::vector<float> &out) {
      if (_chan && ny > 0) {
        _chan->look(fr + P, fq + P, ny);  // (now and then, the spectrum: where the carrier goes)
        const ChannelFilter::Stream f = _chan->run(fr, fq, ny);
@@ -353,10 +380,10 @@ index 8542d3e..c9561bb 100644
  std::optional<Burst> PictureFilters::burst(const SampleRings &R, double ls) const {
 diff --git a/native/dsp/sound.cpp b/native/dsp/sound.cpp
 new file mode 100644
-index 0000000..36dd6de
+index 0000000..a7fd327
 --- /dev/null
 +++ b/native/dsp/sound.cpp
-@@ -0,0 +1,144 @@
+@@ -0,0 +1,153 @@
 +// uavmap: the transmitter's sound. See sound.h.
 +#include "sound.h"
 +
@@ -364,6 +391,7 @@ index 0000000..36dd6de
 +#include <cmath>
 +#include <cstring>
 +
++#include "atan2_4.h"
 +#include "m2m4.h"
 +#include "vec.h"
 +
@@ -388,7 +416,7 @@ index 0000000..36dd6de
 +Sound::Sound() {
 +  // 130 kHz to each side whole (75 of swing and the sound's own 15), 330 and more gone: the other carrier's nearest
 +  // edge (500 - 90) and all that would fold onto this one
-+  for (double v : low_pass(kTaps, 200e3 / kFs)) _h.push_back(static_cast<float>(v));
++  for (double v : low_pass(kTaps, 190e3 / kFs)) _h.push_back(static_cast<float>(v));
 +  for (int p = 0; p < kPlaces; p++) {
 +    Place &c = _p[p];
 +    for (int i = 0; i < kTurn; i++) {
@@ -459,11 +487,12 @@ index 0000000..36dd6de
 +      // its size, the one half of the samples are over: up or down a little with each. Where the picture gets into this
 +      // place (each sync pulse of a signal that overloads the card), or the carrier goes under in the noise, it is
 +      // another: those samples do not count
-+      if (c.size <= 0) c.size = e;
-+      c.size *= e > c.size ? 1.005f : 1 / 1.005f;
++      // (nothing at all came, a gap in the card's stream: its size stays. Made smaller and smaller it ended at the smallest
++      // number there is, which half a percent more does not change, and no sample counted ever again)
++      if (e > 0) c.size = std::max((c.size <= 0 ? e : c.size) * (e > c.size ? 1.005f : 1 / 1.005f), 1e-9f);
 +      const bool ok = e > 0.5f * c.size && e < 1.7f * c.size;
 +      if (c.gain > 0 && ok && c.ok)
-+        c.f[o] = std::atan2(q * c.pr - r * c.pi, r * c.pr + q * c.pi) * k * c.gain, c.w[o] = 1.f;
++        c.f[o] = atan2_4(all4(q * c.pr - r * c.pi), all4(r * c.pr + q * c.pi))[0] * k * c.gain, c.w[o] = 1.f;
 +      c.ok = ok;
 +      c.pr = r, c.pi = q;
 +    }
@@ -473,7 +502,11 @@ index 0000000..36dd6de
 +
 +  const size_t have = _p[0].f.size();
 +  for (; _at2 + kTaps2 <= have; _at2 += kStep2) {
-+    float s = 0;
++    // the mean of the samples that count; where too few of them do (a gap in the card's stream, the junk at its edges),
++    // the more towards the carrier's own place, silence, the fewer they are
++    constexpr float kEnough = 0.3f;
++    float s = 0, least = 1;
++    const auto places = static_cast<float>(std::count_if(std::begin(_p), std::end(_p), [](const Place &c) { return c.gain > 0; }));
 +    for (const Place &c : _p) {
 +      if (c.gain <= 0) continue;
 +      f4 a{}, b{};
@@ -482,15 +515,18 @@ index 0000000..36dd6de
 +        const f4 h = load4(_h2.data() + i);
 +        a += load4(x + i) * h, b += load4(w + i) * h;
 +      }
-+      s += sum4(a) / std::max(sum4(b), 0.2f);   // the mean of those that count
++      const float count = sum4(b);
++      s += sum4(a) / std::max(count, kEnough) + _dc / places * std::max(0.f, 1 - count / kEnough);
++      least = std::min(least, count);
 +    }
-+    _dc += (s - _dc) * 0.004f;            // the transmitter's carrier a few kHz off its place, and what is under 30 Hz
++    _dc += (s - _dc) * 0.004f;  // the transmitter's carrier a few kHz off its place, and what is under 30 Hz
 +    _de += (s - _dc - _de) * 0.33f;       // de-emphasis, 50 us
 +    // the level: transmitters swing the carrier by 15 to 75 kHz. Full scale is the loudest of the last 20 s or so,
 +    // and never less than 12 kHz: a quiet sound stays quiet, and its hiss too
 +    const float a = std::fabs(_de);
 +    _peak = std::max({_peak * (1 - 1 / (20 * static_cast<float>(kOut))), 12.f});
-+    if (a > _peak) _peak += (a - _peak) * 0.05f;
++    // (not by the junk around a gap: it left the sound at a third of its loudness for all those seconds)
++    if (a > _peak && least >= 0.6f) _peak += (a - _peak) * 0.05f;
 +    out.push_back(std::clamp(0.7f * _de / _peak, -1.f, 1.f));
 +  }
 +  if (_at2 > 4096) {
@@ -503,7 +539,7 @@ index 0000000..36dd6de
 +}  // namespace kp
 diff --git a/native/dsp/sound.h b/native/dsp/sound.h
 new file mode 100644
-index 0000000..3342a35
+index 0000000..4ea8488
 --- /dev/null
 +++ b/native/dsp/sound.h
 @@ -0,0 +1,68 @@
@@ -541,7 +577,7 @@ index 0000000..3342a35
 +  float cnr(int i) const { return _cnr[i]; }
 +
 +private:
-+  static constexpr int kStep = 40, kTaps = 256, kStep2 = 10, kTaps2 = 384;
++  static constexpr int kStep = 40, kTaps = 160, kStep2 = 10, kTaps2 = 384;
 +  static constexpr int kTurn = 40;                       // 5.5, 6.0 and 6.5 MHz: 11, 12 and 13 turns in so many samples
 +  static constexpr int kLook = 10000;                    // 20 ms of 500 kS/s
 +  static constexpr int kLookAgain = 25;                  // one of the silent places again after so many of those
@@ -575,8 +611,150 @@ index 0000000..3342a35
 +};
 +
 +}  // namespace kp
+diff --git a/native/dsp/sound_fm.cpp b/native/dsp/sound_fm.cpp
+new file mode 100644
+index 0000000..89d4dc9
+--- /dev/null
++++ b/native/dsp/sound_fm.cpp
+@@ -0,0 +1,101 @@
++// uavmap: the discriminator for the sound alone. See sound_fm.h.
++#include "sound_fm.h"
++
++#include <algorithm>
++#include <cmath>
++#include <cstring>
++#if defined(__SSE2__)
++#include <emmintrin.h>
++#endif
++
++#include "atan2_4.h"
++
++namespace kp {
++
++namespace {
++// atan2 at two thirds of atan2_4()'s work: one division by the CPU's own estimate and no choice of octants, right to
++// 1e-3 rad. Enough for the sound: what it gets wrong is spread over the 10 MHz the sound takes 0.2 of.
++inline f4 atan2_quick(f4 y, f4 x) {
++#if defined(__SSE__)
++  typedef int32_t i4 __attribute__((vector_size(16)));
++  const i4 sign = reinterpret_cast<i4>(all4(-0.f));
++  const f4 ay = reinterpret_cast<f4>(reinterpret_cast<i4>(y) & ~sign), ax = reinterpret_cast<f4>(reinterpret_cast<i4>(x) & ~sign);
++  // the angle from the diagonal of the quadrant: atan((|x| - |y|) / (|x| + |y|))
++  const f4 a = (ax - ay) * reinterpret_cast<f4>(_mm_rcp_ps(reinterpret_cast<__m128>(ax + ay + 1e-20f))), s = a * a;
++  const f4 r = 0.785398163f + ((0.07933833f * s - 0.28868944f) * s + 0.99535778f) * a;  // from the y axis
++  const f4 v = 1.57079633f - reinterpret_cast<f4>(reinterpret_cast<i4>(r) ^ (reinterpret_cast<i4>(x) & sign));
++  return reinterpret_cast<f4>(reinterpret_cast<i4>(v) ^ (reinterpret_cast<i4>(y) & sign));
++#else
++  return atan2_4(y, x);
++#endif
++}
++#if defined(__SSE2__)
++inline __m128i low_halves(const uint8_t *w) {  // of four words
++  const __m128 a = _mm_loadu_ps(reinterpret_cast<const float *>(w)), b = _mm_loadu_ps(reinterpret_cast<const float *>(w + 16));
++  return _mm_castps_si128(_mm_shuffle_ps(a, b, _MM_SHUFFLE(2, 0, 2, 0)));
++}
++#endif
++}  // namespace
++
++void SoundFm::one_antenna(const uint8_t *w, size_t n, uint8_t *out) {
++  size_t i = 0;
++#if defined(__SSE2__)
++  for (; i + 4 <= n; i += 4) _mm_storeu_si128(reinterpret_cast<__m128i *>(out + 4 * i), low_halves(w + 8 * i));
++#endif
++  for (; i < n; i++) std::memcpy(out + 4 * i, w + 8 * i, 4);
++}
++
++SoundFm::SoundFm(double fs, double shift)
++    : _k(static_cast<float>(fs / (2 * M_PI) / 1e6)), _cw(static_cast<float>(std::cos(2 * M_PI * shift / fs))),
++      _sw(static_cast<float>(-std::sin(2 * M_PI * shift / fs))), _turn(std::fabs(shift) > 1) {}
++
++void SoundFm::run(const uint8_t *w, size_t n, float mean_i, float mean_q, std::vector<float> &out, int bytes) {
++  if (bytes == 4) go<4>(w, n, mean_i, mean_q, out);
++  else go<8>(w, n, mean_i, mean_q, out);
++}
++
++template <int kBytes>
++void SoundFm::go(const uint8_t *w, size_t n, float mean_i, float mean_q, std::vector<float> &out) {
++  out.resize(n);
++  // The DC line is about 10 counts at every gain (analog_gain.h). A transmitter without a camera sends a still carrier:
++  // one near the chip's centre looks the same, only much stronger, and that is not taken off: the sound would go with it.
++  constexpr float kMostDc = 24;
++  _dc_i += (std::clamp(mean_i, -kMostDc, kMostDc) - _dc_i) * 0.05f;
++  _dc_q += (std::clamp(mean_q, -kMostDc, kMostDc) - _dc_q) * 0.05f;
++  // samples times 8 in 16 bits
++  const int16_t di = static_cast<int16_t>(std::lround(_dc_i * 8)), dq = static_cast<int16_t>(std::lround(_dc_q * 8));
++  float *o = out.data();
++  const f4 k = all4(_k), cw = all4(_cw), sw = all4(_sw);
++  const auto angle = [&](f4 re, f4 im) __attribute__((always_inline)) {
++    return (_turn ? atan2_quick(re * sw + im * cw, re * cw - im * sw) : atan2_quick(im, re)) * k;
++  };
++  size_t i = 0;
++#if defined(__SSE2__)
++  const __m128i dc = _mm_set1_epi32(static_cast<int32_t>(static_cast<uint32_t>(static_cast<uint16_t>(dq)) << 16 | static_cast<uint16_t>(di)));
++  const __m128i low = _mm_set1_epi32(0xfff0), high = _mm_set1_epi32(static_cast<int>(0xfff00000u)), first = _mm_set1_epi32(0xffff);
++  __m128i before = _mm_set1_epi32(_prev);
++  for (; i + 4 <= n; i += 4) {
++    __m128i x;
++    if constexpr (kBytes == 4) x = _mm_loadu_si128(reinterpret_cast<const __m128i *>(w + 4 * i));
++    else x = low_halves(w + 8 * i);
++    const __m128i s = _mm_subs_epi16(_mm_srai_epi16(_mm_or_si128(_mm_and_si128(_mm_slli_epi32(x, 4), low), _mm_and_si128(_mm_slli_epi32(x, 8), high)), 1), dc);
++    const __m128i p = _mm_or_si128(_mm_slli_si128(s, 4), _mm_srli_si128(before, 12));  // the sample before each
++    before = s;
++    const __m128i q = _mm_shufflehi_epi16(_mm_shufflelo_epi16(p, 0xb1), 0xb1);         // its Q and I
++    const __m128i t = _mm_sub_epi16(_mm_xor_si128(q, first), first);                   // its -Q and I
++    const f4 re = reinterpret_cast<f4>(_mm_cvtepi32_ps(_mm_madd_epi16(s, p))), im = reinterpret_cast<f4>(_mm_cvtepi32_ps(_mm_madd_epi16(s, t)));
++    store4(o + i, angle(re, im));
++  }
++  _prev = _mm_cvtsi128_si32(_mm_srli_si128(before, 12));
++#endif
++  for (; i < n; i++) {  // (the last few, and other processors)
++    uint32_t x;
++    std::memcpy(&x, w + kBytes * i, 4);
++    const int si = static_cast<int16_t>(x << 4 & 0xfff0) / 2 - di, sq = static_cast<int16_t>((x << 8 & 0xfff00000u) >> 16) / 2 - dq;
++    const int pi = static_cast<int16_t>(_prev & 0xffff), pq = _prev >> 16;
++    o[i] = angle(all4(static_cast<float>(si * pi + sq * pq)), all4(static_cast<float>(sq * pi - si * pq)))[0];
++    _prev = static_cast<int32_t>(static_cast<uint32_t>(sq) << 16 | (static_cast<uint32_t>(si) & 0xffff));
++  }
++}
++
++}  // namespace kp
+diff --git a/native/dsp/sound_fm.h b/native/dsp/sound_fm.h
+new file mode 100644
+index 0000000..cf3f71d
+--- /dev/null
++++ b/native/dsp/sound_fm.h
+@@ -0,0 +1,29 @@
++// uavmap: the discriminator for the sound alone (KP_SOUND_ONLY), from the card's words to MHz in one pass. The same readings
++// as unpack() and FrontEnd::demod() give, in less than half the time: whole numbers as long as it can (the two products
++// of a sample with the one before are one instruction each), and nothing written in between.
++#pragma once
++#include <cstddef>
++#include <cstdint>
++#include <vector>
++
++namespace kp {
++
++class SoundFm {
++public:
++  // shift: the carrier's distance from the chip's centre, Hz
++  SoundFm(double fs, double shift);
++  // n of the card's words (8 bytes, antenna A in the lowest 24 bits; or 4 of them: one_antenna()); mean_i, mean_q: the
++  // mean of the samples, counts
++  void run(const uint8_t *words, size_t n, float mean_i, float mean_q, std::vector<float> &out, int bytes = 8);
++  // the half of each word with antenna A: 4 bytes of 8
++  static void one_antenna(const uint8_t *words, size_t n, uint8_t *out);
++
++private:
++  template <int kBytes> void go(const uint8_t *words, size_t n, float mean_i, float mean_q, std::vector<float> &out);
++  float _k, _cw, _sw;             // rad/sample -> MHz; the turn from one sample to the next that the shift makes
++  bool _turn;
++  float _dc_i = 0, _dc_q = 0;     // the adapter's DC line
++  int32_t _prev = 0;              // the sample before: I and Q, 16 bits each
++};
++
++}  // namespace kp
 diff --git a/native/dsp/sources.cmake b/native/dsp/sources.cmake
-index fa3c05f..462ef46 100644
+index fa3c05f..98f2f3d 100644
 --- a/native/dsp/sources.cmake
 +++ b/native/dsp/sources.cmake
 @@ -1,6 +1,6 @@
@@ -584,7 +762,7 @@ index fa3c05f..462ef46 100644
  set(KEPYUR_DSP_SOURCES)
  foreach(f video demod acquire burst_lock carrier_span channel_filter deinterlace field_rhythm filter_colour fold line_draw
 -          line_hold line_separator picture_filters sync_levels vert_sync spectrum combine dc_restore log)
-+          line_hold line_separator picture_filters sync_levels vert_sync spectrum combine dc_restore log sound)
++          line_hold line_separator picture_filters sync_levels vert_sync spectrum combine dc_restore log sound sound_fm)
    list(APPEND KEPYUR_DSP_SOURCES ${CMAKE_CURRENT_LIST_DIR}/${f}.cpp)
  endforeach()
 diff --git a/native/dsp/unwrap.h b/native/dsp/unwrap.h
@@ -1043,10 +1221,30 @@ index 2921267..3b7702d 100644
      _on = on;
      for (auto &d : _path) d.reset(s.fs);
 diff --git a/native/radio/radio.cpp b/native/radio/radio.cpp
-index 0e86090..5fc44f6 100644
+index 0e86090..1b53de6 100644
 --- a/native/radio/radio.cpp
 +++ b/native/radio/radio.cpp
-@@ -14,8 +14,14 @@
+@@ -2,20 +2,37 @@
+ #include "radio.h"
+ 
+ #include <algorithm>
++#include <atomic>
+ #include <chrono>
+ #include <cmath>
++#include <csignal>
+ #include <cstring>
+ #include <ctime>
++#include <mutex>
+ #include <sstream>
+ #include <stdexcept>
++#include <string>
++#include <thread>
++#if defined(__x86_64__) || defined(_M_X64)
++#include <xmmintrin.h>
++#endif
+ 
+ #include "log.h"
+ #include "receiver.h"
  #include "stream88xx.h"
  #include "stream_cu.h"
  
@@ -1055,16 +1253,27 @@ index 0e86090..5fc44f6 100644
 +#define NOMINMAX
 +#include <windows.h>
 +#else
++#include <dlfcn.h>
++#include <sched.h>
  #include <sys/resource.h>
++#include <sys/syscall.h>
  #include <unistd.h>
 +#endif
  
  namespace kp {
  
-@@ -24,6 +30,21 @@ int64_t now_ms() {
+@@ -24,18 +41,123 @@ int64_t now_ms() {
        .count();
  }
  
++// uavmap: numbers too small for a float's usual form (1e-38) count as 0. Where nothing comes from the card for a moment
++// the filters' sums run down to such ones, and each step with them takes a processor some 100 times as long.
++static void no_tiny_numbers() {
++#if defined(__x86_64__) || defined(_M_X64)
++  _mm_setcsr(_mm_getcsr() | 0x8040);
++#endif
++}
++
 +#ifdef _WIN32
 +double thread_cpu_s() {
 +  FILETIME c, e, k, u;
@@ -1075,23 +1284,117 @@ index 0e86090..5fc44f6 100644
 +
 +// Windows: no per-thread nice; a negative nice (the stream and decode threads) is a higher thread priority
 +void boost_thread(const char *what, int nice) {
++  no_tiny_numbers();
 +  const int prio = nice <= -15 ? THREAD_PRIORITY_TIME_CRITICAL : nice < 0 ? THREAD_PRIORITY_HIGHEST : THREAD_PRIORITY_NORMAL;
 +  const bool ok = SetThreadPriority(GetCurrentThread(), prio);
 +  KP_LOGI("radio: %s thread %lu nice %d -> priority %d: %s", what, GetCurrentThreadId(), nice, prio, ok ? "ok" : "refused");
 +}
++void keep_boost(const char *, int) {}  // (Windows does not take it away)
 +#else
  double thread_cpu_s() {
    timespec ts{};
    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts);
-@@ -35,6 +56,7 @@ void boost_thread(const char *what, int nice) {
+   return ts.tv_sec + ts.tv_nsec * 1e-9;
+ }
+ 
++// uavmap: Linux refuses a higher priority to an ordinary user, but its desktops have a service that gives it (rtkit, what
++// PulseAudio and PipeWire ask too), over D-Bus, without a password. realtime: before every ordinary program; only for a
++// thread that waits most of its time. One that runs for kRunsUs without waiting is made an ordinary one again (SIGXCPU):
++// the service asks for such a limit, and at the hard one Linux ends the program. libdbus is looked for when it is needed.
++namespace {
++constexpr rlim_t kRunsUs = 100000, kRunsMostUs = 200000;
++std::atomic<int> g_realtime[4];  // the threads that got it
++
++bool here(int tid) { return syscall(SYS_tgkill, getpid(), tid, 0) == 0; }  // (one that ended is not)
++
++void ran_too_long(int) {
++  const sched_param p{};
++  for (auto &t : g_realtime)
++    if (const int tid = t.exchange(0); tid && here(tid)) sched_setscheduler(tid, SCHED_OTHER | SCHED_RESET_ON_FORK, &p);  // (the flag came with it, and may not go)
++}
++
++bool ask_rtkit(int tid, bool realtime, int nice) {
++  static void *lib = dlopen("libdbus-1.so.3", RTLD_NOW);
++  if (!lib) return false;
++  const auto get = reinterpret_cast<void *(*)(int, void *)>(dlsym(lib, "dbus_bus_get_private"));
++  const auto keep = reinterpret_cast<void (*)(void *, unsigned)>(dlsym(lib, "dbus_connection_set_exit_on_disconnect"));
++  const auto call = reinterpret_cast<void *(*)(const char *, const char *, const char *, const char *)>(dlsym(lib, "dbus_message_new_method_call"));
++  const auto args = reinterpret_cast<unsigned (*)(void *, int, ...)>(dlsym(lib, "dbus_message_append_args"));
++  const auto send = reinterpret_cast<void *(*)(void *, void *, int, void *)>(dlsym(lib, "dbus_connection_send_with_reply_and_block"));
++  const auto drop = reinterpret_cast<void (*)(void *)>(dlsym(lib, "dbus_message_unref"));
++  const auto close = reinterpret_cast<void (*)(void *)>(dlsym(lib, "dbus_connection_close"));
++  const auto unref = reinterpret_cast<void (*)(void *)>(dlsym(lib, "dbus_connection_unref"));
++  if (!get || !keep || !call || !args || !send || !drop || !close || !unref) return false;
++  void *bus = get(1 /* the system's */, nullptr);
++  if (!bus) return false;
++  keep(bus, 0);
++  bool ok = false;
++  if (void *m = call("org.freedesktop.RealtimeKit1", "/org/freedesktop/RealtimeKit1", "org.freedesktop.RealtimeKit1",
++                     realtime ? "MakeThreadRealtime" : "MakeThreadHighPriority")) {
++    const uint64_t thread = static_cast<uint64_t>(tid);
++    const int32_t level = realtime ? 5 : nice;  // (a uint32 for the first)
++    if (args(m, 't', &thread, realtime ? 'u' : 'i', &level, 0))
++      if (void *r = send(bus, m, 2000, nullptr)) ok = true, drop(r);
++    drop(m);
++  }
++  close(bus), unref(bus);
++  return ok;
++}
++}  // namespace
++
+ void boost_thread(const char *what, int nice) {
++  no_tiny_numbers();
+   const int tid = static_cast<int>(gettid());
    const int rc = setpriority(PRIO_PROCESS, tid, nice);
    KP_LOGI("radio: %s thread %d nice %d: %s", what, tid, nice, rc == 0 ? "ok" : "refused");
++  if (rc == 0) return;
++  // (a thread of its own asks: the service may take a moment to start, and the card's data does not wait)
++  std::thread([what = std::string(what), tid, nice] {
++    bool realtime = nice <= -15;
++    if (realtime) {
++      static std::once_flag once;
++      std::call_once(once, [] {
++        std::signal(SIGXCPU, ran_too_long);
++        rlimit l{};
++        getrlimit(RLIMIT_RTTIME, &l);
++        l.rlim_max = std::min(l.rlim_max, kRunsMostUs), l.rlim_cur = std::min(l.rlim_max, kRunsUs);
++        setrlimit(RLIMIT_RTTIME, &l);
++      });
++      std::atomic<int> *place = nullptr;
++      for (auto &t : g_realtime)
++        if (int old = t; !(old && here(old)) && t.compare_exchange_strong(old, tid)) { place = &t; break; }
++      realtime = place && ask_rtkit(tid, true, 0);
++      if (place && !realtime) *place = 0;
++    }
++    const bool ok = realtime || ask_rtkit(tid, false, std::max(nice, -11));
++    KP_LOGI("radio: %s thread %d: %s", what.c_str(), tid, realtime ? "realtime, by rtkit" : ok ? "a higher priority, by rtkit" : "no higher priority");
++  }).detach();
  }
-+#endif
  
++// A thread that was realtime and had so much to catch up on that it no longer is (ran_too_long(), or rtkit's own watch).
++void keep_boost(const char *what, int nice) {
++  thread_local bool had = false;
++  thread_local std::chrono::steady_clock::time_point looked = std::chrono::steady_clock::now();
++  if (const auto t = std::chrono::steady_clock::now(); t - looked < std::chrono::seconds(10)) return;
++  else looked = t;
++  const bool has = (sched_getscheduler(0) & ~SCHED_RESET_ON_FORK) != SCHED_OTHER;
++  if (had && !has) boost_thread(what, nice);
++  had = has;
++}
++#endif
++
  namespace {
  constexpr double kStep = 20e6;  // analog scan: a hump up to ~13 MHz wide is fully inside some step's span
-@@ -208,6 +230,7 @@ void Radio::on_bank(const uint8_t *b, size_t n, uint64_t seq, uint32_t gen, doub
+ // The USB stream thread goes above the others: the chip gives up on a bank the host has not taken once the
+@@ -197,6 +319,7 @@ void Radio::on_bank(const uint8_t *b, size_t n, uint64_t seq, uint32_t gen, doub
+     boosted = true;
+     boost_thread("usb stream", kUsbNice);
+   }
++  keep_boost("usb stream", kUsbNice);
+   // how long this thread went without a bank (they come every 0.2 ms): the chip's deadline is missed when it is
+   // away for longer than the posted transfers last. Counted from 2, 5 and 8 ms; a restart's own gap is not.
+   thread_local Clock::time_point last;
+@@ -208,6 +331,7 @@ void Radio::on_bank(const uint8_t *b, size_t n, uint64_t seq, uint32_t gen, doub
    }
    last = t_now, last_gen = gen;
    std::vector<uint8_t> v;
@@ -1099,10 +1402,23 @@ index 0e86090..5fc44f6 100644
    {
      std::lock_guard<std::mutex> l(_qm);
      if (!_pool.empty()) {
-@@ -224,9 +247,10 @@ void Radio::on_bank(const uint8_t *b, size_t n, uint64_t seq, uint32_t gen, doub
+@@ -215,7 +339,9 @@ void Radio::on_bank(const uint8_t *b, size_t n, uint64_t seq, uint32_t gen, doub
+       _pool.pop_back();
+     }
+   }
+-  v.assign(b, b + n);
++  const bool only_a = _only_a;
++  if (only_a) v.resize(n / 2), SoundFm::one_antenna(b, n / 8, v.data());
++  else v.assign(b, b + n);
+   {
+     std::lock_guard<std::mutex> l(_qm);
+     if (_q.size() >= _qcap) {
+@@ -223,10 +349,11 @@ void Radio::on_bank(const uint8_t *b, size_t n, uint64_t seq, uint32_t gen, doub
+       _q.pop_front();
        _dropped++;
      }
-     _q.push_back(Bank{std::move(v), seq, gen, fs, centre, shift, gain_db, t_now});
+-    _q.push_back(Bank{std::move(v), seq, gen, fs, centre, shift, gain_db, t_now});
++    _q.push_back(Bank{std::move(v), seq, gen, fs, centre, shift, gain_db, t_now, only_a ? 4 : 8});
 +    wake = _q.size() >= banks_a_time();
    }
    _banks++;
@@ -1112,18 +1428,19 @@ index 0e86090..5fc44f6 100644
  
  void Radio::tune(double hz, int rate_sel) {
 diff --git a/native/radio/radio.h b/native/radio/radio.h
-index 4a2dc7f..b19f229 100644
+index 4a2dc7f..b7f8c22 100644
 --- a/native/radio/radio.h
 +++ b/native/radio/radio.h
-@@ -25,6 +25,7 @@
+@@ -25,6 +25,8 @@
  #include "analog_gain.h"
  #include "picture_grade.h"
  #include "rules.h"
 +#include "sound.h"
++#include "sound_fm.h"
  #include "spectrum.h"
  #include "video.h"
  
-@@ -92,6 +93,12 @@ public:
+@@ -92,6 +94,12 @@ public:
    // ride out, for more CPU. Best: one at a time, the cleaner one (dsp/combine.h), for about what one antenna costs; the status then says which is receiving ("ant_active": 0 = A, 1 = B).
    // An adapter with one path runs One and says so in the log.
    void set_diversity(Diversity d);
@@ -1136,17 +1453,47 @@ index 4a2dc7f..b19f229 100644
    // Debug: save the next `seconds` of watched IQ as PREFIX.cs16 + PREFIX.json (kp_replay reads
    // them). With two antennas B goes beside it as PREFIX-b.cs16 (kp_replay's --b).
    void record(double seconds, const std::string &prefix);
-@@ -258,6 +265,9 @@ private:
+@@ -130,6 +138,7 @@ private:
+     double fs, centre_hz, shift_hz;
+     double gain_db;       // the gain the chip took it at (wifi-sdr's stamp, BankMeta::gain_db; < 0: not known)
+     Clock::time_point t;  // when it arrived
++    int bytes = 8;        // a sample; 4 = antenna A alone (_only_a)
+   };
+   struct ScanStep {
+     double hz;  // what to tune to: the centre of a 40 MHz span
+@@ -253,11 +262,30 @@ private:
+   void on_frame(const Frame &f);
+   bool watch_fault(double hz);
+   void measure_snr(const std::vector<cf> &iq, double fs);
+-  void watch_gain_analog(const Bank &b);  // DSP thread: Auto gain, from the bank just unpacked
++  void watch_gain_analog(const Bank &b, const LevelReading::Looked *given = nullptr);  // DSP thread: Auto gain, from the bank just unpacked
+   void scan_analog(Bank &b);
    void scan_analog_done();
    void unpack(const Bank &b, std::vector<cf> &out, std::vector<cf> *out_b = nullptr);
  
 +  SoundSink _sound_sink;
 +  bool _sound_only = false;
++  struct Listen {  // the sound alone (listen()): the DSP thread's
++    Listen(double fs, double shift) : fm(fs, shift) {}
++    SoundFm fm;
++    Sound sound;
++    std::vector<float> d, heard;
++    int64_t said_ms = 0;
++  };
++  std::unique_ptr<Listen> _listen;
++  std::atomic<bool> _only_a{false};  // listen() takes the banks: the other half of each word need not be copied
++  void listen(const Bank &b);
++  bool record_wanted() {
++    if (_rec) return true;
++    std::lock_guard<std::mutex> l(_m);
++    return _rec_req_s > 0;
++  }
++  static std::string sound_status(const Sound *sound);
 +  std::string _sound_status;  // under _m: the status's "sound", once a second
    int _watch_rate = 2;
    bool _fallback = false;  // 40 MS/s kept faulting during a watch: watch at 20 MS/s until open() / set_watch_rate()
    bool _comb = false;
-@@ -267,6 +277,7 @@ private:
+@@ -267,6 +295,7 @@ private:
    struct DBlock {
      std::shared_ptr<FrontEnd> fe;
      std::vector<float> d;
@@ -1154,6 +1501,14 @@ index 4a2dc7f..b19f229 100644
      float usb_q_ms, demod_ms;      // its bank's wait for the DSP thread, its time there
      Clock::time_point t_done;      // when the DSP thread queued it
    };
+@@ -314,5 +343,7 @@ double thread_cpu_s();  // cpu time this thread has had: against the wall clock
+ // Raise this thread's priority (the USB stream thread must never miss a chip deadline; the DSP thread must keep
+ // up). Best effort: logs what the OS allowed.
+ void boost_thread(const char *what, int nice = -10);
++// uavmap: called now and then by a thread that asked for a nice of -15 or less: asks again where Linux took it away
++void keep_boost(const char *what, int nice);
+ 
+ }  // namespace kp
 diff --git a/native/radio/rules.cpp b/native/radio/rules.cpp
 index f96c5e1..2a5bcb9 100644
 --- a/native/radio/rules.cpp
@@ -1203,7 +1558,7 @@ index ab6156c..92fd48a 100644
  double analog_centre(double hz, double fs);
  
 diff --git a/native/radio/watch_analog.cpp b/native/radio/watch_analog.cpp
-index c70f7fa..b082312 100644
+index c70f7fa..d4989da 100644
 --- a/native/radio/watch_analog.cpp
 +++ b/native/radio/watch_analog.cpp
 @@ -3,6 +3,7 @@
@@ -1227,8 +1582,9 @@ index c70f7fa..b082312 100644
  // the pick alone (its stamp: a bank taken while a change was under way is not read). At 40 MS/s with the carrier
  // 4.5 MHz or more off the stream's centre the pick is held at the top rung, where the limiter's harm to the colour is
 -// small. A change goes to the receiver as the gain alone, which the stream applies while it runs.
+-void Radio::watch_gain_analog(const Bank &b) {
 +// small (uavmap: not with the sound). A change goes to the receiver as the gain alone, which the stream applies while it runs.
- void Radio::watch_gain_analog(const Bank &b) {
++void Radio::watch_gain_analog(const Bank &b, const LevelReading::Looked *given) {
    {
      std::lock_guard<std::mutex> l(_m);
      if (_gain_db < kGainAuto || _gain_max <= 0) return;  // by hand, the chip's own, or no gain range (the simulator)
@@ -1241,7 +1597,17 @@ index c70f7fa..b082312 100644
    bool changed = false;
    float size = 0;
    if (held != _again_held) _again_held = held, _again.forget(), _level.restart();
-@@ -175,7 +179,16 @@ void Radio::watch_analog(Bank &b) {
+@@ -119,7 +123,8 @@ void Radio::watch_gain_analog(const Bank &b) {
+     changed = _again.to_top();
+   } else if (b.gain_db >= 0 && std::fabs(b.gain_db - _again.db()) < 1) {  // (the stamp is on 0.95 dB steps)
+     LevelReading::Looked la, lb;
+-    LevelReading::look(_iq.data(), _iq.size(), la);
++    if (given) la = *given;
++    else LevelReading::look(_iq.data(), _iq.size(), la);
+     if (_combiner) LevelReading::look(_iq_b.data(), _iq_b.size(), lb);
+     _level.add(la, _combiner ? &lb : nullptr, t);
+     // the glance: a collapse of the stream answered without waiting for the reading to end
+@@ -175,11 +180,21 @@ void Radio::watch_analog(Bank &b) {
    if (std::fabs(b.centre_hz + b.shift_hz - req) > 1e3 || b.fs != wsdr::Receiver::rate_of(req_rate)) return;
    if (req_centre > 0 && b.centre_hz != req_centre) return;
    if (!_fe || b.fs != _fe_fs || b.shift_hz != _fe_shift) {
@@ -1259,7 +1625,21 @@ index c70f7fa..b082312 100644
                                       PictureOpts{.comb = _watch_comb.load(), .strips = _strips.load()});
      _fe_fs = b.fs;
      _fe_shift = b.shift_hz;
-@@ -217,22 +230,20 @@ void Radio::watch_analog(Bank &b) {
+     _repair.new_stream();
++    _listen = nullptr;
+     bool two, asked, best;
+     {
+       std::lock_guard<std::mutex> l(_m);
+@@ -200,6 +215,8 @@ void Radio::watch_analog(Bank &b) {
+     if (watch_fault(req)) return;
+   }
+   _gen_seen = b.gen;
++  _only_a = _sound_only && _sound_sink && !_combiner && Sound::possible(b.fs) && !record_wanted();
++  if (_only_a || b.bytes == 4) return listen(b);
+   unpack(b, _iq, _combiner ? &_iq_b : nullptr);
+   watch_gain_analog(b);
+   // Debug recording: the watched IQ as int16 (LA value << 4, as wsdr_probe writes .cs16), whole banks, each
+@@ -217,22 +234,20 @@ void Radio::watch_analog(Bank &b) {
      if (_rec_b) write(_iq_b, _rec_b);
      record_wrote(ns);
    }
@@ -1290,7 +1670,7 @@ index c70f7fa..b082312 100644
    std::vector<float> d;
    {
      std::lock_guard<std::mutex> l(_dqm);
-@@ -241,7 +252,10 @@ void Radio::watch_analog(Bank &b) {
+@@ -241,7 +256,10 @@ void Radio::watch_analog(Bank &b) {
        _dpool.pop_back();
      }
    }
@@ -1302,7 +1682,7 @@ index c70f7fa..b082312 100644
    {
      std::lock_guard<std::mutex> l(_dqm);
      if (_dq.size() >= 128) {  // ~26 ms behind: drop the oldest (the decoder re-phases)
-@@ -250,10 +264,11 @@ void Radio::watch_analog(Bank &b) {
+@@ -250,10 +268,56 @@ void Radio::watch_analog(Bank &b) {
        _ddropped++;
      }
      const auto t_done = Clock::now();
@@ -1310,13 +1690,58 @@ index c70f7fa..b082312 100644
 +    _dq.push_back(DBlock{_fe, std::move(d), std::move(wide), std::chrono::duration<float, std::milli>(t_in - b.t).count(),
                           std::chrono::duration<float, std::milli>(t_done - t_in).count(), t_done});
 +    wake = _dq.size() >= banks_a_time();
++  }
++  if (wake) _dqcv.notify_one();
++}
++
++// uavmap: the sound alone, all of it here: no picture to work out beside it, so no second thread to wake, and nothing
++// written that is not needed (dsp/sound_fm.h). About half the work of the way round by watch_analog() and decode_analog_loop().
++void Radio::listen(const Bank &b) {
++  thread_local bool boosted = false;
++  if (!boosted) boosted = true, boost_thread("sound", -15);
++  keep_boost("sound", -15);
++  if (!_listen) _listen = std::make_unique<Listen>(b.fs, b.shift_hz);
++  Listen &s = *_listen;
++  const size_t n = b.data.size() / static_cast<size_t>(b.bytes);
++  LevelReading::Looked look;
++  for (size_t i = 0; i < n; i += 16) {
++    uint32_t x;
++    __builtin_memcpy(&x, b.data.data() + static_cast<size_t>(b.bytes) * i, 4);
++    const float r = static_cast<float>(static_cast<int32_t>(x << 20) >> 20), q = static_cast<float>(static_cast<int32_t>(x << 8) >> 20);
++    look.s1r += r, look.s1i += q, look.s2 += r * r + q * q, look.n++;
++  }
++  if (!look.n) return;
++  watch_gain_analog(b, &look);
++  s.fm.run(b.data.data(), n, look.s1r / static_cast<float>(look.n), look.s1i / static_cast<float>(look.n), s.d, b.bytes);
++  s.heard.clear();
++  s.sound.feed(s.d.data(), s.d.size(), s.heard);
++  if (!s.heard.empty()) _sound_sink(s.heard.data(), s.heard.size());
++  if (const int64_t t = now_ms(); t - s.said_ms >= 1000) {
++    s.said_ms = t;
++    const std::string said = sound_status(&s.sound);
++    std::lock_guard<std::mutex> l(_m);
++    _sound_status = said;
++    _dload = _dcpu = 0;
    }
 -  _dqcv.notify_one();
-+  if (wake) _dqcv.notify_one();
++}
++
++// {"mhz":[6.5],"db":[21]}: the carriers that are heard
++std::string Radio::sound_status(const Sound *sound) {
++  if (!sound) return "null";
++  std::string mhz, db;
++  for (int i = 0; i < Sound::kPlaces; i++)
++    if (sound->heard(i)) {
++      char m[16], c[16];
++      std::snprintf(m, sizeof m, "%s%.1f", mhz.empty() ? "" : ",", Sound::kMhz[i]);
++      std::snprintf(c, sizeof c, "%s%.0f", db.empty() ? "" : ",", sound->cnr(i));
++      mhz += m, db += c;
++    }
++  return "{\"mhz\":[" + mhz + "],\"db\":[" + db + "]}";
  }
  
  void Radio::decode_analog_loop() {
-@@ -262,6 +277,8 @@ void Radio::decode_analog_loop() {
+@@ -262,6 +326,8 @@ void Radio::decode_analog_loop() {
    double busy = 0, cpu_t0 = thread_cpu_s();
    int64_t t0 = now_ms(), graded_ms = 0;
    PictureGrade grade(kPoorSyncSnr, kOkSyncSnr);
@@ -1325,7 +1750,7 @@ index c70f7fa..b082312 100644
    while (!_stop) {
      DBlock blk;
      {
-@@ -279,12 +296,21 @@ void Radio::decode_analog_loop() {
+@@ -279,12 +345,21 @@ void Radio::decode_analog_loop() {
        for (auto &s : _lat_sum) s = 0;
        _lat_n = 0;
        grade.reset(), _picture_poor = false;
@@ -1349,24 +1774,17 @@ index c70f7fa..b082312 100644
      busy += std::chrono::duration<double>(Clock::now() - ta).count();
      if (const int64_t now = now_ms(); now - graded_ms >= 100) {  // the sync's noise, 10 times a second (0: not known)
        graded_ms = now;
-@@ -297,7 +323,16 @@ void Radio::decode_analog_loop() {
+@@ -297,7 +372,9 @@ void Radio::decode_analog_loop() {
      const int64_t t = now_ms();
      if (t - _fps_t0_ms >= 1000) {
        const auto s = cur->stats();
-+      std::string mhz, db;
-+      for (int i = 0; sound && i < Sound::kPlaces; i++)
-+        if (sound->heard(i)) {
-+          char m[16], c[16];
-+          std::snprintf(m, sizeof m, "%s%.1f", mhz.empty() ? "" : ",", Sound::kMhz[i]);
-+          std::snprintf(c, sizeof c, "%s%.0f", db.empty() ? "" : ",", sound->cnr(i));
-+          mhz += m, db += c;
-+        }
++      const std::string said = sound_status(sound.get());
        std::lock_guard<std::mutex> l(_m);
-+      _sound_status = sound ? "{\"mhz\":[" + mhz + "],\"db\":[" + db + "]}" : "null";
++      _sound_status = said;
        _vstats = s;
        for (int i = 0; i < 5; i++) _lat[i] = _lat_n ? static_cast<float>(_lat_sum[i] / _lat_n) : 0, _lat_sum[i] = 0;
        _lat_n = 0;
-@@ -424,6 +459,12 @@ void Radio::log_status_analog() {
+@@ -424,6 +501,12 @@ void Radio::log_status_analog() {
  // fold of the lines (holding; lock_recent is then the few lines that still find theirs).
  static bool locked(const DecoderStats &s) { return !s.acquiring && (s.lock_recent > 0.5f || s.holding); }
  
@@ -1379,7 +1797,7 @@ index c70f7fa..b082312 100644
  Radio::WatchNow Radio::now_analog() {
    WatchNow w;
    w.locked = locked(_vstats);
-@@ -439,13 +480,18 @@ void Radio::status_analog(std::ostream &o) {
+@@ -439,13 +522,18 @@ void Radio::status_analog(std::ostream &o) {
    const bool watching = _mode == Mode::Watch;
    o << ",\"decode_load\":" << _dload;
    if (watching && _ants == 2) o << ",\"ant_snr_db\":[" << _ant_snr[0] << "," << _ant_snr[1] << "]";
@@ -1400,10 +1818,26 @@ index c70f7fa..b082312 100644
      << ",\"holding\":" << (_vstats.holding ? "true" : "false") << ",\"filter_mhz\":" << _vstats.filter_mhz
      << ",\"lock\":" << _vstats.lock_recent << ",\"std\":\"" << _vstats.std_name << "\",\"fps\":" << _fps
 diff --git a/native/tests/radio_unit.cpp b/native/tests/radio_unit.cpp
-index 5a2d7eb..6c45291 100644
+index 5a2d7eb..1389cfb 100644
 --- a/native/tests/radio_unit.cpp
 +++ b/native/tests/radio_unit.cpp
-@@ -213,6 +213,13 @@ static void test_analog_gain() {
+@@ -2,6 +2,7 @@
+ // exit code.
+ #undef NDEBUG
+ #include <cassert>
++#include <cstdlib>
+ #include <algorithm>
+ #include <cmath>
+ #include <complex>
+@@ -10,6 +11,7 @@
+ #include "analog_gain.h"
+ #include "picture_grade.h"
+ #include "rules.h"
++#include "sound.h"
+ 
+ using namespace kp;
+ 
+@@ -213,6 +215,13 @@ static void test_analog_gain() {
  static void test_analog_centre() {
    assert(analog_centre(5769e6, 40e6) == 5775e6);  // R4: 6 MHz under its centre
    assert(analog_centre(5769e6, 20e6) == 5770e6);
@@ -1417,8 +1851,40 @@ index 5a2d7eb..6c45291 100644
    for (double hz = 5362e6; hz <= 5945e6; hz += 0.5e6) {
      const double c = analog_centre(hz, 40e6), d = std::fabs(hz - c);
      assert(std::fmod(c, 5e6) == 0 && d >= 4.5e6 && d <= 7.5e6);
+@@ -220,8 +229,31 @@ static void test_analog_centre() {
+   }
+ }
+ 
++// The transmitter's sound comes back after a gap in the card's stream (nothing but zeros came for a moment).
++static void test_sound_after_a_gap() {
++  Sound s;
++  std::vector<float> d(8000), out;
++  double carrier = 0, tone = 0, loud = 0, before = 0;
++  for (int bank = 0; bank < 1500; bank++) {  // 0.4 ms each: 0.2 s of sound, 60 ms of nothing, sound
++    const bool gap = bank >= 500 && bank < 650;
++    for (float &x : d) {
++      carrier = std::remainder(carrier + 2 * M_PI * (6.5e6 + 50e3 * std::sin(tone)) / Sound::kFs, 2 * M_PI);
++      tone = std::remainder(tone + 2 * M_PI * 1000 / Sound::kFs, 2 * M_PI);
++      // (what the discriminator makes of a gap's edge, or of no signal: any reading from -10 to 10)
++      const bool junk = (bank >= 495 && bank < 500) || (bank >= 650 && bank < 655);
++      x = junk ? static_cast<float>(std::rand() % 2001 - 1000) / 100.f : gap ? 0.f : 0.4f * static_cast<float>(std::cos(carrier));
++    }
++    out.clear();
++    s.feed(d.data(), d.size(), out);
++    for (float x : out)
++      if (double &l = bank < 490 ? before : loud; (bank >= 200 && bank < 490) || bank >= 700) l = std::max(l, std::fabs(static_cast<double>(x)));
++  }
++  assert(s.heard(0) && before > 0.5 && loud > 0.9 * before && loud < 1.1 * before);
++}
++
+ int main() {
+   test_analog_centre();
++  test_sound_after_a_gap();
+   test_analog_gain();
+   test_scan_nothing_ever();
+   test_scan_nothing_keeps_watched_channel();
 diff --git a/native/tools/kp_live.cpp b/native/tools/kp_live.cpp
-index 65ba99d..75d1fef 100644
+index 65ba99d..d5f88ce 100644
 --- a/native/tools/kp_live.cpp
 +++ b/native/tools/kp_live.cpp
 @@ -15,7 +15,14 @@
@@ -1597,13 +2063,16 @@ index 65ba99d..75d1fef 100644
    try {
      radio.open(-1);
    } catch (const std::exception &e) {
-@@ -88,8 +192,16 @@ int main(int argc, char **argv) {
+@@ -88,8 +192,19 @@ int main(int argc, char **argv) {
    radio.set_diversity(diversity);
    radio.set_gain(gain);
    radio.set_watch_rate(watch_rate);
 -  radio.set_strips(strips);
 -  radio.set_blind_spot_repair(undc);
 +  const bool sound_only = std::getenv("KP_SOUND") && std::getenv("KP_SOUND_ONLY");
++#ifdef __linux__
++  if (sound_only) setenv("KP_USB_NAP", "1500", 0), setenv("KP_USB_DIRECT", "1", 0);  // (bulkin88xx.h)
++#endif
 +  if (const char *r = std::getenv("KP_RATE"))  // 2 = 20 MS/s, 3 = 10, 4 = 5 (which do not reach the sound)
 +    radio.set_watch_rate(sound_only ? std::min(std::atoi(r), 2) : std::atoi(r));
 +  if (std::getenv("KP_COMB")) radio.set_comb(true);
@@ -1616,7 +2085,7 @@ index 65ba99d..75d1fef 100644
    if (rec_secs > 0) radio.record(rec_secs, rec_prefix);
    if (mode == "scan") radio.scan();
    else if (mode == "watch") radio.watch(mhz * 1e6);
-@@ -106,8 +218,10 @@ int main(int argc, char **argv) {
+@@ -106,8 +221,10 @@ int main(int argc, char **argv) {
        retune_s = -1;
      }
      if (tick % 10) continue;
@@ -1629,7 +2098,7 @@ index 65ba99d..75d1fef 100644
      if (mode == "test" && st.find("\"done\":true") != std::string::npos) break;
      // a recording: stop once its .json is there (written last)
      if (rec_secs > 0)
-@@ -118,6 +232,8 @@ int main(int argc, char **argv) {
+@@ -118,6 +235,8 @@ int main(int argc, char **argv) {
      if (mode == "test" && std::chrono::steady_clock::now() - t0 > std::chrono::duration<double>(secs + 30)) break;
    }
    radio.close();
@@ -1729,10 +2198,10 @@ index c70cdbf..84c609f 100644
    return 0;
 diff --git a/native/tools/speaker.h b/native/tools/speaker.h
 new file mode 100644
-index 0000000..126aa21
+index 0000000..42e0e8e
 --- /dev/null
 +++ b/native/tools/speaker.h
-@@ -0,0 +1,495 @@
+@@ -0,0 +1,487 @@
 +// uavmap: kp_live's sound (dsp/sound.h) on this computer's speakers (KP_SOUND=1): Windows by waveOut, Linux by
 +// PulseAudio (PipeWire has it too) or ALSA, looked for when it starts: kp_live needs neither to be built or to run.
 +// Or into a file, for the tests (KP_SOUND=FILE: s16, one channel, Sound::kOut a second).
@@ -1768,12 +2237,13 @@ index 0000000..126aa21
 +#include <mmdeviceapi.h>
 +#else
 +#include <dlfcn.h>
-+#include <pthread.h>
 +#endif
 +
 +#include "sound.h"
 +
 +namespace kp {
++
++void boost_thread(const char *what, int nice);  // radio.h
 +
 +// What waits in the device, and what goes to it at a time: ms.
 +struct Depth {
@@ -2143,16 +2613,7 @@ index 0000000..126aa21
 +    return true;
 +  }
 +  void run() {
-+    // (little work, but at its time)
-+    if (_low) {
-+#ifdef _WIN32
-+      SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
-+#else
-+      sched_param p{};
-+      p.sched_priority = 5;
-+      pthread_setschedparam(pthread_self(), SCHED_RR, &p);  // (refused where the user may not)
-+#endif
-+    }
++    if (_low) boost_thread("speaker", -19);  // (little work, but at its time)
 +    std::unique_ptr<SoundDevice> dev;
 +    int16_t out[SoundDevice::kBlock];
 +    Clock::time_point t = Clock::now(), looked = t;
@@ -2228,7 +2689,114 @@ index 0000000..126aa21
 +};
 +
 +}  // namespace kp
-Submodule third_party/wifi-sdr contains modified content
+diff --git a/third_party/wifi-sdr/src/bulkin88xx.h b/third_party/wifi-sdr/src/bulkin88xx.h
+index da4729f..256bb30 100644
+--- a/third_party/wifi-sdr/src/bulkin88xx.h
++++ b/third_party/wifi-sdr/src/bulkin88xx.h
+@@ -7,9 +7,11 @@
+ 
+ #include <algorithm>
+ #include <chrono>
++#include <cstdlib>
+ #include <deque>
+ #include <stdexcept>
+ #include <string>
++#include <thread>
+ #include <vector>
+ 
+ namespace wsdr {
+@@ -51,11 +53,12 @@ public:
+     _slots.resize(_want); // (after stop(): no transfer points into _slots any more)
+     for (size_t i = 0; i < _slots.size(); i++) {
+       Slot &s = _slots[i];
+-      s.buf.resize(_bytes);
++      uint8_t *to = mapped(i);
++      if (!to) s.buf.resize(_bytes), to = s.buf.data();
+       s.x = libusb_alloc_transfer(0);
+       if (!s.x)
+         throw std::runtime_error("libusb_alloc_transfer");
+-      libusb_fill_bulk_transfer(s.x, _h, 0x84, s.buf.data(), static_cast<int>(s.buf.size()), cb, &s, 0);
++      libusb_fill_bulk_transfer(s.x, _h, 0x84, to, static_cast<int>(_bytes), cb, &s, 0);
+       if (const int rc = post(i)) {
+         if (rc != LIBUSB_ERROR_NO_MEM || i < kMinDepth)
+           throw std::runtime_error(std::string("bulk-IN submit: ") + libusb_error_name(rc));
+@@ -87,9 +90,22 @@ public:
+   bool next(Done &d, unsigned timeout_ms) {
+     const size_t i = _fifo.front();
+     const auto dl = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
++    [[maybe_unused]] bool looked = false;
+     while (_slots[i].busy) {
+       // past the deadline, reap once more before giving up (the thread may have slept through it)
+       const bool late = std::chrono::steady_clock::now() >= dl;
++#ifdef __linux__
++      // uavmap: KP_USB_NAP = so many us it lets pass before it looks again when nothing is there yet, instead of waking
++      // for each transfer (12,000 a second at 20 MS/s). They wait in the ring meanwhile.
++      static const int nap = std::getenv("KP_USB_NAP") ? std::clamp(std::atoi(std::getenv("KP_USB_NAP")), 0, 5000) : 0;
++      if (nap && !late && !looked) {
++        looked = true;
++        timeval none{0, 0};
++        libusb_handle_events_timeout_completed(_ctx, &none, nullptr);
++        if (_slots[i].busy) std::this_thread::sleep_for(std::chrono::microseconds(nap));
++        else break;
++      }
++#endif
+       timeval tv{0, late ? 0 : 2000};
+       const int rc = libusb_handle_events_timeout_completed(_ctx, &tv, nullptr);
+       if (rc < 0 && rc != LIBUSB_ERROR_INTERRUPTED)
+@@ -97,7 +113,7 @@ public:
+       if (late && _slots[i].busy)
+         return false;
+     }
+-    d = {_slots[i].buf.data(), _slots[i].x->actual_length, _slots[i].x->status};
++    d = {_slots[i].x->buffer, _slots[i].x->actual_length, _slots[i].x->status};
+     return true;
+   }
+   void release() { // resubmit the head transfer at the tail
+@@ -125,20 +141,43 @@ public:
+       timeval tv{0, 2000};
+       libusb_handle_events_timeout_completed(_ctx, &tv, nullptr);
+     }
++    bool orphans = false;
+     for (auto &s : _slots) {
+       if (!s.x)
+         continue;
+       if (s.busy)
+-        orphan_transfer(s.x, std::move(s.buf));
++        orphan_transfer(s.x, std::move(s.buf)), orphans = true;
+       else
+         libusb_free_transfer(s.x);
+       s.x = nullptr;
+       s.busy = false;
+     }
+     _fifo.clear();
++    // (with a transfer the kernel still has, its memory stays until the program ends)
++    for (uint8_t *m : _mapped)
++      if (m && !orphans) libusb_dev_mem_free(_h, m, kAtOnce * _bytes);
++    _mapped.clear();
+   }
+ 
+ private:
++  // uavmap: KP_USB_DIRECT=1 = the adapter writes straight into this program's memory (usbfs mmap): the kernel's copy of
++  // all that comes, 160 MB/s at 20 MS/s, is saved. Null = not possible: a buffer of its own, as always. Only on x86, where
++  // such memory is as quick to read as any other. Many transfers in one piece: the kernel looks through the list of
++  // pieces at each submit.
++  static constexpr size_t kAtOnce = 16;
++  std::vector<uint8_t *> _mapped;
++  uint8_t *mapped(size_t i) {
++#if defined(__linux__) && defined(__x86_64__)
++    static const bool wanted = std::getenv("KP_USB_DIRECT") && std::atoi(std::getenv("KP_USB_DIRECT")) > 0;
++    if (!wanted) return nullptr;
++    if (i % kAtOnce == 0)  // after a refusal no more is asked for: a computer short of it
++      _mapped.push_back(_mapped.empty() || _mapped.back() ? libusb_dev_mem_alloc(_h, kAtOnce * _bytes) : nullptr);
++    return _mapped.back() ? _mapped.back() + i % kAtOnce * _bytes : nullptr;
++#else
++    (void)i;
++    return nullptr;
++#endif
++  }
+   struct Slot {
+     libusb_transfer *x = nullptr;
+     std::vector<uint8_t> buf;
 diff --git a/third_party/wifi-sdr/src/recording.cpp b/third_party/wifi-sdr/src/recording.cpp
 index f4fb53a..b45d5a5 100644
 --- a/third_party/wifi-sdr/src/recording.cpp
