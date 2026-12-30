@@ -1,6 +1,6 @@
 # uavmap version history
 
-Every version, newest first, and what it changed. Current version: **0.612** (30 Dec 2026).
+Every version, newest first, and what it changed. Current version: **0.613** (30 Dec 2026).
 
 Made on 16 Dec 2026 from the git tags, commits and release notes of this repository, and the author's development notes. Dates are Buenos Aires time. "PR" is the pull request on GitHub. For a new version: add a line to the table and a section above the last one.
 
@@ -8,7 +8,8 @@ Made on 16 Dec 2026 from the git tags, commits and release notes of this reposit
 
 | Version | Date | Main change |
 |---|---|---|
-| **0.612** | 30 Dec | **Video receiver, sound only: the shortest delay** |
+| **0.613** | 30 Dec | **The transmitter's sound comes back by itself** after the video card's data broke off for a moment. Sound only is lighter |
+| 0.612 | 30 Dec | **Video receiver, sound only: the shortest delay** |
 | 0.611 | 29 Dec | **Aircraft glide smoothly again**. **Video receiver: sound only**, without the picture (Quality) |
 | 0.610 | 27 Dec | **The grey lines of the graph agree with the route**: same dots and dashes, and they cross it where its signal changes |
 | 0.609 | 27 Dec | **Signal lost is a row of very fine dots**: nothing like the dashes of a weak signal |
@@ -73,6 +74,15 @@ Made on 16 Dec 2026 from the git tags, commits and release notes of this reposit
 ---
 
 ## December 14 to 30: speed, fixes, mission making
+
+### 0.613 (30 Dec 2026)
+
+- **The transmitter's sound no longer goes silent for good** (Sound only, and sound with a picture; Linux and Windows). When the data of the video card broke off for a moment, 35 ms of nothing was enough, the sound stayed silent until the receiver was started again, while the window still said "Sound: 6.5 MHz". Now it is back as soon as the data is.
+  - It also comes back as loud as it was: such a gap left it at a third of its loudness for many seconds.
+  - After such a gap the receiver took more than twice the processor time, for as long as it ran. Fixed.
+- **Sound only is lighter for the processor**: a third less work for the sound, no second thread, and on Linux fewer wake-ups and copies for the card's data.
+- **Linux: the video receiver goes before other programs**, as the sound system does, without a password (through rtkit, which desktops have). A busy computer loses the card's data later.
+- Video receiver… and the terminal say "Sound breaks off: data from the card gets lost (is this computer too busy?)" when that is so. Before, they went on saying "Sound: 6.5 MHz".
 
 ### 0.612 (30 Dec 2026)
 

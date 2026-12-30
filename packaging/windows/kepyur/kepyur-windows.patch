@@ -1221,17 +1221,16 @@ index 2921267..3b7702d 100644
      _on = on;
      for (auto &d : _path) d.reset(s.fs);
 diff --git a/native/radio/radio.cpp b/native/radio/radio.cpp
-index 0e86090..1b53de6 100644
+index 0e86090..ddcbded 100644
 --- a/native/radio/radio.cpp
 +++ b/native/radio/radio.cpp
-@@ -2,20 +2,37 @@
+@@ -2,20 +2,35 @@
  #include "radio.h"
  
  #include <algorithm>
 +#include <atomic>
  #include <chrono>
  #include <cmath>
-+#include <csignal>
  #include <cstring>
  #include <ctime>
 +#include <mutex>
@@ -1254,7 +1253,6 @@ index 0e86090..1b53de6 100644
 +#include <windows.h>
 +#else
 +#include <dlfcn.h>
-+#include <sched.h>
  #include <sys/resource.h>
 +#include <sys/syscall.h>
  #include <unistd.h>
@@ -1262,7 +1260,7 @@ index 0e86090..1b53de6 100644
  
  namespace kp {
  
-@@ -24,18 +41,123 @@ int64_t now_ms() {
+@@ -24,17 +39,84 @@ int64_t now_ms() {
        .count();
  }
  
@@ -1289,7 +1287,6 @@ index 0e86090..1b53de6 100644
 +  const bool ok = SetThreadPriority(GetCurrentThread(), prio);
 +  KP_LOGI("radio: %s thread %lu nice %d -> priority %d: %s", what, GetCurrentThreadId(), nice, prio, ok ? "ok" : "refused");
 +}
-+void keep_boost(const char *, int) {}  // (Windows does not take it away)
 +#else
  double thread_cpu_s() {
    timespec ts{};
@@ -1298,22 +1295,11 @@ index 0e86090..1b53de6 100644
  }
  
 +// uavmap: Linux refuses a higher priority to an ordinary user, but its desktops have a service that gives it (rtkit, what
-+// PulseAudio and PipeWire ask too), over D-Bus, without a password. realtime: before every ordinary program; only for a
-+// thread that waits most of its time. One that runs for kRunsUs without waiting is made an ordinary one again (SIGXCPU):
-+// the service asks for such a limit, and at the hard one Linux ends the program. libdbus is looked for when it is needed.
++// PulseAudio and PipeWire ask too), over D-Bus, without a password. Not its "realtime": Linux ends a program whose
++// realtime thread runs for 0.2 s without waiting, which happens where the processor slows down to a fraction (seen on a
++// Celeron N3450, twice in five runs), and the card's data waits for 60 ms anyway. libdbus is looked for when it is needed.
 +namespace {
-+constexpr rlim_t kRunsUs = 100000, kRunsMostUs = 200000;
-+std::atomic<int> g_realtime[4];  // the threads that got it
-+
-+bool here(int tid) { return syscall(SYS_tgkill, getpid(), tid, 0) == 0; }  // (one that ended is not)
-+
-+void ran_too_long(int) {
-+  const sched_param p{};
-+  for (auto &t : g_realtime)
-+    if (const int tid = t.exchange(0); tid && here(tid)) sched_setscheduler(tid, SCHED_OTHER | SCHED_RESET_ON_FORK, &p);  // (the flag came with it, and may not go)
-+}
-+
-+bool ask_rtkit(int tid, bool realtime, int nice) {
++bool ask_rtkit(int tid, int nice) {
 +  static void *lib = dlopen("libdbus-1.so.3", RTLD_NOW);
 +  if (!lib) return false;
 +  const auto get = reinterpret_cast<void *(*)(int, void *)>(dlsym(lib, "dbus_bus_get_private"));
@@ -1330,10 +1316,10 @@ index 0e86090..1b53de6 100644
 +  keep(bus, 0);
 +  bool ok = false;
 +  if (void *m = call("org.freedesktop.RealtimeKit1", "/org/freedesktop/RealtimeKit1", "org.freedesktop.RealtimeKit1",
-+                     realtime ? "MakeThreadRealtime" : "MakeThreadHighPriority")) {
++                     "MakeThreadHighPriority")) {
 +    const uint64_t thread = static_cast<uint64_t>(tid);
-+    const int32_t level = realtime ? 5 : nice;  // (a uint32 for the first)
-+    if (args(m, 't', &thread, realtime ? 'u' : 'i', &level, 0))
++    const int32_t level = nice;
++    if (args(m, 't', &thread, 'i', &level, 0))
 +      if (void *r = send(bus, m, 2000, nullptr)) ok = true, drop(r);
 +    drop(m);
 +  }
@@ -1349,52 +1335,17 @@ index 0e86090..1b53de6 100644
    KP_LOGI("radio: %s thread %d nice %d: %s", what, tid, nice, rc == 0 ? "ok" : "refused");
 +  if (rc == 0) return;
 +  // (a thread of its own asks: the service may take a moment to start, and the card's data does not wait)
++  // (-15 is the most it gives, where nobody changed that)
 +  std::thread([what = std::string(what), tid, nice] {
-+    bool realtime = nice <= -15;
-+    if (realtime) {
-+      static std::once_flag once;
-+      std::call_once(once, [] {
-+        std::signal(SIGXCPU, ran_too_long);
-+        rlimit l{};
-+        getrlimit(RLIMIT_RTTIME, &l);
-+        l.rlim_max = std::min(l.rlim_max, kRunsMostUs), l.rlim_cur = std::min(l.rlim_max, kRunsUs);
-+        setrlimit(RLIMIT_RTTIME, &l);
-+      });
-+      std::atomic<int> *place = nullptr;
-+      for (auto &t : g_realtime)
-+        if (int old = t; !(old && here(old)) && t.compare_exchange_strong(old, tid)) { place = &t; break; }
-+      realtime = place && ask_rtkit(tid, true, 0);
-+      if (place && !realtime) *place = 0;
-+    }
-+    const bool ok = realtime || ask_rtkit(tid, false, std::max(nice, -11));
-+    KP_LOGI("radio: %s thread %d: %s", what.c_str(), tid, realtime ? "realtime, by rtkit" : ok ? "a higher priority, by rtkit" : "no higher priority");
++    const bool ok = ask_rtkit(tid, std::max(nice, -15)) || ask_rtkit(tid, std::max(nice, -11));
++    KP_LOGI("radio: %s thread %d: %s", what.c_str(), tid, ok ? "a higher priority, by rtkit" : "no higher priority");
 +  }).detach();
  }
- 
-+// A thread that was realtime and had so much to catch up on that it no longer is (ran_too_long(), or rtkit's own watch).
-+void keep_boost(const char *what, int nice) {
-+  thread_local bool had = false;
-+  thread_local std::chrono::steady_clock::time_point looked = std::chrono::steady_clock::now();
-+  if (const auto t = std::chrono::steady_clock::now(); t - looked < std::chrono::seconds(10)) return;
-+  else looked = t;
-+  const bool has = (sched_getscheduler(0) & ~SCHED_RESET_ON_FORK) != SCHED_OTHER;
-+  if (had && !has) boost_thread(what, nice);
-+  had = has;
-+}
 +#endif
-+
+ 
  namespace {
  constexpr double kStep = 20e6;  // analog scan: a hump up to ~13 MHz wide is fully inside some step's span
- // The USB stream thread goes above the others: the chip gives up on a bank the host has not taken once the
-@@ -197,6 +319,7 @@ void Radio::on_bank(const uint8_t *b, size_t n, uint64_t seq, uint32_t gen, doub
-     boosted = true;
-     boost_thread("usb stream", kUsbNice);
-   }
-+  keep_boost("usb stream", kUsbNice);
-   // how long this thread went without a bank (they come every 0.2 ms): the chip's deadline is missed when it is
-   // away for longer than the posted transfers last. Counted from 2, 5 and 8 ms; a restart's own gap is not.
-   thread_local Clock::time_point last;
-@@ -208,6 +331,7 @@ void Radio::on_bank(const uint8_t *b, size_t n, uint64_t seq, uint32_t gen, doub
+@@ -208,6 +290,7 @@ void Radio::on_bank(const uint8_t *b, size_t n, uint64_t seq, uint32_t gen, doub
    }
    last = t_now, last_gen = gen;
    std::vector<uint8_t> v;
@@ -1402,7 +1353,7 @@ index 0e86090..1b53de6 100644
    {
      std::lock_guard<std::mutex> l(_qm);
      if (!_pool.empty()) {
-@@ -215,7 +339,9 @@ void Radio::on_bank(const uint8_t *b, size_t n, uint64_t seq, uint32_t gen, doub
+@@ -215,7 +298,9 @@ void Radio::on_bank(const uint8_t *b, size_t n, uint64_t seq, uint32_t gen, doub
        _pool.pop_back();
      }
    }
@@ -1413,7 +1364,7 @@ index 0e86090..1b53de6 100644
    {
      std::lock_guard<std::mutex> l(_qm);
      if (_q.size() >= _qcap) {
-@@ -223,10 +349,11 @@ void Radio::on_bank(const uint8_t *b, size_t n, uint64_t seq, uint32_t gen, doub
+@@ -223,10 +308,11 @@ void Radio::on_bank(const uint8_t *b, size_t n, uint64_t seq, uint32_t gen, doub
        _q.pop_front();
        _dropped++;
      }
@@ -1428,7 +1379,7 @@ index 0e86090..1b53de6 100644
  
  void Radio::tune(double hz, int rate_sel) {
 diff --git a/native/radio/radio.h b/native/radio/radio.h
-index 4a2dc7f..b7f8c22 100644
+index 4a2dc7f..8312cde 100644
 --- a/native/radio/radio.h
 +++ b/native/radio/radio.h
 @@ -25,6 +25,8 @@
@@ -1501,14 +1452,6 @@ index 4a2dc7f..b7f8c22 100644
      float usb_q_ms, demod_ms;      // its bank's wait for the DSP thread, its time there
      Clock::time_point t_done;      // when the DSP thread queued it
    };
-@@ -314,5 +343,7 @@ double thread_cpu_s();  // cpu time this thread has had: against the wall clock
- // Raise this thread's priority (the USB stream thread must never miss a chip deadline; the DSP thread must keep
- // up). Best effort: logs what the OS allowed.
- void boost_thread(const char *what, int nice = -10);
-+// uavmap: called now and then by a thread that asked for a nice of -15 or less: asks again where Linux took it away
-+void keep_boost(const char *what, int nice);
- 
- }  // namespace kp
 diff --git a/native/radio/rules.cpp b/native/radio/rules.cpp
 index f96c5e1..2a5bcb9 100644
 --- a/native/radio/rules.cpp
@@ -1558,7 +1501,7 @@ index ab6156c..92fd48a 100644
  double analog_centre(double hz, double fs);
  
 diff --git a/native/radio/watch_analog.cpp b/native/radio/watch_analog.cpp
-index c70f7fa..d4989da 100644
+index c70f7fa..e0a2a97 100644
 --- a/native/radio/watch_analog.cpp
 +++ b/native/radio/watch_analog.cpp
 @@ -3,6 +3,7 @@
@@ -1682,7 +1625,7 @@ index c70f7fa..d4989da 100644
    {
      std::lock_guard<std::mutex> l(_dqm);
      if (_dq.size() >= 128) {  // ~26 ms behind: drop the oldest (the decoder re-phases)
-@@ -250,10 +268,56 @@ void Radio::watch_analog(Bank &b) {
+@@ -250,10 +268,55 @@ void Radio::watch_analog(Bank &b) {
        _ddropped++;
      }
      const auto t_done = Clock::now();
@@ -1699,7 +1642,6 @@ index c70f7fa..d4989da 100644
 +void Radio::listen(const Bank &b) {
 +  thread_local bool boosted = false;
 +  if (!boosted) boosted = true, boost_thread("sound", -15);
-+  keep_boost("sound", -15);
 +  if (!_listen) _listen = std::make_unique<Listen>(b.fs, b.shift_hz);
 +  Listen &s = *_listen;
 +  const size_t n = b.data.size() / static_cast<size_t>(b.bytes);
@@ -1741,7 +1683,7 @@ index c70f7fa..d4989da 100644
  }
  
  void Radio::decode_analog_loop() {
-@@ -262,6 +326,8 @@ void Radio::decode_analog_loop() {
+@@ -262,6 +325,8 @@ void Radio::decode_analog_loop() {
    double busy = 0, cpu_t0 = thread_cpu_s();
    int64_t t0 = now_ms(), graded_ms = 0;
    PictureGrade grade(kPoorSyncSnr, kOkSyncSnr);
@@ -1750,7 +1692,7 @@ index c70f7fa..d4989da 100644
    while (!_stop) {
      DBlock blk;
      {
-@@ -279,12 +345,21 @@ void Radio::decode_analog_loop() {
+@@ -279,12 +344,21 @@ void Radio::decode_analog_loop() {
        for (auto &s : _lat_sum) s = 0;
        _lat_n = 0;
        grade.reset(), _picture_poor = false;
@@ -1774,7 +1716,7 @@ index c70f7fa..d4989da 100644
      busy += std::chrono::duration<double>(Clock::now() - ta).count();
      if (const int64_t now = now_ms(); now - graded_ms >= 100) {  // the sync's noise, 10 times a second (0: not known)
        graded_ms = now;
-@@ -297,7 +372,9 @@ void Radio::decode_analog_loop() {
+@@ -297,7 +371,9 @@ void Radio::decode_analog_loop() {
      const int64_t t = now_ms();
      if (t - _fps_t0_ms >= 1000) {
        const auto s = cur->stats();
@@ -1784,7 +1726,7 @@ index c70f7fa..d4989da 100644
        _vstats = s;
        for (int i = 0; i < 5; i++) _lat[i] = _lat_n ? static_cast<float>(_lat_sum[i] / _lat_n) : 0, _lat_sum[i] = 0;
        _lat_n = 0;
-@@ -424,6 +501,12 @@ void Radio::log_status_analog() {
+@@ -424,6 +500,12 @@ void Radio::log_status_analog() {
  // fold of the lines (holding; lock_recent is then the few lines that still find theirs).
  static bool locked(const DecoderStats &s) { return !s.acquiring && (s.lock_recent > 0.5f || s.holding); }
  
@@ -1797,7 +1739,7 @@ index c70f7fa..d4989da 100644
  Radio::WatchNow Radio::now_analog() {
    WatchNow w;
    w.locked = locked(_vstats);
-@@ -439,13 +522,18 @@ void Radio::status_analog(std::ostream &o) {
+@@ -439,13 +521,18 @@ void Radio::status_analog(std::ostream &o) {
    const bool watching = _mode == Mode::Watch;
    o << ",\"decode_load\":" << _dload;
    if (watching && _ants == 2) o << ",\"ant_snr_db\":[" << _ant_snr[0] << "," << _ant_snr[1] << "]";

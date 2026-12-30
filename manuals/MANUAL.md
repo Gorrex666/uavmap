@@ -1,6 +1,6 @@
 # uavmap manual
 
-For version 0.612. How to use uavmap, short and with pictures. Exactly how it works: [DETAILS.txt](DETAILS.txt).
+For version 0.613. How to use uavmap, short and with pictures. Exactly how it works: [DETAILS.txt](DETAILS.txt).
 
 > **Planning aid only, not collision avoidance.** Wires, masts, antennas, cranes, trees and new
 > buildings can be missing. Always check the route yourself.
@@ -301,6 +301,7 @@ These are in **All settings (config.ini)**, at the bottom of the left panel:
 | Video: "permission denied" | Set up the card (see FPV video), then unplug it and plug it in |
 | Video: no picture, or snow | The channel must match the VTX. Card in a blue USB 3 port |
 | Video: no sound | **Video receiver…** says why, at the top. It needs Quality 20 or 40 MS/s or Sound only, and a VTX with a microphone |
+| Video: "Sound breaks off" | The computer is too busy or too warm. Close other programs, plug in the charger, keep it cool. The sound comes back by itself |
 | Video: "Sound: 6.5 MHz", but silent | Check the microphone's wires at the VTX: 5 V, ground, audio |
 | Video breaks up | Settings for a slow computer, above. Close other programs |
 

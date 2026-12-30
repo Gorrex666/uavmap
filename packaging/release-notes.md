@@ -19,6 +19,13 @@ The 32-bit version can use at most 2 GB of memory on 32-bit Windows (4 GB on 64-
 
 ### New in VERSION
 
+- **The transmitter's sound no longer goes silent for good.** When the video card's data broke off for a moment, the sound stayed away until you started the receiver again. Now it comes back by itself, as loud as before.
+- **Sound only is lighter for the processor**, and on Linux the video receiver goes before other programs, so a busy computer breaks it off less. Nothing to set.
+- **Video receiver… says when the computer is too busy** for the card's data: "Sound breaks off: data from the card gets lost".
+  - Linux: `sh packaging/linux/1install.sh` builds the video receiver again by itself.
+
+### New in 0.612
+
 - **Video receiver, Sound only: the shortest delay your computer can do.** About 16 ms in uavmap on Linux, before 80 to 250 ms. If the computer can't keep up, uavmap makes the delay a few ms longer by itself. Nothing to set.
   - Bluetooth speakers add 0.1 to 0.3 s of their own: use a cable.
   - Linux: `sh packaging/linux/1install.sh` builds the video receiver again by itself.

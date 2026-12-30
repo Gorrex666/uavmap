@@ -156,6 +156,13 @@ class VideoSettingsTest(unittest.TestCase):
             self.assertEqual(window([st(6.5, ms=16)] * 3, sound=False), [None])
             self.assertIsNone(video_feed.Video().status()["sound"])
 
+            # the card's stream begins again and again: that, not "the transmitter sends none"
+            def lost(n, *mhz):
+                return {**st(*mhz, ms=20), "restarts": n}
+            fine, bad = [lost(1, 6.5)] * 5, [lost(n, *mhz) for n, mhz in enumerate([(6.5,), (), (), (6.5,), ()] * 3, 1)]
+            self.assertEqual(lines(fine + bad + [lost(15, 6.5)] * 12, **only), [on + ", 20 ms late", video_feed.LOST, on + ", 20 ms late"])
+            self.assertEqual(lines([lost(1, 6.5)] * 5 + [lost(2, 6.5)] * 20, **only), [on + ", 20 ms late"])   # once is no matter
+
     def test_kp_settings_of_the_app_terminal_are_not_passed_on(self):
         with patch.dict(os.environ, {"KP_LITE": "1"}):
             env = video_feed.command(values())[1]
@@ -509,14 +516,15 @@ class VideoSignalTest(unittest.TestCase):
         self.assertEqual(v.radio_now(), (0, None))
 
 
-class VideoMessagesTest(unittest.TestCase):
+class Messages(unittest.TestCase):
     """The terminal: one short line per failure, the same one again only in the log; the page gets no long text."""
     def setUp(self):
         tmp = folder(self)
         self.dir = Path(tmp)
         self.out, self.log = io.StringIO(), []
         for p in (patch.object(video_feed, "LOG", self.dir / "kp_live.log"), patch.object(video_feed, "leftovers", lambda log: None),
-                  patch.object(video_feed.session_log, "error", self.log.append), patch("sys.stdout", self.out)):
+                  patch.object(video_feed.session_log, "error", self.log.append), patch("sys.stdout", self.out),
+                  patch.object(video_feed, "AGAIN_S", 0)):   # a failure is the end (VideoAgainTest: started again)
             p.start()
             self.addCleanup(p.stop)
 
@@ -541,6 +549,8 @@ class VideoMessagesTest(unittest.TestCase):
     def lines(self):
         return self.out.getvalue().splitlines()
 
+
+class VideoMessagesTest(Messages):
     def test_one_line_for_the_same_failure(self):
         v = self.receiver("import sys\nsys.exit('[kepyur I] radio: opening adapter (bus scan)\\nopen failed: adapter not found')\n")
         for _ in range(3):   # the button pressed three times
@@ -621,6 +631,68 @@ class VideoMessagesTest(unittest.TestCase):
             self.assertIsNone(v.proc)
             self.assertFalse(v.status()["running"])
         self.assertEqual(self.lines(), [])
+
+
+class VideoAgainTest(Messages):
+    """kp_live ends by itself after it ran, in flight: started again without the button."""
+    def setUp(self):
+        super().setUp()
+        for name, value in (("AGAIN_S", 20), ("AGAIN_WAITS", (0.05, 0.2))):
+            p = patch.object(video_feed, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def until(self, ok, s=15):
+        end = time.monotonic() + s
+        while not ok() and time.monotonic() < end:
+            time.sleep(0.02)
+        self.assertTrue(ok())
+
+    # one picture; killed the first time, then the card is not found once, then it runs
+    CODE = """import os, signal, sys, time
+n = len(open('starts').read()) if os.path.exists('starts') else 0
+open('starts', 'a').write('x')
+if n == 1: sys.exit('open failed: adapter not found')
+sys.stdout.buffer.write(bytes(64 * 48 * 4)); sys.stdout.flush()
+if n == 0: time.sleep(0.3); os._exit(9)
+time.sleep(30)
+"""
+
+    def test_it_runs_again(self):
+        v = self.receiver(self.CODE)
+        v.start()
+        self.until(lambda: len(self.lines()) >= 3)
+        self.assertEqual([x.split(":")[0] for x in self.lines()], ["Video receiver on, 5865 MHz", "Video receiver stopped", "Video receiver on, 5865 MHz"])
+        self.assertIn("Starting it again", self.lines()[1])
+        self.assertTrue(v.status()["running"])
+        self.assertEqual(len((self.dir / "starts").read_text()), 3)
+        v.stop(wait=True)
+        self.assertFalse(v.status()["running"])
+
+    def test_the_button_ends_it_while_it_waits(self):
+        v = self.receiver(self.CODE)
+        with patch.object(video_feed, "AGAIN_WAITS", (0.5, 0.5)):
+            v.start()
+            self.until(lambda: len(self.lines()) >= 2)
+            self.assertTrue(v.status()["running"])
+            v.stop()
+            time.sleep(1)
+        self.assertFalse(v.status()["running"])
+        self.assertEqual(len((self.dir / "starts").read_text()), 1)
+
+    def test_one_that_never_ran_is_not_started_again(self):
+        v = self.receiver("import sys\nopen('starts', 'a').write('x')\nsys.exit('open failed: adapter not found')\n")
+        self.fail(v)
+        time.sleep(0.5)
+        self.assertEqual((self.dir / "starts").read_text(), "x")
+
+    def test_it_gives_up_after_a_while(self):
+        v = self.receiver(self.CODE.replace("n == 1", "n >= 1"))
+        with patch.object(video_feed, "AGAIN_S", 1.5):
+            v.start()
+            self.until(lambda: not v.status()["running"])
+        self.assertIn("Wi-Fi card not found", v.status()["error"])
+        self.assertGreater(len((self.dir / "starts").read_text()), 2)
 
 
 class CardTest(unittest.TestCase):

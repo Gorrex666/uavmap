@@ -1,4 +1,4 @@
-UAVMAP: THE DETAILS (version 0.612)
+UAVMAP: THE DETAILS (version 0.613)
 
 You do not need this to use uavmap: MANUAL.md, in this folder, is the manual.
 Look here to know exactly how something works.
@@ -584,6 +584,12 @@ Sound (Video receiver… > Sound, off by default)
     0.1 to 0.25 s. If the computer cannot keep up you hear a click or two, and uavmap makes the
     delay a few ms longer by itself. Video receiver… shows it: "Running · Sound: 6.5 MHz, 16
     ms late". The speakers come on top: Bluetooth ones add 0.1 to 0.3 s, so use a cable.
+  - "Sound breaks off: data from the card gets lost (is this computer too busy?)": the computer
+    did not take the card's data in time. The sound comes back by itself, nothing to restart.
+    Close other programs, plug in the charger, and keep the computer cool: a small one slows
+    its processor down to a fraction when it gets warm or runs on its battery.
+  - Linux: kp_live asks the system (rtkit) to go before other programs, without a password.
+    logs/kp_live.log says "realtime, by rtkit" when it may.
 
 When it does not work
   - The terminal says why in one short line. All of it: logs/uavmap.log and
