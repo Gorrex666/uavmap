@@ -114,8 +114,8 @@ class VideoSettingsTest(unittest.TestCase):
             prog = Path(d) / "kp_live"
             prog.write_bytes(b"KP_SOUND")
 
-            def st(*mhz, locked=True, speaker=""):
-                return {"watch": {"locked": locked}, "sound": {"mhz": list(mhz)}, "speaker": speaker}
+            def st(*mhz, locked=True, speaker="", ms=None):
+                return {"watch": {"locked": locked}, "sound": {"mhz": list(mhz)}, "speaker": speaker, "speaker_ms": ms}
 
             def lines(statuses, **more):
                 sound = video_feed.SoundLine(values(program=str(prog), **{"sound": True, "quality": "full", **more}))
@@ -130,6 +130,10 @@ class VideoSettingsTest(unittest.TestCase):
             only = {"quality": "sound", "sound": False}   # nobody looks for a picture: said without one
             self.assertEqual(lines([st(locked=False)] * 3 + [st(6.5, locked=False)] * 9, **only), [on])
             self.assertEqual(lines([st(locked=False)] * 30, **only), [none])
+            # how late it is, once that is known; not said again when it changes, nor with a picture
+            self.assertEqual(lines([st(6.5, ms=-1)] * 3 + [st(6.5, ms=16)] * 3 + [st(6.5, ms=40)] * 9, **only), [on + ", 16 ms late"])
+            self.assertEqual(lines([st(6.5, ms=-1)] * 30, **only), [on])
+            self.assertEqual(lines([st(6.5, ms=100)] * 9), [on])
             self.assertEqual(lines([st()] * 5, quality="low"), ["Sound needs Quality 20 or 40 MS/s"])
             self.assertEqual(lines([{"sound": None}, {}, {"watch": None}] * 9), [])
             prog.write_bytes(b"KP_SMALL!")

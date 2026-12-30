@@ -19,6 +19,14 @@ The 32-bit version can use at most 2 GB of memory on 32-bit Windows (4 GB on 64-
 
 ### New in VERSION
 
+- **Video receiver, Sound only: the shortest delay your computer can do.** About 16 ms in uavmap on Linux, before 80 to 250 ms. If the computer can't keep up, uavmap makes the delay a few ms longer by itself. Nothing to set.
+  - The terminal says how late it is: "Sound: 6.5 MHz, 16 ms late".
+  - Bluetooth speakers add 0.1 to 0.3 s of their own: use a cable.
+  - Linux: `sh packaging/linux/1install.sh` builds the video receiver again by itself.
+- Sound with a picture is as it was.
+
+### New in 0.611
+
 - **Aircraft on the map glide smoothly again.** Since 0.606 they could jump at every update when the computer's clock was a second or two behind. Now uavmap works out how old each position really is, whatever the clock says and however often it asks. Nothing to set.
 - **Video receiver: only the sound, no picture**, for a slow computer in the field. **Telemetry > Video receiver…**: **Quality** = **Sound only (no picture)**, **Save**, then the camera button.
   - No picture is worked out: about a third of the processor work of picture and sound at 20 MS/s.
