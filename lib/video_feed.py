@@ -25,6 +25,7 @@ page and the standalone window, once however many of them show the video, and no
 and SoundLine say what came of it, in the terminal only (the user's choice).
 Quality "sound" = only the sound (KP_SOUND_ONLY): kp_live decodes no picture, sends none and the pages show none:
 it takes a third of the processor time of 20 MS/s with picture and sound (the user's choice, for a slow computer in the field).
+The sound then has the lowest latency the computer can do (kp_live does that by itself: speaker.h); the terminal says how late it is.
 """
 import functools
 import json
@@ -52,6 +53,7 @@ MAGIC_STATUS = b"UMS1"
 RATES = {"max": "1", "full": None, "low": "3", "lowest": "4", "sound": None}   # quality -> KP_RATE (1 = 40 MS/s, 2 = 20, 3 = 10, 4 = 5)
 SOUND_RATES = ("max", "full", "sound")   # the sound is 5.5 to 6.5 MHz beside the picture: 10 MS/s has 5 MHz to each side
 NO_SOUND = "Sound: the transmitter sends none, or the signal is too weak"
+LATE_S = 6   # ... and so long it waits to know how late the sound alone is ("speaker_ms": what waits in kp_live and the system)
 SOUND_S, NO_SOUND_S = 2, 10   # the terminal says what it hears after so many seconds, and that there is none
 LOG = DATA / "logs" / "kp_live.log"
 SETUP = "sh packaging/linux/2video_setup.sh"   # Linux: makes kp_live and gives this user the card
@@ -151,8 +153,9 @@ def command(s=None):
             env["KP_SMALL"] = "1"
         if not s["colour"]:
             env["KP_BYTES"] = "1"
-    # its threads take the card's data four pieces at a time (1 ms later, a quarter less work); the sound can wait longer
-    env["KP_GROUP"] = "16" if only else "4"
+    # its threads take the card's data four pieces at a time (1 ms later, a quarter less work); the sound
+    # alone eight: they are thrown at it 1.6 ms apart (16 at a time came 6.5 ms apart: speaker.h would have to wait longer)
+    env["KP_GROUP"] = "8" if only else "4"
     if s["light_decoder"]:
         env["KP_LITE"] = "1"
     if s["comb_filter"]:
@@ -265,8 +268,11 @@ class SoundLine:
         self.new = note
         if note == self.said or self.times < (1 if always else NO_SOUND_S if note == NO_SOUND else SOUND_S):
             return None
+        late = number(st.get("speaker_ms")) if note.endswith("MHz") and sound_only(self.s) else None
+        if late is not None and late < 0 and self.times < LATE_S:   # not known yet
+            return None
         self.said = note
-        return note
+        return f"{note}, {late:.0f} ms late" if late is not None and late >= 0 else note
 
 
 def available(s=None):

@@ -287,7 +287,12 @@ All Python files except `app.py` (which starts the program and puts `lib/` on th
   With the Max Solo it was its microphone: another one gave sound, and the gain going down by itself (30, 15, 0 dB) was seen on the card.
   Quality `sound` (0.611, "Sound only (no picture)", for the field PC; the user's choice: in the Quality menu) -> `KP_SOUND_ONLY=1`, no `--frames`:
   20 MS/s, nothing is decoded or locked onto (`_sound_only` in watch_analog.cpp), no channel filter, no DC repair (2 dB for the sound at best, as
-  much work as the discriminator), no signal reading: 0.11 of a core where picture and sound at 20 take 0.30 and the picture at 10 takes 0.13.
+  much work as the discriminator), no signal reading: 0.12 of a core where picture and sound at 20 take 0.30 and the picture at 10 takes 0.13.
+  Lowest latency (0.612, the user's choice: as low as possible, and only here; with a picture all is as before): `Speaker(where, low)` in speaker.h
+  waits for 8 ms of sound and 10 in the device (20 on Windows, by WASAPI; waveOut is the way with a picture), and grows by itself: `wait_more()` 3 ms
+  each time it runs dry, `too_low()` the next `Depth`; `cut()` drops what a stall left waiting (with a picture it still takes half a minute to go).
+  `speaker_ms` in kp_live's status = what waits, said in the terminal (`SoundLine`). `KP_GROUP` 8 for it. Measured with a real PulseAudio (null
+  output, the clicks at its monitor): 14 to 18 ms, before 83 to 250. Wine needs a clean environment (`env -i`), or it ends with "invalid pointer".
   The chip stays on the carrier's centre: 5 MHz beside it the sound is 5 dB worse; only a still carrier (no camera) within some 3 kHz of the centre is lost.
   `VIDEO.only` / `sound_only` in `/api/video` = how it runs now: panels keep the flight display, the video window says so, nothing reads the
   stream; it "runs" from its first status on, as no picture comes. `PICTURE` in video_settings.js and vidset.c = the settings not shown then.

@@ -1,4 +1,4 @@
-UAVMAP: THE DETAILS (version 0.611)
+UAVMAP: THE DETAILS (version 0.612)
 
 You do not need this to use uavmap: MANUAL.md, in this folder, is the manual.
 Look here to know exactly how something works.
@@ -562,7 +562,7 @@ Sound (Video receiver… > Sound, off by default)
     carrier of its own, 6.0 or 6.5 MHz beside the picture (older ones 5.5). uavmap finds it by
     itself; two at once (left and right) are added together.
   - Only with Quality 20 or 40 MS/s: 10 and 5 MS/s do not reach that far.
-  - kp_live plays it on this computer's speakers while the receiver runs, about 0.1 s late,
+  - kp_live plays it on this computer's speakers while the receiver runs, 0.1 to 0.25 s late,
     also when the video is hidden. Louder or quieter: the computer's own volume.
   - A sound that is quiet at the VTX is made louder, up to about four times.
   - The terminal says "Sound: 6.5 MHz" (heard), that the VTX sends none (after 10 seconds of
@@ -578,6 +578,10 @@ Sound (Video receiver… > Sound, off by default)
     has to play the sound. About a third of the processor work of 20 MS/s with picture and
     sound. The camera button starts and stops it. The flight display stays as it is, and the
     settings of the picture are not shown, as they do not count. It needs no tick on Sound.
+  - Sound only has the shortest delay: about 20 ms in kp_live and the sound system, instead of
+    0.1 to 0.25 s. If the computer cannot keep up you hear a click or two, and uavmap makes the
+    delay a few ms longer by itself. The terminal says it at the start: "Sound: 6.5 MHz, 16 ms
+    late". The speakers come on top: Bluetooth ones add 0.1 to 0.3 s, so use a cable.
 
 When it does not work
   - The terminal says why in one short line. All of it: logs/uavmap.log and

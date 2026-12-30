@@ -270,7 +270,8 @@ SECTIONS = [
          "low = 10 (about half the work; a softer picture, colour may show stripes: comb_filter). "
          "lowest = 5 (black and white only, the softest picture, about a third less work than 10). "
          "sound = only the sound of the video transmitter, no picture: 20 MS/s, but no picture is worked "
-         "out, so about a third of the work of picture and sound (as much as 10); the settings of the picture and "
+         "out, so about a third of the work of picture and sound (as much as 10), and the sound comes as soon as this "
+         "computer can; the settings of the picture and "
          "sound below do not count then. "
          "Needs the KP_RATE change in kp_live."),
         ("colour", "no", "no = black and white: less work for kp_live, and a quarter of the data to the page."),

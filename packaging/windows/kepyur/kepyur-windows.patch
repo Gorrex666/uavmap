@@ -1,5 +1,5 @@
 diff --git a/native/CMakeLists.txt b/native/CMakeLists.txt
-index 7fb9630..a250b8a 100644
+index 7fb9630..dbf702e 100644
 --- a/native/CMakeLists.txt
 +++ b/native/CMakeLists.txt
 @@ -39,6 +39,7 @@ if(KEPYUR_RADIO)
@@ -17,7 +17,7 @@ index 7fb9630..a250b8a 100644
 -    target_link_libraries(kp_live PRIVATE kepyur_radio Threads::Threads)
 +    # (uavmap: speaker.h) Windows' own sound, or dlopen
 +    if(WIN32)
-+      set(KP_SPEAKER winmm)
++      set(KP_SPEAKER winmm ole32)
 +    else()
 +      set(KP_SPEAKER ${CMAKE_DL_LIBS})
 +    endif()
@@ -1418,7 +1418,7 @@ index 5a2d7eb..6c45291 100644
      const double c = analog_centre(hz, 40e6), d = std::fabs(hz - c);
      assert(std::fmod(c, 5e6) == 0 && d >= 4.5e6 && d <= 7.5e6);
 diff --git a/native/tools/kp_live.cpp b/native/tools/kp_live.cpp
-index 65ba99d..ec1a017 100644
+index 65ba99d..75d1fef 100644
 --- a/native/tools/kp_live.cpp
 +++ b/native/tools/kp_live.cpp
 @@ -15,7 +15,14 @@
@@ -1430,7 +1430,7 @@ index 65ba99d..ec1a017 100644
 +// hold, no channel filter), KP_COMB=1 (comb filter), KP_EVERY=N (only every Nth picture is drawn), KP_FRAME_H=H
 +// (--frames: only pictures H lines tall), KP_SMALL=1 (--frames: every other dot of every other line, 360x288),
 +// KP_BYTES=1 (--frames: one byte a dot, for black and white), KP_SOUND=1 (the transmitter's sound on this computer's
-+// speakers, at 20 and 40 MS/s: speaker.h), with KP_SOUND_ONLY=1 too: that alone, no picture is decoded. --kind is accepted and ignored (analog only).
++// speakers, at 20 and 40 MS/s: speaker.h), with KP_SOUND_ONLY=1 too: that alone, no picture is decoded, and the sound comes as soon as this computer can (speaker.h). --kind is accepted and ignored (analog only).
  // Status JSON goes to stderr once a second.
 +#include <algorithm>
  #include <map>
@@ -1610,7 +1610,7 @@ index 65ba99d..ec1a017 100644
 +  radio.set_strips(strips && !std::getenv("KP_SMALL"));  // (a small picture is not made of strips)
 +  radio.set_blind_spot_repair(undc && !sound_only);  // (2 dB for the sound at best, and as much work as the discriminator)
 +  if (const char *s = std::getenv("KP_SOUND")) {
-+    speaker = std::make_unique<Speaker>(s);
++    speaker = std::make_unique<Speaker>(s, sound_only);
 +    radio.set_sound([&](const float *x, size_t n) { speaker->push(x, n); }, sound_only);
 +  }
    if (rec_secs > 0) radio.record(rec_secs, rec_prefix);
@@ -1623,7 +1623,7 @@ index 65ba99d..ec1a017 100644
 -    const std::string st = radio.status_json();
 -    std::fprintf(stderr, "%s\n", st.c_str());
 +    std::string st = radio.status_json();
-+    if (speaker && !st.empty()) st.back() = ',', st += "\"speaker\":\"" + speaker->trouble() + "\"}";
++    if (speaker && !st.empty()) st.back() = ',', st += "\"speaker\":\"" + speaker->trouble() + "\",\"speaker_ms\":" + std::to_string(speaker->late_ms()) + "}";
 +    // (no pictures go out with the sound alone: that whoever started this is gone shows here, where Windows has no SIGPIPE)
 +    if (std::fprintf(stderr, "%s\n", st.c_str()) < 0 && sound_only) break;
      if (mode == "test" && st.find("\"done\":true") != std::string::npos) break;
@@ -1729,17 +1729,23 @@ index c70cdbf..84c609f 100644
    return 0;
 diff --git a/native/tools/speaker.h b/native/tools/speaker.h
 new file mode 100644
-index 0000000..23f203f
+index 0000000..126aa21
 --- /dev/null
 +++ b/native/tools/speaker.h
-@@ -0,0 +1,286 @@
+@@ -0,0 +1,495 @@
 +// uavmap: kp_live's sound (dsp/sound.h) on this computer's speakers (KP_SOUND=1): Windows by waveOut, Linux by
 +// PulseAudio (PipeWire has it too) or ALSA, looked for when it starts: kp_live needs neither to be built or to run.
 +// Or into a file, for the tests (KP_SOUND=FILE: s16, one channel, Sound::kOut a second).
 +//
-+// The card's clock and the sound device's are not the same: what is waiting (kWait of it, as pictures and sound come in
++// The card's clock and the sound device's are not the same: what is waiting (want() of it, as pictures and sound come in
 +// lumps) is kept that long by playing up to half a percent faster or slower. Nobody waits for a sound device here: one
 +// that is missing or goes away is tried again every kAgain, and the video never knows.
++//
++// How late the sound is: what waits here, what waits in the device (Depth), and half a lump of samples (KP_GROUP). With
++// the picture 100 to 130 ms. The sound alone (KP_SOUND_ONLY) has the lowest latency this computer can do (the user's
++// choice): it starts at some 18 ms, and as long as kp_live runs, each time it runs dry here kMore more waits, and where
++// the device ran dry kDry times in kDryS that gets its next Depth. After a moment in which the computer or the device
++// stood still too much waits, and the sound would stay late for half a minute: that is cut out (cut()).
 +#pragma once
 +#include <algorithm>
 +#include <atomic>
@@ -1758,27 +1764,122 @@ index 0000000..23f203f
 +#ifdef _WIN32
 +#include <windows.h>
 +#include <mmsystem.h>
++#include <audioclient.h>
++#include <mmdeviceapi.h>
 +#else
 +#include <dlfcn.h>
++#include <pthread.h>
 +#endif
 +
 +#include "sound.h"
 +
 +namespace kp {
 +
++// What waits in the device, and what goes to it at a time: ms.
++struct Depth {
++  int device, block;
++  bool low;  // by the shortest way there is
++};
++inline constexpr Depth kDepths[] = {
++#ifdef _WIN32
++    {20, 3, true}, {30, 5, true},  // (its engine takes 10 ms at a time)
++#else
++    {10, 3, true}, {20, 5, true},
++#endif
++    {40, 5, true}, {60, 10, false}};
++inline constexpr int kLowest = 0, kUsual = 3;
++
 +// A sound device: s16, one channel, kRate. play() waits until there is room for the block.
 +class SoundDevice {
 +public:
-+  static constexpr int kRate = 48000, kBlock = 480;  // 10 ms
++  static constexpr int kRate = 48000, kBlock = 480;  // (the longest block)
 +  virtual ~SoundDevice() = default;
-+  virtual bool play(const int16_t *block) = 0;       // false: it is gone
-+  static std::unique_ptr<SoundDevice> open(std::string &why);
++  virtual bool play(const int16_t *block, int n) = 0;  // false: it is gone
++  virtual int late_ms() { return -1; }                 // from here to the speakers now, as the system has it (-1: not known)
++  static std::unique_ptr<SoundDevice> open(std::string &why, const Depth &d);
 +};
 +
 +#ifdef _WIN32
++// Windows' sound engine by its own door (WASAPI, shared with the other programs): waveOut goes through it too, some 30 ms
++// later. The engine takes 10 ms at a time.
++class Wasapi : public SoundDevice {
++public:
++  explicit Wasapi(int ms) : _room(static_cast<UINT32>(kRate / 1000 * ms)) {
++    _com = SUCCEEDED(CoInitializeEx(nullptr, COINIT_MULTITHREADED));
++    WAVEFORMATEX f{};
++    f.wFormatTag = WAVE_FORMAT_PCM, f.nChannels = 1, f.nSamplesPerSec = kRate, f.wBitsPerSample = 16;
++    f.nBlockAlign = 2, f.nAvgBytesPerSec = kRate * 2;
++    constexpr DWORD kFlags = AUDCLNT_STREAMFLAGS_EVENTCALLBACK | 0x80000000u /* AUTOCONVERTPCM */ | 0x08000000u /* SRC_DEFAULT_QUALITY */;
++    IMMDevice *dev = nullptr;
++    _ready = CreateEventA(nullptr, FALSE, FALSE, nullptr);
++    UINT32 size = 0;
++    _ok = SUCCEEDED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, __uuidof(IMMDeviceEnumerator), reinterpret_cast<void **>(&_all))) &&
++          SUCCEEDED(_all->GetDefaultAudioEndpoint(eRender, eConsole, &dev)) && SUCCEEDED(dev->GetId(&_id)) &&
++          SUCCEEDED(dev->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, reinterpret_cast<void **>(&_c))) &&
++          SUCCEEDED(_c->Initialize(AUDCLNT_SHAREMODE_SHARED, kFlags, (ms + 10) * 10000LL, 0, &f, nullptr)) &&
++          SUCCEEDED(_c->SetEventHandle(_ready)) && SUCCEEDED(_c->GetBufferSize(&size)) &&
++          SUCCEEDED(_c->GetService(__uuidof(IAudioRenderClient), reinterpret_cast<void **>(&_out))) && SUCCEEDED(_c->Start());
++    if (dev) dev->Release();
++    REFERENCE_TIME t = 0;
++    if (_ok && SUCCEEDED(_c->GetStreamLatency(&t))) _engine = static_cast<int>(t / 10000);
++    _room = std::min(_room, size);
++  }
++  ~Wasapi() override {
++    if (_c) _c->Stop();
++    if (_out) _out->Release();
++    if (_c) _c->Release();
++    if (_all) _all->Release();
++    if (_id) CoTaskMemFree(_id);
++    if (_ready) CloseHandle(_ready);
++    if (_com) CoUninitialize();
++  }
++  bool ok() const { return _ok; }
++  int late_ms() override {
++    UINT32 waiting = 0;
++    return SUCCEEDED(_c->GetCurrentPadding(&waiting)) ? static_cast<int>(waiting * 1000 / kRate) + _engine : -1;
++  }
++  bool play(const int16_t *block, int n) override {
++    if (moved()) return false;
++    UINT32 waiting = 0;
++    for (int t = 0;; t++) {
++      if (FAILED(_c->GetCurrentPadding(&waiting))) return false;
++      if (waiting == 0 || waiting + static_cast<UINT32>(n) <= _room) break;
++      if (t >= 100) return false;
++      WaitForSingleObject(_ready, 10);
++    }
++    BYTE *to = nullptr;
++    if (FAILED(_out->GetBuffer(static_cast<UINT32>(n), &to))) return false;
++    std::memcpy(to, block, static_cast<size_t>(n) * 2);
++    return SUCCEEDED(_out->ReleaseBuffer(static_cast<UINT32>(n), 0));
++  }
++
++private:
++  // Other speakers were chosen (Windows moves waveOut there by itself, not this): looked at every 2 s
++  bool moved() {
++    const ULONGLONG t = GetTickCount64();
++    if (t - _looked < 2000) return false;
++    _looked = t;
++    IMMDevice *dev = nullptr;
++    LPWSTR id = nullptr;
++    const bool other = SUCCEEDED(_all->GetDefaultAudioEndpoint(eRender, eConsole, &dev)) && SUCCEEDED(dev->GetId(&id)) && std::wcscmp(id, _id) != 0;
++    if (id) CoTaskMemFree(id);
++    if (dev) dev->Release();
++    return other;
++  }
++  UINT32 _room;
++  bool _com = false, _ok = false;
++  HANDLE _ready = nullptr;
++  IMMDeviceEnumerator *_all = nullptr;
++  LPWSTR _id = nullptr;
++  IAudioClient *_c = nullptr;
++  IAudioRenderClient *_out = nullptr;
++  ULONGLONG _looked = GetTickCount64();
++  int _engine = 0;  // ms
++};
++
 +class WaveOut : public SoundDevice {
 +public:
-+  static constexpr int kBlocks = 6;  // 60 ms in the device
++  static constexpr int kBlocks = 6;  // 60 ms in the device, 30 with blocks of 5
 +  explicit WaveOut(std::string &why) {
 +    WAVEFORMATEX f{};
 +    f.wFormatTag = WAVE_FORMAT_PCM, f.nChannels = 1, f.nSamplesPerSec = kRate, f.wBitsPerSample = 16;
@@ -1804,13 +1905,14 @@ index 0000000..23f203f
 +    if (_done) CloseHandle(_done);
 +  }
 +  bool ok() const { return _h; }
-+  bool play(const int16_t *block) override {
++  bool play(const int16_t *block, int n) override {
 +    WAVEHDR &w = _w[_next];
 +    for (int t = 0; !(*const_cast<volatile DWORD *>(&w.dwFlags) & WHDR_DONE); t++) {
 +      if (t >= 20) return false;  // (a second: a device that was unplugged gives nothing back)
 +      WaitForSingleObject(_done, 50);
 +    }
-+    std::memcpy(_pcm[_next], block, kBlock * 2);
++    std::memcpy(_pcm[_next], block, static_cast<size_t>(n) * 2);
++    w.dwBufferLength = static_cast<DWORD>(n) * 2;
 +    w.dwFlags &= ~static_cast<DWORD>(WHDR_DONE);
 +    _next = (_next + 1) % kBlocks;
 +    return waveOutWrite(_h, &w, sizeof w) == MMSYSERR_NOERROR;
@@ -1824,7 +1926,11 @@ index 0000000..23f203f
 +  int _next = 0;
 +};
 +
-+inline std::unique_ptr<SoundDevice> SoundDevice::open(std::string &why) {
++inline std::unique_ptr<SoundDevice> SoundDevice::open(std::string &why, const Depth &d) {
++  if (d.low) {
++    auto a = std::make_unique<Wasapi>(d.device);
++    if (a->ok()) return a;
++  }
 +  auto w = std::make_unique<WaveOut>(why);
 +  if (!w->ok()) return nullptr;
 +  return w;
@@ -1833,16 +1939,17 @@ index 0000000..23f203f
 +// The few things used of libpulse-simple and libasound, as their headers have them (both have kept them for 15 years).
 +class Pulse : public SoundDevice {
 +public:
-+  explicit Pulse(std::string &why) {
++  Pulse(std::string &why, int ms) {
 +    static void *lib = dlopen("libpulse-simple.so.0", RTLD_NOW);
 +    if (!lib) return;
 +    const auto make = reinterpret_cast<void *(*)(const char *, const char *, int, const char *, const char *, const Spec *,
 +                                                 const void *, const Attr *, int *)>(dlsym(lib, "pa_simple_new"));
 +    _write = reinterpret_cast<int (*)(void *, const void *, size_t, int *)>(dlsym(lib, "pa_simple_write"));
 +    _free = reinterpret_cast<void (*)(void *)>(dlsym(lib, "pa_simple_free"));
++    _late = reinterpret_cast<uint64_t (*)(void *, int *)>(dlsym(lib, "pa_simple_get_latency"));
 +    if (!make || !_write || !_free) return;
 +    const Spec spec{3 /* s16, little endian */, kRate, 1};
-+    const Attr attr{~0u, kBlock * 2 * 5 /* 50 ms in the device */, ~0u, ~0u, ~0u};
++    const Attr attr{~0u, static_cast<uint32_t>(kRate / 1000 * 2 * ms), ~0u, ~0u, ~0u};  // (all of the way to the speakers)
 +    int err = 0;
 +    _s = make(nullptr, "uavmap", 1 /* playback */, nullptr, "UAV sound", &spec, nullptr, &attr, &err);
 +    if (!_s) why = "PulseAudio: no sound device (" + std::to_string(err) + ")";
@@ -1851,7 +1958,12 @@ index 0000000..23f203f
 +    if (_s) _free(_s);
 +  }
 +  bool ok() const { return _s; }
-+  bool play(const int16_t *block) override { return _write(_s, block, kBlock * 2, nullptr) >= 0; }
++  bool play(const int16_t *block, int n) override { return _write(_s, block, static_cast<size_t>(n) * 2, nullptr) >= 0; }
++  int late_ms() override {
++    int err = 0;
++    const uint64_t us = _late ? _late(_s, &err) : 0;
++    return _late && !err && us < 5000000 ? static_cast<int>(us / 1000) : -1;
++  }
 +
 +private:
 +  struct Spec { int format; uint32_t rate; uint8_t channels; };
@@ -1859,11 +1971,12 @@ index 0000000..23f203f
 +  void *_s = nullptr;
 +  int (*_write)(void *, const void *, size_t, int *) = nullptr;
 +  void (*_free)(void *) = nullptr;
++  uint64_t (*_late)(void *, int *) = nullptr;
 +};
 +
 +class Alsa : public SoundDevice {
 +public:
-+  explicit Alsa(std::string &why) {
++  Alsa(std::string &why, int ms) {
 +    static void *lib = dlopen("libasound.so.2", RTLD_NOW);
 +    if (!lib) {
 +      if (why.empty()) why = "neither PulseAudio nor ALSA on this computer";
@@ -1875,19 +1988,24 @@ index 0000000..23f203f
 +    _write = reinterpret_cast<long (*)(void *, const void *, unsigned long)>(dlsym(lib, "snd_pcm_writei"));
 +    _recover = reinterpret_cast<int (*)(void *, int, int)>(dlsym(lib, "snd_pcm_recover"));
 +    _close = reinterpret_cast<int (*)(void *)>(dlsym(lib, "snd_pcm_close"));
++    _delay = reinterpret_cast<int (*)(void *, long *)>(dlsym(lib, "snd_pcm_delay"));
 +    if (!make || !set || !_write || !_recover || !_close) return;
 +    if (quiet) quiet(reinterpret_cast<void *>(&silent));
 +    if (make(&_h, "default", 0 /* playback */, 0) < 0) _h = nullptr;
-+    else if (set(_h, 2 /* s16, little endian */, 3 /* interleaved */, 1, kRate, 1, 60000) < 0) _close(_h), _h = nullptr;
++    else if (set(_h, 2 /* s16, little endian */, 3 /* interleaved */, 1, kRate, 1, static_cast<unsigned>(ms) * 1000) < 0) _close(_h), _h = nullptr;
 +    if (!_h && why.empty()) why = "no sound device";
 +  }
 +  ~Alsa() override {
 +    if (_h) _close(_h);
 +  }
 +  bool ok() const { return _h; }
-+  bool play(const int16_t *block) override {
-+    for (int at = 0, tries = 0; at < kBlock;) {
-+      long n = _write(_h, block + at, static_cast<unsigned long>(kBlock - at));
++  int late_ms() override {
++    long f = 0;
++    return _delay && _delay(_h, &f) == 0 && f >= 0 ? static_cast<int>(f * 1000 / kRate) : -1;
++  }
++  bool play(const int16_t *block, int size) override {
++    for (int at = 0, tries = 0; at < size;) {
++      long n = _write(_h, block + at, static_cast<unsigned long>(size - at));
 +      if (n < 0) {
 +        if (++tries > 3 || _recover(_h, static_cast<int>(n), 1) < 0) return false;
 +        n = 0;
@@ -1903,12 +2021,13 @@ index 0000000..23f203f
 +  long (*_write)(void *, const void *, unsigned long) = nullptr;
 +  int (*_recover)(void *, int, int) = nullptr;
 +  int (*_close)(void *) = nullptr;
++  int (*_delay)(void *, long *) = nullptr;
 +};
 +
-+inline std::unique_ptr<SoundDevice> SoundDevice::open(std::string &why) {
-+  auto p = std::make_unique<Pulse>(why);
++inline std::unique_ptr<SoundDevice> SoundDevice::open(std::string &why, const Depth &d) {
++  auto p = std::make_unique<Pulse>(why, d.low ? d.device : 50);
 +  if (p->ok()) return p;
-+  auto a = std::make_unique<Alsa>(why);
++  auto a = std::make_unique<Alsa>(why, d.device);
 +  if (a->ok()) return a;
 +  return nullptr;
 +}
@@ -1916,7 +2035,8 @@ index 0000000..23f203f
 +
 +class Speaker {
 +public:
-+  explicit Speaker(const std::string &where) {
++  // low: the lowest latency this computer can do, for the sound without a picture
++  explicit Speaker(const std::string &where, bool low = false) : _low(low), _depth(low ? kLowest : kUsual), _wait(low ? kLeast : kMostWait) {
 +    if (where != "1") _file = std::fopen(where.c_str(), "wb");
 +    else _thread = std::thread([this] { run(); });
 +  }
@@ -1936,7 +2056,7 @@ index 0000000..23f203f
 +    }
 +    std::lock_guard<std::mutex> l(_m);
 +    _q.insert(_q.end(), x, x + n);
-+    if (_q.size() > kMost) _q.erase(_q.begin(), _q.end() - kWait);  // (no device, or it stood still: the newest)
++    if (_q.size() > kMost) newest();  // (no device, or it stood still)
 +    _cv.notify_one();
 +  }
 +  // Why nothing is played ("" = it is). Any thread.
@@ -1945,19 +2065,51 @@ index 0000000..23f203f
 +    return _trouble;
 +  }
 +
-+private:
-+  static constexpr size_t kWait = static_cast<size_t>(Sound::kOut * 0.05), kMost = static_cast<size_t>(Sound::kOut * 0.25);
-+  static constexpr auto kAgain = std::chrono::seconds(3);
-+  static int16_t pcm(float v) { return static_cast<int16_t>(std::lround(std::clamp(v, -1.f, 1.f) * 32767)); }
++  // How long the sound waits here and in the device, ms, once a second (-1: not known). Any thread.
++  int late_ms() const { return _late; }
 +
-+  // 10 ms for the device: silence until kWait has come, and again when it ran dry.
-+  void block(int16_t *out) {
++private:
++  static constexpr double kMs = Sound::kOut / 1000;  // samples of _q in a ms
++  static constexpr size_t kMost = static_cast<size_t>(kMs * 250), kFade = static_cast<size_t>(kMs * 4);
++  static constexpr auto kAgain = std::chrono::seconds(3);
++  static constexpr int kDry = 3, kDryS = 20, kSettle = 3000;
++  static constexpr int kLeast = 8, kMore = 3, kMostWait = 50;  // ms
++  using Clock = std::chrono::steady_clock;
++  static int16_t pcm(float v) { return static_cast<int16_t>(std::lround(std::clamp(v, -1.f, 1.f) * 32767)); }
++  size_t want() const { return static_cast<size_t>(kMs * _wait); }
++
++  void newest() {
++    if (_q.size() > want()) _q.erase(_q.begin(), _q.end() - static_cast<std::ptrdiff_t>(want()));
++    _at = 0, _least = kMost, _seen = 0, _fill = static_cast<double>(want());
++  }
++  // More has waited all of the last half second than should: that much of the sound is left out, one end faded into
++  // the other.
++  void cut(int block_ms) {
++    if (!_low) return;
++    _least = std::min(_least, _q.size());
++    if (++_seen * block_ms < 500) return;
++    const size_t least = _least, spare = std::max(static_cast<size_t>(kMs * 10), want() / 2);
++    _least = kMost, _seen = 0;
++    if (!_going || least < want() + spare) return;
++    const size_t out = least - want();
++    if (_q.size() < out + kFade + 4) return;
++    for (size_t i = 0; i < kFade; i++) {
++      const float t = static_cast<float>(i) / kFade;
++      _q[out + i] = _q[i] * (1 - t) + _q[out + i] * t;
++    }
++    _q.erase(_q.begin(), _q.begin() + static_cast<std::ptrdiff_t>(out));
++    _fill = std::max(0., _fill - static_cast<double>(out));
++  }
++  // The next block for the device: silence until want() has come, and again when it ran dry (true: just now).
++  bool block(int16_t *out, int n, int ms) {
 +    std::lock_guard<std::mutex> l(_m);
-+    if (!_going && _q.size() >= kWait) _going = true, _at = 0;
++    cut(ms);
++    const bool was = _going;
++    if (!_going && _q.size() >= want()) _going = true, _at = 0;
 +    // what waits is measured over a second or so: it goes up and down by a bank's worth each time
-+    _fill += (static_cast<double>(_q.size()) - _fill) * 0.01;
-+    const double step = Sound::kOut / SoundDevice::kRate * (1 + std::clamp((_fill / kWait - 1) * 0.01, -0.005, 0.005));
-+    for (int i = 0; i < SoundDevice::kBlock; i++) {
++    _fill += (static_cast<double>(_q.size()) - _fill) * 0.001 * ms;
++    const double step = Sound::kOut / SoundDevice::kRate * (1 + std::clamp((_fill / static_cast<double>(want()) - 1) * 0.01, -0.005, 0.005));
++    for (int i = 0; i < n; i++) {
 +      const size_t k = static_cast<size_t>(_at);
 +      if (_going && k + 3 >= _q.size()) _going = false;
 +      if (!_going) {
@@ -1973,18 +2125,43 @@ index 0000000..23f203f
 +    const size_t used = std::min(static_cast<size_t>(_at), _q.size());
 +    _q.erase(_q.begin(), _q.begin() + static_cast<std::ptrdiff_t>(used));
 +    _at -= static_cast<double>(used);
++    return was && !_going;
++  }
++  // It ran dry here: more waits from now on.
++  void wait_more() {
++    std::lock_guard<std::mutex> l(_m);
++    _wait = std::min(_wait + kMore, kMostWait);
++  }
++  // The device ran dry. Too often: true, the next Depth.
++  bool too_low(Clock::time_point now) {
++    if (_depth == kUsual) return false;
++    if (_dry == 0 || now - _dry_t > std::chrono::seconds(kDryS)) _dry = 0, _dry_t = now;
++    if (++_dry < kDry) return false;
++    _dry = 0;
++    _depth++;
++    std::fprintf(stderr, "kp_live: sound: the device ran dry: now %d ms wait there\n", kDepths[_depth].device);
++    return true;
 +  }
 +  void run() {
++    // (little work, but at its time)
++    if (_low) {
++#ifdef _WIN32
++      SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
++#else
++      sched_param p{};
++      p.sched_priority = 5;
++      pthread_setschedparam(pthread_self(), SCHED_RR, &p);  // (refused where the user may not)
++#endif
++    }
 +    std::unique_ptr<SoundDevice> dev;
 +    int16_t out[SoundDevice::kBlock];
-+    using Clock = std::chrono::steady_clock;
-+    const auto ten = std::chrono::milliseconds(10);
-+    Clock::time_point t = Clock::now();
++    Clock::time_point t = Clock::now(), looked = t;
 +    Clock::duration ahead{};
++    int filled = 0;  // ms given to a new device: the first kSettle say nothing (it fills up, the program starts)
 +    while (!_stop) {
 +      if (!dev) {
 +        std::string why;
-+        dev = SoundDevice::open(why);
++        dev = SoundDevice::open(why, kDepths[_depth]);
 +        if (!dev && why.empty()) why = "no sound device";
 +        std::unique_lock<std::mutex> l(_m);
 +        if (why != _trouble && !dev) std::fprintf(stderr, "kp_live: sound: %s\n", why.c_str());
@@ -1993,16 +2170,40 @@ index 0000000..23f203f
 +          _cv.wait_for(l, kAgain, [&] { return _stop.load(); });
 +          continue;
 +        }
-+        _going = false, _fill = kWait;
-+        if (_q.size() > kWait) _q.erase(_q.begin(), _q.end() - kWait);
++        _going = false;
++        newest();
++        filled = 0, t = Clock::now();
 +      }
-+      block(out);
-+      if (!dev->play(out)) dev.reset();
++      const Depth &d = kDepths[_depth];
++      const auto ms = std::chrono::milliseconds(d.block);
++      const int n = SoundDevice::kRate / 1000 * d.block;
++      if (block(out, n, d.block) && filled >= kSettle) wait_more();
++      if (!dev->play(out, n)) {
++        dev.reset();
++        continue;
++      }
++      auto now = Clock::now();
++      if (filled < kSettle) {
++        filled += d.block;
++      } else if (now - t > std::chrono::milliseconds(d.device) + ms && too_low(now)) {
++        // (the new one before the old one goes: a sound system left with nothing to play may take seconds to wake up)
++        std::string why;
++        if (auto next = SoundDevice::open(why, kDepths[_depth])) dev = std::move(next);
++        else dev.reset();
++        filled = 0, now = Clock::now();
++        std::lock_guard<std::mutex> l(_m);
++        newest();
++      }
++      if (now - looked >= std::chrono::seconds(1)) {
++        looked = now;
++        const int there = dev ? dev->late_ms() : -1;
++        std::lock_guard<std::mutex> l(_m);
++        _late = there >= 0 && _going ? there + static_cast<int>(_fill / kMs) : -1;
++      }
 +      // (a device that takes all it is given at once, like ALSA's "null", would have this thread run all the time)
-+      const auto now = Clock::now();
-+      ahead = std::max(ahead + ten - (now - t), Clock::duration::zero());
++      ahead = std::max(ahead + ms - (now - t), Clock::duration::zero());
 +      t = now;
-+      if (ahead > 20 * ten) std::this_thread::sleep_for(ten);
++      if (ahead > std::chrono::milliseconds(200)) std::this_thread::sleep_for(ms);
 +    }
 +  }
 +
@@ -2010,15 +2211,24 @@ index 0000000..23f203f
 +  std::condition_variable _cv;
 +  std::vector<float> _q;
 +  std::string _trouble;
-+  double _at = 0, _fill = kWait;  // the place in _q to play next; how much waits there, lately
++  const bool _low;
++  int _depth;             // of kDepths (_thread alone)
++  int _wait;              // ms that should wait in _q
++  double _at = 0, _fill = 0;  // the place in _q to play next; how much waits there, lately
++  size_t _least = kMost;  // the least that waited in this half second, of _seen blocks
++  int _seen = 0;
++  int _dry = 0;           // so many times since _dry_t
++  Clock::time_point _dry_t;
 +  float _last = 0;
 +  bool _going = false;
 +  FILE *_file = nullptr;
++  std::atomic<int> _late{-1};
 +  std::atomic<bool> _stop{false};
 +  std::thread _thread;  // (last: it uses all of the others)
 +};
 +
 +}  // namespace kp
+Submodule third_party/wifi-sdr contains modified content
 diff --git a/third_party/wifi-sdr/src/recording.cpp b/third_party/wifi-sdr/src/recording.cpp
 index f4fb53a..b45d5a5 100644
 --- a/third_party/wifi-sdr/src/recording.cpp

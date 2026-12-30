@@ -1,6 +1,6 @@
 # uavmap manual
 
-For version 0.611. How to use uavmap, short and with pictures. Exactly how it works: [DETAILS.txt](DETAILS.txt).
+For version 0.612. How to use uavmap, short and with pictures. Exactly how it works: [DETAILS.txt](DETAILS.txt).
 
 > **Planning aid only, not collision avoidance.** Wires, masts, antennas, cranes, trees and new
 > buildings can be missing. Always check the route yourself.
@@ -164,7 +164,7 @@ receiver. Nothing is sent to the drone.
 1. **Video receiver…**: **Quality** 20 or 40 MS/s, tick **Sound**, press **Save**.
 2. Start the video. The sound comes out of the computer's speakers.
 
-**Only the sound, no picture** (a slow computer): **Quality** = Sound only, **Save**, and the camera button.
+**Only the sound, no picture** (a slow computer): **Quality** = Sound only, **Save**, and the camera button. The sound also comes sooner than with the picture.
 
 The terminal says what it hears: "Sound: 6.5 MHz", or that the VTX sends none.
 

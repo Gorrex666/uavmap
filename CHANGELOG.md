@@ -1,6 +1,6 @@
 # uavmap version history
 
-Every version, newest first, and what it changed. Current version: **0.611** (29 Dec 2026).
+Every version, newest first, and what it changed. Current version: **0.612** (30 Dec 2026).
 
 Made on 16 Dec 2026 from the git tags, commits and release notes of this repository, and the author's development notes. Dates are Buenos Aires time. "PR" is the pull request on GitHub. For a new version: add a line to the table and a section above the last one.
 
@@ -8,7 +8,8 @@ Made on 16 Dec 2026 from the git tags, commits and release notes of this reposit
 
 | Version | Date | Main change |
 |---|---|---|
-| **0.611** | 29 Dec | **Aircraft glide smoothly again**. **Video receiver: sound only**, without the picture (Quality) |
+| **0.612** | 30 Dec | **Video receiver, sound only: the shortest delay** |
+| 0.611 | 29 Dec | **Aircraft glide smoothly again**. **Video receiver: sound only**, without the picture (Quality) |
 | 0.610 | 27 Dec | **The grey lines of the graph agree with the route**: same dots and dashes, and they cross it where its signal changes |
 | 0.609 | 27 Dec | **Signal lost is a row of very fine dots**: nothing like the dashes of a weak signal |
 | 0.608 | 27 Dec | **The same signs on the map, the graph and "Worst for radio"**: dashes and dots = radio, orange and red = buildings |
@@ -71,7 +72,16 @@ Made on 16 Dec 2026 from the git tags, commits and release notes of this reposit
 
 ---
 
-## December 14 to 27: speed, fixes, mission making
+## December 14 to 30: speed, fixes, mission making
+
+### 0.612 (30 Dec 2026)
+
+- **Video receiver, Quality = Sound only: the shortest delay this computer can do** (Linux and Windows). About 16 ms in the receiver program and the sound system, measured on Linux with PulseAudio, also with the processor fully busy. Before: 80 to 130 ms, and up to 250 ms for the first half minute or after the computer stood still for a moment.
+  - It waits for as little sound as it can. Where that is too little for the computer, it adds a few ms by itself.
+  - After a stall the late sound is skipped. Before, it caught up very slowly.
+  - Windows: it goes straight to Windows' sound engine.
+  - The terminal says how late the sound is: "Sound: 6.5 MHz, 16 ms late".
+- Sound with a picture is as it was.
 
 ### 0.611 (29 Dec 2026)
 
