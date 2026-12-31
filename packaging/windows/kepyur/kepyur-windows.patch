@@ -91,7 +91,7 @@ index 0000000..a0a80a6
 +
 +}  // namespace kp
 diff --git a/native/dsp/demod.cpp b/native/dsp/demod.cpp
-index 7279646..cb3f026 100644
+index 7279646..c36cfa3 100644
 --- a/native/dsp/demod.cpp
 +++ b/native/dsp/demod.cpp
 @@ -5,8 +5,10 @@
@@ -146,7 +146,7 @@ index 7279646..cb3f026 100644
 +      sr += xs[i].real();
 +      si += xs[i].imag();
 +    }
-+    _dc += (cf(sr / m, si / m) - _dc) * 0.3f;
++    _dc += (cf(sr / m, si / m) - _dc) * (0.3f * m / kTab);  // (uavmap: a short chunk's mean says little)
 +    const f4 dr = all4(_dc.real()), di = all4(_dc.imag());
 +    float *d = _nd.data(), *a = _na.data();
 +    // (the sample before each, in lane 3: the last one of the chunk before)
@@ -200,7 +200,7 @@ index 7279646..cb3f026 100644
 +      sr += xs[i].real();
 +      si += xs[i].imag();
 +    }
-+    _dc += (cf(sr / m, si / m) - _dc) * 0.3f;
++    _dc += (cf(sr / m, si / m) - _dc) * (0.3f * m / kTab);  // (uavmap: a short chunk's mean says little)
 +    const f4 dr = all4(_dc.real()), di = all4(_dc.imag());
 +    // (the sample before each, in lane 3: the last one of the chunk before)
 +    f4 pr = all4(_prev.real()), pq = all4(_prev.imag());
@@ -267,6 +267,15 @@ index 7279646..cb3f026 100644
    constexpr int H = kHb - 1;
    // The channel filter wants room for its history in front of each chunk it is given: the halfband's own in front of
    // the mixed samples (not used at 20 MS/s), or as much in front of the decimated ones.
+@@ -75,7 +197,7 @@ void FrontEnd::demod(const cf *xs, size_t n, std::vector<float> &out) {
+       sr += xs[i].real();
+       si += xs[i].imag();
+     }
+-    _dc += (cf(sr / m, si / m) - _dc) * 0.3f;
++    _dc += (cf(sr / m, si / m) - _dc) * (0.3f * m / kTab);  // (uavmap: a short chunk's mean says little)
+     const float dr = _dc.real(), di = _dc.imag();
+     const float pr = _rot.real(), pi = _rot.imag();
+     float *wr = _wr.data() + H, *wi = _wi.data() + H;
 @@ -106,17 +228,30 @@ void FrontEnd::demod(const cf *xs, size_t n, std::vector<float> &out) {
        // outputs at a time (vec.h; past ny the last group works on what the arrays held, and is not used).
        if (ny > 0) {
@@ -331,6 +340,274 @@ index 7279646..cb3f026 100644
      xs += m;
      n -= m;
    }
+diff --git a/native/dsp/demod_words.cpp b/native/dsp/demod_words.cpp
+new file mode 100644
+index 0000000..7c5c19d
+--- /dev/null
++++ b/native/dsp/demod_words.cpp
+@@ -0,0 +1,95 @@
++// uavmap: demod()'s half straight from the card's words, for a stream nothing else is done to first (one antenna, the
++// DC filter not undone, no channel filter in). The same readings as unpack() and demod() give, in less than half the
++// work: whole numbers as long as it can (the two products of a sample with the one before are one instruction each), and
++// nothing written in between. At 5 MS/s the unwrap behind it, as in demod_narrow().
++#include <algorithm>
++#include <cmath>
++#include <cstring>
++
++#include "channel_filter.h"
++#include "video.h"
++#include "words.h"
++
++namespace kp {
++
++// n words into MHz from the stream's centre turned by the shift (turn: from the carrier), and with a the samples' strengths.
++template <int kBytes, bool kTurn, bool kStrength>
++void FrontEnd::words(const uint8_t *w, int n, float *o, float *a) {
++  const int16_t di = static_cast<int16_t>(std::lround(_dc.real() * 8)), dq = static_cast<int16_t>(std::lround(_dc.imag() * 8));
++  const f4 k = all4(static_cast<float>(_fs_out / (2 * M_PI) / 1e6)), cw = all4(_tr[1]), sw = all4(_ti[1]);
++  const auto angle = [&](f4 re, f4 im) __attribute__((always_inline)) {
++    if constexpr (kTurn) return atan2_quick(re * sw + im * cw, re * cw - im * sw) * k;
++    else return atan2_quick(im, re) * k;
++  };
++  int64_t si = 0, sq = 0;
++  int i = 0;
++#if defined(__SSE2__)
++  const __m128i dc = _mm_set1_epi32(static_cast<int32_t>(static_cast<uint32_t>(static_cast<uint16_t>(dq)) << 16 | static_cast<uint16_t>(di)));
++  const __m128i first = _mm_set1_epi32(0xffff), ones = _mm_set1_epi32(1);
++  __m128i before = _mm_set1_epi32(_prev_word), sum_i = _mm_setzero_si128(), sum_q = _mm_setzero_si128();
++  for (; i + 4 <= n; i += 4) {
++    const __m128i x = four_words<kBytes>(w + kBytes * i), s = _mm_subs_epi16(x, dc);
++    sum_i = _mm_add_epi32(sum_i, _mm_madd_epi16(x, ones)), sum_q = _mm_add_epi32(sum_q, _mm_srai_epi32(x, 16));
++    const __m128i p = _mm_or_si128(_mm_slli_si128(s, 4), _mm_srli_si128(before, 12));  // the sample before each
++    before = s;
++    const __m128i q = _mm_shufflehi_epi16(_mm_shufflelo_epi16(p, 0xb1), 0xb1);         // its Q and I
++    const __m128i t = _mm_sub_epi16(_mm_xor_si128(q, first), first);                   // its -Q and I
++    store4(o + i, angle(reinterpret_cast<f4>(_mm_cvtepi32_ps(_mm_madd_epi16(s, p))), reinterpret_cast<f4>(_mm_cvtepi32_ps(_mm_madd_epi16(s, t)))));
++    if constexpr (kStrength) store4(a + i, reinterpret_cast<f4>(_mm_cvtepi32_ps(_mm_madd_epi16(s, s))) * (1 / 64.f));
++  }
++  _prev_word = _mm_cvtsi128_si32(_mm_srli_si128(before, 12));
++  alignas(16) int32_t l[8];
++  _mm_store_si128(reinterpret_cast<__m128i *>(l), sum_i), _mm_store_si128(reinterpret_cast<__m128i *>(l + 4), sum_q);
++  for (int j = 0; j < 4; j++) si += l[j], sq += l[4 + j];
++#endif
++  for (; i < n; i++) {  // (the last few, and other processors)
++    int xi, xq;
++    one_word(w + kBytes * i, xi, xq);
++    si += xi, sq += xq;
++    xi -= di, xq -= dq;
++    const int pi = static_cast<int16_t>(_prev_word & 0xffff), pq = _prev_word >> 16;
++    o[i] = angle(all4(static_cast<float>(xi * pi + xq * pq)), all4(static_cast<float>(xq * pi - xi * pq)))[0];
++    if constexpr (kStrength) a[i] = static_cast<float>(xi * xi + xq * xq) * (1 / 64.f);
++    _prev_word = static_cast<int32_t>(static_cast<uint32_t>(xq) << 16 | (static_cast<uint32_t>(xi) & 0xffff));
++  }
++  // DC: the chunk's mean, smoothed across chunks, as demod(), used from the next chunk on; more slowly once it is known
++  // (it is the adapter's and keeps still, a chunk's mean moves with the picture)
++  _dc_seen = std::min(_dc_seen + static_cast<float>(n) / kTab, 20.f);
++  _dc += (cf(static_cast<float>(si) / 8.f / static_cast<float>(n), static_cast<float>(sq) / 8.f / static_cast<float>(n)) - _dc) *
++         (static_cast<float>(n) / kTab / std::max(_dc_seen, 1.f));
++}
++
++template <int kBytes> void FrontEnd::demod_words(const uint8_t *w, size_t n, std::vector<float> &out) {
++  // (the channel filter's readings are half its length late, also with it out: the same here, so that nothing jumps
++  // where it comes in or goes out)
++  const size_t late = _chan ? ChannelFilter::kHistory / 2 : 0;
++  out.resize(n + late);
++  float *o = out.data();
++  if (late) std::memcpy(o, _late, late * sizeof(float));
++  const float middle = static_cast<float>(-_shift / 1e6);  // the stream's centre from the carrier
++  const bool turn = std::fabs(_shift) > 1;
++  for (size_t at = 0; at < n;) {
++    const int m = static_cast<int>(std::min<size_t>(n - at, kTab));
++    if (_unwrap) {
++      words<kBytes, false, true>(w + kBytes * at, m, _nd.data(), _na.data());
++      _unwrap->run(_nd.data(), _na.data(), static_cast<size_t>(m), middle, o + at);
++    } else if (turn) {
++      words<kBytes, true, false>(w + kBytes * at, m, o + late + at, nullptr);
++    } else {
++      words<kBytes, false, false>(w + kBytes * at, m, o + late + at, nullptr);
++    }
++    at += static_cast<size_t>(m);
++  }
++  if (late) std::memcpy(_late, o + n, late * sizeof(float));
++  out.resize(n);
++}
++
++bool FrontEnd::words_do() const { return !_decimate && (!_chan || (_chan->width() <= 0 && _chan->in_use().width <= 0)); }
++
++void FrontEnd::demod(const uint8_t *w, size_t n, int bytes, std::vector<float> &out) {
++  if (n == 0) return out.clear();
++  if (bytes == 4) demod_words<4>(w, n, out);
++  else demod_words<8>(w, n, out);
++}
++
++}  // namespace kp
+diff --git a/native/dsp/line_draw.cpp b/native/dsp/line_draw.cpp
+index 9e85b59..6c39830 100644
+--- a/native/dsp/line_draw.cpp
++++ b/native/dsp/line_draw.cpp
+@@ -3,13 +3,14 @@
+ 
+ #include <algorithm>
+ #include <cmath>
++#include <cstdlib>
+ #include <cstring>
+ 
+ #include "pixels.h"
+ 
+ namespace kp {
+ 
+-LineDrawer::LineDrawer(int width, double fs, const FilterColour &filter) : _w(width), _fs(fs), _filter(filter) {}
++LineDrawer::LineDrawer(int width, double fs, const FilterColour &filter, bool raw) : _w(width), _fs(fs), _filter(filter), _raw(raw) {}
+ 
+ void LineDrawer::set_std(const VideoStd &s) {
+   _a0 = s.window.start_us * 1e-6 * _fs;
+@@ -28,6 +29,7 @@ void LineDrawer::set_std(const VideoStd &s) {
+   _calm_k = -2;
+   _px_off.resize(_w + kPad);
+   for (int x = 0; x < _w + kPad; x++) _px_off[x] = _aw * x / _w;
++  if (_raw) design_raw(s);
+   constexpr int kStretch = FilterColour::kStretch;
+   static_assert(kStretch % 4 == 0);
+   _sized.assign(static_cast<size_t>(_w / 4 + kStretch / 4 + 1), 1.f);
+@@ -59,6 +61,88 @@ void LineDrawer::draw_grey(uint32_t *row, const SampleRings &R, double base, flo
+   }
+ }
+ 
++// uavmap, black and white: the brightness filter only where there is a pixel. The notch chain (picture_filters.h) works
++// on every sample, also on those between the lines and in the fields that are not shown: it was almost half of the
++// decoder's work. Here each pixel is a short filter's one output, at its own place between two samples (kPhases of
++// them), so it is its own interpolation too. The taps are the least squares fit to what the chain lets through: all of
++// the picture up to 2.6 MHz, nothing from 3.5 on, and the subcarrier (PAL 4.43, NTSC 3.58 MHz) least of all. At 5 MS/s
++// there is only 2.5 MHz: all up to 1.8.
++void LineDrawer::design_raw(const VideoStd &s) {
++  _taps = _fs > 15e6 ? 16 : 8;
++  // the picture stays where the chain had it: how late its low-pass and notch are, and how much later the sync is found
++  // behind PictureFilters::run_grey()'s filter than behind the chain's (made-up signals: to 0.02 us)
++  const double late = (_fs > 15e6 ? 0.205e-6 : _fs > 7.5e6 ? 0.12e-6 : 0.11e-6) * _fs;
++  _fir_from = -late - (_taps / 2 - 1);
++  const double nyq = _fs / 2, pass = std::min(2.6e6, 0.36 * _fs), stop = std::min(3.5e6, 0.48 * _fs);
++  _fir.assign(static_cast<size_t>(kPhases + 1) * _taps, 0.f);
++  constexpr int kF = 100;
++  const int n = _taps;
++  double want[kF + 1], weight[kF + 1], like[16] = {};  // like[d]: what the fit has between two taps d samples apart
++  for (int k = 0; k <= kF; k++) {
++    const double f = nyq * k / kF;
++    want[k] = f <= pass, weight[k] = k == 0 ? 150 : f <= pass ? 1 : f < stop ? 0 : 0.3;  // (level: exact)
++    if (s.fsc < 0.45 * _fs && std::fabs(f - s.fsc) < 0.35e6) want[k] = 0, weight[k] = 6;
++    for (int d = 0; d < n; d++) like[d] += weight[k] * std::cos(M_PI * k / kF * d);
++  }
++  for (int ph = 0; ph <= kPhases; ph++) {
++    const double at = (n / 2 - 1) + static_cast<double>(ph) / kPhases;  // the output's place among the taps' samples
++    double a[16][17] = {};
++    for (int i = 0; i < n; i++) {
++      for (int j = 0; j < n; j++) a[i][j] = like[std::abs(i - j)];
++      for (int k = 0; k <= kF; k++)
++        if (want[k] > 0) a[i][n] += weight[k] * std::cos(M_PI * k / kF * (i - at));
++    }
++    for (int i = 0; i < n; i++) a[i][i] += 1e-3;
++    for (int c = 0; c < n; c++)  // (positive definite: no need to look for a pivot)
++      for (int r = 0; r < n; r++) {
++        if (r == c) continue;
++        const double m = a[r][c] / a[c][c];
++        for (int j = c; j <= n; j++) a[r][j] -= m * a[c][j];
++      }
++    double sum = 0;
++    for (int i = 0; i < n; i++) sum += a[i][n] / a[i][i];
++    for (int i = 0; i < n; i++) _fir[static_cast<size_t>(ph) * n + i] = static_cast<float>(a[i][n] / a[i][i] / sum);
++  }
++}
++
++template <int kTaps>
++void LineDrawer::draw_raw(uint32_t *row, const SampleRings &R, double base, float yscale, int x0, int x1, const DrawParams &p) {
++  if (x1 <= x0) return;
++  // the pixels' places in 1/65536 of a sample from sample i0 on
++  const double first = base + _px_off[x0] + _fir_from + 0.5 / kPhases;
++  const int64_t i0 = static_cast<int64_t>(first);
++  const uint32_t step = static_cast<uint32_t>(std::lround(_aw / _w * 65536));
++  uint32_t at = static_cast<uint32_t>((first - static_cast<double>(i0)) * 65536);
++  const size_t need = ((static_cast<size_t>(x1 - x0 + 3) * step + at) >> 16) + kTaps + 1, from = static_cast<size_t>(i0) & R.mask;
++  const float *sm = R.luma.data() + from;
++  if (from + need > R.kSize) {
++    _line.resize(need);
++    R.read(i0, _line.data(), need);
++    sm = _line.data();
++  }
++  const float *fir = _fir.data();
++  typedef int32_t v4i __attribute__((vector_size(16)));
++  const f4 k = all4(p.sign * yscale * 255.f), off = all4(-p.blank * yscale * 255.f), lo = all4(0.f), hi = all4(255.f);
++  const auto pixel = [&]() __attribute__((always_inline)) {
++    const float *x = sm + (at >> 16), *h = fir + static_cast<size_t>((at >> (16 - kPhaseBits)) & (kPhases - 1)) * kTaps;
++    at += step;
++    f4 y = load4(x) * load4(h) + load4(x + 4) * load4(h + 4);
++    if constexpr (kTaps > 8) y += load4(x + 8) * load4(h + 8) + load4(x + 12) * load4(h + 12);
++    return y;
++  };
++  for (int x = x0; x < x1; x += 4) {
++    const f4 a = pixel(), b = pixel(), c = pixel(), d = pixel();
++    const f4 ab0 = __builtin_shufflevector(a, b, 0, 4, 1, 5), ab1 = __builtin_shufflevector(a, b, 2, 6, 3, 7);
++    const f4 cd0 = __builtin_shufflevector(c, d, 0, 4, 1, 5), cd1 = __builtin_shufflevector(c, d, 2, 6, 3, 7);
++    const f4 ab = ab0 + ab1, cd = cd0 + cd1;
++    f4 y = (__builtin_shufflevector(ab, cd, 0, 1, 4, 5) + __builtin_shufflevector(ab, cd, 2, 3, 6, 7)) * k + off;
++    y = y > lo ? y : lo;
++    y = y < hi ? y : hi;
++    const v4u q = reinterpret_cast<v4u>(__builtin_convertvector(y, v4i));
++    store_lanes(row + x, 0xff000000u | q << 16 | q << 8 | q, std::min(4, x1 - x));
++  }
++}
++
+ // In colour: as draw_grey. Chroma is interpolated like luma, turned onto the burst's phase and scaled (behind the
+ // channel filter: sized for its stretch of the line too), PAL-D averaged with the line before, and converted to RGB.
+ void LineDrawer::draw_colour(uint32_t *row, const SampleRings &R, double base, float yscale, std::complex<float> rot,
+@@ -245,6 +329,9 @@ void LineDrawer::draw(uint32_t *row, const SampleRings &R, const LineInfo &l, co
+     draw_colour_calm(row, R, base, yscale, rot, k_uv, sized, {next ? c.calm.share : 1.f, c.calm.cells}, x0, x1, p);
+   } else if (c.on) {
+     draw_colour(row, R, base, yscale, rot, k_uv, sized, c.v_switched, x0, x1, p);
++  } else if (_raw) {
++    if (_taps == 16) draw_raw<16>(row, R, base, yscale, x0, x1, p);
++    else draw_raw<8>(row, R, base, yscale, x0, x1, p);
+   } else {
+     draw_grey(row, R, base, yscale, x0, x1, p);
+   }
+diff --git a/native/dsp/line_draw.h b/native/dsp/line_draw.h
+index 6e9f456..82279ec 100644
+--- a/native/dsp/line_draw.h
++++ b/native/dsp/line_draw.h
+@@ -36,7 +36,9 @@ class LineDrawer {
+ public:
+   // filter: what the front end's channel filter took of the colour at each brightness while it is in
+   // (filter_colour.h), which is given back
+-  LineDrawer(int width, double fs, const FilterColour &filter);
++  // raw (uavmap, black and white): the rings hold the discriminator's output as it is (SampleRings::put_raw), and each
++  // pixel is filtered as it is drawn
++  LineDrawer(int width, double fs, const FilterColour &filter, bool raw = false);
+   // Forgets the line before (PAL-D).
+   void set_std(const VideoStd &s);
+   // The line into row (`width` RGBX pixels): luma between the two samples either side of each pixel, chroma
+@@ -50,6 +52,9 @@ private:
+   // filter, what the colour of every four pixels is multiplied by on top of k_uv (size_by_brightness); null:
+   // nothing
+   void draw_grey(uint32_t *row, const SampleRings &R, double base, float yscale, int x0, int x1, const DrawParams &p);
++  // uavmap: ... without colour, from the samples as they are
++  template <int kTaps> void draw_raw(uint32_t *row, const SampleRings &R, double base, float yscale, int x0, int x1, const DrawParams &p);
++  void design_raw(const VideoStd &s);
+   void draw_colour(uint32_t *row, const SampleRings &R, double base, float yscale, std::complex<float> rot, float k_uv,
+                    const float *sized, bool pal_v, int x0, int x1, const DrawParams &p);
+   void draw_colour_calm(uint32_t *row, const SampleRings &R, double base, float yscale, std::complex<float> rot,
+@@ -66,6 +71,14 @@ private:
+   const FilterColour &_filter;
+   double _a0 = 0, _aw = 0;  // the picture's start after the line's, and its width, in samples
+   bool _pal = false;
++  // draw_raw: the brightness filter, one set of taps for each of kPhases places between two samples; its middle and
++  // the delay the picture has behind the sync, in samples
++  static constexpr int kPhaseBits = 5, kPhases = 1 << kPhaseBits;
++  bool _raw = false;
++  int _taps = 8;
++  std::vector<float> _fir;
++  double _fir_from = 0;       // a pixel's first sample, from where the pixel is
++  std::vector<float> _line;   // the line's samples in one piece, where the ring wraps in it
+   std::vector<double> _px_off;  // pixel x is _px_off[x] samples into the line's picture
+   std::vector<float> _prev_u, _prev_v;  // PAL-D: the previous line's U/V
+   // size_by_brightness: where a stretch's samples of brightness lie after its first pixel's, and what the colour
 diff --git a/native/dsp/line_separator.cpp b/native/dsp/line_separator.cpp
 index de64c71..e0067dd 100644
 --- a/native/dsp/line_separator.cpp
@@ -349,10 +626,17 @@ index de64c71..e0067dd 100644
    double kept = 0;
    for (int ph = 0; ph <= kPhases; ph++) {
 diff --git a/native/dsp/picture_filters.cpp b/native/dsp/picture_filters.cpp
-index 8542d3e..c9561bb 100644
+index 8542d3e..6f9af2a 100644
 --- a/native/dsp/picture_filters.cpp
 +++ b/native/dsp/picture_filters.cpp
-@@ -9,8 +9,11 @@ namespace kp {
+@@ -3,14 +3,18 @@
+ 
+ #include <algorithm>
+ #include <cmath>
++#include <cstring>
+ 
+ namespace kp {
+ 
  PictureFilters::PictureFilters(double fs, bool colour) : _fs(fs), _colour(colour) {
    for (Biquad *b : {&_cl_r1, &_cl_i1}) b->design(1.2e6, fs, 0.54);
    for (Biquad *b : {&_cl_r2, &_cl_i2}) b->design(1.2e6, fs, 1.31);
@@ -366,7 +650,7 @@ index 8542d3e..c9561bb 100644
    _lp_sync.design(1.0e6, fs);
    _sync_four.design(_lp_sync);
  }
-@@ -18,7 +21,10 @@ PictureFilters::PictureFilters(double fs, bool colour) : _fs(fs), _colour(colour
+@@ -18,7 +22,10 @@ PictureFilters::PictureFilters(double fs, bool colour) : _fs(fs), _colour(colour
  void PictureFilters::set_std(const VideoStd &s) {
    const double a = 2 * M_PI * s.fsc / _fs;
    _lo_step = cf(static_cast<float>(std::cos(a)), static_cast<float>(std::sin(a)));
@@ -378,6 +662,67 @@ index 8542d3e..c9561bb 100644
  }
  
  std::optional<Burst> PictureFilters::burst(const SampleRings &R, double ls) const {
+@@ -182,4 +189,35 @@ void PictureFilters::run(SampleRings &R, const float *d, size_t cnt, float *sync
+   }
+ }
+ 
++void PictureFilters::run_grey(SampleRings &R, const float *d, size_t cnt, float *sync) {
++  R.put_raw(d, cnt);
++  float buf[kBack + kMost + 4];
++  std::memcpy(buf, _before, sizeof _before);
++  std::memcpy(buf + kBack, d, cnt * sizeof(float));
++  std::memcpy(_before, buf + cnt, sizeof _before);
++  const float *x = buf + kBack;  // (x[-kBack] on)
++  // (four at a time; the last group may write up to 3 past cnt: Decoder::push_block has room)
++  if (_fs > 15e6) {  // 12 taps: 1 1 3 3 4 4 4 4 3 3 1 1
++    const f4 a = all4(1 / 32.f), b = all4(3 / 32.f), c = all4(4 / 32.f);
++    for (size_t k = 0; k < cnt; k += 4) {
++      const float *p = x + k;
++      store4(sync + k, a * ((load4(p) + load4(p - 1)) + (load4(p - 10) + load4(p - 11))) +
++                           b * ((load4(p - 2) + load4(p - 3)) + (load4(p - 8) + load4(p - 9))) +
++                           c * ((load4(p - 4) + load4(p - 5)) + (load4(p - 6) + load4(p - 7))));
++    }
++  } else if (_fs > 7.5e6) {  // 1 3 4 4 3 1
++    const f4 a = all4(1 / 16.f), b = all4(3 / 16.f), c = all4(4 / 16.f);
++    for (size_t k = 0; k < cnt; k += 4) {
++      const float *p = x + k;
++      store4(sync + k, a * (load4(p) + load4(p - 5)) + b * (load4(p - 1) + load4(p - 4)) + c * (load4(p - 2) + load4(p - 3)));
++    }
++  } else {  // 1 2 1
++    const f4 a = all4(0.25f), b = all4(0.5f);
++    for (size_t k = 0; k < cnt; k += 4) {
++      const float *p = x + k;
++      store4(sync + k, a * (load4(p) + load4(p - 2)) + b * load4(p - 1));
++    }
++  }
++}
++
+ }  // namespace kp
+diff --git a/native/dsp/picture_filters.h b/native/dsp/picture_filters.h
+index 5d50243..f262c19 100644
+--- a/native/dsp/picture_filters.h
++++ b/native/dsp/picture_filters.h
+@@ -29,6 +29,11 @@ public:
+   // a sample as its feedback does, however little else is done: on its own it cost as much as the other six
+   // together.
+   void run(SampleRings &R, const float *d, size_t cnt, float *sync, bool raw);
++  // uavmap, black and white: the samples as they are into the rings, and the sync path's low-pass as a short symmetric
++  // filter: a third of the work of the one that feeds back, as wide (1 MHz) and as late, and it leaves less noise
++  // from above. cnt: kMost at most.
++  static constexpr size_t kMost = 512;
++  void run_grey(SampleRings &R, const float *d, size_t cnt, float *sync);
+   // The burst of the line that began at ls, out of the colour ring: chroma over the burst window (NTSC 5.3-7.8 us,
+   // PAL 5.6-7.85 us after the hsync edge; the chroma filter delays it ~0.35 us). Nothing when it is not in the
+   // rings.
+@@ -41,6 +46,8 @@ private:
+   bool _colour;  // DecoderOpts::colour
+   Biquad _lp_sync;                          // the sync path: 1 MHz
+   FourAhead _sync_four;  // ... with raw (no chain to ride in), four samples a step (fpvDROID's: biquad.h)
++  static constexpr size_t kBack = 11;  // the samples run_grey() reads before the first
++  float _before[kBack] = {};
+   Biquad _lp_luma, _lp_luma2, _luma_notch;  // brightness
+   Biquad _cl_r1, _cl_r2, _cl_i1, _cl_i2;    // colour
+   std::complex<float> _lo{1, 0}, _lo_step{1, 0};
 diff --git a/native/dsp/sound.cpp b/native/dsp/sound.cpp
 new file mode 100644
 index 0000000..a7fd327
@@ -613,48 +958,20 @@ index 0000000..4ea8488
 +}  // namespace kp
 diff --git a/native/dsp/sound_fm.cpp b/native/dsp/sound_fm.cpp
 new file mode 100644
-index 0000000..89d4dc9
+index 0000000..f4a2d90
 --- /dev/null
 +++ b/native/dsp/sound_fm.cpp
-@@ -0,0 +1,101 @@
+@@ -0,0 +1,70 @@
 +// uavmap: the discriminator for the sound alone. See sound_fm.h.
 +#include "sound_fm.h"
 +
 +#include <algorithm>
 +#include <cmath>
 +#include <cstring>
-+#if defined(__SSE2__)
-+#include <emmintrin.h>
-+#endif
 +
-+#include "atan2_4.h"
++#include "words.h"
 +
 +namespace kp {
-+
-+namespace {
-+// atan2 at two thirds of atan2_4()'s work: one division by the CPU's own estimate and no choice of octants, right to
-+// 1e-3 rad. Enough for the sound: what it gets wrong is spread over the 10 MHz the sound takes 0.2 of.
-+inline f4 atan2_quick(f4 y, f4 x) {
-+#if defined(__SSE__)
-+  typedef int32_t i4 __attribute__((vector_size(16)));
-+  const i4 sign = reinterpret_cast<i4>(all4(-0.f));
-+  const f4 ay = reinterpret_cast<f4>(reinterpret_cast<i4>(y) & ~sign), ax = reinterpret_cast<f4>(reinterpret_cast<i4>(x) & ~sign);
-+  // the angle from the diagonal of the quadrant: atan((|x| - |y|) / (|x| + |y|))
-+  const f4 a = (ax - ay) * reinterpret_cast<f4>(_mm_rcp_ps(reinterpret_cast<__m128>(ax + ay + 1e-20f))), s = a * a;
-+  const f4 r = 0.785398163f + ((0.07933833f * s - 0.28868944f) * s + 0.99535778f) * a;  // from the y axis
-+  const f4 v = 1.57079633f - reinterpret_cast<f4>(reinterpret_cast<i4>(r) ^ (reinterpret_cast<i4>(x) & sign));
-+  return reinterpret_cast<f4>(reinterpret_cast<i4>(v) ^ (reinterpret_cast<i4>(y) & sign));
-+#else
-+  return atan2_4(y, x);
-+#endif
-+}
-+#if defined(__SSE2__)
-+inline __m128i low_halves(const uint8_t *w) {  // of four words
-+  const __m128 a = _mm_loadu_ps(reinterpret_cast<const float *>(w)), b = _mm_loadu_ps(reinterpret_cast<const float *>(w + 16));
-+  return _mm_castps_si128(_mm_shuffle_ps(a, b, _MM_SHUFFLE(2, 0, 2, 0)));
-+}
-+#endif
-+}  // namespace
 +
 +void SoundFm::one_antenna(const uint8_t *w, size_t n, uint8_t *out) {
 +  size_t i = 0;
@@ -691,13 +1008,10 @@ index 0000000..89d4dc9
 +  size_t i = 0;
 +#if defined(__SSE2__)
 +  const __m128i dc = _mm_set1_epi32(static_cast<int32_t>(static_cast<uint32_t>(static_cast<uint16_t>(dq)) << 16 | static_cast<uint16_t>(di)));
-+  const __m128i low = _mm_set1_epi32(0xfff0), high = _mm_set1_epi32(static_cast<int>(0xfff00000u)), first = _mm_set1_epi32(0xffff);
++  const __m128i first = _mm_set1_epi32(0xffff);
 +  __m128i before = _mm_set1_epi32(_prev);
 +  for (; i + 4 <= n; i += 4) {
-+    __m128i x;
-+    if constexpr (kBytes == 4) x = _mm_loadu_si128(reinterpret_cast<const __m128i *>(w + 4 * i));
-+    else x = low_halves(w + 8 * i);
-+    const __m128i s = _mm_subs_epi16(_mm_srai_epi16(_mm_or_si128(_mm_and_si128(_mm_slli_epi32(x, 4), low), _mm_and_si128(_mm_slli_epi32(x, 8), high)), 1), dc);
++    const __m128i s = _mm_subs_epi16(four_words<kBytes>(w + kBytes * i), dc);
 +    const __m128i p = _mm_or_si128(_mm_slli_si128(s, 4), _mm_srli_si128(before, 12));  // the sample before each
 +    before = s;
 +    const __m128i q = _mm_shufflehi_epi16(_mm_shufflelo_epi16(p, 0xb1), 0xb1);         // its Q and I
@@ -708,9 +1022,9 @@ index 0000000..89d4dc9
 +  _prev = _mm_cvtsi128_si32(_mm_srli_si128(before, 12));
 +#endif
 +  for (; i < n; i++) {  // (the last few, and other processors)
-+    uint32_t x;
-+    std::memcpy(&x, w + kBytes * i, 4);
-+    const int si = static_cast<int16_t>(x << 4 & 0xfff0) / 2 - di, sq = static_cast<int16_t>((x << 8 & 0xfff00000u) >> 16) / 2 - dq;
++    int si, sq;
++    one_word(w + kBytes * i, si, sq);
++    si -= di, sq -= dq;
 +    const int pi = static_cast<int16_t>(_prev & 0xffff), pq = _prev >> 16;
 +    o[i] = angle(all4(static_cast<float>(si * pi + sq * pq)), all4(static_cast<float>(sq * pi - si * pq)))[0];
 +    _prev = static_cast<int32_t>(static_cast<uint32_t>(sq) << 16 | (static_cast<uint32_t>(si) & 0xffff));
@@ -754,7 +1068,7 @@ index 0000000..cf3f71d
 +
 +}  // namespace kp
 diff --git a/native/dsp/sources.cmake b/native/dsp/sources.cmake
-index fa3c05f..98f2f3d 100644
+index fa3c05f..7ea0dca 100644
 --- a/native/dsp/sources.cmake
 +++ b/native/dsp/sources.cmake
 @@ -1,6 +1,6 @@
@@ -762,7 +1076,7 @@ index fa3c05f..98f2f3d 100644
  set(KEPYUR_DSP_SOURCES)
  foreach(f video demod acquire burst_lock carrier_span channel_filter deinterlace field_rhythm filter_colour fold line_draw
 -          line_hold line_separator picture_filters sync_levels vert_sync spectrum combine dc_restore log)
-+          line_hold line_separator picture_filters sync_levels vert_sync spectrum combine dc_restore log sound sound_fm)
++          line_hold line_separator picture_filters sync_levels vert_sync spectrum combine dc_restore log sound sound_fm demod_words)
    list(APPEND KEPYUR_DSP_SOURCES ${CMAKE_CURRENT_LIST_DIR}/${f}.cpp)
  endforeach()
 diff --git a/native/dsp/unwrap.h b/native/dsp/unwrap.h
@@ -1066,10 +1380,72 @@ index ad81c94..04a2c6c 100644
  inline void store4(float *p, f4 v) { __builtin_memcpy(p, &v, sizeof v); }
  // fpvDROID's names, for its code taken as it is (dc_restore.cpp)
 diff --git a/native/dsp/video.cpp b/native/dsp/video.cpp
-index e367366..b6c08ad 100644
+index e367366..9e83bc6 100644
 --- a/native/dsp/video.cpp
 +++ b/native/dsp/video.cpp
-@@ -191,6 +191,8 @@ private:
+@@ -25,6 +25,9 @@
+ #include "sync_levels.h"
+ #include "sync_noise.h"
+ #include "vert_sync.h"
++#if defined(__SSE__)
++#include <xmmintrin.h>
++#endif
+ 
+ namespace kp {
+ 
+@@ -42,7 +45,7 @@ public:
+   // picture: the switches, which whoever owns the decoder may change at any time (FrontEnd::set_picture)
+   Decoder(double fs, FrameSink sink, const DecoderOpts &o, const std::atomic<PictureOpts> &picture)
+       : fs(fs), sink(std::move(sink)), o(o), picture(picture), levels(fs, o.follow_levels), filter_colour(fs),
+-        drawer(o.width, fs, filter_colour), sep(fs, o.width, filter_colour),
++        raw(!o.colour), drawer(o.width, fs, filter_colour, raw), sep(fs, o.width, filter_colour),
+         comb(picture.load(std::memory_order_relaxed).comb), burst(o.hold), filt(fs, o.colour),
+         flip(fs), hold(fs, o.coast ? o.coast_s : 0) {
+     acq.resize(static_cast<size_t>(fs * kAcqS));
+@@ -102,17 +105,19 @@ public:
+   void push_block(const float *d, size_t cnt, double t_end) {
+     blk_end = n + cnt;
+     blk_t = t_end;
+-    float mb[kPiece], lp[kPiece + 2];  // the sync path after its median and before it, the last two in front
++    float mb[kPiece + 4], lp[kPiece + 6];  // the sync path after its median and before it, the last two in front
+     while (cnt > 0) {
+       const size_t pn = std::min(cnt, kPiece);
+       lp[0] = med_b, lp[1] = med_a;
+-      filt.run(R, d, pn, lp + 2, comb);
++      if (raw && !comb) filt.run_grey(R, d, pn, lp + 2);
++      else filt.run(R, d, pn, lp + 2, comb);
+       // (the middle one of three, by value: through std::min and max on the array itself the compilers made
+       // branches of it, taken by the noise, and it cost more than the filters)
+-      for (size_t k = 0; k < pn; k++) {
+-        const float p = lp[k + 1], pp = lp[k], s = lp[k + 2];
+-        const float lo = p < pp ? p : pp, hi = p < pp ? pp : p, t = hi < s ? hi : s;
+-        mb[k] = lo > t ? lo : t;
++      // (uavmap: four at a time by hand, GCC left it at one; the last group may go up to 3 past pn)
++      for (size_t k = 0; k < pn; k += 4) {
++        const f4 p = load4(lp + k + 1), pp = load4(lp + k), s = load4(lp + k + 2);
++        const f4 lo = p < pp ? p : pp, hi = p < pp ? pp : p, t = hi < s ? hi : s;
++        store4(mb + k, lo > t ? lo : t);
+       }
+       med_b = lp[pn], med_a = lp[pn + 1];
+       if (o.hold) sync_ring.put(n, mb, pn);
+@@ -150,12 +155,16 @@ private:
+   // What the front end's channel filter took of the colour at each brightness, as the samples in hand went through
+   // it (filtered_by; filter_colour.h): both drawers give it back
+   FilterColour filter_colour;
++  const bool raw;     // uavmap: black and white: the rings hold the samples as they are, filtered as they are drawn
+   LineDrawer drawer;  // a line into its row, out of what the notch chain made of it
+   // With the comb filter (PictureOpts::comb): the whole-line separator (line_separator.h), in place of the notch
+   // chain and LineDrawer, off the discriminator's output as it is. It draws each line once the lines it is combed
+   // with are in: one line late (NTSC, with the lines above and below it) or two (PAL, with the lines two away).
+   LineSeparator sep;
+   const bool comb;            // the lines go through it (PictureOpts::comb as the decoder was made)
++  // The sync's snr is a little better behind PictureFilters::run_grey()'s low-pass, the picture's noise is not: what goes by it
++  // (the channel filter, the hold, the signal bar) has the numbers it was made for
++  const float as_before = !raw || comb ? 1.f : fs > 15e6 ? 0.89f : fs > 7.5e6 ? 0.98f : 0.92f;
+   uint64_t stream_epoch = 0;  // bumped where the sample stream may have jumped: lines across it don't comb
+   BurstLock burst;  // fpvDROID: colour. The reference the lines' bursts give (PAL: and each line's V switch)
+   float med_a = 0, med_b = 0;  // the sync path: a 1 MHz low-pass (filt), then a 3-point median: its last two inputs
+@@ -191,6 +200,8 @@ private:
    int part_y = 0;             // the frame's lines [0, part_y) are in and out already
    std::vector<double> row_t;  // when the samples each of the field's rows was drawn from were taken (LineTimes)
    uint64_t frames_out = 0, fields_seen = 0;
@@ -1078,7 +1454,27 @@ index e367366..b6c08ad 100644
    // fpvDROID: re-phase instead of re-acquire. After a jump in the signal (stream restart, a dropped bank)
    // the hsyncs keep coming, one line apart, but outside the PLL's window. A run of them on a steady grid
    // while the PLL freewheels moves the line grid onto them within a few lines.
-@@ -512,7 +514,8 @@ private:
+@@ -308,11 +319,19 @@ private:
+     if (od - n < cnt) cnt = static_cast<size_t>(od - n) + 1;  // samples up to and including od are not
+     const float s = levels.sign, t = levels.thr;
+     size_t j = 0;
++#if defined(__SSE__)  // uavmap: the same eight at a time, as two vectors
++    const __m128 sv = _mm_set1_ps(s), tv = _mm_set1_ps(t);
++    for (; j + 8 <= cnt; j += 8) {
++      const __m128 lowest = _mm_min_ps(_mm_mul_ps(sv, _mm_loadu_ps(m + j)), _mm_mul_ps(sv, _mm_loadu_ps(m + j + 4)));
++      if (_mm_movemask_ps(_mm_cmplt_ps(lowest, tv))) break;
++    }
++#else
+     for (; j + 8 <= cnt; j += 8) {
+       bool hit = false;
+       for (int q = 0; q < 8; q++) hit |= s * m[j + q] < t;
+       if (hit) break;
+     }
++#endif
+     while (j < cnt && !(s * m[j] < t)) j++;
+     n += j;
+     return j;
+@@ -512,7 +531,8 @@ private:
  
    // ... through the notch chain: its burst out of the colour ring, and the line into its row (line_draw.h).
    void notch_line(LineInfo &l, bool locked) {
@@ -1088,7 +1484,7 @@ index e367366..b6c08ad 100644
      const LevelPair lv = drawn_against(l);
      drawer.draw(field_row(l.k), R, l, DrawParams{levels.sign, lv.tip, lv.blank, filt.cdel()});
      row_drawn(l.k);
-@@ -588,6 +591,7 @@ private:
+@@ -588,6 +608,7 @@ private:
  
    // A field begins: strips or not, as the switches say now
    void begin_field() {
@@ -1096,7 +1492,7 @@ index e367366..b6c08ad 100644
      field_strips = o.fields && pic.strips;
      part_y = 0;
      std::fill(row_t.begin(), row_t.end(), 0);
-@@ -595,7 +599,18 @@ private:
+@@ -595,7 +616,18 @@ private:
  
    // The field being drawn has ended (DecoderOpts::fields): what is not out yet of its frame goes out. All of it, or
    // with strips the last one.
@@ -1116,7 +1512,30 @@ index e367366..b6c08ad 100644
    // A frame woven from two fields (not DecoderOpts::fields)
    void emit(const std::vector<uint8_t> &a, const std::vector<uint8_t> &b) {
      weave(a.data(), b.data(), o.width, std_->window.lines, frame.data());
-@@ -818,11 +833,18 @@ FrontEnd::FrontEnd(double fs_in, double shift_hz, FrameSink sink, const DecoderO
+@@ -679,7 +711,7 @@ private:
+   // How clean the sync is (DecoderStats::sync_snr): its depth over the noise on its tip and porch (sync_noise.h); 0
+   // while that is not known. (settled: the levels are measured ones, on locked lines or in the fold, not the
+   // histogram's)
+-  float sync_snr() const { return !acquiring && levels.settled() ? noise.snr(levels.blank - levels.tip) : 0; }
++  float sync_snr() const { return !acquiring && levels.settled() ? as_before * noise.snr(levels.blank - levels.tip) : 0; }
+ 
+   // The line in hand has ended, and the next begins at `next` (DecoderOpts::hold): how noisy its sync is, and the
+   // line into the fold, which steers when the signal is weak (line_hold.h). Returns where the next line begins.
+@@ -688,11 +720,11 @@ private:
+     if (noise.line(s, line_start, fs, std_->fsc)) {
+       const float depth = levels.blank - levels.tip;
+       if (noise.round()) {
+-        if (const float snr = noise.snr(depth); snr > 0) {
++        if (const float snr = as_before * noise.snr(depth); snr > 0) {
+           burst.sync_snr(snr);  // (colour goes by it ...
+           sep.sync_snr(snr);    // ... and how much fine detail the whole-line separator keeps)
+         }
+-        snr_now = noise.snr(depth, SyncNoise::kEvery);
++        snr_now = as_before * noise.snr(depth, SyncNoise::kEvery);
+       }
+       // (lines >= 128: the first 64 lines after an acquisition count as found before they are)
+       if (hold.clean() && lines >= 128 && depth > 0.2f) depth_ref += (depth_ref > 0 ? 1.f / 16 : 1.f) * (depth - depth_ref);
+@@ -818,11 +850,18 @@ FrontEnd::FrontEnd(double fs_in, double shift_hz, FrameSink sink, const DecoderO
    for (auto *v : {&_er, &_ei, &_cr, &_ci, &_yr, &_yi}) v->assign(kTab / 2 + 2 * kHb + 8, 0.f);
    _dec = new Decoder(_fs_out, std::move(sink), o, _picture);
    // (the filter goes by the hold's measure of the sync's noise: without the hold there is none)
@@ -1137,7 +1556,7 @@ index e367366..b6c08ad 100644
    delete _dec;
  }
 diff --git a/native/dsp/video.h b/native/dsp/video.h
-index a45087d..9055970 100644
+index a45087d..ab65f2d 100644
 --- a/native/dsp/video.h
 +++ b/native/dsp/video.h
 @@ -13,6 +13,7 @@
@@ -1166,7 +1585,7 @@ index a45087d..9055970 100644
    // Three things the decoder does to keep its picture, each of which the bench and the tests can turn off to see
    // what the others do by themselves (kp_replay --no-levels, --no-flywheel, --no-hold):
    bool follow_levels = true;   // the sync levels follow a signal that jumps up or down, or slides (sync_levels.h)
-@@ -155,8 +160,13 @@ public:
+@@ -155,8 +160,19 @@ public:
    // The two halves, for running them on two threads: demod() -> discriminator output (MHz at fs_demod),
    // decode() -> frames. Each half is single-threaded.
    // t_end: when the adapter took the last sample of d (steady clock, s; 0: not known), for the frames' LineTimes.
@@ -1174,6 +1593,12 @@ index a45087d..9055970 100644
 +  // wide (uavmap, for the sound: sound.h): while the channel filter is in, which cuts the sound's carriers off, the
 +  // discriminator's output without it; else it stays empty: out has all of the stream.
 +  void demod(const cf *x, size_t n, std::vector<float> &out, std::vector<float> *wide = nullptr);
++  // uavmap: ... straight from the card's words (`bytes` each: 8, or 4 with antenna A alone), where words_do(): not at
++  // 40 MS/s, nor while the channel filter is in. Going from the one demod() to the other loses the sample between them:
++  // the caller runs the last few samples through the other one again (kWarm).
++  void demod(const uint8_t *words, size_t n, int bytes, std::vector<float> &out);
++  bool words_do() const;
++  static constexpr size_t kWarm = 64;
    void decode(const std::vector<float> &d, double t_end = 0);
 +  // The receiver's gain the next samples were taken at (dB; below 0: not known): at 5 MS/s the unwrap judges by the
 +  // samples' strength (unwrap.h Unwrap::gain). demod()'s thread.
@@ -1181,7 +1606,7 @@ index a45087d..9055970 100644
    DecoderStats stats() const;
    double fs_demod() const { return _fs_out; }
  
-@@ -167,7 +177,7 @@ private:
+@@ -167,7 +183,7 @@ private:
    static constexpr int kTab = 4096;  // mixer table / chunk length
    float _h[kHb];
    std::vector<float> _tr, _ti;     // step^i, i < kTab
@@ -1190,7 +1615,7 @@ index a45087d..9055970 100644
    std::vector<float> _wr, _wi;     // mixed samples with kHb-1 of history in front (and one to spare)
    std::vector<float> _er, _ei;     // the halfband's input at the even places of its windows; _cr, _ci: the odd
    std::vector<float> _cr, _ci;
-@@ -181,6 +191,15 @@ private:
+@@ -181,6 +197,21 @@ private:
    void tune(double hz);
    Decoder *_dec;
    ChannelFilter *_chan = nullptr;  // the channel filter (channel_filter.h); null: none (DecoderOpts::channel_filter)
@@ -1201,25 +1626,114 @@ index a45087d..9055970 100644
 +  // 10 and 20 MS/s without the channel filter: demod() without the mixer, as at 5 MS/s
 +  void demod_plain(const cf *x, size_t n, std::vector<float> &out);
 +  std::vector<float> _nd, _na;
++  // the card's words (demod_words.cpp): the sample before (I and Q, 16 bits each), and the last readings, which go out late
++  template <int kBytes, bool kTurn, bool kStrength> void words(const uint8_t *w, int n, float *o, float *a);
++  template <int kBytes> void demod_words(const uint8_t *w, size_t n, std::vector<float> &out);
++  int32_t _prev_word = 0;
++  float _dc_seen = 0;  // chunks the DC was measured over, 20 at most
++  float _late[16] = {};
 +  // the discriminator: n samples at r, q -> d (MHz); prev: the sample before, kept for the next chunk
 +  void discriminate(const float *r, const float *q, int n, cf &prev, float centre, float *d) const;
  };
  
  }  // namespace kp
+diff --git a/native/dsp/words.h b/native/dsp/words.h
+new file mode 100644
+index 0000000..b1bd541
+--- /dev/null
++++ b/native/dsp/words.h
+@@ -0,0 +1,52 @@
++// uavmap: the card's words read as they come, four samples at a time (sound_fm.cpp, demod_words.cpp).
++#pragma once
++#include <cstdint>
++#if defined(__SSE2__)
++#include <emmintrin.h>
++#endif
++
++#include "atan2_4.h"
++
++namespace kp {
++
++// atan2 at two thirds of atan2_4()'s work: one division by the CPU's own estimate and no choice of octants, right to
++// 1e-3 rad. Enough for the sound (what it gets wrong is spread over
++// the 10 MHz the sound takes 0.2 of) and for a picture (a fifth of a grey step).
++inline f4 atan2_quick(f4 y, f4 x) {
++#if defined(__SSE__)
++  typedef int32_t i4 __attribute__((vector_size(16)));
++  const i4 sign = reinterpret_cast<i4>(all4(-0.f));
++  const f4 ay = reinterpret_cast<f4>(reinterpret_cast<i4>(y) & ~sign), ax = reinterpret_cast<f4>(reinterpret_cast<i4>(x) & ~sign);
++  // the angle from the diagonal of the quadrant: atan((|x| - |y|) / (|x| + |y|))
++  const f4 a = (ax - ay) * reinterpret_cast<f4>(_mm_rcp_ps(reinterpret_cast<__m128>(ax + ay + 1e-20f))), s = a * a;
++  const f4 r = 0.785398163f + ((0.07933833f * s - 0.28868944f) * s + 0.99535778f) * a;  // from the y axis
++  const f4 v = 1.57079633f - reinterpret_cast<f4>(reinterpret_cast<i4>(r) ^ (reinterpret_cast<i4>(x) & sign));
++  return reinterpret_cast<f4>(reinterpret_cast<i4>(v) ^ (reinterpret_cast<i4>(y) & sign));
++#else
++  return atan2_4(y, x);
++#endif
++}
++#if defined(__SSE2__)
++inline __m128i low_halves(const uint8_t *w) {  // of four words
++  const __m128 a = _mm_loadu_ps(reinterpret_cast<const float *>(w)), b = _mm_loadu_ps(reinterpret_cast<const float *>(w + 16));
++  return _mm_castps_si128(_mm_shuffle_ps(a, b, _MM_SHUFFLE(2, 0, 2, 0)));
++}
++#endif
++#if defined(__SSE2__)
++// Four of the card's words (kBytes each) as I and Q in 16 bits, times 8.
++template <int kBytes> inline __m128i four_words(const uint8_t *w) {
++  const __m128i low = _mm_set1_epi32(0xfff0), high = _mm_set1_epi32(static_cast<int>(0xfff00000u));
++  __m128i x;
++  if constexpr (kBytes == 4) x = _mm_loadu_si128(reinterpret_cast<const __m128i *>(w));
++  else x = low_halves(w);
++  return _mm_srai_epi16(_mm_or_si128(_mm_and_si128(_mm_slli_epi32(x, 4), low), _mm_and_si128(_mm_slli_epi32(x, 8), high)), 1);
++}
++#endif
++// One of them.
++inline void one_word(const uint8_t *w, int &i, int &q) {
++  uint32_t x;
++  __builtin_memcpy(&x, w, 4);
++  i = static_cast<int16_t>(x << 4 & 0xfff0) / 2, q = static_cast<int16_t>((x << 8 & 0xfff00000u) >> 16) / 2;
++}
++
++}  // namespace kp
 diff --git a/native/radio/blind_spot_repair.cpp b/native/radio/blind_spot_repair.cpp
-index 2921267..3b7702d 100644
+index 2921267..f67cc5e 100644
 --- a/native/radio/blind_spot_repair.cpp
 +++ b/native/radio/blind_spot_repair.cpp
-@@ -8,7 +8,8 @@ namespace kp {
+@@ -7,8 +7,7 @@
+ namespace kp {
  
  void BlindSpotRepair::bank(const Stream &s, int64_t t_ms, std::vector<cf> &a, std::vector<cf> *b) {
-   const bool on = _wanted.load(std::memory_order_relaxed) && _allowed.load(std::memory_order_relaxed) &&
+-  const bool on = _wanted.load(std::memory_order_relaxed) && _allowed.load(std::memory_order_relaxed) &&
 -                  std::fabs(s.shift_hz) < DcRestore::kNearHz;
-+                  std::fabs(s.shift_hz) < DcRestore::kNearHz &&
-+                  s.fs >= 7.5e6;  // (uavmap: not at 5 MS/s, where its steps are 4 times as long as made for: it lost the lock)
++  const bool on = wanted(s.fs, s.shift_hz);
    if (on != _on) {
      _on = on;
      for (auto &d : _path) d.reset(s.fs);
+diff --git a/native/radio/blind_spot_repair.h b/native/radio/blind_spot_repair.h
+index b084f8f..7de0186 100644
+--- a/native/radio/blind_spot_repair.h
++++ b/native/radio/blind_spot_repair.h
+@@ -19,6 +19,7 @@
+ // ms of one steady clock.
+ #pragma once
+ #include <atomic>
++#include <cmath>
+ #include <complex>
+ #include <cstdint>
+ #include <vector>
+@@ -39,6 +40,12 @@ public:
+   void set_allowed(bool on) { _allowed.store(on, std::memory_order_relaxed); }
+ 
+   // ---- the DSP thread
++  // At work on a stream at this rate, the carrier shift_hz from the centre? (uavmap)
++  bool wanted(double fs, double shift_hz) const {
++    return _wanted.load(std::memory_order_relaxed) && _allowed.load(std::memory_order_relaxed) &&
++           std::fabs(shift_hz) < DcRestore::kNearHz &&
++           fs >= 7.5e6;  // (not at 5 MS/s, where its steps are 4 times as long as made for: it lost the lock)
++  }
+   // What a bank's samples were taken with: the stream's rate, the carrier's offset from the hardware centre, which
+   // is the chip's DC point (Hz), and the gain the receiver had last been given (dB).
+   struct Stream {
 diff --git a/native/radio/radio.cpp b/native/radio/radio.cpp
 index 0e86090..ddcbded 100644
 --- a/native/radio/radio.cpp
@@ -1379,7 +1893,7 @@ index 0e86090..ddcbded 100644
  
  void Radio::tune(double hz, int rate_sel) {
 diff --git a/native/radio/radio.h b/native/radio/radio.h
-index 4a2dc7f..8312cde 100644
+index 4a2dc7f..1ee0b4e 100644
 --- a/native/radio/radio.h
 +++ b/native/radio/radio.h
 @@ -25,6 +25,8 @@
@@ -1412,7 +1926,7 @@ index 4a2dc7f..8312cde 100644
    };
    struct ScanStep {
      double hz;  // what to tune to: the centre of a 40 MHz span
-@@ -253,11 +262,30 @@ private:
+@@ -253,11 +262,35 @@ private:
    void on_frame(const Frame &f);
    bool watch_fault(double hz);
    void measure_snr(const std::vector<cf> &iq, double fs);
@@ -1432,7 +1946,12 @@ index 4a2dc7f..8312cde 100644
 +    int64_t said_ms = 0;
 +  };
 +  std::unique_ptr<Listen> _listen;
-+  std::atomic<bool> _only_a{false};  // listen() takes the banks: the other half of each word need not be copied
++  std::atomic<bool> _only_a{false};  // one antenna is watched: the other half of each word need not be copied
++  static LevelReading::Looked look_words(const Bank &b);
++  // watch_analog(), the card's words as they are or as floats (FrontEnd::words_do): the last few of the bank before, for
++  // the change from the one to the other
++  bool _direct = false;
++  Bank _tail;
 +  void listen(const Bank &b);
 +  bool record_wanted() {
 +    if (_rec) return true;
@@ -1444,7 +1963,7 @@ index 4a2dc7f..8312cde 100644
    int _watch_rate = 2;
    bool _fallback = false;  // 40 MS/s kept faulting during a watch: watch at 20 MS/s until open() / set_watch_rate()
    bool _comb = false;
-@@ -267,6 +295,7 @@ private:
+@@ -267,6 +300,7 @@ private:
    struct DBlock {
      std::shared_ptr<FrontEnd> fe;
      std::vector<float> d;
@@ -1501,7 +2020,7 @@ index ab6156c..92fd48a 100644
  double analog_centre(double hz, double fs);
  
 diff --git a/native/radio/watch_analog.cpp b/native/radio/watch_analog.cpp
-index c70f7fa..e0a2a97 100644
+index c70f7fa..daba69a 100644
 --- a/native/radio/watch_analog.cpp
 +++ b/native/radio/watch_analog.cpp
 @@ -3,6 +3,7 @@
@@ -1512,6 +2031,15 @@ index c70f7fa..e0a2a97 100644
  
  #include "log.h"
  #include "radio.h"
+@@ -15,7 +16,7 @@ namespace {
+ constexpr double kEdge = 16.5e6;     // usable +- span at 40 MS/s (BW40 DFIR is flat to ~17 MHz)
+ constexpr double kCapture = 0.09;    // s of IQ per scan step (60 ms acquisition + ~300 lines)
+ constexpr double kPsdSpan = 0.012;   // s of it for the spectrum
+-constexpr int64_t kSnrEveryMs = 500;  // live SNR while watching (~2 % of a core at 20 MS/s)
++constexpr int64_t kSnrEveryMs = 1000;  // live SNR while watching (uavmap: as often as the status is said; ~1 % of a core at 20 MS/s)
+ constexpr double kSnrSpan = 8e6;      // +- span the BW20 RX filter passes flat (-0.3 dB at 9.25 MHz, -3 at 10.25)
+ }  // namespace
+ 
 @@ -45,6 +46,7 @@ int Radio::begin_watch_analog() {
    _level.restart();
    for (auto &v : _lat) v = 0;
@@ -1520,6 +2048,28 @@ index c70f7fa..e0a2a97 100644
    _vstats = {}, _fps = 0;  // the last channel's lock until the new decoder's first second: not this one's
    _picture_poor = false;
    return (_fallback || !_superspeed) && _watch_rate == 1 ? 2 : _watch_rate;
+@@ -55,18 +57,18 @@ int Radio::begin_watch_analog() {
+ // little-endian word), cut from its 32-bit halves, each antenna in a loop of its own: those the NDK's Clang
+ // vectorises (2.5 x faster than through the 64-bit word; the same numbers).
+ void Radio::unpack(const Bank &b, std::vector<cf> &out, std::vector<cf> *out_b) {
+-  const size_t ns = b.data.size() / 8;
++  const size_t step = static_cast<size_t>(b.bytes), ns = b.data.size() / step;
+   const uint8_t *p = b.data.data();
+   const auto s12 = [](uint32_t x, int lsb) { return static_cast<float>(static_cast<int32_t>(x << (20 - lsb)) >> 20); };
+   out.resize(ns);
+   float *a = reinterpret_cast<float *>(out.data());  // re, im, re, im ...
+   for (size_t i = 0; i < ns; i++) {
+     uint32_t lo;
+-    __builtin_memcpy(&lo, p + 8 * i, 4);
++    __builtin_memcpy(&lo, p + step * i, 4);
+     a[2 * i] = s12(lo, 0);
+     a[2 * i + 1] = s12(lo, 12);
+   }
+-  if (!out_b) return;
++  if (!out_b) return;  // (never with antenna A alone in the bank)
+   out_b->resize(ns);
+   float *bb = reinterpret_cast<float *>(out_b->data());
+   for (size_t i = 0; i < ns; i++) {
 @@ -104,14 +106,16 @@ bool Radio::watch_fault(double hz) {
  // both antennas when both are in use (they share the gain; the stronger decides), from the banks the chip took at
  // the pick alone (its stamp: a bank taken while a change was under way is not read). At 40 MS/s with the carrier
@@ -1573,16 +2123,41 @@ index c70f7fa..e0a2a97 100644
      bool two, asked, best;
      {
        std::lock_guard<std::mutex> l(_m);
-@@ -200,6 +215,8 @@ void Radio::watch_analog(Bank &b) {
+@@ -200,11 +215,30 @@ void Radio::watch_analog(Bank &b) {
      if (watch_fault(req)) return;
    }
    _gen_seen = b.gen;
-+  _only_a = _sound_only && _sound_sink && !_combiner && Sound::possible(b.fs) && !record_wanted();
-+  if (_only_a || b.bytes == 4) return listen(b);
-   unpack(b, _iq, _combiner ? &_iq_b : nullptr);
-   watch_gain_analog(b);
+-  unpack(b, _iq, _combiner ? &_iq_b : nullptr);
+-  watch_gain_analog(b);
++  _only_a = !_combiner;
++  if (_combiner && b.bytes == 4) return;  // (from before the second antenna was asked for)
++  const bool record = record_wanted();
++  if (_sound_only && _sound_sink && !_combiner && Sound::possible(b.fs) && !record) return listen(b);
++  // uavmap: the discriminator straight from the card's words where nothing is done to them first (demod_words.cpp)
++  const bool direct = !_combiner && !record && !_repair.wanted(b.fs, b.shift_hz) && _fe->words_do();
++  if (direct != _direct && !_tail.data.empty()) {
++    std::vector<float> none, none_wide;
++    if (direct) _fe->demod(_tail.data.data(), _tail.data.size() / static_cast<size_t>(_tail.bytes), _tail.bytes, none);
++    else unpack(_tail, _iq, nullptr), _fe->demod(_iq.data(), _iq.size(), none, &none_wide);
++  }
++  _direct = direct;
++  if (const size_t tail = FrontEnd::kWarm * static_cast<size_t>(b.bytes); b.data.size() >= tail)
++    _tail.data.assign(b.data.end() - static_cast<std::ptrdiff_t>(tail), b.data.end()), _tail.bytes = b.bytes;
++  if (direct) {
++    const LevelReading::Looked look = look_words(b);
++    watch_gain_analog(b, &look);
++  } else {
++    unpack(b, _iq, _combiner ? &_iq_b : nullptr);
++    watch_gain_analog(b);
++  }
    // Debug recording: the watched IQ as int16 (LA value << 4, as wsdr_probe writes .cs16), whole banks, each
-@@ -217,22 +234,20 @@ void Radio::watch_analog(Bank &b) {
+   // antenna as it came (B not delayed: kp_replay --b lines it up itself).
+-  if (const size_t ns = record_begin(b, _iq.size(), _combiner != nullptr)) {
++  if (const size_t ns = record ? record_begin(b, _iq.size(), _combiner != nullptr) : 0) {
+     std::vector<int16_t> buf(2 * ns);
+     const auto write = [&](const std::vector<cf> &iq, FILE *f) {
+       for (size_t i = 0; i < ns; i++) {
+@@ -217,22 +251,23 @@ void Radio::watch_analog(Bank &b) {
      if (_rec_b) write(_iq_b, _rec_b);
      record_wrote(ns);
    }
@@ -1603,29 +2178,33 @@ index c70f7fa..e0a2a97 100644
 +  // the gain this bank was taken at where the chip's stamp says another (a change in flight; within 1 dB it is the
 +  // one asked, on the chip's 0.95 dB steps: fpvDROID's StampedGain)
 +  if (b.gain_db >= 0 && std::fabs(b.gain_db - gain) >= 1) gain = std::round(b.gain_db);
-+  _repair.bank({b.fs, b.shift_hz, gain}, now_ms(), _iq, _combiner ? &_iq_b : nullptr);
++  if (!direct) _repair.bank({b.fs, b.shift_hz, gain}, now_ms(), _iq, _combiner ? &_iq_b : nullptr);
    if (_combiner) {
      _combiner->process(_iq.data(), _iq_b.data(), _iq.size());
      if (_ant_active >= 0) _ant_active = _combiner->selected();
    }
 -  measure_snr(_iq, b.fs);
-+  if (b.fs >= 7.5e6 && !_sound_only) measure_snr(_iq, b.fs);  // (below: status_analog())
++  if (b.fs >= 7.5e6 && !_sound_only && (_snr_psd || now_ms() - _snr_t_ms >= kSnrEveryMs)) {  // (below: status_analog())
++    if (direct) unpack(b, _iq, nullptr);
++    measure_snr(_iq, b.fs);
++  }
    std::vector<float> d;
    {
      std::lock_guard<std::mutex> l(_dqm);
-@@ -241,7 +256,10 @@ void Radio::watch_analog(Bank &b) {
+@@ -241,7 +276,11 @@ void Radio::watch_analog(Bank &b) {
        _dpool.pop_back();
      }
    }
 -  _fe->demod(_iq.data(), _iq.size(), d);
 +  _fe->gain(b.gain_db >= 0 ? gain : -1);  // (a bank taken while the gain changed: not known)
 +  std::vector<float> wide;
-+  _fe->demod(_iq.data(), _iq.size(), d, _sound_sink && Sound::possible(_fe->fs_demod()) ? &wide : nullptr);
++  if (direct) _fe->demod(b.data.data(), b.data.size() / static_cast<size_t>(b.bytes), b.bytes, d);
++  else _fe->demod(_iq.data(), _iq.size(), d, _sound_sink && Sound::possible(_fe->fs_demod()) ? &wide : nullptr);
 +  bool wake;
    {
      std::lock_guard<std::mutex> l(_dqm);
      if (_dq.size() >= 128) {  // ~26 ms behind: drop the oldest (the decoder re-phases)
-@@ -250,10 +268,55 @@ void Radio::watch_analog(Bank &b) {
+@@ -250,10 +289,62 @@ void Radio::watch_analog(Bank &b) {
        _ddropped++;
      }
      const auto t_done = Clock::now();
@@ -1637,6 +2216,20 @@ index c70f7fa..e0a2a97 100644
 +  if (wake) _dqcv.notify_one();
 +}
 +
++// uavmap: the level, from every 16th of the card's words
++LevelReading::Looked Radio::look_words(const Bank &b) {
++  LevelReading::Looked look;
++  const size_t step = static_cast<size_t>(b.bytes), n = b.data.size() / step;
++  for (size_t i = 0; i < n; i += 16) {
++    uint32_t x;
++    __builtin_memcpy(&x, b.data.data() + step * i, 4);
++    const float r = static_cast<float>(static_cast<int32_t>(x << 20) >> 20), q = static_cast<float>(static_cast<int32_t>(x << 8) >> 20);
++    look.s1r += r, look.s1i += q, look.s2 += r * r + q * q, look.n++;
+   }
+-  _dqcv.notify_one();
++  return look;
++}
++
 +// uavmap: the sound alone, all of it here: no picture to work out beside it, so no second thread to wake, and nothing
 +// written that is not needed (dsp/sound_fm.h). About half the work of the way round by watch_analog() and decode_analog_loop().
 +void Radio::listen(const Bank &b) {
@@ -1645,13 +2238,7 @@ index c70f7fa..e0a2a97 100644
 +  if (!_listen) _listen = std::make_unique<Listen>(b.fs, b.shift_hz);
 +  Listen &s = *_listen;
 +  const size_t n = b.data.size() / static_cast<size_t>(b.bytes);
-+  LevelReading::Looked look;
-+  for (size_t i = 0; i < n; i += 16) {
-+    uint32_t x;
-+    __builtin_memcpy(&x, b.data.data() + static_cast<size_t>(b.bytes) * i, 4);
-+    const float r = static_cast<float>(static_cast<int32_t>(x << 20) >> 20), q = static_cast<float>(static_cast<int32_t>(x << 8) >> 20);
-+    look.s1r += r, look.s1i += q, look.s2 += r * r + q * q, look.n++;
-+  }
++  const LevelReading::Looked look = look_words(b);
 +  if (!look.n) return;
 +  watch_gain_analog(b, &look);
 +  s.fm.run(b.data.data(), n, look.s1r / static_cast<float>(look.n), look.s1i / static_cast<float>(look.n), s.d, b.bytes);
@@ -1664,8 +2251,7 @@ index c70f7fa..e0a2a97 100644
 +    std::lock_guard<std::mutex> l(_m);
 +    _sound_status = said;
 +    _dload = _dcpu = 0;
-   }
--  _dqcv.notify_one();
++  }
 +}
 +
 +// {"mhz":[6.5],"db":[21]}: the carriers that are heard
@@ -1683,7 +2269,7 @@ index c70f7fa..e0a2a97 100644
  }
  
  void Radio::decode_analog_loop() {
-@@ -262,6 +325,8 @@ void Radio::decode_analog_loop() {
+@@ -262,6 +353,8 @@ void Radio::decode_analog_loop() {
    double busy = 0, cpu_t0 = thread_cpu_s();
    int64_t t0 = now_ms(), graded_ms = 0;
    PictureGrade grade(kPoorSyncSnr, kOkSyncSnr);
@@ -1692,7 +2278,7 @@ index c70f7fa..e0a2a97 100644
    while (!_stop) {
      DBlock blk;
      {
-@@ -279,12 +344,21 @@ void Radio::decode_analog_loop() {
+@@ -279,12 +372,21 @@ void Radio::decode_analog_loop() {
        for (auto &s : _lat_sum) s = 0;
        _lat_n = 0;
        grade.reset(), _picture_poor = false;
@@ -1716,7 +2302,7 @@ index c70f7fa..e0a2a97 100644
      busy += std::chrono::duration<double>(Clock::now() - ta).count();
      if (const int64_t now = now_ms(); now - graded_ms >= 100) {  // the sync's noise, 10 times a second (0: not known)
        graded_ms = now;
-@@ -297,7 +371,9 @@ void Radio::decode_analog_loop() {
+@@ -297,7 +399,9 @@ void Radio::decode_analog_loop() {
      const int64_t t = now_ms();
      if (t - _fps_t0_ms >= 1000) {
        const auto s = cur->stats();
@@ -1726,7 +2312,17 @@ index c70f7fa..e0a2a97 100644
        _vstats = s;
        for (int i = 0; i < 5; i++) _lat[i] = _lat_n ? static_cast<float>(_lat_sum[i] / _lat_n) : 0, _lat_sum[i] = 0;
        _lat_n = 0;
-@@ -424,6 +500,12 @@ void Radio::log_status_analog() {
+@@ -332,7 +436,8 @@ void Radio::on_frame(const Frame &f) {
+ 
+ void Radio::scan_analog(Bank &b) {
+   const double req = _plan[_step].hz;
+-  if (std::fabs(b.centre_hz + b.shift_hz - req) > 1e3 || b.fs != kFs) return;
++  _only_a = false;  // (a watch has it)
++  if (std::fabs(b.centre_hz + b.shift_hz - req) > 1e3 || b.fs != kFs || b.bytes != 8) return;
+   if (_settle < 0) {
+     _settle = kSettleBanks;
+     _cap.clear();
+@@ -424,6 +529,12 @@ void Radio::log_status_analog() {
  // fold of the lines (holding; lock_recent is then the few lines that still find theirs).
  static bool locked(const DecoderStats &s) { return !s.acquiring && (s.lock_recent > 0.5f || s.holding); }
  
@@ -1739,7 +2335,7 @@ index c70f7fa..e0a2a97 100644
  Radio::WatchNow Radio::now_analog() {
    WatchNow w;
    w.locked = locked(_vstats);
-@@ -439,13 +521,18 @@ void Radio::status_analog(std::ostream &o) {
+@@ -439,13 +550,18 @@ void Radio::status_analog(std::ostream &o) {
    const bool watching = _mode == Mode::Watch;
    o << ",\"decode_load\":" << _dload;
    if (watching && _ants == 2) o << ",\"ant_snr_db\":[" << _ant_snr[0] << "," << _ant_snr[1] << "]";
@@ -1759,6 +2355,120 @@ index c70f7fa..e0a2a97 100644
    o << ",\"video\":{\"locked\":" << (locked(_vstats) ? "true" : "false")
      << ",\"holding\":" << (_vstats.holding ? "true" : "false") << ",\"filter_mhz\":" << _vstats.filter_mhz
      << ",\"lock\":" << _vstats.lock_recent << ",\"std\":\"" << _vstats.std_name << "\",\"fps\":" << _fps
+diff --git a/native/tests/decoder_tests.cpp b/native/tests/decoder_tests.cpp
+index b315f9c..12ae667 100644
+--- a/native/tests/decoder_tests.cpp
++++ b/native/tests/decoder_tests.cpp
+@@ -1,6 +1,7 @@
+ // kp_decoder_tests: the decoder's sync tracking on a signal made here (ctest: "decoder"): the lock, strips, the
+ // picture window, levels that jump or slide, the vertical flywheel, and the comb filter's picture. A weak
+ // signal has a program of its own (weak_signal_tests.cpp); what the two share is in decoder_tests.h.
++#include <complex>
+ #include <algorithm>
+ #include <cmath>
+ #include <cstdint>
+@@ -798,6 +799,92 @@ static void the_sync_path_four_samples_a_step() {
+                  "301: %.2g)\n", worst, worst301);
+ }
+ 
++// uavmap: black and white the rings hold the samples as they are, and each pixel is filtered as it is drawn
++// (LineDrawer::draw_raw), the sync by a filter of its own (PictureFilters::run_grey). The same lock and the same
++// picture as through the notch chain, which a decoder for colour uses: to a few grey levels, in the same place.
++static void black_and_white_is_the_same_picture() {
++  for (const Tv *tv : kBothTv) {
++    const Signal s = moving_stripes(0.5, *tv);
++    const Watched chain = watched(s, PictureOpts{}), light = watched(s, PictureOpts{}, nullptr, DecoderOpts{.colour = false});
++    CHECK(light.st.acquisitions == 1 && light.st.losses == 0 && light.st.rephases == 0 && light.st.lock_recent > 0.95f);
++    CHECK(light.pics.size() == chain.pics.size() && light.pics.size() > 15);
++    if (light.pics.size() != chain.pics.size() || light.pics.size() <= 15) return;
++    const std::vector<uint8_t> &a = chain.pics[12].px, &b = light.pics[12].px;
++    CHECK(a.size() == b.size());
++    double sum = 0, worst = 0, n = 0;
++    for (size_t i = 0; i + 3 < a.size(); i += 4) {
++      const size_t x = i / 4 % 720;
++      if (x < 16 || x >= 704) continue;  // (the picture's edges ring one way or the other)
++      const double d = std::abs(a[i] - b[i]);
++      sum += d, n++, worst = std::max(worst, d);
++      if (b[i] != b[i + 1] || b[i] != b[i + 2]) worst = 999;
++    }
++    const bool ok = sum / n < 4 && worst < 40;
++    CHECK(ok);
++    if (shown(ok)) std::fprintf(stderr, "  %s black and white: %.2f grey levels from the chain's, %.0f at most\n", tv->std.name, sum / n, worst);
++  }
++}
++
++// uavmap: the discriminator straight from the card's words (demod_words.cpp) reads what demod() reads, with the shift and
++// without, with the channel filter's delay and without, in banks of any length; also after the change from one to the other.
++static void the_words_read_as_the_floats() {
++  for (const double fs : {5e6, 10e6, 20e6})
++    for (const double shift : {0.0, -1.0e6})
++      for (const bool filter : {false, true}) {
++        Noise noise{0x9e3779b97f4a7c15ull};
++        std::vector<uint32_t> w4;
++        std::vector<uint64_t> w8;
++        std::vector<std::complex<float>> x;
++        std::vector<double> truth;  // MHz
++        double ph = 0;
++        for (int i = 0; i < 60000; i++) {
++          const double mhz = 1.4 * std::sin(i * 0.01) + 0.4 * std::sin(i * 0.31);
++          truth.push_back(mhz);
++          ph = std::remainder(ph + 2 * M_PI * (mhz * 1e6 + shift) / fs, 2 * M_PI);
++          const auto [nr, ni] = noise.normal2(6);
++          const int r = static_cast<int>(std::lround(700 * std::cos(ph) + nr + 9)), q = static_cast<int>(std::lround(700 * std::sin(ph) + ni - 7));
++          w4.push_back((static_cast<uint32_t>(r) & 0xfff) | (static_cast<uint32_t>(q) & 0xfff) << 12 | 0xa5000000u);
++          w8.push_back(w4.back() | 0x123456ull << 32);
++          x.emplace_back(static_cast<float>(r), static_cast<float>(q));
++        }
++        DecoderOpts o;
++        o.channel_filter = filter;
++        FrontEnd floats(fs, shift, [](const Frame &) {}, o), four(fs, shift, [](const Frame &) {}, o), eight(fs, shift, [](const Frame &) {}, o),
++            both(fs, shift, [](const Frame &) {}, o);
++        CHECK(four.words_do());
++        std::vector<float> a, b, c, d, all[4];
++        int k = 0;
++        for (size_t at = 0; at < x.size(); k++) {
++          const size_t n = std::min(x.size() - at, k % 3 == 2 ? size_t{1021} : size_t{4096});
++          floats.demod(x.data() + at, n, a);
++          four.demod(reinterpret_cast<const uint8_t *>(w4.data() + at), n, 4, b);
++          eight.demod(reinterpret_cast<const uint8_t *>(w8.data() + at), n, 8, c);
++          const size_t warm = FrontEnd::kWarm;
++          if (k % 2) {
++            if (at) both.demod(reinterpret_cast<const uint8_t *>(w4.data() + at - warm), warm, 4, d);
++            both.demod(reinterpret_cast<const uint8_t *>(w4.data() + at), n, 4, d);
++          } else {
++            if (at) both.demod(x.data() + at - warm, warm, d);
++            both.demod(x.data() + at, n, d);
++          }
++          const std::vector<float> *got[] = {&a, &b, &c, &d};
++          for (int i = 0; i < 4; i++) all[i].insert(all[i].end(), got[i]->begin(), got[i]->end());
++          at += n;
++        }
++        CHECK(all[0].size() == x.size() && all[1].size() == x.size() && all[1] == all[2] && all[3].size() == x.size());
++        // how far from what was sent, rms (the readings are late by half the channel filter, or by the unwrap's median)
++        const size_t late = fs < 7.5e6 ? 1 : filter ? 11 : 0;
++        double off[4] = {};
++        for (int i = 0; i < 4; i++) {
++          for (size_t j = 30000; j < x.size(); j++) off[i] += std::pow(all[i][j] - truth[j - late], 2);  // (the DC has settled)
++          off[i] = std::sqrt(off[i] / static_cast<double>(x.size() - 30000));
++        }
++        const bool ok = off[0] < fs / 1e6 * 0.01 && off[1] < 1.05 * off[0] && off[3] < 1.1 * off[0];
++        CHECK(ok);
++        if (shown(ok)) std::fprintf(stderr, "  %.0f MS/s, shift %.0f, filter %d: %.4f MHz off, from the words %.4f, changing over %.4f\n", fs / 1e6, shift, filter, off[0], off[1], off[3]);
++      }
++}
++
+ int main() {
+   if (std::getenv("KP_TEST_DEBUG")) set_log_debug(true);
+   locks_on_a_clean_signal();
+@@ -820,6 +907,8 @@ int main() {
+   flat_colours_come_out_as_sent();
+   a_third_of_the_burst_keeps_the_colour();
+   the_sync_path_four_samples_a_step();
++  black_and_white_is_the_same_picture();
++  the_words_read_as_the_floats();
+   std::printf("%d checks, %d failed\n", g_checks, g_failed);
+   return g_failed ? 1 : 0;
+ }
 diff --git a/native/tests/radio_unit.cpp b/native/tests/radio_unit.cpp
 index 5a2d7eb..1389cfb 100644
 --- a/native/tests/radio_unit.cpp
@@ -2051,19 +2761,21 @@ index 65ba99d..d5f88ce 100644
    return 0;
  }
 diff --git a/native/tools/kp_replay.cpp b/native/tools/kp_replay.cpp
-index c70cdbf..84c609f 100644
+index c70cdbf..e2a6d40 100644
 --- a/native/tools/kp_replay.cpp
 +++ b/native/tools/kp_replay.cpp
-@@ -12,6 +12,8 @@
+@@ -12,7 +12,10 @@
  //       (dsp/combine.h) and decoded. --only-b: antenna B alone, to compare. --select: the cleaner antenna alone
  //       instead of the two combined (Diversity: Best). --skew: samples B leads A, instead of the built-in value;
  //       what the recording itself shows is printed first.
 +//   kp_replay REC.cs16 --sound FILE
 +//       the transmitter's sound (dsp/sound.h) into FILE: s16, one channel, 50 kS/s
  //   kp_replay REC.cs16 --frames | ffplay -f rawvideo -pixel_format rgb0 -video_size 720x484 -i -
++#include <algorithm>
  #include <chrono>
  #include <cmath>
-@@ -26,6 +28,7 @@
+ #include <cstdio>
+@@ -26,6 +29,7 @@
  #include "combine.h"
  #include "dc_restore.h"
  #include "log.h"
@@ -2071,7 +2783,7 @@ index c70cdbf..84c609f 100644
  #include "spectrum.h"
  #include "video.h"
  
-@@ -43,6 +46,7 @@ int main(int argc, char **argv) {
+@@ -43,6 +47,7 @@ int main(int argc, char **argv) {
    double offset = NAN, start = 0, seconds = 0, cnr = 0, fs = 40e6, mix = 0;
    bool frames = false, woven = false, as20 = false, comb = false, only_b = false, select = false, undc = false;
    int skew = -1;
@@ -2079,7 +2791,7 @@ index c70cdbf..84c609f 100644
    DecoderOpts o;
    for (int i = 1; i < argc; i++) {
      const std::string k = argv[i];
-@@ -55,6 +59,7 @@ int main(int argc, char **argv) {
+@@ -55,6 +60,7 @@ int main(int argc, char **argv) {
      else if (k == "--mix") mix = std::atof(v());
      else if (k == "--as20") as20 = true;  // emulate the adapter at 20 MS/s: ~18.4 MHz filter, decimate by 2  // shift the recording by HZ (scanner edge tests)
      else if (k == "--frames") frames = true;
@@ -2087,12 +2799,25 @@ index c70cdbf..84c609f 100644
      else if (k == "--woven") woven = true;
      else if (k == "--comb") comb = true;
      else if (k == "--no-levels") o.follow_levels = false;
-@@ -237,7 +242,11 @@ int main(int argc, char **argv) {
+@@ -76,6 +82,10 @@ int main(int argc, char **argv) {
+     }
+   }
+   if (file.empty()) return 2;
++  // uavmap: as kp_live with these set (radio/watch_analog.cpp)
++  if (std::getenv("KP_GREY")) o.colour = false;
++  if (const char *e = std::getenv("KP_EVERY")) o.every = std::max(1, std::atoi(e));
++  if (std::getenv("KP_SMALL")) o.rows = true, o.width = o.colour ? o.width : o.width / 2;
+   double centre = NAN;
+   {
+     const auto dot = file.rfind('.');
+@@ -237,7 +247,13 @@ int main(int argc, char **argv) {
    Combiner combiner(skew >= 0 ? skew : Combiner::skew_for(fs_dec), select, fs_dec, offset);
    DcRestore dc(fs), dc_b(fs);
    const bool both = fb && !only_b;
 -  std::vector<float> dbuf;
 +  std::vector<float> dbuf, wide, heard;
++  std::vector<uint32_t> wbuf;
++  const bool words = std::getenv("KP_WORDS") && !both && !undc;
 +  Sound sound;
 +  FILE *fsound = sound_file.empty() ? nullptr : std::fopen(sound_file.c_str(), "wb");
 +  if (fsound && !Sound::possible(fe.fs_demod())) std::fprintf(stderr, "no sound at this rate (20 and 40 MS/s only)\n"), std::fclose(fsound), fsound = nullptr;
@@ -2100,12 +2825,23 @@ index c70cdbf..84c609f 100644
    double t_demod = 0, t_decode = 0, t_combine = 0;
    size_t done = 0, next_report = static_cast<size_t>(fs);
    uint64_t last_frames = 0;
-@@ -263,11 +272,22 @@ int main(int argc, char **argv) {
+@@ -261,13 +277,32 @@ int main(int argc, char **argv) {
+     }
+     const auto tc = std::chrono::steady_clock::now();
      if (both) combiner.process(x.data(), xb.data(), nn);
-     const auto ta = std::chrono::steady_clock::now();
+-    const auto ta = std::chrono::steady_clock::now();
++    auto ta = std::chrono::steady_clock::now();
      t_combine += std::chrono::duration<double>(ta - tc).count();
 -    fe.demod(x.data(), nn, dbuf);
-+    fe.demod(x.data(), nn, dbuf, fsound ? &wide : nullptr);
++    if (words && fe.words_do()) {  // uavmap, KP_WORDS=1: as the card's words, where kp_live reads them so
++      wide.clear(), wbuf.resize(nn);
++      const auto s12 = [](float v) { return static_cast<uint32_t>(std::clamp(static_cast<int>(std::lround(v)), -2048, 2047)) & 0xfffu; };
++      for (size_t i = 0; i < nn; i++) wbuf[i] = s12(x[i].real()) | s12(x[i].imag()) << 12;
++      ta = std::chrono::steady_clock::now();
++      fe.demod(reinterpret_cast<const uint8_t *>(wbuf.data()), nn, 4, dbuf);
++    } else {
++      fe.demod(x.data(), nn, dbuf, fsound ? &wide : nullptr);
++    }
      const auto tb = std::chrono::steady_clock::now();
      fe.decode(dbuf);
 +    const auto tb2 = std::chrono::steady_clock::now();
@@ -2125,7 +2861,7 @@ index c70cdbf..84c609f 100644
      done += n;
      if (done >= next_report) {
        next_report += static_cast<size_t>(fs);
-@@ -292,6 +312,12 @@ int main(int argc, char **argv) {
+@@ -292,6 +327,12 @@ int main(int argc, char **argv) {
                 (unsigned long long)s.holds, (unsigned long long)s.filter_changes,
                 s.lines ? 100.0 * s.lines_locked / s.lines : 0.0);
    if (both && select) std::fprintf(stderr, "select: %lu switches (%.0f a second)\n", combiner.switches(), combiner.switches() / (done / fs));

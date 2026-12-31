@@ -1,6 +1,6 @@
 # uavmap manual
 
-For version 0.613. How to use uavmap, short and with pictures. Exactly how it works: [DETAILS.txt](DETAILS.txt).
+For version 0.614. How to use uavmap, short and with pictures. Exactly how it works: [DETAILS.txt](DETAILS.txt).
 
 > **Planning aid only, not collision avoidance.** Wires, masts, antennas, cranes, trees and new
 > buildings can be missing. Always check the route yourself.
@@ -170,7 +170,7 @@ receiver. Nothing is sent to the drone.
 
 No signal looks like static, as in goggles.
 
-**Slow computer?** Quality 10 or 5 MS/s, Colour off, Fast decoder on, Level fix off, Panel FPS limit 12. Hover over
+**Slow computer?** Quality 10 MS/s, Colour off, Fast decoder on, Level fix off, Panel FPS limit 12. Hover over
 a setting to see what it does.
 
 ## Replay a flight

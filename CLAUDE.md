@@ -303,7 +303,13 @@ All Python files except `app.py` (which starts the program and puts `lib/` on th
   Threads: `boost_thread()` asks rtkit over D-Bus (dlopen) for nice -15 where setpriority is refused. Never its realtime: with it Linux killed the
   program on the field PC when it slowed down (RLIMIT_RTTIME, 0.2 s without waiting). A kp_live that ran and ended by itself is started again
   (`_again()`, `AGAIN_S`; not one that never ran, nor after the button). The field PC (Celeron N3450) slows its processor to 200 to 400 MHz
-  under load: count work, not percent. `LOST` in video_feed.py = 3 restarts of the stream in 10 s.
+  at 70 °C (thermald cuts the RAPL limit from 6 to 3 W: `/sys/class/powercap/intel-rapl:0/constraint_0_power_limit_uw`): count work, not percent.
+  With a picture video_feed.py sets `KP_USB_DIRECT=1` and `KP_USB_NAP` 500, 1500 at 10 and 5 MS/s (0.614; with 1500 data was lost at 20 MS/s there, cause not known).
+  Black and white (0.614): the rings hold the samples as they are; `LineDrawer::draw_raw()` filters each pixel as it is drawn (least squares taps for 32 places
+  between two samples: low-pass, subcarrier and interpolation in one; the notch chain worked on every sample, also of pictures not shown), `run_grey()` = the
+  sync's 1 MHz low-pass as a short symmetric filter (`as_before` keeps the sync snr's scale). `demod_words.cpp`: the discriminator from the card's words, when
+  one antenna, no DC repair (`--no-undc`), nothing recording and the channel filter is out (`words_do()`; `kWarm` samples again at each change). Colour goes the old way.
+  Field PC, MHz of processor old / new: 10 MS/s 1144 / 770, 5 MS/s 931 / 679, 20 with sound 2137 / 1588; 10 with DC repair 1362 / 1129. Tests: `black_and_white_is_the_same_picture`, `the_words_read_as_the_floats`. `LOST` in video_feed.py = 3 restarts of the stream in 10 s.
   `VIDEO.only` / `sound_only` in `/api/video` = how it runs now: panels keep the flight display, the video window says so, nothing reads the
   stream; it "runs" from its first status on, as no picture comes. `PICTURE` in video_settings.js and vidset.c = the settings not shown then.
   test/test_video.py with `test/fake_video.py` (made-up pictures, also for trying it by hand).

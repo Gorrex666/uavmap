@@ -85,6 +85,7 @@ class VideoSettingsTest(unittest.TestCase):
         argv, env, _ = video_feed.command(values(quality="sound"))
         self.assertNotIn("--frames", argv)
         self.assertEqual((env["KP_SOUND"], env["KP_SOUND_ONLY"]), ("1", "1"))
+        self.assertNotIn("KP_USB_NAP", env)   # kp_live sets its own for it
         self.assertNotIn("KP_RATE", env)
         for quality in ("max", "full", "low", "lowest"):
             argv, env, _ = video_feed.command(values(sound=True, quality=quality))
@@ -431,6 +432,9 @@ class VideoStreamTest(unittest.TestCase):
                 env = video_feed.command(values(program=str(prog)))[1]
                 self.assertEqual(("KP_SMALL" in env, "KP_BYTES" in env), (small, small))
                 self.assertEqual(env["KP_GROUP"], "4")
+                self.assertEqual((env.get("KP_USB_NAP"), env.get("KP_USB_DIRECT")), (None, None) if video_feed.WINDOWS else ("1500", "1"))
+                full = video_feed.command(values(program=str(prog), quality="full"))[1]   # (1500 lost data at 20 MS/s)
+                self.assertEqual(full.get("KP_USB_NAP"), None if video_feed.WINDOWS else "500")
             env = video_feed.command(values(program=str(prog), colour=True, page_size="full"))[1]
             self.assertFalse("KP_SMALL" in env or "KP_BYTES" in env)
             env = video_feed.command(values(program=str(prog), colour=True))[1]

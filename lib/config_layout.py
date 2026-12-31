@@ -268,18 +268,18 @@ SECTIONS = [
         ("quality", "low", "max = 40 million samples a second (MS/s; the sharpest, only on USB 3; kp_live goes back to 20 "
          "if it cannot keep up). full = 20 (sharp, much work for the processor). "
          "low = 10 (about half the work; a softer picture, colour may show stripes: comb_filter). "
-         "lowest = 5 (black and white only, the softest picture, about a third less work than 10). "
+         "lowest = 5 (black and white only, the softest picture, only a little less work than 10). "
          "sound = only the sound of the video transmitter, no picture: 20 MS/s, but no picture is worked "
          "out, so about a third of the work of picture and sound (as much as 10), and the sound comes as soon as this "
          "computer can; the settings of the picture and "
          "sound below do not count then. "
          "Needs the KP_RATE change in kp_live."),
-        ("colour", "no", "no = black and white: less work for kp_live, and a quarter of the data to the page."),
+        ("colour", "no", "no = black and white: about half the work for kp_live, and a quarter of the data to the page."),
         ("comb_filter", "no", "yes = kp_live's comb filter: removes colour stripes (useful with quality = low), "
          "costs some processor time."),
         ("light_decoder", "no", "yes = kp_live without the tracking that holds the picture through weak signal "
          "(less work, but the picture breaks up sooner far away)."),
-        ("dc_repair", "yes", "no = kp_live --no-undc: less work, a slightly worse picture."),
+        ("dc_repair", "yes", "no = kp_live --no-undc: a good deal less work, most of all in black and white; a slightly worse picture."),
         ("antennas", "1", "2 = both antennas of the card combined (more processor time). 1-2."),
         ("sound", "no", "yes = play the sound of the video transmitter (one with a microphone) on this computer's "
          "speakers while the receiver runs. Only with quality = full or max: 10 and 5 MS/s do not reach the sound, "

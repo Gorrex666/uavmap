@@ -19,6 +19,11 @@ The 32-bit version can use at most 2 GB of memory on 32-bit Windows (4 GB on 64-
 
 ### New in VERSION
 
+- **FPV video in black and white takes about a third less of the processor** (with Level fix off; a sixth less with it on), with the same lock, delay and range. A slow computer that gets hot keeps the picture longer. The least work: Video receiver… > Quality "Low", Colour off, Level fix off.
+- **Linux: the video receiver must be built again once** (about 20 minutes on a slow computer): `sh packaging/linux/1install.sh` does it, or `sh packaging/linux/2video_setup.sh update`. On Windows it comes with the installer.
+
+### New in 0.613
+
 - **The transmitter's sound no longer goes silent for good.** When the video card's data broke off for a moment, the sound stayed away until you started the receiver again. Now it comes back by itself, as loud as before.
 - **Sound only is lighter for the processor**, and on Linux the video receiver goes before other programs, so a busy computer breaks it off less. Nothing to set.
 - **If the video receiver ends in flight, uavmap starts it again by itself.** With a picture too.

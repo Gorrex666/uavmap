@@ -1,6 +1,6 @@
 # uavmap version history
 
-Every version, newest first, and what it changed. Current version: **0.613** (30 Dec 2026).
+Every version, newest first, and what it changed. Current version: **0.614** (31 Dec 2026).
 
 Made on 16 Dec 2026 from the git tags, commits and release notes of this repository, and the author's development notes. Dates are Buenos Aires time. "PR" is the pull request on GitHub. For a new version: add a line to the table and a section above the last one.
 
@@ -8,7 +8,8 @@ Made on 16 Dec 2026 from the git tags, commits and release notes of this reposit
 
 | Version | Date | Main change |
 |---|---|---|
-| **0.613** | 30 Dec | **The transmitter's sound comes back by itself** after the video card's data broke off for a moment. Sound only is lighter |
+| **0.614** | 31 Dec | **FPV video in black and white with a third less work**, on a slow computer the picture holds better |
+| 0.613 | 30 Dec | **The transmitter's sound comes back by itself** after the video card's data broke off for a moment. Sound only is lighter |
 | 0.612 | 30 Dec | **Video receiver, sound only: the shortest delay** |
 | 0.611 | 29 Dec | **Aircraft glide smoothly again**. **Video receiver: sound only**, without the picture (Quality) |
 | 0.610 | 27 Dec | **The grey lines of the graph agree with the route**: same dots and dashes, and they cross it where its signal changes |
@@ -74,6 +75,12 @@ Made on 16 Dec 2026 from the git tags, commits and release notes of this reposit
 ---
 
 ## December 14 to 30: speed, fixes, mission making
+
+### 0.614 (31 Dec 2026)
+
+- **FPV video in black and white takes about a third less of the processor.** On a Celeron N3450 with a real transmitter: a third less at 10 MS/s, a quarter less at 5 and at 20 with sound. This is with Level fix off; with it on, a sixth less. The lock, the delay and the range are the same, the picture looks the same. The least work: Quality "Low", Colour off, Level fix off.
+- When that computer got hot and slowed itself down, 20 MS/s with sound went on without a break in a 30 second test, where the version before lost the picture 3 times.
+- **Linux: the video card's data is read with less work too**, the lighter way Sound only already used, in colour as well.
 
 ### 0.613 (30 Dec 2026)
 
