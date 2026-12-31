@@ -8,6 +8,7 @@ Not a test: a hand-run tool. Needs numpy and scipy. Kepyur's kp_replay (built in
 --sound 6.5 (or 6.0 6.5): the transmitter's sound too, on carriers so many MHz above the picture: tones of 1 kHz (the first
 one) and 1.6 kHz; --level: how far a sound carrier swings the picture's, MHz; --swing: how far the tone swings the
 sound's, kHz. kp_replay --sound FILE writes what is heard (s16, 50 kS/s). Made for sound.h of Dec 2026.
+--colour: the bars and the ramp in colour (PAL: burst, U and V on 4.43 MHz), for the colour decoding.
 --depth: the sync depth in MHz (transmitters have 1.3 to 2.0), --off: the carrier's distance from the card's centre
 in MHz (what kp_live calls "beside it"), --cnr: carrier to noise in dB in 18 MHz. Files (.cs16 + .json), one per model
 of the card: r20 = 20 MS/s (BW20 filter, every 2nd sample), n10 = 10 MS/s (the 10 MHz channel), n5 = 5 MS/s (the
@@ -28,7 +29,7 @@ ap.add_argument("--seed", type=int, default=1); ap.add_argument("--models", defa
 ap.add_argument("--floor", type=float, default=-18); ap.add_argument("--taps", type=int, default=255)
 ap.add_argument("--cut5", type=float, default=2.5)
 ap.add_argument("--sound", type=float, nargs="*", default=[]); ap.add_argument("--level", type=float, default=1.0)
-ap.add_argument("--swing", type=float, default=25)
+ap.add_argument("--swing", type=float, default=25); ap.add_argument("--colour", action="store_true")
 a = ap.parse_args()
 FS = 40e6
 us = FS * 1e-6
@@ -50,6 +51,15 @@ for y in range(625):
                 for k in range(0, 120, 30):
                     row[c0 + k:c0 + k + 12] = 1.0                         # 12 samples = 0.3 us strokes
         pic[y] = row
+# ---- its colour: U and V, 0.7 of the full colours; the ramp blue to yellow, then white, yellow, cyan .. black
+uv = np.zeros((2, 625, W))
+if a.colour:
+    k8 = np.minimum((x * 8).astype(int), 7)
+    r, g, b = [0.15 + 0.7 * np.isin(k8, on) for on in ((0, 1, 4, 5), (0, 1, 2, 3), (0, 2, 4, 6))]
+    lum = 0.299 * r + 0.587 * g + 0.114 * b
+    for y in range(625):
+        if y % 312 < 104: uv[:, y] = 0.2 * (1 - 2 * x), 0.1 * (2 * x - 1)
+        elif y % 312 < 208: pic[y] = lum; uv[:, y] = 0.492 * (b - lum), 0.877 * (r - lum)
 # ---- composite in units of the sync depth: tip -1, blank 0, white 7/3
 v = np.zeros(N + int(L))
 half = L / 2
@@ -68,6 +78,16 @@ for g in range(nh):
         if line % 312 > 22:
             seg = pic[line][: max(0, min(W, len(v) - p0))]
             v[p0:p0 + len(seg)] = seg * 7 / 3
+        if a.colour:                                                      # V and the burst switch every second line
+            sw = 1 if (g // 2) % 2 else -1
+            wt = 2 * np.pi * (4433618.75 / FS * np.arange(t, t + int(L)) % 1)
+            s, c = np.sin(wt), sw * np.cos(wt)
+            b0, b1 = int(5.6 * us), int(7.85 * us)
+            n = min(b1, len(v) - t) - b0
+            if n > 0: v[t + b0:t + b0 + n] += 0.5 * np.sqrt(0.5) * (c - s)[b0:b0 + n]
+            if line % 312 > 22:
+                o = p0 - t
+                v[p0:p0 + len(seg)] += (uv[0, line] * s[o:o + W] + uv[1, line] * c[o:o + W])[:len(seg)] * 7 / 3
 v = v[:N]
 v += rng.standard_normal(N) * 0.01
 # video bandwidth 5 MHz (the camera / VTX), optional peaking (pre-emphasis-like, +peak dB at high frequencies)

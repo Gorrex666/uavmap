@@ -442,7 +442,7 @@ index 0000000..7c5c19d
 +
 +}  // namespace kp
 diff --git a/native/dsp/line_draw.cpp b/native/dsp/line_draw.cpp
-index 9e85b59..6c39830 100644
+index 9e85b59..86b5cd1 100644
 --- a/native/dsp/line_draw.cpp
 +++ b/native/dsp/line_draw.cpp
 @@ -3,13 +3,14 @@
@@ -469,16 +469,66 @@ index 9e85b59..6c39830 100644
    constexpr int kStretch = FilterColour::kStretch;
    static_assert(kStretch % 4 == 0);
    _sized.assign(static_cast<size_t>(_w / 4 + kStretch / 4 + 1), 1.f);
-@@ -59,6 +61,88 @@ void LineDrawer::draw_grey(uint32_t *row, const SampleRings &R, double base, flo
+@@ -59,6 +61,296 @@ void LineDrawer::draw_grey(uint32_t *row, const SampleRings &R, double base, flo
    }
  }
  
-+// uavmap, black and white: the brightness filter only where there is a pixel. The notch chain (picture_filters.h) works
-+// on every sample, also on those between the lines and in the fields that are not shown: it was almost half of the
-+// decoder's work. Here each pixel is a short filter's one output, at its own place between two samples (kPhases of
-+// them), so it is its own interpolation too. The taps are the least squares fit to what the chain lets through: all of
-+// the picture up to 2.6 MHz, nothing from 3.5 on, and the subcarrier (PAL 4.43, NTSC 3.58 MHz) least of all. At 5 MS/s
-+// there is only 2.5 MHz: all up to 1.8.
++// uavmap: the brightness filter only where there is a pixel. The notch chain (picture_filters.h) works on every sample,
++// also on those between the lines and in the fields that are not shown: it was almost half of the decoder's work. Here
++// each pixel is a short filter's one output, at its own place between two samples (kPhases of them), so it is its own
++// interpolation too. The taps are the least squares fit to what the chain lets through: all of the picture up to
++// 2.6 MHz, nothing from 3.5 on, and the subcarrier (PAL 4.43, NTSC 3.58 MHz) least of all. At 5 MS/s there is only
++// 2.5 MHz: all up to 1.8.
++//
++// The colour likewise, at every few pixels only (a cell: 0.29 us, the colour is 1.2 MHz wide) and on a filter of its
++// own: a low-pass turned onto the subcarrier, so that one sum of products takes the samples to colour at baseband. At
++// 10 MS/s PAL's subcarrier is so near half the rate that its mirror image lies 1.1 MHz beside it, inside those
++// 1.2 MHz (the chain let it through: stripes in every flat colour): there the colour is cut at 0.7 MHz.
++namespace {
++
++constexpr int kF = 100;  // the fit looks at the frequencies 0 .. half the rate in so many steps
++// n taps (24 at most) whose response is `want` at each of them, as far as `weight` asks for it: the output `at` taps after the
++// first. Adding up to 1.
++void fit_taps(int n, double at, const double *want, const double *weight, double *taps) {
++  double like[24] = {};  // like[d]: what the fit has between two taps d samples apart
++  for (int k = 0; k <= kF; k++)
++    for (int d = 0; d < n; d++) like[d] += weight[k] * std::cos(M_PI * k / kF * d);
++  double a[24][25] = {};
++  for (int i = 0; i < n; i++) {
++    for (int j = 0; j < n; j++) a[i][j] = like[std::abs(i - j)];
++    for (int k = 0; k <= kF; k++)
++      if (want[k] > 0) a[i][n] += weight[k] * want[k] * std::cos(M_PI * k / kF * (i - at));
++  }
++  for (int i = 0; i < n; i++) a[i][i] += 1e-3;
++  for (int c = 0; c < n; c++)  // (positive definite: no need to look for a pivot)
++    for (int r = 0; r < n; r++) {
++      if (r == c) continue;
++      const double m = a[r][c] / a[c][c];
++      for (int j = c; j <= n; j++) a[r][j] -= m * a[c][j];
++    }
++  double sum = 0;
++  for (int i = 0; i < n; i++) sum += a[i][n] / a[i][i];
++  for (int i = 0; i < n; i++) taps[i] = a[i][n] / a[i][i] / sum;
++}
++
++// The sums of four vectors' lanes, as one.
++inline f4 sums(f4 a, f4 b, f4 c, f4 d) {
++  const f4 ab = __builtin_shufflevector(a, b, 0, 4, 1, 5) + __builtin_shufflevector(a, b, 2, 6, 3, 7);
++  const f4 cd = __builtin_shufflevector(c, d, 0, 4, 1, 5) + __builtin_shufflevector(c, d, 2, 6, 3, 7);
++  return __builtin_shufflevector(ab, cd, 0, 1, 4, 5) + __builtin_shufflevector(ab, cd, 2, 3, 6, 7);
++}
++
++typedef int32_t v4i __attribute__((vector_size(16)));
++// Four values to 0 .. 255 (byte_of's, through signed numbers: SSE2 has no other conversion)
++inline v4u byte_near(f4 y) {
++  const f4 lo = all4(0.f), hi = all4(255.f);
++  y = y > lo ? y : lo;
++  y = y < hi ? y : hi;
++  return reinterpret_cast<v4u>(__builtin_convertvector(y, v4i));
++}
++
++}  // namespace
++
 +void LineDrawer::design_raw(const VideoStd &s) {
 +  _taps = _fs > 15e6 ? 16 : 8;
 +  // the picture stays where the chain had it: how late its low-pass and notch are, and how much later the sync is found
@@ -487,54 +537,110 @@ index 9e85b59..6c39830 100644
 +  _fir_from = -late - (_taps / 2 - 1);
 +  const double nyq = _fs / 2, pass = std::min(2.6e6, 0.36 * _fs), stop = std::min(3.5e6, 0.48 * _fs);
 +  _fir.assign(static_cast<size_t>(kPhases + 1) * _taps, 0.f);
-+  constexpr int kF = 100;
-+  const int n = _taps;
-+  double want[kF + 1], weight[kF + 1], like[16] = {};  // like[d]: what the fit has between two taps d samples apart
++  const bool colour = s.fsc < 0.45 * _fs;
++  double want[kF + 1], weight[kF + 1], taps[24];
 +  for (int k = 0; k <= kF; k++) {
 +    const double f = nyq * k / kF;
 +    want[k] = f <= pass, weight[k] = k == 0 ? 150 : f <= pass ? 1 : f < stop ? 0 : 0.3;  // (level: exact)
-+    if (s.fsc < 0.45 * _fs && std::fabs(f - s.fsc) < 0.35e6) want[k] = 0, weight[k] = 6;
-+    for (int d = 0; d < n; d++) like[d] += weight[k] * std::cos(M_PI * k / kF * d);
++    if (colour && std::fabs(f - s.fsc) < 0.35e6) want[k] = 0, weight[k] = 6;
 +  }
 +  for (int ph = 0; ph <= kPhases; ph++) {
-+    const double at = (n / 2 - 1) + static_cast<double>(ph) / kPhases;  // the output's place among the taps' samples
-+    double a[16][17] = {};
-+    for (int i = 0; i < n; i++) {
-+      for (int j = 0; j < n; j++) a[i][j] = like[std::abs(i - j)];
-+      for (int k = 0; k <= kF; k++)
-+        if (want[k] > 0) a[i][n] += weight[k] * std::cos(M_PI * k / kF * (i - at));
-+    }
-+    for (int i = 0; i < n; i++) a[i][i] += 1e-3;
-+    for (int c = 0; c < n; c++)  // (positive definite: no need to look for a pivot)
-+      for (int r = 0; r < n; r++) {
-+        if (r == c) continue;
-+        const double m = a[r][c] / a[c][c];
-+        for (int j = c; j <= n; j++) a[r][j] -= m * a[c][j];
-+      }
-+    double sum = 0;
-+    for (int i = 0; i < n; i++) sum += a[i][n] / a[i][i];
-+    for (int i = 0; i < n; i++) _fir[static_cast<size_t>(ph) * n + i] = static_cast<float>(a[i][n] / a[i][i] / sum);
++    fit_taps(_taps, (_taps / 2 - 1) + static_cast<double>(ph) / kPhases, want, weight, taps);
++    for (int i = 0; i < _taps; i++) _fir[static_cast<size_t>(ph) * _taps + i] = static_cast<float>(taps[i]);
 +  }
++  _ctaps = 0;
++  if (!colour) return;
++  // the subcarrier's mirror image, from the subcarrier: the colour is cut below it, and it and the brightness (which
++  // is a subcarrier away, most of it at 0) are kept out before all else
++  const double image = std::fabs(2 * s.fsc - _fs * std::round(2 * s.fsc / _fs)), edge = std::min(1.2e6, 0.62 * image);
++  _ctaps = _fs > 15e6 || edge < 1e6 ? 24 : 16;
++  _cfir_from = -late - (_ctaps / 2 - 1);
++  for (int k = 0; k <= kF; k++) {
++    const double f = nyq * k / kF;
++    want[k] = f > 2 * edge ? 0 : 1 / std::sqrt(1 + std::pow(f / edge, 8)), weight[k] = k == 0 ? 100 : 1;
++    if (std::fabs(f - s.fsc) < 0.6e6) weight[k] = 40;
++    if (std::fabs(f - image) < 0.2e6) want[k] = 0, weight[k] = 40;
++  }
++  _cycles = s.fsc / _fs;
++  _cfir.assign(static_cast<size_t>(kPhases + 1) * _ctaps * 2, 0.f);
++  for (int ph = 0; ph <= kPhases; ph++) {
++    fit_taps(_ctaps, (_ctaps / 2 - 1) + static_cast<double>(ph) / kPhases, want, weight, taps);
++    float *re = _cfir.data() + static_cast<size_t>(ph) * _ctaps * 2, *im = re + _ctaps;
++    for (int i = 0; i < _ctaps; i++) {
++      re[i] = static_cast<float>(taps[i] * std::cos(2 * M_PI * _cycles * i));
++      im[i] = static_cast<float>(-taps[i] * std::sin(2 * M_PI * _cycles * i));
++    }
++  }
++  const size_t along = static_cast<size_t>(_aw * 1.05) + 16;
++  _sub_re.resize(along);
++  _sub_im.resize(along);
++  for (size_t i = 0; i < along; i++) {
++    const std::complex<float> e = subcarrier(static_cast<int64_t>(i));
++    _sub_re[i] = e.real(), _sub_im[i] = e.imag();
++  }
++  _cell = _w > 480 ? 4 : 2;
++  const size_t cells = static_cast<size_t>(_w / _cell + 8);
++  for (auto *v : {&_cu, &_cv, &_prev_u, &_prev_v, &_sum_u, &_sum_v, &_calm_u, &_calm_v}) v->assign(cells, 0.f);
++  _y.assign(static_cast<size_t>(_w) + 4 + FilterColour::kStretch, 0.f);
++  // the burst, where PictureFilters::burst looks at it (which has it 0.35 us late), but not its last 0.25 us (there the
++  // filter is past its end), and less what a filter narrower than the chain's takes to settle at its two ends
++  const double settle = 0.3 * (1.2e6 / edge - 1) * 1e-6 * _fs;
++  _burst_from = 5.815e-6 * _fs + settle + _cfir_from;
++  _burst_step = (1.55e-6 * _fs - 2 * settle) / (kBurstAt - 1);
 +}
 +
-+template <int kTaps>
-+void LineDrawer::draw_raw(uint32_t *row, const SampleRings &R, double base, float yscale, int x0, int x1, const DrawParams &p) {
-+  if (x1 <= x0) return;
++std::complex<float> LineDrawer::subcarrier(int64_t i) const {
++  const double c = _cycles * static_cast<double>(i), a = -2 * M_PI * (c - std::floor(c));
++  return {static_cast<float>(std::cos(a)), static_cast<float>(std::sin(a))};
++}
++
++template <int kTaps> void LineDrawer::colour_at(const float *sm, uint32_t at, uint32_t step, f4 &re, f4 &im) const {
++  f4 r[4], i[4], er, ei;
++  for (int q = 0; q < 4; q++, at += step) {
++    const uint32_t k = at >> 16;
++    const float *x = sm + k, *h = _cfir.data() + static_cast<size_t>((at >> (16 - kPhaseBits)) & (kPhases - 1)) * kTaps * 2;
++    f4 a = load4(x) * load4(h), b = load4(x) * load4(h + kTaps);
++    for (int t = 4; t < kTaps; t += 4) a += load4(x + t) * load4(h + t), b += load4(x + t) * load4(h + kTaps + t);
++    r[q] = a, i[q] = b;
++    er[q] = _sub_re[k], ei[q] = _sub_im[k];
++  }
++  const f4 a = sums(r[0], r[1], r[2], r[3]), b = sums(i[0], i[1], i[2], i[3]);
++  re = a * er - b * ei;
++  im = a * ei + b * er;
++}
++
++std::optional<Burst> LineDrawer::burst(const SampleRings &R, double ls) const {
++  if (!_ctaps) return std::nullopt;
++  const double first = ls + _burst_from + 0.5 / kPhases;
++  const int64_t i0 = static_cast<int64_t>(first);
++  const uint32_t step = static_cast<uint32_t>(_burst_step * 65536), at = static_cast<uint32_t>((first - static_cast<double>(i0)) * 65536);
++  const size_t need = ((kBurstAt * static_cast<size_t>(step) + at) >> 16) + _ctaps + 1;
++  if (first < 0 || !R.has(i0, i0 + static_cast<int64_t>(need))) return std::nullopt;
++  float buf[256];
++  if (need > std::size(buf)) return std::nullopt;  // (40 MS/s at most: 96)
++  R.read(i0, buf, need);
++  f4 re[kBurstAt / 4], im[kBurstAt / 4];
++  float r = 0, i = 0, var = 0;
++  for (int q = 0; q < kBurstAt / 4; q++) {
++    const uint32_t from = at + 4 * static_cast<uint32_t>(q) * step;
++    if (_ctaps == 24) colour_at<24>(buf, from, step, re[q], im[q]);
++    else colour_at<16>(buf, from, step, re[q], im[q]);
++    r += sum4(re[q]), i += sum4(im[q]);
++  }
++  r /= kBurstAt, i /= kBurstAt;
++  for (int q = 0; q < kBurstAt / 4; q++) var += sum4((re[q] - r) * (re[q] - r) + (im[q] - i) * (im[q] - i));
++  return Burst{std::complex<float>(r, i) * subcarrier(i0), var / kBurstAt};
++}
++
++template <int kTaps, typename Put>
++void LineDrawer::each_four(const SampleRings &R, double base, int x0, int x1, Put put) {
 +  // the pixels' places in 1/65536 of a sample from sample i0 on
 +  const double first = base + _px_off[x0] + _fir_from + 0.5 / kPhases;
 +  const int64_t i0 = static_cast<int64_t>(first);
 +  const uint32_t step = static_cast<uint32_t>(std::lround(_aw / _w * 65536));
 +  uint32_t at = static_cast<uint32_t>((first - static_cast<double>(i0)) * 65536);
-+  const size_t need = ((static_cast<size_t>(x1 - x0 + 3) * step + at) >> 16) + kTaps + 1, from = static_cast<size_t>(i0) & R.mask;
-+  const float *sm = R.luma.data() + from;
-+  if (from + need > R.kSize) {
-+    _line.resize(need);
-+    R.read(i0, _line.data(), need);
-+    sm = _line.data();
-+  }
-+  const float *fir = _fir.data();
-+  typedef int32_t v4i __attribute__((vector_size(16)));
-+  const f4 k = all4(p.sign * yscale * 255.f), off = all4(-p.blank * yscale * 255.f), lo = all4(0.f), hi = all4(255.f);
++  const size_t need = ((static_cast<size_t>(x1 - x0 + 3) * step + at) >> 16) + kTaps + 1;
++  const float *sm = in_one(R, i0, need), *fir = _fir.data();
 +  const auto pixel = [&]() __attribute__((always_inline)) {
 +    const float *x = sm + (at >> 16), *h = fir + static_cast<size_t>((at >> (16 - kPhaseBits)) & (kPhases - 1)) * kTaps;
 +    at += step;
@@ -544,56 +650,183 @@ index 9e85b59..6c39830 100644
 +  };
 +  for (int x = x0; x < x1; x += 4) {
 +    const f4 a = pixel(), b = pixel(), c = pixel(), d = pixel();
-+    const f4 ab0 = __builtin_shufflevector(a, b, 0, 4, 1, 5), ab1 = __builtin_shufflevector(a, b, 2, 6, 3, 7);
-+    const f4 cd0 = __builtin_shufflevector(c, d, 0, 4, 1, 5), cd1 = __builtin_shufflevector(c, d, 2, 6, 3, 7);
-+    const f4 ab = ab0 + ab1, cd = cd0 + cd1;
-+    f4 y = (__builtin_shufflevector(ab, cd, 0, 1, 4, 5) + __builtin_shufflevector(ab, cd, 2, 3, 6, 7)) * k + off;
-+    y = y > lo ? y : lo;
-+    y = y < hi ? y : hi;
-+    const v4u q = reinterpret_cast<v4u>(__builtin_convertvector(y, v4i));
++    put(x, sums(a, b, c, d));
++  }
++}
++
++// need samples from sample i0 on, in one piece.
++const float *LineDrawer::in_one(const SampleRings &R, int64_t i0, size_t need) {
++  const size_t from = static_cast<size_t>(i0) & R.mask;
++  if (from + need <= R.kSize) return R.luma.data() + from;
++  _line.resize(need);
++  R.read(i0, _line.data(), need);
++  return _line.data();
++}
++
++void LineDrawer::draw_raw(uint32_t *row, const SampleRings &R, double base, float yscale, int x0, int x1, const DrawParams &p) {
++  if (x1 <= x0) return;
++  const f4 k = all4(p.sign * yscale * 255.f), off = all4(-p.blank * yscale * 255.f);
++  const auto put = [&](int x, f4 y) __attribute__((always_inline)) {
++    const v4u q = byte_near(y * k + off);
 +    store_lanes(row + x, 0xff000000u | q << 16 | q << 8 | q, std::min(4, x1 - x));
++  };
++  if (_taps == 16) each_four<16>(R, base, x0, x1, put);
++  else each_four<8>(R, base, x0, x1, put);
++}
++
++// In colour. The line's brightness first (_y); then its colour at every cell, on the burst's reference and scaled,
++// with what the other two (draw_colour, draw_colour_calm) do to it: PAL's mean with the line before, a noisy signal's
++// calm, the size behind the channel filter; then the pixels, their colour between two cells' in a straight line.
++void LineDrawer::draw_raw_colour(uint32_t *row, const SampleRings &R, double base, float yscale, float k_uv, const LineInfo &l,
++                                 int x0, int x1, const DrawParams &p) {
++  while (x0 < x1 && x0 % 4) row[x0++] = 0xff000000u;  // (the cells begin at every fourth pixel)
++  if (x1 <= x0) return;
++  const f4 ky = all4(p.sign * yscale), off = all4(-p.blank * yscale);
++  float *ys = _y.data();
++  const auto put = [&](int x, f4 y) __attribute__((always_inline)) { store4(ys + x, y * ky + off); };
++  if (_taps == 16) each_four<16>(R, base, x0, x1, put);
++  else each_four<8>(R, base, x0, x1, put);
++
++  // the cells, g0 .. g1: a cell's place is its first pixel's, and the last one is behind the last pixel
++  const int g0 = x0 / _cell, g1 = (x1 - 1) / _cell + 1;
++  const double each = _aw / _w * _cell, first = base + each * g0 + _cfir_from + 0.5 / kPhases;
++  const int64_t i0 = static_cast<int64_t>(first);
++  const uint32_t step = static_cast<uint32_t>(std::lround(each * 65536));
++  uint32_t at = static_cast<uint32_t>((first - static_cast<double>(i0)) * 65536);
++  const float *sm = in_one(R, i0, ((static_cast<size_t>(g1 - g0 + 4) * step + at) >> 16) + _ctaps + 1);
++  const LineColour &c = l.colour;
++  const std::complex<float> turn = subcarrier(i0) * std::polar(-k_uv, static_cast<float>(-c.phase));
++  const f4 tr = all4(turn.real()), ti = all4(turn.imag()), v_way = all4(c.v_switched ? -1.f : 1.f);
++  float *cu = _cu.data(), *cv = _cv.data(), *pu = _prev_u.data(), *pv = _prev_v.data();
++  for (int g = g0; g <= g1; g += 4, at += 4 * step) {
++    f4 re, im;
++    if (_ctaps == 24) colour_at<24>(sm, at, step, re, im);
++    else colour_at<16>(sm, at, step, re, im);
++    f4 u = re * tr - im * ti, v = (re * ti + im * tr) * v_way;
++    if (_pal) {
++      const f4 lu = load4(pu + g), lv = load4(pv + g);
++      store4(pu + g, u);
++      store4(pv + g, v);
++      u = 0.5f * (u + lu);
++      v = 0.5f * (v + lv);
++    }
++    store4(cu + g, u);
++    store4(cv + g, v);
++  }
++  if (c.calm.share > 0) {
++    // (the first such line of a field, or after others, has no lines above it to go by)
++    const float share = l.field == _calm_field && l.k == _calm_k + 1 ? c.calm.share : 1.f;
++    _calm_field = l.field;
++    _calm_k = l.k;
++    float *su = _sum_u.data(), *sv = _sum_v.data(), au = 0, av = 0;  // summed up to each cell
++    for (int g = g0; g <= g1; g++) su[g] = au, sv[g] = av, au += cu[g], av += cv[g];
++    su[g1 + 1] = au, sv[g1 + 1] = av;
++    float *mu = _calm_u.data(), *mv = _calm_v.data();
++    for (int g = g0; g <= g1; g++) {
++      const int a = std::max(g0, g - c.calm.cells), b = std::min(g1, g + c.calm.cells) + 1;
++      const float inv = 1.f / static_cast<float>(b - a);
++      cu[g] = mu[g] += share * ((su[b] - su[a]) * inv - mu[g]);
++      cv[g] = mv[g] += share * ((sv[b] - sv[a]) * inv - mv[g]);
++    }
++  }
++  if (_filter.on()) {  // (as size_by_brightness, by the brightness of the line's own pixels)
++    const int px = _cell * 4;
++    const float k = 1 / _filter.gain(p.sign * p.blank), white = 1 / yscale;
++    for (int g = g0; g <= g1; g += 4) {
++      const int a = std::clamp(g * _cell, x0, x1 - 1), b = std::min(a + px, x1);
++      float y = 0;
++      for (int x = a; x < b; x++) y += ys[x];
++      const f4 size = all4(k * _filter.gain(p.sign * (p.blank + y / static_cast<float>(b - a) * white)));
++      store4(cu + g, load4(cu + g) * size);
++      store4(cv + g, load4(cv + g) * size);
++    }
++  }
++  // (Y, U and V to R, G and B: yuv_px, in 0 .. 255)
++  const f4 full = all4(255.f), vr = all4(255 * 1.140f), ug = all4(-255 * 0.395f), vg = all4(-255 * 0.581f), ub = all4(255 * 2.032f);
++  const auto pixels = [&](int x, f4 u, f4 v) __attribute__((always_inline)) {
++    const f4 y = load4(ys + x) * full;
++    const v4u r = byte_near(y + vr * v), g = byte_near(y + ug * u + vg * v), b = byte_near(y + ub * u);
++    store_lanes(row + x, 0xff000000u | b << 16 | g << 8 | r, std::min(4, x1 - x));
++  };
++  if (_cell == 4) {
++    const f4 way = {0.f, 0.25f, 0.5f, 0.75f};
++    for (int x = x0; x < x1; x += 4) {
++      const int g = x / 4;
++      pixels(x, cu[g] + (cu[g + 1] - cu[g]) * way, cv[g] + (cv[g + 1] - cv[g]) * way);
++    }
++  } else {
++    const auto between = [](const float *c) __attribute__((always_inline)) {
++      const f4 a = load4(c), m = 0.5f * (a + load4(c + 1));
++      return __builtin_shufflevector(a, m, 0, 4, 1, 5);
++    };
++    for (int x = x0; x < x1; x += 4) pixels(x, between(cu + x / 2), between(cv + x / 2));
 +  }
 +}
 +
  // In colour: as draw_grey. Chroma is interpolated like luma, turned onto the burst's phase and scaled (behind the
  // channel filter: sized for its stretch of the line too), PAL-D averaged with the line before, and converted to RGB.
  void LineDrawer::draw_colour(uint32_t *row, const SampleRings &R, double base, float yscale, std::complex<float> rot,
-@@ -245,6 +329,9 @@ void LineDrawer::draw(uint32_t *row, const SampleRings &R, const LineInfo &l, co
-     draw_colour_calm(row, R, base, yscale, rot, k_uv, sized, {next ? c.calm.share : 1.f, c.calm.cells}, x0, x1, p);
-   } else if (c.on) {
-     draw_colour(row, R, base, yscale, rot, k_uv, sized, c.v_switched, x0, x1, p);
-+  } else if (_raw) {
-+    if (_taps == 16) draw_raw<16>(row, R, base, yscale, x0, x1, p);
-+    else draw_raw<8>(row, R, base, yscale, x0, x1, p);
-   } else {
-     draw_grey(row, R, base, yscale, x0, x1, p);
-   }
+@@ -236,6 +528,11 @@ void LineDrawer::draw(uint32_t *row, const SampleRings &R, const LineInfo &l, co
+   int x0 = 0, x1 = _w;
+   while (x0 < _w && !R.kept(first(x0), 8)) row[x0++] = 0xff000000u;
+   while (x1 > x0 && !R.written(first(x1 - 1) + 8)) row[--x1] = 0xff000000u;
++  if (_raw) {
++    if (c.on && _ctaps) draw_raw_colour(row, R, base, yscale, k_uv, l, x0, x1, p);
++    else draw_raw(row, R, base, yscale, x0, x1, p);
++    return;
++  }
+   const float *sized = c.on && _filter.on() && x1 > x0 ? size_by_brightness(R, base, x0, x1, p) : nullptr;
+   if (c.on && c.calm.share > 0) {
+     // (the first such line of a field, or after others, has no lines above it to go by)
 diff --git a/native/dsp/line_draw.h b/native/dsp/line_draw.h
-index 6e9f456..82279ec 100644
+index 6e9f456..38018c9 100644
 --- a/native/dsp/line_draw.h
 +++ b/native/dsp/line_draw.h
-@@ -36,7 +36,9 @@ class LineDrawer {
+@@ -11,6 +11,7 @@
+ #include "filter_colour.h"
+ #include "rings.h"
+ #include "sync_levels.h"
++#include "vec.h"
+ #include "video_std.h"
+ 
+ namespace kp {
+@@ -36,7 +37,9 @@ class LineDrawer {
  public:
    // filter: what the front end's channel filter took of the colour at each brightness while it is in
    // (filter_colour.h), which is given back
 -  LineDrawer(int width, double fs, const FilterColour &filter);
-+  // raw (uavmap, black and white): the rings hold the discriminator's output as it is (SampleRings::put_raw), and each
-+  // pixel is filtered as it is drawn
++  // raw (uavmap): the rings hold the discriminator's output as it is (SampleRings::put_raw), and each pixel is
++  // filtered as it is drawn; the colour at every few pixels, and what lies between them on the line from one to the next
 +  LineDrawer(int width, double fs, const FilterColour &filter, bool raw = false);
    // Forgets the line before (PAL-D).
    void set_std(const VideoStd &s);
    // The line into row (`width` RGBX pixels): luma between the two samples either side of each pixel, chroma
-@@ -50,6 +52,9 @@ private:
+@@ -44,12 +47,24 @@ public:
+   // whose samples are not in the rings (past the stream's end, or too far back) are black. With the channel
+   // filter in the colour is sized for the brightness it lies on as well, FilterColour::kStretch pixels at a time.
+   void draw(uint32_t *row, const SampleRings &R, const LineInfo &l, const DrawParams &p);
++  // raw: the burst of the line that began at ls, as PictureFilters::burst has it out of the colour ring.
++  std::optional<Burst> burst(const SampleRings &R, double ls) const;
+ 
+ private:
+   // pixels [x0, x1) of the row, from the samples at base (the picture's start) on. sized: behind the channel
    // filter, what the colour of every four pixels is multiplied by on top of k_uv (size_by_brightness); null:
    // nothing
    void draw_grey(uint32_t *row, const SampleRings &R, double base, float yscale, int x0, int x1, const DrawParams &p);
-+  // uavmap: ... without colour, from the samples as they are
-+  template <int kTaps> void draw_raw(uint32_t *row, const SampleRings &R, double base, float yscale, int x0, int x1, const DrawParams &p);
++  // uavmap: ... from the samples as they are. each_four(put): put(x, brightness of pixels x .. x + 3 in MHz)
++  template <int kTaps, typename Put> void each_four(const SampleRings &R, double base, int x0, int x1, Put put);
++  void draw_raw(uint32_t *row, const SampleRings &R, double base, float yscale, int x0, int x1, const DrawParams &p);
++  void draw_raw_colour(uint32_t *row, const SampleRings &R, double base, float yscale, float k_uv, const LineInfo &l,
++                       int x0, int x1, const DrawParams &p);
 +  void design_raw(const VideoStd &s);
++  // four places' colour against the subcarrier, each `step` (1/65536 of a sample) after the one before, from sm + at on
++  template <int kTaps> void colour_at(const float *sm, uint32_t at, uint32_t step, f4 &re, f4 &im) const;
++  const float *in_one(const SampleRings &R, int64_t i0, size_t need);
++  std::complex<float> subcarrier(int64_t i) const;  // e^(-i w) for sample i of the stream
    void draw_colour(uint32_t *row, const SampleRings &R, double base, float yscale, std::complex<float> rot, float k_uv,
                     const float *sized, bool pal_v, int x0, int x1, const DrawParams &p);
    void draw_colour_calm(uint32_t *row, const SampleRings &R, double base, float yscale, std::complex<float> rot,
-@@ -66,6 +71,14 @@ private:
+@@ -66,6 +81,22 @@ private:
    const FilterColour &_filter;
    double _a0 = 0, _aw = 0;  // the picture's start after the line's, and its width, in samples
    bool _pal = false;
@@ -605,6 +838,14 @@ index 6e9f456..82279ec 100644
 +  std::vector<float> _fir;
 +  double _fir_from = 0;       // a pixel's first sample, from where the pixel is
 +  std::vector<float> _line;   // the line's samples in one piece, where the ring wraps in it
++  // draw_raw_colour: the colour filter, already on the subcarrier: for each place between two samples the taps of the
++  // real part and those of the imaginary one; the subcarrier along the line; a cell is so many pixels, and so many
++  // samples; and the line's brightness (0 .. 1), a pixel each
++  int _ctaps = 0, _cell = 4;  // (0 taps: the rate cannot hold the subcarrier, no colour)
++  std::vector<float> _cfir, _sub_re, _sub_im, _y, _cu, _cv;
++  double _cfir_from = 0, _cycles = 0;  // (_cycles: of the subcarrier a sample)
++  double _burst_from = 0, _burst_step = 0;  // where the burst is looked at, kBurstAt times: samples after the line's start
++  static constexpr int kBurstAt = 12;
    std::vector<double> _px_off;  // pixel x is _px_off[x] samples into the line's picture
    std::vector<float> _prev_u, _prev_v;  // PAL-D: the previous line's U/V
    // size_by_brightness: where a stretch's samples of brightness lie after its first pixel's, and what the colour
@@ -1380,7 +1621,7 @@ index ad81c94..04a2c6c 100644
  inline void store4(float *p, f4 v) { __builtin_memcpy(p, &v, sizeof v); }
  // fpvDROID's names, for its code taken as it is (dc_restore.cpp)
 diff --git a/native/dsp/video.cpp b/native/dsp/video.cpp
-index e367366..9e83bc6 100644
+index e367366..cf7147e 100644
 --- a/native/dsp/video.cpp
 +++ b/native/dsp/video.cpp
 @@ -25,6 +25,9 @@
@@ -1398,7 +1639,7 @@ index e367366..9e83bc6 100644
    Decoder(double fs, FrameSink sink, const DecoderOpts &o, const std::atomic<PictureOpts> &picture)
        : fs(fs), sink(std::move(sink)), o(o), picture(picture), levels(fs, o.follow_levels), filter_colour(fs),
 -        drawer(o.width, fs, filter_colour), sep(fs, o.width, filter_colour),
-+        raw(!o.colour), drawer(o.width, fs, filter_colour, raw), sep(fs, o.width, filter_colour),
++        raw(!o.chain), drawer(o.width, fs, filter_colour, raw), sep(fs, o.width, filter_colour),
          comb(picture.load(std::memory_order_relaxed).comb), burst(o.hold), filt(fs, o.colour),
          flip(fs), hold(fs, o.coast ? o.coast_s : 0) {
      acq.resize(static_cast<size_t>(fs * kAcqS));
@@ -1432,7 +1673,7 @@ index e367366..9e83bc6 100644
    // What the front end's channel filter took of the colour at each brightness, as the samples in hand went through
    // it (filtered_by; filter_colour.h): both drawers give it back
    FilterColour filter_colour;
-+  const bool raw;     // uavmap: black and white: the rings hold the samples as they are, filtered as they are drawn
++  const bool raw;     // uavmap: the rings hold the samples as they are, filtered as they are drawn (DecoderOpts::chain: not)
    LineDrawer drawer;  // a line into its row, out of what the notch chain made of it
    // With the comb filter (PictureOpts::comb): the whole-line separator (line_separator.h), in place of the notch
    // chain and LineDrawer, off the discriminator's output as it is. It draws each line once the lines it is combed
@@ -1479,7 +1720,7 @@ index e367366..9e83bc6 100644
    // ... through the notch chain: its burst out of the colour ring, and the line into its row (line_draw.h).
    void notch_line(LineInfo &l, bool locked) {
 -    l.colour = colour(filt.burst(R, l.ls), locked);
-+    if (o.colour) l.colour = colour(filt.burst(R, l.ls), locked);  // (black and white: no use for a burst)
++    if (o.colour) l.colour = colour(raw ? drawer.burst(R, l.ls) : filt.burst(R, l.ls), locked);  // (black and white: no use for a burst)
 +    if (!drawing) return;
      const LevelPair lv = drawn_against(l);
      drawer.draw(field_row(l.k), R, l, DrawParams{levels.sign, lv.tip, lv.blank, filt.cdel()});
@@ -1556,7 +1797,7 @@ index e367366..9e83bc6 100644
    delete _dec;
  }
 diff --git a/native/dsp/video.h b/native/dsp/video.h
-index a45087d..ab65f2d 100644
+index a45087d..2ca5014 100644
 --- a/native/dsp/video.h
 +++ b/native/dsp/video.h
 @@ -13,6 +13,7 @@
@@ -1585,7 +1826,17 @@ index a45087d..ab65f2d 100644
    // Three things the decoder does to keep its picture, each of which the bench and the tests can turn off to see
    // what the others do by themselves (kp_replay --no-levels, --no-flywheel, --no-hold):
    bool follow_levels = true;   // the sync levels follow a signal that jumps up or down, or slides (sync_levels.h)
-@@ -155,8 +160,19 @@ public:
+@@ -105,6 +110,9 @@ struct DecoderOpts {
+   // For the bench (kp_replay --filter-in): the channel filter in whatever the sync's noise, to see what it does to
+   // a clean picture.
+   bool channel_filter_in = false;
++  // uavmap: through the notch chain (picture_filters.h), as Kepyur draws a picture. Off: the samples stay as they are, and
++  // brightness and colour are filtered where there is a pixel (line_draw.h), a third of the work. The tests compare the two.
++  bool chain = false;
+ };
+ 
+ // The picture switches: one value, given to a FrontEnd when it is made and changed with set_picture(). A new set
+@@ -155,8 +163,19 @@ public:
    // The two halves, for running them on two threads: demod() -> discriminator output (MHz at fs_demod),
    // decode() -> frames. Each half is single-threaded.
    // t_end: when the adapter took the last sample of d (steady clock, s; 0: not known), for the frames' LineTimes.
@@ -1606,7 +1857,7 @@ index a45087d..ab65f2d 100644
    DecoderStats stats() const;
    double fs_demod() const { return _fs_out; }
  
-@@ -167,7 +183,7 @@ private:
+@@ -167,7 +186,7 @@ private:
    static constexpr int kTab = 4096;  // mixer table / chunk length
    float _h[kHb];
    std::vector<float> _tr, _ti;     // step^i, i < kTab
@@ -1615,7 +1866,7 @@ index a45087d..ab65f2d 100644
    std::vector<float> _wr, _wi;     // mixed samples with kHb-1 of history in front (and one to spare)
    std::vector<float> _er, _ei;     // the halfband's input at the even places of its windows; _cr, _ci: the odd
    std::vector<float> _cr, _ci;
-@@ -181,6 +197,21 @@ private:
+@@ -181,6 +200,21 @@ private:
    void tune(double hz);
    Decoder *_dec;
    ChannelFilter *_chan = nullptr;  // the channel filter (channel_filter.h); null: none (DecoderOpts::channel_filter)
@@ -2020,7 +2271,7 @@ index ab6156c..92fd48a 100644
  double analog_centre(double hz, double fs);
  
 diff --git a/native/radio/watch_analog.cpp b/native/radio/watch_analog.cpp
-index c70f7fa..daba69a 100644
+index c70f7fa..5e02162 100644
 --- a/native/radio/watch_analog.cpp
 +++ b/native/radio/watch_analog.cpp
 @@ -3,6 +3,7 @@
@@ -2109,9 +2360,9 @@ index c70f7fa..daba69a 100644
 +    // KP_GREY=1: black and white. (5 MS/s: always; the colour subcarrier is past half the rate)
 +    dopts.colour = !std::getenv("KP_GREY") && b.fs >= 7.5e6;
 +    // KP_EVERY=N: only every Nth picture goes out. KP_SMALL=1: half as wide and half as tall (every other dot of every
-+    // other line; in colour the dots are left out by kp_live)
++    // other line; in colour with the comb filter the dots are left out by kp_live)
 +    if (const char *e = std::getenv("KP_EVERY")) dopts.every = std::max(1, std::atoi(e));
-+    if (std::getenv("KP_SMALL")) dopts.rows = true, dopts.width = dopts.colour ? dopts.width : dopts.width / 2;
++    if (std::getenv("KP_SMALL")) dopts.rows = true, dopts.width = dopts.colour && _watch_comb.load() ? dopts.width : dopts.width / 2;
 +    if (std::getenv("KP_LITE")) dopts.hold = false, dopts.channel_filter = false;  // KP_LITE=1: lighter decoder
 +    if (_sound_only) dopts.hold = false, dopts.channel_filter = false;  // (the filter would cut the sound off: not needed)
 +    _fe = std::make_shared<FrontEnd>(b.fs, b.shift_hz, [this](const Frame &f) { on_frame(f); }, dopts,
@@ -2356,7 +2607,7 @@ index c70f7fa..daba69a 100644
      << ",\"holding\":" << (_vstats.holding ? "true" : "false") << ",\"filter_mhz\":" << _vstats.filter_mhz
      << ",\"lock\":" << _vstats.lock_recent << ",\"std\":\"" << _vstats.std_name << "\",\"fps\":" << _fps
 diff --git a/native/tests/decoder_tests.cpp b/native/tests/decoder_tests.cpp
-index b315f9c..12ae667 100644
+index b315f9c..18fd9e1 100644
 --- a/native/tests/decoder_tests.cpp
 +++ b/native/tests/decoder_tests.cpp
 @@ -1,6 +1,7 @@
@@ -2367,17 +2618,17 @@ index b315f9c..12ae667 100644
  #include <algorithm>
  #include <cmath>
  #include <cstdint>
-@@ -798,6 +799,92 @@ static void the_sync_path_four_samples_a_step() {
+@@ -798,6 +799,134 @@ static void the_sync_path_four_samples_a_step() {
                   "301: %.2g)\n", worst, worst301);
  }
  
 +// uavmap: black and white the rings hold the samples as they are, and each pixel is filtered as it is drawn
 +// (LineDrawer::draw_raw), the sync by a filter of its own (PictureFilters::run_grey). The same lock and the same
-+// picture as through the notch chain, which a decoder for colour uses: to a few grey levels, in the same place.
++// picture as through the notch chain (DecoderOpts::chain): to a few grey levels, in the same place.
 +static void black_and_white_is_the_same_picture() {
 +  for (const Tv *tv : kBothTv) {
 +    const Signal s = moving_stripes(0.5, *tv);
-+    const Watched chain = watched(s, PictureOpts{}), light = watched(s, PictureOpts{}, nullptr, DecoderOpts{.colour = false});
++    const Watched chain = watched(s, PictureOpts{}, nullptr, DecoderOpts{.chain = true}), light = watched(s, PictureOpts{}, nullptr, DecoderOpts{.colour = false});
 +    CHECK(light.st.acquisitions == 1 && light.st.losses == 0 && light.st.rephases == 0 && light.st.lock_recent > 0.95f);
 +    CHECK(light.pics.size() == chain.pics.size() && light.pics.size() > 15);
 +    if (light.pics.size() != chain.pics.size() || light.pics.size() <= 15) return;
@@ -2395,6 +2646,48 @@ index b315f9c..12ae667 100644
 +    CHECK(ok);
 +    if (shown(ok)) std::fprintf(stderr, "  %s black and white: %.2f grey levels from the chain's, %.0f at most\n", tv->std.name, sum / n, worst);
 +  }
++}
++
++// uavmap: ... and in colour (LineDrawer::draw_raw_colour): flat colours, their edges and a colour that changes along the
++// line, whole pictures and every other dot (the cells are then two pixels wide), clean and with a noisy signal's calm.
++static void colour_is_the_same_picture() {
++  for (const Tv *tv : kBothTv)
++    for (const bool noisy : {false, true}) {
++      Signal s = colour_video(*tv, 0.4, [](double us) {
++        if (us < 14) return Yuv{0.4, 0, 0};
++        if (us < 38) return Yuv{2.5, 0.5 * std::sin(us * 0.4), 0.5 * std::cos(us * 0.3)};
++        return Yuv{us < 50 ? 1.0 : 3.0, us < 50 ? 0.4 : -0.4, 0.2};
++      });
++      if (noisy) s = faded(std::move(s), 0, 1, 1, 0.35f, 0);
++      const Watched chain = watched(s, PictureOpts{}, nullptr, DecoderOpts{.chain = true}), light = watched(s, PictureOpts{});
++      const Watched small = watched(s, PictureOpts{}, nullptr, DecoderOpts{.width = 360});
++      CHECK(chain.st.colour && light.st.colour && small.st.colour && light.st.losses == 0 && light.st.lock_recent > 0.95f);
++      const size_t n = light.pics.size();
++      CHECK(n == chain.pics.size() && n == small.pics.size() && n > 12);
++      if (n != chain.pics.size() || n != small.pics.size() || n <= 12) return;
++      // each colour's distance, over the last pictures' mean (the noise is not to be the same)
++      const size_t bytes = light.pics[0].px.size(), over = noisy ? 6 : 1;
++      double off[3] = {}, count = 0, worst = 0, thin = 0;
++      for (size_t i = 0; i < bytes; i += 8) {
++        const size_t x = i / 4 % 720, y = i / 4 / 720;
++        if (x < 40 || x >= 680 || y < 20 || y % 2) continue;
++        for (int c = 0; c < 3; c++) {
++          double a = 0, b = 0, d = 0;
++          for (size_t k = 0; k < over; k++) {
++            a += chain.pics[n - 1 - 2 * k].px[i + c], b += light.pics[n - 1 - 2 * k].px[i + c];
++            d += small.pics[n - 1 - 2 * k].px[y * 360 * 4 + x / 2 * 4 + c];
++          }
++          off[c] += std::fabs(a - b) / over, worst = std::max(worst, std::fabs(a - b) / over), thin += std::fabs(b - d) / over;
++        }
++        count++;
++      }
++      const double most = std::max({off[0], off[1], off[2]}) / count;
++      const bool ok = most < (noisy ? 12 : 4) && thin / count / 3 < (noisy ? 6 : 1);
++      CHECK(ok);
++      if (shown(ok))
++        std::fprintf(stderr, "  %s colour%s: red %.2f, green %.2f, blue %.2f from the chain's (%.0f at most), every other dot %.2f from all\n",
++                     tv->std.name, noisy ? ", noisy" : "", off[0] / count, off[1] / count, off[2] / count, worst, thin / count / 3);
++    }
 +}
 +
 +// uavmap: the discriminator straight from the card's words (demod_words.cpp) reads what demod() reads, with the shift and
@@ -2460,11 +2753,12 @@ index b315f9c..12ae667 100644
  int main() {
    if (std::getenv("KP_TEST_DEBUG")) set_log_debug(true);
    locks_on_a_clean_signal();
-@@ -820,6 +907,8 @@ int main() {
+@@ -820,6 +949,9 @@ int main() {
    flat_colours_come_out_as_sent();
    a_third_of_the_burst_keeps_the_colour();
    the_sync_path_four_samples_a_step();
 +  black_and_white_is_the_same_picture();
++  colour_is_the_same_picture();
 +  the_words_read_as_the_floats();
    std::printf("%d checks, %d failed\n", g_checks, g_failed);
    return g_failed ? 1 : 0;
@@ -2536,7 +2830,7 @@ index 5a2d7eb..1389cfb 100644
    test_scan_nothing_ever();
    test_scan_nothing_keeps_watched_channel();
 diff --git a/native/tools/kp_live.cpp b/native/tools/kp_live.cpp
-index 65ba99d..d5f88ce 100644
+index 65ba99d..dd570ca 100644
 --- a/native/tools/kp_live.cpp
 +++ b/native/tools/kp_live.cpp
 @@ -15,7 +15,14 @@
@@ -2681,7 +2975,7 @@ index 65ba99d..d5f88ce 100644
 -    pic.resize(rowb * f.height);
 -    std::memcpy(pic.data() + f.y0 * rowb, f.data + f.y0 * rowb, (f.y1 - f.y0) * rowb);
 +    static const bool small = std::getenv("KP_SMALL"), bytes = std::getenv("KP_BYTES");
-+    // (with KP_SMALL in black and white the decoder draws every other dot itself: 360 wide)
++    // (with KP_SMALL the decoder draws every other dot itself: 360 wide. But in colour with the comb filter)
 +    if (f.y1 >= f.height) written[{small && f.width <= 360 ? 2 * f.width : f.width, f.std->window.frame_lines()}]++;
 +    if (only_h && f.std->window.frame_lines() != only_h) return;  // only pictures this tall
 +    const uint8_t *data = f.data;
@@ -2697,7 +2991,7 @@ index 65ba99d..d5f88ce 100644
 -    std::fflush(stdout);
 -    written[{f.width, f.height}]++;
 +    if (small || bytes) {
-+      // (the lines are the field's own already with KP_SMALL, and in black and white the dots are half as many too)
++      // (the lines are the field's own already with KP_SMALL, and mostly the dots are half as many too)
 +      const int step = small && f.width > 360 ? 2 : 1;
 +      const size_t dots = static_cast<size_t>(f.width / step) * f.height;
 +      const uint32_t *in = reinterpret_cast<const uint32_t *>(data);
@@ -2761,7 +3055,7 @@ index 65ba99d..d5f88ce 100644
    return 0;
  }
 diff --git a/native/tools/kp_replay.cpp b/native/tools/kp_replay.cpp
-index c70cdbf..e2a6d40 100644
+index c70cdbf..c99901a 100644
 --- a/native/tools/kp_replay.cpp
 +++ b/native/tools/kp_replay.cpp
 @@ -12,7 +12,10 @@
@@ -2799,18 +3093,19 @@ index c70cdbf..e2a6d40 100644
      else if (k == "--woven") woven = true;
      else if (k == "--comb") comb = true;
      else if (k == "--no-levels") o.follow_levels = false;
-@@ -76,6 +82,10 @@ int main(int argc, char **argv) {
+@@ -76,6 +82,11 @@ int main(int argc, char **argv) {
      }
    }
    if (file.empty()) return 2;
 +  // uavmap: as kp_live with these set (radio/watch_analog.cpp)
 +  if (std::getenv("KP_GREY")) o.colour = false;
++  if (std::getenv("KP_CHAIN")) o.chain = true;  // (as Kepyur draws it, to compare)
 +  if (const char *e = std::getenv("KP_EVERY")) o.every = std::max(1, std::atoi(e));
-+  if (std::getenv("KP_SMALL")) o.rows = true, o.width = o.colour ? o.width : o.width / 2;
++  if (std::getenv("KP_SMALL")) o.rows = true, o.width = o.colour && comb ? o.width : o.width / 2;
    double centre = NAN;
    {
      const auto dot = file.rfind('.');
-@@ -237,7 +247,13 @@ int main(int argc, char **argv) {
+@@ -237,7 +248,13 @@ int main(int argc, char **argv) {
    Combiner combiner(skew >= 0 ? skew : Combiner::skew_for(fs_dec), select, fs_dec, offset);
    DcRestore dc(fs), dc_b(fs);
    const bool both = fb && !only_b;
@@ -2825,7 +3120,7 @@ index c70cdbf..e2a6d40 100644
    double t_demod = 0, t_decode = 0, t_combine = 0;
    size_t done = 0, next_report = static_cast<size_t>(fs);
    uint64_t last_frames = 0;
-@@ -261,13 +277,32 @@ int main(int argc, char **argv) {
+@@ -261,13 +278,32 @@ int main(int argc, char **argv) {
      }
      const auto tc = std::chrono::steady_clock::now();
      if (both) combiner.process(x.data(), xb.data(), nn);
@@ -2861,7 +3156,7 @@ index c70cdbf..e2a6d40 100644
      done += n;
      if (done >= next_report) {
        next_report += static_cast<size_t>(fs);
-@@ -292,6 +327,12 @@ int main(int argc, char **argv) {
+@@ -292,6 +328,12 @@ int main(int argc, char **argv) {
                 (unsigned long long)s.holds, (unsigned long long)s.filter_changes,
                 s.lines ? 100.0 * s.lines_locked / s.lines : 0.0);
    if (both && select) std::fprintf(stderr, "select: %lu switches (%.0f a second)\n", combiner.switches(), combiner.switches() / (done / fs));
