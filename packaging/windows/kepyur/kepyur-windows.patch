@@ -442,7 +442,7 @@ index 0000000..7c5c19d
 +
 +}  // namespace kp
 diff --git a/native/dsp/line_draw.cpp b/native/dsp/line_draw.cpp
-index 9e85b59..86b5cd1 100644
+index 9e85b59..8bc2dc8 100644
 --- a/native/dsp/line_draw.cpp
 +++ b/native/dsp/line_draw.cpp
 @@ -3,13 +3,14 @@
@@ -469,7 +469,7 @@ index 9e85b59..86b5cd1 100644
    constexpr int kStretch = FilterColour::kStretch;
    static_assert(kStretch % 4 == 0);
    _sized.assign(static_cast<size_t>(_w / 4 + kStretch / 4 + 1), 1.f);
-@@ -59,6 +61,296 @@ void LineDrawer::draw_grey(uint32_t *row, const SampleRings &R, double base, flo
+@@ -59,6 +61,295 @@ void LineDrawer::draw_grey(uint32_t *row, const SampleRings &R, double base, flo
    }
  }
  
@@ -583,10 +583,9 @@ index 9e85b59..86b5cd1 100644
 +  for (auto *v : {&_cu, &_cv, &_prev_u, &_prev_v, &_sum_u, &_sum_v, &_calm_u, &_calm_v}) v->assign(cells, 0.f);
 +  _y.assign(static_cast<size_t>(_w) + 4 + FilterColour::kStretch, 0.f);
 +  // the burst, where PictureFilters::burst looks at it (which has it 0.35 us late), but not its last 0.25 us (there the
-+  // filter is past its end), and less what a filter narrower than the chain's takes to settle at its two ends
-+  const double settle = 0.3 * (1.2e6 / edge - 1) * 1e-6 * _fs;
-+  _burst_from = 5.815e-6 * _fs + settle + _cfir_from;
-+  _burst_step = (1.55e-6 * _fs - 2 * settle) / (kBurstAt - 1);
++  // filter is past its end)
++  _burst_from = 5.815e-6 * _fs + _cfir_from;
++  _burst_step = 1.55e-6 * _fs / (kBurstAt - 1);
 +}
 +
 +std::complex<float> LineDrawer::subcarrier(int64_t i) const {
@@ -766,7 +765,7 @@ index 9e85b59..86b5cd1 100644
  // In colour: as draw_grey. Chroma is interpolated like luma, turned onto the burst's phase and scaled (behind the
  // channel filter: sized for its stretch of the line too), PAL-D averaged with the line before, and converted to RGB.
  void LineDrawer::draw_colour(uint32_t *row, const SampleRings &R, double base, float yscale, std::complex<float> rot,
-@@ -236,6 +528,11 @@ void LineDrawer::draw(uint32_t *row, const SampleRings &R, const LineInfo &l, co
+@@ -236,6 +527,11 @@ void LineDrawer::draw(uint32_t *row, const SampleRings &R, const LineInfo &l, co
    int x0 = 0, x1 = _w;
    while (x0 < _w && !R.kept(first(x0), 8)) row[x0++] = 0xff000000u;
    while (x1 > x0 && !R.written(first(x1 - 1) + 8)) row[--x1] = 0xff000000u;

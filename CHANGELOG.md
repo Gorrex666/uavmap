@@ -83,6 +83,16 @@ Made on 16 Dec 2026 from the git tags, commits and release notes of this reposit
 - **Colour at 10 MS/s (Quality "Low") no longer has orange and green stripes** over the whole picture (PAL cameras).
 - The colour stripe filter (off by default) works as before and is now by far the heaviest setting in colour: switch it on only if small text shows false colours.
 
+| Video receiver, MHz of processor | 0.613 | 0.614 | 0.615 |
+|---|---|---|---|
+| Black and white, 5 MS/s | 930 | 680 | as 0.614 |
+| Black and white, 10 MS/s | 1140 | 770 | 800 (the same, measured again) |
+| Black and white, 20 MS/s with sound | 2140 | 1590 | as 0.614 |
+| Colour, 10 MS/s | not measured | 1510 | **910** |
+| Colour, 20 MS/s with sound | not measured | 2570 | **1780** |
+
+Celeron N3450, Linux, real transmitter, runs of 30 s, Fast decoder on, Level fix off, half size, every 2nd picture. Two runs of the same thing differ by up to 14 %. 0.613 was measured with 0.614's lighter way of reading the card, so as it was published it took more than this.
+
 ### 0.614 (31 Dec 2026)
 
 - **FPV video in black and white takes about a third less of the processor.** On a Celeron N3450 with a real transmitter: a third less at 10 MS/s, a quarter less at 5 and at 20 with sound. This is with Level fix off; with it on, a sixth less. The lock, the delay and the range are the same, the picture looks the same. The least work: Quality "Low", Colour off, Level fix off.
