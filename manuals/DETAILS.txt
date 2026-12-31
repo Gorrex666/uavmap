@@ -544,7 +544,7 @@ changes as soon as you tick it.
   Colour                 off = black and white, less work
   Colour stripe filter   removes colour stripes on edges
   Fast decoder           less work, breaks up sooner with a weak signal
-  Level fix              steady brightness. Off = less work
+  Level fix              steady brightness. Off = a third less work in black and white
   Antennas               2 = both antennas of the card combined
   Sound                  see below. Off by default
   Resolution             PAL 720x576, NTSC 720x484

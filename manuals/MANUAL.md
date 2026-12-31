@@ -170,7 +170,7 @@ receiver. Nothing is sent to the drone.
 
 No signal looks like static, as in goggles.
 
-**Slow computer?** Quality 10 or 5 MS/s, Colour off, Fast decoder on, Level fix off, Panel FPS limit 12. Hover over
+**Slow computer?** Quality 10 MS/s, Colour off, Fast decoder on, Level fix off, Panel FPS limit 12. Hover over
 a setting to see what it does.
 
 ## Replay a flight

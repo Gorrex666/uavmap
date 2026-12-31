@@ -160,8 +160,10 @@ def command(s=None):
     # its threads take the card's data four pieces at a time (1 ms later, a quarter less work); the sound
     # alone eight: they are thrown at it 1.6 ms apart (16 at a time came 6.5 ms apart: speaker.h would have to wait longer)
     env["KP_GROUP"] = "8" if only else "4"
-    if not WINDOWS and not only:   # Linux: looks for the card's data every 0.5 ms, not at each of 12,000 pieces a second, and
-        env["KP_USB_NAP"], env["KP_USB_DIRECT"] = "500", "1"   # without the kernel's copy of it (the sound alone: kp_live sets 1.5 ms)
+    if not WINDOWS and not only:   # Linux: looks for the card's data every so many us, not at each of its 6,000 to 12,000
+        # pieces a second, and without the kernel's copy of it (the sound alone: kp_live sets its own). At 20 MS/s
+        # data was lost with 1500
+        env["KP_USB_NAP"], env["KP_USB_DIRECT"] = "1500" if RATES[s["quality"]] in ("3", "4") else "500", "1"
     if s["light_decoder"]:
         env["KP_LITE"] = "1"
     if s["comb_filter"]:

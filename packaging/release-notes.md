@@ -19,7 +19,8 @@ The 32-bit version can use at most 2 GB of memory on 32-bit Windows (4 GB on 64-
 
 ### New in VERSION
 
-- **FPV video takes less of the processor on Linux.** Nothing to set, and the video receiver need not be built again after 0.613.
+- **FPV video in black and white takes about a third less of the processor** (with Level fix off; a sixth less with it on), with the same lock, delay and range. A slow computer that gets hot keeps the picture longer. The least work: Video receiver… > Quality "Low", Colour off, Level fix off.
+- **Linux: the video receiver must be built again once** (about 20 minutes on a slow computer): `sh packaging/linux/1install.sh` does it, or `sh packaging/linux/2video_setup.sh update`. On Windows it comes with the installer.
 
 ### New in 0.613
 
