@@ -308,7 +308,11 @@ All Python files except `app.py` (which starts the program and puts `lib/` on th
   Black and white (0.614): the rings hold the samples as they are; `LineDrawer::draw_raw()` filters each pixel as it is drawn (least squares taps for 32 places
   between two samples: low-pass, subcarrier and interpolation in one; the notch chain worked on every sample, also of pictures not shown), `run_grey()` = the
   sync's 1 MHz low-pass as a short symmetric filter (`as_before` keeps the sync snr's scale). `demod_words.cpp`: the discriminator from the card's words, when
-  one antenna, no DC repair (`--no-undc`), nothing recording and the channel filter is out (`words_do()`; `kWarm` samples again at each change). Colour goes the old way.
+  one antenna, no DC repair (`--no-undc`), nothing recording and the channel filter is out (`words_do()`; `kWarm` samples again at each change).
+  Colour (0.615): the same way (`draw_raw_colour()`): brightness as in black and white, colour at every `_cell` of 0.29 us with a filter turned onto the
+  subcarrier (`design_raw()`, 16 or 24 taps), the burst looked at 12 times a line (`LineDrawer::burst()`). At 10 MS/s PAL's subcarrier has its mirror image 1.13 MHz
+  beside it: the old 1.2 MHz filter let it through (orange and green stripes over the whole picture), now cut at 0.7. The notch chain stays as the
+  reference (`DecoderOpts::chain`, `KP_CHAIN=1` for kp_replay; test `colour_is_the_same_picture`). The comb filter goes its own old way: 5 times the work in colour.
   Field PC, MHz of processor old / new: 10 MS/s 1144 / 770, 5 MS/s 931 / 679, 20 with sound 2137 / 1588; 10 with DC repair 1362 / 1129. Tests: `black_and_white_is_the_same_picture`, `the_words_read_as_the_floats`. `LOST` in video_feed.py = 3 restarts of the stream in 10 s.
   `VIDEO.only` / `sound_only` in `/api/video` = how it runs now: panels keep the flight display, the video window says so, nothing reads the
   stream; it "runs" from its first status on, as no picture comes. `PICTURE` in video_settings.js and vidset.c = the settings not shown then.
