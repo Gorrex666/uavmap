@@ -303,7 +303,8 @@ All Python files except `app.py` (which starts the program and puts `lib/` on th
   Threads: `boost_thread()` asks rtkit over D-Bus (dlopen) for nice -15 where setpriority is refused. Never its realtime: with it Linux killed the
   program on the field PC when it slowed down (RLIMIT_RTTIME, 0.2 s without waiting). A kp_live that ran and ended by itself is started again
   (`_again()`, `AGAIN_S`; not one that never ran, nor after the button). The field PC (Celeron N3450) slows its processor to 200 to 400 MHz
-  under load: count work, not percent. `LOST` in video_feed.py = 3 restarts of the stream in 10 s.
+  at 70 °C (thermald cuts the RAPL limit from 6 to 3 W: `/sys/class/powercap/intel-rapl:0/constraint_0_power_limit_uw`): count work, not percent.
+  With a picture video_feed.py sets `KP_USB_NAP=500` and `KP_USB_DIRECT=1` (0.614; with 1500 data was lost at 20 MS/s there, cause not known); not tried with the PC slowed down. `LOST` in video_feed.py = 3 restarts of the stream in 10 s.
   `VIDEO.only` / `sound_only` in `/api/video` = how it runs now: panels keep the flight display, the video window says so, nothing reads the
   stream; it "runs" from its first status on, as no picture comes. `PICTURE` in video_settings.js and vidset.c = the settings not shown then.
   test/test_video.py with `test/fake_video.py` (made-up pictures, also for trying it by hand).

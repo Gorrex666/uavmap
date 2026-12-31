@@ -1,6 +1,6 @@
 # uavmap version history
 
-Every version, newest first, and what it changed. Current version: **0.613** (30 Dec 2026).
+Every version, newest first, and what it changed. Current version: **0.614** (31 Dec 2026).
 
 Made on 16 Dec 2026 from the git tags, commits and release notes of this repository, and the author's development notes. Dates are Buenos Aires time. "PR" is the pull request on GitHub. For a new version: add a line to the table and a section above the last one.
 
@@ -8,7 +8,8 @@ Made on 16 Dec 2026 from the git tags, commits and release notes of this reposit
 
 | Version | Date | Main change |
 |---|---|---|
-| **0.613** | 30 Dec | **The transmitter's sound comes back by itself** after the video card's data broke off for a moment. Sound only is lighter |
+| **0.614** | 31 Dec | **FPV video lighter on Linux**: the card's data is read with less work |
+| 0.613 | 30 Dec | **The transmitter's sound comes back by itself** after the video card's data broke off for a moment. Sound only is lighter |
 | 0.612 | 30 Dec | **Video receiver, sound only: the shortest delay** |
 | 0.611 | 29 Dec | **Aircraft glide smoothly again**. **Video receiver: sound only**, without the picture (Quality) |
 | 0.610 | 27 Dec | **The grey lines of the graph agree with the route**: same dots and dashes, and they cross it where its signal changes |
@@ -74,6 +75,10 @@ Made on 16 Dec 2026 from the git tags, commits and release notes of this reposit
 ---
 
 ## December 14 to 30: speed, fixes, mission making
+
+### 0.614 (31 Dec 2026)
+
+- **FPV video takes less of the processor on Linux**: the video card's data is read the lighter way Sound only already used. On a Celeron N3450 reading the card takes 40 to 50 % less work, the whole receiver about a tenth less. The picture is less than 1 ms later.
 
 ### 0.613 (30 Dec 2026)
 

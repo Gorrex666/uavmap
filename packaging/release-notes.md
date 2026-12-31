@@ -19,6 +19,10 @@ The 32-bit version can use at most 2 GB of memory on 32-bit Windows (4 GB on 64-
 
 ### New in VERSION
 
+- **FPV video takes less of the processor on Linux.** Nothing to set, and the video receiver need not be built again after 0.613.
+
+### New in 0.613
+
 - **The transmitter's sound no longer goes silent for good.** When the video card's data broke off for a moment, the sound stayed away until you started the receiver again. Now it comes back by itself, as loud as before.
 - **Sound only is lighter for the processor**, and on Linux the video receiver goes before other programs, so a busy computer breaks it off less. Nothing to set.
 - **If the video receiver ends in flight, uavmap starts it again by itself.** With a picture too.

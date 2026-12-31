@@ -1,4 +1,4 @@
-UAVMAP: THE DETAILS (version 0.613)
+UAVMAP: THE DETAILS (version 0.614)
 
 You do not need this to use uavmap: MANUAL.md, in this folder, is the manual.
 Look here to know exactly how something works.
@@ -588,6 +588,9 @@ Sound (Video receiver… > Sound, off by default)
     did not take the card's data in time. The sound comes back by itself, nothing to restart.
     Close other programs, plug in the charger, and keep the computer cool: a small one slows
     its processor down to a fraction when it gets warm or runs on its battery.
+    Linux: often it is the service thermald that does this, on some small PCs already at 70 °C.
+    A small fan and shade help most. To see if it is thermald: sudo systemctl stop thermald
+    (until the next start of the PC; it then runs hotter: try it at home, watch it).
   - Linux: kp_live asks the system (rtkit) to go before other programs, without a password.
     logs/kp_live.log says "a higher priority, by rtkit" when it may.
 
