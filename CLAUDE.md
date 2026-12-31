@@ -313,6 +313,7 @@ All Python files except `app.py` (which starts the program and puts `lib/` on th
   subcarrier (`design_raw()`, 16 or 24 taps), the burst looked at 12 times a line (`LineDrawer::burst()`). At 10 MS/s PAL's subcarrier has its mirror image 1.13 MHz
   beside it: the old 1.2 MHz filter let it through (orange and green stripes over the whole picture), now cut at 0.7. The notch chain stays as the
   reference (`DecoderOpts::chain`, `KP_CHAIN=1` for kp_replay; test `colour_is_the_same_picture`). The comb filter goes its own old way: 5 times the work in colour.
+  Field PC, live, MHz old / new: 10 MS/s 1507 / 910 (black and white 804), 20 with sound 2570 / 1779.
   Field PC, MHz of processor old / new: 10 MS/s 1144 / 770, 5 MS/s 931 / 679, 20 with sound 2137 / 1588; 10 with DC repair 1362 / 1129. Tests: `black_and_white_is_the_same_picture`, `the_words_read_as_the_floats`. `LOST` in video_feed.py = 3 restarts of the stream in 10 s.
   `VIDEO.only` / `sound_only` in `/api/video` = how it runs now: panels keep the flight display, the video window says so, nothing reads the
   stream; it "runs" from its first status on, as no picture comes. `PICTURE` in video_settings.js and vidset.c = the settings not shown then.

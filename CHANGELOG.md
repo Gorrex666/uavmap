@@ -79,7 +79,7 @@ Made on 16 Dec 2026 from the git tags, commits and release notes of this reposit
 
 ### 0.615 (31 Dec 2026)
 
-- **FPV video in colour is much lighter.** On a Celeron N3450, with recordings of a real transmitter, decoding the picture takes about a third of the work it did (10 MS/s: 363 -> 134 ms a second, 20 MS/s: 646 -> 217). Black and white is still the lightest. The lock and the colours are the same.
+- **FPV video in colour is much lighter.** On a Celeron N3450 with a real transmitter the video receiver takes 40 % less of the processor at 10 MS/s and 31 % less at 20 with sound. At 10 MS/s colour now costs about 13 % more than black and white. The lock, the delay and the colours are the same.
 - **Colour at 10 MS/s (Quality "Low") no longer has orange and green stripes** over the whole picture (PAL cameras).
 - The colour stripe filter (off by default) works as before and is now by far the heaviest setting in colour: switch it on only if small text shows false colours.
 
