@@ -12,7 +12,7 @@ static const Field FIELD[] = {
   {"quality", "Quality", CHOICE, LIST_("max", "full", "low", "lowest", "sound"), LIST_("40 MS/s (sharpest, USB 3)", "20 MS/s", "10 MS/s (half the CPU)", "5 MS/s (black and white, least CPU)", "Sound only (no picture)"), 5,
     .tip = "MS/s = million samples a second: how finely the card samples the signal. More = a sharper picture and more CPU. 40: only on USB 3, kp_live goes back to 20 if it cannot keep up. 5: black and white only, may give a black screen. Sound only: the sound of the drone's video transmitter and no picture at all, for about the CPU of 10 MS/s"},
   {"colour", "Colour", TICK, .tip = "Off = black and white: less CPU, a quarter of the data"},
-  {"comb_filter", "Colour stripe filter", TICK, .tip = "Removes colour stripes and crawling dots on edges (comb filter); some CPU"},
+  {"comb_filter", "Colour stripe filter", TICK, .tip = "Removes false colours on small text and crawling dots on edges (comb filter). In colour: a lot of CPU"},
   {"light_decoder", "Fast decoder", TICK, .tip = "Less CPU, but the picture breaks up sooner when the signal is weak (KP_LITE)"},
   {"dc_repair", "Level fix", TICK, .tip = "Keeps the picture brightness steady (DC repair). Off = less CPU, a slightly worse picture"},
   {"antennas", "Antennas", CHOICE, LIST_("1", "2"), LIST_("1", "2 combined"), 2, .tip = "Both antennas of the card combined: a steadier picture, more CPU"},

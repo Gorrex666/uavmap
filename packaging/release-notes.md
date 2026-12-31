@@ -19,6 +19,22 @@ The 32-bit version can use at most 2 GB of memory on 32-bit Windows (4 GB on 64-
 
 ### New in VERSION
 
+- **FPV video in colour is much lighter:** 40 % less of the processor at 10 MS/s, 31 % less at 20 MS/s with sound (measured on a slow computer with a real transmitter). Black and white is still the lightest, by a little.
+- **Colour at 10 MS/s no longer has orange and green stripes** over the whole picture. Leave "Colour stripe filter" off: it takes a lot of work in colour and is only for false colours on small text.
+- **Linux: the video receiver must be built again once** (about 20 minutes on a slow computer): `sh packaging/linux/1install.sh` does it, or `sh packaging/linux/2video_setup.sh update`. On Windows it comes with the installer.
+
+| Video receiver, MHz of processor | 0.613 | 0.614 | 0.615 |
+|---|---|---|---|
+| Black and white, 5 MS/s | 930 | 680 | as 0.614 |
+| Black and white, 10 MS/s | 1140 | 770 | 800 (the same, measured again) |
+| Black and white, 20 MS/s with sound | 2140 | 1590 | as 0.614 |
+| Colour, 10 MS/s | not measured | 1510 | **910** |
+| Colour, 20 MS/s with sound | not measured | 2570 | **1780** |
+
+Celeron N3450, Linux, real transmitter, runs of 30 s, Fast decoder on, Level fix off, half size, every 2nd picture. Two runs of the same thing differ by up to 14 %. 0.613 was measured with 0.614's lighter way of reading the card, so as it was published it took more than this.
+
+### New in 0.614
+
 - **FPV video in black and white takes about a third less of the processor** (with Level fix off; a sixth less with it on), with the same lock, delay and range. A slow computer that gets hot keeps the picture longer. The least work: Video receiver… > Quality "Low", Colour off, Level fix off.
 - **Linux: the video receiver must be built again once** (about 20 minutes on a slow computer): `sh packaging/linux/1install.sh` does it, or `sh packaging/linux/2video_setup.sh update`. On Windows it comes with the installer.
 

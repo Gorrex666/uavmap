@@ -1,6 +1,6 @@
 # uavmap version history
 
-Every version, newest first, and what it changed. Current version: **0.614** (31 Dec 2026).
+Every version, newest first, and what it changed. Current version: **0.615** (31 Dec 2026).
 
 Made on 16 Dec 2026 from the git tags, commits and release notes of this repository, and the author's development notes. Dates are Buenos Aires time. "PR" is the pull request on GitHub. For a new version: add a line to the table and a section above the last one.
 
@@ -8,7 +8,8 @@ Made on 16 Dec 2026 from the git tags, commits and release notes of this reposit
 
 | Version | Date | Main change |
 |---|---|---|
-| **0.614** | 31 Dec | **FPV video in black and white with a third less work**, on a slow computer the picture holds better |
+| **0.615** | 31 Dec | **FPV video in colour much lighter**, and without the stripes it had at 10 MS/s |
+| 0.614 | 31 Dec | **FPV video in black and white with a third less work**, on a slow computer the picture holds better |
 | 0.613 | 30 Dec | **The transmitter's sound comes back by itself** after the video card's data broke off for a moment. Sound only is lighter |
 | 0.612 | 30 Dec | **Video receiver, sound only: the shortest delay** |
 | 0.611 | 29 Dec | **Aircraft glide smoothly again**. **Video receiver: sound only**, without the picture (Quality) |
@@ -74,7 +75,23 @@ Made on 16 Dec 2026 from the git tags, commits and release notes of this reposit
 
 ---
 
-## December 14 to 30: speed, fixes, mission making
+## December 14 to 31: speed, fixes, mission making
+
+### 0.615 (31 Dec 2026)
+
+- **FPV video in colour is much lighter.** On a Celeron N3450 with a real transmitter the video receiver takes 40 % less of the processor at 10 MS/s and 31 % less at 20 with sound. At 10 MS/s colour now costs about 13 % more than black and white. The lock, the delay and the colours are the same.
+- **Colour at 10 MS/s (Quality "Low") no longer has orange and green stripes** over the whole picture (PAL cameras).
+- The colour stripe filter (off by default) works as before and is now by far the heaviest setting in colour: switch it on only if small text shows false colours.
+
+| Video receiver, MHz of processor | 0.613 | 0.614 | 0.615 |
+|---|---|---|---|
+| Black and white, 5 MS/s | 930 | 680 | as 0.614 |
+| Black and white, 10 MS/s | 1140 | 770 | 800 (the same, measured again) |
+| Black and white, 20 MS/s with sound | 2140 | 1590 | as 0.614 |
+| Colour, 10 MS/s | not measured | 1510 | **910** |
+| Colour, 20 MS/s with sound | not measured | 2570 | **1780** |
+
+Celeron N3450, Linux, real transmitter, runs of 30 s, Fast decoder on, Level fix off, half size, every 2nd picture. Two runs of the same thing differ by up to 14 %. 0.613 was measured with 0.614's lighter way of reading the card, so as it was published it took more than this.
 
 ### 0.614 (31 Dec 2026)
 
