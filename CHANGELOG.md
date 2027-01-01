@@ -8,7 +8,7 @@ Made on 16 Dec 2026 from the git tags, commits and release notes of this reposit
 
 | Version | Date | Main change |
 |---|---|---|
-| **0.616** | 1 Jan | **FPV video with less delay**: pictures no longer wait in uavmap or pile up in the browser. uavmap measures the whole delay with the drone's camera |
+| **0.616** | 1 Jan | **FPV video with less delay**: on a computer that is too slow or hot it no longer gets up to half a second late. uavmap measures the whole delay with the drone's camera |
 | 0.615 | 31 Dec | **FPV video in colour much lighter**, and without the stripes it had at 10 MS/s |
 | 0.614 | 31 Dec | **FPV video in black and white with a third less work**, on a slow computer the picture holds better |
 | 0.613 | 30 Dec | **The transmitter's sound comes back by itself** after the video card's data broke off for a moment. Sound only is lighter |
@@ -80,6 +80,10 @@ Made on 16 Dec 2026 from the git tags, commits and release notes of this reposit
 
 ### 0.616 (1 Jan 2027)
 
+- **The video no longer gets late when the computer cannot keep up** (too hot, or busy with something else). The receiver then filled its queues and kept them full: 0.2 seconds late at 20 MS/s, 0.4 at 10, for as long as it was too slow. Seen on a Celeron N3450 that had slowed itself down at 70 °C: the receiver 176 ms late instead of 12. Now it leaves out a whole picture at a time and stays on time. Tried with the receiver slowed down on purpose to just too slow: 219 ms before and 18 now at 20 MS/s, 431 and 26 at 10; 1 to 5 of 50 pictures a second left out. The terminal says when it happens often.
+- **Standalone version: the video window takes a third of the work it took**, a quarter in colour (window of 1600 x 843: 5.2 to 1.8 % of a processor core, in colour 12.4 to 2.8), so each picture is on the screen sooner.
+- **Colour no longer goes away for good after lost video data** (PAL): it was gone until the next loss.
+- **Sound only: the delay comes back down by itself** after the computer was busy. It only grew before.
 - **FPV video with less delay.** With the normal settings (25 pictures a second, a limit of 25) every picture waited in uavmap for the limit's own clock, 20 ms on average, up to 40. A picture now goes the moment it is there, whatever "Panel FPS limit" says; the same number of pictures, no more work. In the page and in the standalone version.
 - **Old pictures no longer pile up in the browser when the computer cannot keep up.** The page took them out of a queue one after the other, in colour at full size 0.2 to 0.6 seconds of them. They are now read beside the page, which always gets the newest. Tried with made-up pictures and the page slowed down: 20 times, colour, full size: 335 ms before, 19 now, and all pictures drawn instead of half; 12 times: 180 and 14. Black and white at half size was never that late: 14 ms without this, 10 with it.
 - While uavmap calculates something, a picture waits 4 ms for it instead of 16.

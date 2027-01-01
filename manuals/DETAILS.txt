@@ -542,7 +542,11 @@ How late the video is, all of it: uavmap can measure it with the drone's own cam
   flashes about once a second (do not use it if flashing light is bad for you). After some 15
   seconds it says how long a flash takes through the camera, the transmitter, the receiver,
   uavmap and the screen. LAT in the Stats box is the receiver alone.
+  Hold it still: while something moves before the camera it says nothing ("…").
   For less delay: Receiver FPS at every picture (50 a second for PAL: a little more work).
+  When the computer is too slow for the video (hot, or busy), pictures are skipped and the video
+  stays on time; the terminal says so. Then: Quality 10 MS/s, black and white, close other
+  programs, and give the computer shade and air.
 
 Settings: Telemetry > "Video receiver…". "Save and restart" uses them at once. The Stats box
 changes as soon as you tick it.
@@ -591,7 +595,7 @@ Sound (Video receiver… > Sound, off by default)
     settings of the picture are not shown, as they do not count. It needs no tick on Sound.
   - Sound only has the shortest delay: about 20 ms in kp_live and the sound system, instead of
     0.1 to 0.25 s. If the computer cannot keep up you hear a click or two, and uavmap makes the
-    delay a few ms longer by itself. Video receiver… shows it: "Running · Sound: 6.5 MHz, 16
+    delay a few ms longer by itself, and shorter again later. Video receiver… shows it: "Running · Sound: 6.5 MHz, 16
     ms late". The speakers come on top: Bluetooth ones add 0.1 to 0.3 s, so use a cable.
   - "Sound breaks off: data from the card gets lost (is this computer too busy?)": the computer
     did not take the card's data in time. The sound comes back by itself, nothing to restart.

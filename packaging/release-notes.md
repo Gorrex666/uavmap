@@ -19,10 +19,14 @@ The 32-bit version can use at most 2 GB of memory on 32-bit Windows (4 GB on 64-
 
 ### New in VERSION
 
-- **FPV video with less delay:** with the normal settings every picture waited 20 ms on average (up to 40) in uavmap before it went on. Now it goes at once, at any "Panel FPS limit".
+- **The video no longer gets late on a computer that is too slow or too hot.** It could be up to half a second late, for as long as the computer could not keep up. Now a few pictures are skipped instead, and the video stays on time.
+- **Standalone version: the video window takes a third of the processor work it took**, a quarter in colour.
+- **Colour no longer goes away** after video data was lost for a moment.
+- **Sound only:** after the computer was busy, the delay comes back down by itself.
+- **Less delay with a good computer too:** with the normal settings every picture waited 20 ms on average (up to 40) in uavmap before it went on. Now it goes at once, at any "Panel FPS limit".
 - **On a slow computer old pictures no longer pile up in the browser:** in colour at full size that could be 0.2 to 0.6 seconds of delay (tried with a page slowed down 20 times and made-up pictures: 335 ms before, 19 ms now).
 - **uavmap measures the whole delay**, from the camera to the screen: point the drone's camera at the video window. Standalone version: press D in it. Browser: open `http://127.0.0.1:8766/delay` and press Start.
-- The video receiver itself is the one of 0.615: on Linux nothing to build again if you have that one.
+- **Linux: the video receiver must be built again once** (about 20 minutes on a slow computer): `sh packaging/linux/1install.sh` does it, or `sh packaging/linux/2video_setup.sh update`. On Windows it comes with the installer.
 
 ### New in 0.615
 

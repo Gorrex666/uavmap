@@ -157,6 +157,8 @@ void own_close(Own *o);
 bool own_seen(const Own *o); bool own_whole(const Own *o); void own_full(Own *o, bool yes);     // whole: as big as the screen
 bool own_event(Own *o, const SDL_Event *e);
 void own_show(Own *o, Pic *p, int x, int y, Box part);
+Pic *own_dots(Own *o);
+void own_send(Own *o, const Box *b, int n);
 void own_shot(const Own *o, const char *file);
 
 #define SHOWN (M && W && W->M == M && W->plan)             // a mission with its numbers is on the screen
