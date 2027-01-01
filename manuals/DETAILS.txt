@@ -1,4 +1,4 @@
-UAVMAP: THE DETAILS (version 0.615)
+UAVMAP: THE DETAILS (version 0.616)
 
 You do not need this to use uavmap: MANUAL.md, in this folder, is the manual.
 Look here to know exactly how something works.
@@ -534,6 +534,15 @@ In its own window (the camera button with the arrow)
     red and empty without a picture.
   - Stats box: FPS, LAT (delay in the receiver, ms), CPU (how busy the receiver is), DROP
     (data thrown away: USB / decoder).
+
+How late the video is, all of it: uavmap can measure it with the drone's own camera.
+  - Standalone: click the video window and press D. D again stops it.
+  - Browser: open http://127.0.0.1:8766/delay, start the video there and press Start.
+  Point the camera at the upper part of the window, close enough to fill most of the picture. It
+  flashes about once a second (do not use it if flashing light is bad for you). After some 15
+  seconds it says how long a flash takes through the camera, the transmitter, the receiver,
+  uavmap and the screen. LAT in the Stats box is the receiver alone.
+  For less delay: Receiver FPS at every picture (50 a second for PAL: a little more work).
 
 Settings: Telemetry > "Video receiver…". "Save and restart" uses them at once. The Stats box
 changes as soon as you tick it.

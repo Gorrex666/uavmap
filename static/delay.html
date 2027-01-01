@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Video delay · uavmap</title>
+<link rel="icon" href="/favicon.ico">
+<link rel="stylesheet" href="/panel.css">
+<style>
+html,body{margin:0;height:100%;background:#111;color:#ddd;font:16px/1.5 system-ui,sans-serif;overflow:hidden}
+#flash{position:fixed;inset:0 0 200px 0;background:#000}
+#flash.on{background:#fff}
+#bar{position:fixed;left:0;right:0;bottom:0;height:200px;display:flex;gap:20px;align-items:center}
+#v{width:220px;height:176px;margin-left:12px;flex:none;contain:layout paint}   /* (the video window fills it, not the page) */
+#ms{font-size:40px;font-weight:700;color:#fff}
+#say{max-width:60em}
+button.go{font:inherit;padding:8px 18px}
+</style></head><body>
+<div id="flash"></div>
+<div id="bar"><div id="v"></div><div><div id="ms"></div><div id="say">Measures the whole delay of the video: camera, transmitter, receiver, uavmap and this screen.<br>
+1. Start the video (camera button). 2. Point the drone's camera at the area above, close enough to fill most of the picture. 3. Press Start.<br>
+The area flashes slowly, about once a second. Do not use it if flashing light is bad for you.</div>
+<button class="go" id="go">Start</button></div></div>
+<script>
+// every picture as it is drawn: how bright it is, and when (before panel.js draws any)
+let flips = [], seen = [], timer = null;
+const put = CanvasRenderingContext2D.prototype.putImageData;
+CanvasRenderingContext2D.prototype.putImageData = function (img, ...at) {
+  put.call(this, img, ...at);
+  if (!timer || !this.canvas.classList.contains('vidc')) return;
+  const d = img.data;
+  let sum = 0, n = 0;
+  for (let i = 1; i < d.length; i += 4 * 97) { sum += d[i]; n++; }
+  seen.push([performance.now(), sum / n]);
+};
+</script>
+<script src="/panel.js"></script>
+<script src="/delay.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+TelemetryPanel.videoWindow($('v'));
+let light = 0;
+function flip() {
+  light ^= 1;
+  timer = setTimeout(flip, VideoDelay.wait());
+  requestAnimationFrame(t => { $('flash').classList.toggle('on', !!light); flips.push([performance.now(), light]); });
+}
+async function show() {
+  const now = performance.now();
+  flips = flips.filter(f => f[0] > now - 15000); seen = seen.filter(s => s[0] > now - 12000);
+  const r = VideoDelay.find(flips, seen);
+  let st = {};
+  try { st = await (await fetch('/api/video', { cache: 'no-store' })).json(); } catch (e) { /* uavmap is away */ }
+  if (!timer) return;
+  $('ms').textContent = r && r.fit >= VideoDelay.SURE ? `${Math.round(r.ms)} ms` : '…';
+  $('say').textContent = !st.running ? 'The video is off: press the camera button.'
+    : !r ? 'Measuring…'
+    : r.fit < VideoDelay.SURE ? 'The picture does not follow the flashes yet. Point the camera at the area above, closer. It takes some 10 seconds.'
+    : 'from the flash on this screen to its picture ready on this page' + (st.delay_ms ? `. Of that, the receiver takes ${Math.round(st.delay_ms)} ms.` : '.')
+      + ` ${st.fps || '?'} pictures a second.`;
+}
+let every = null;
+$('go').onclick = () => {
+  if (timer) { clearTimeout(timer); clearInterval(every); timer = null; $('flash').classList.remove('on'); $('go').textContent = 'Start'; return; }
+  flips = []; seen = [];
+  $('go').textContent = 'Stop'; $('ms').textContent = '…'; $('say').textContent = 'Measuring…';
+  flip(); every = setInterval(show, 1000);
+};
+</script>
+</body></html>

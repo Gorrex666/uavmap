@@ -146,7 +146,7 @@ bool video_in_panel(void);             // the panel shows the picture
 void video_draw_panel(Pic *to, Box where);
 void video_tick(void);
 double video_wake(void);
-void video_shot(const char *file);
+void video_shot(const char *file); void video_late(const char *file); int delay_main(void);
 
 void video_main_window(int event);     // the main window is minimised, or back
 

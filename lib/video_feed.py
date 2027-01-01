@@ -362,6 +362,7 @@ class Video:
         self.told_old = False  # outdated() said in the terminal (once a run)
         self._times = []
         self.sound = None      # what the settings window says of the sound (SoundLine.now)
+        self.delay = None      # ms in the receiver, as kp_live says it
         self.radio = None      # (number, packet for the page) of kp_live's last status, None before the first
         self.radio_n = 0       # grows with every status, never goes back (the pages compare it)
 
@@ -370,7 +371,7 @@ class Video:
         """Under the lock. Only what takes no time: the rest is done by _run(), so pages are answered meanwhile."""
         s = settings()
         size = size_of(s["picture_size"])
-        self.number, self.frame, self.fps, self._times, self.radio, self.sound = 0, None, None, [], None, None
+        self.number, self.frame, self.fps, self._times, self.radio, self.sound, self.delay = 0, None, None, [], None, None, None
         if not size:
             return self._failed(f"picture size {s['picture_size']}: use width x height, like 720x576")
         if not program(s).is_file():
@@ -379,6 +380,8 @@ class Video:
         if self.only and not knows(program(s), b"KP_SOUND_ONLY"):
             return self._failed("this kp_live is too old for Sound only" + ("" if WINDOWS else f". Build it again, in the app folder: {SETUP}"))
         self.error = None
+        # a thread that calculates keeps Python's lock 5 ms each time another asks for it, and a picture asks three times
+        sys.setswitchinterval(0.001)
         if outdated(s) and not self.told_old:
             self.told_old = True
             print(f"Video receiver: {OLD}")
@@ -473,7 +476,8 @@ class Video:
                     continue
                 try:
                     st = parse_status(line)
-                    body = json.dumps(radio_status(st), separators=(",", ":")).encode()
+                    said = radio_status(st)
+                    body = json.dumps(said, separators=(",", ":")).encode()
                     heard = sound.next(st)
                 except (ValueError, TypeError, AttributeError):
                     continue   # cut, or another program's: not a status
@@ -483,7 +487,7 @@ class Video:
                         if self.only and not self.number:   # no pictures come: it runs when it says so
                             self._runs(f"{int(sound.s['channel_mhz'])} MHz, only the sound")
                         self.radio = self.radio_n, HEADER.pack(MAGIC_STATUS, 0, 0, 0, 0, 0, len(body)) + body
-                        self.sound = sound.now
+                        self.sound, self.delay = sound.now, said["lat"] or None   # (0: no picture yet)
                         if heard:
                             print(heard)
         proc.stderr.close()
@@ -547,7 +551,7 @@ class Video:
         ran = self.number
         session_log.error("kp_live said:\n" + log)
         (print if ran else session_log.error)(f"Video receiver stopped: {why}. Starting it again")
-        self.proc = self.frame = self.radio = self.sound = self.fps = None
+        self.proc = self.frame = self.radio = self.sound = self.fps = self.delay = None
         self.number = 0
         self.on = mark = object()
         self.lock.notify_all()
@@ -622,7 +626,7 @@ class Video:
             running = self.on is not None
             return {"available": available(s), "running": running, "starting": running and not self.number,
                     "sound_only": running and self.only, "sound": self.sound if running else None, "watchers": self.watchers,
-                    "fps": self.fps if running else None, "pictures": self.number if running else 0,
+                    "fps": self.fps if running else None, "delay_ms": self.delay if running else None, "pictures": self.number if running else 0,
                     "size": s["picture_size"], "colour": s["colour"], "quality": s["quality"],
                     "max_fps": s["max_fps"], "error": None if running else self.error,
                     "program": str(prog), "found": prog.is_file(), "old": OLD if outdated(s) else None,
@@ -768,20 +772,30 @@ assert HEADER.size == 16   # the page reads 16
 VIDEO = Video()
 
 
+class Pace:
+    """Which pictures a page gets when it wants at most `fps` a second: the others are left out, and one that goes, goes
+    the moment it is there. (Up to 0.615 each waited for a clock of its own: with 25 pictures a second and a limit
+    of 25 the page got every one 20 ms late, up to 40.)"""
+    def __init__(self, fps):
+        self.gap, self.due = 1 / max(1, fps), 0.0
+
+    def takes(self, now):
+        if now < self.due - self.gap * 0.375:   # the camera's pictures do not come quite evenly
+            return False
+        self.due = self.due + self.gap if now - self.due < self.gap else now + self.gap
+        return True
+
+
 def serve(handler):
-    """GET /video/stream: pictures while the receiver runs and the page reads them (a folded panel stops)."""
+    """GET /video/stream: pictures while the receiver runs and somebody reads them (a folded panel stops)."""
     handler.send_response(200)
     handler.send_header("Content-Type", "application/octet-stream")
     handler.send_header("Cache-Control", "no-store")
     handler.end_headers()
     VIDEO.watch()
-    seen, sent, told = 0, 0.0, 0
-    gap = 1 / max(1, settings()["max_fps"])
+    seen, told, pace = 0, 0, Pace(settings()["max_fps"])
     try:
         while True:
-            wait = sent + gap - time.monotonic()
-            if wait > 0:
-                time.sleep(wait)   # then the newest picture: older ones are skipped
             f = VIDEO.next_frame(seen, timeout=0.5)
             n, radio = VIDEO.radio_now()
             if radio and n != told:   # the signal: also while no pictures come (no lock)
@@ -793,10 +807,10 @@ def serve(handler):
                     return   # kp_live stopped: the page reads /api/video, and asks again
                 continue
             seen, head, pixels = f
-            sent = time.monotonic()
-            handler.wfile.write(head)
-            handler.wfile.write(pixels)
-            handler.wfile.flush()
+            if pace.takes(time.monotonic()):
+                handler.wfile.write(head)
+                handler.wfile.write(pixels)
+                handler.wfile.flush()
     except (ConnectionError, OSError):
         pass   # the page stopped reading
     finally:
