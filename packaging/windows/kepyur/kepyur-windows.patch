@@ -1,5 +1,5 @@
 diff --git a/native/CMakeLists.txt b/native/CMakeLists.txt
-index 7fb9630..3ea554f 100644
+index 7fb9630..b85b3a2 100644
 --- a/native/CMakeLists.txt
 +++ b/native/CMakeLists.txt
 @@ -39,6 +39,7 @@ if(KEPYUR_RADIO)
@@ -16,7 +16,7 @@ index 7fb9630..3ea554f 100644
    # the radio's rules (no hardware): the list of pilots, what is watched after a scan, USB faults, gain
 -  add_executable(kp_radio_unit tests/radio_unit.cpp radio/rules.cpp radio/analog_gain.cpp)
 -  target_include_directories(kp_radio_unit PRIVATE radio)
-+  add_executable(kp_radio_unit tests/radio_unit.cpp radio/rules.cpp radio/analog_gain.cpp dsp/sound.cpp)
++  add_executable(kp_radio_unit tests/radio_unit.cpp radio/rules.cpp radio/analog_gain.cpp dsp/sound.cpp dsp/burst_lock.cpp)
 +  target_include_directories(kp_radio_unit PRIVATE radio dsp)
    target_compile_options(kp_radio_unit PRIVATE -O1 -g -Wall -Wextra)
    add_test(NAME radio_unit COMMAND kp_radio_unit)
@@ -90,6 +90,58 @@ index 0000000..a0a80a6
 +}
 +
 +}  // namespace kp
+diff --git a/native/dsp/burst_lock.cpp b/native/dsp/burst_lock.cpp
+index 93d2adb..4bf45db 100644
+--- a/native/dsp/burst_lock.cpp
++++ b/native/dsp/burst_lock.cpp
+@@ -11,7 +11,7 @@ using cf = std::complex<float>;
+ bool BurstLock::line(const Burst &burst, int64_t li, float depth, bool &pal_v) {
+   const cf b = burst.mean;
+   const float mag = std::abs(b);
+-  const double pred = _last_line < 0 ? std::arg(b) : _phase + _dphi * (li - _last_line);
++  double pred = _last_line < 0 ? std::arg(b) : _phase + _dphi * (li - _last_line);
+   _bursts.add(b, burst.noise);
+   const Way now = way();
+   const bool mean = now == Way::mean;
+@@ -23,6 +23,16 @@ bool BurstLock::line(const Burst &burst, int64_t li, float depth, bool &pal_v) {
+   }
+   pal_v = false;
+   if (mean) return follow_mean(b, mag, burst.noise, pred, li);
++  // uavmap: data was lost, or a picture left out (radio: Behind): the subcarrier goes on at another phase. Following each
++  // burst, PAL's swing could then hold the reference between its two places for as long as the signal lasted: no colour. The
++  // mean of the last bursts, swung to both sides alike, points at the reference: when it is well off, that is the jump.
++  const float off = std::arg(_turn += kTurn * (b * std::polar(1.f, static_cast<float>(-pred)) - _turn));
++  if (_last_line >= 0 && ++_turned > 8 && std::abs(off) > 0.6f && std::abs(_turn) > 0.4f * _mag) {
++    pred += off;
++    _turn *= std::polar(1.f, -off);
++    _turned = 0;
++  }
++  if (_err > 0.5f && _last_line >= 0 && ++_astray > 100) _astray = 0, _dphi = 0;  // (pulled to another line's phase)
+   double e = std::arg(b * std::polar(1.f, static_cast<float>(-pred)));
+   if (_pal) {
+     // The burst sits 45 degrees either side of the reference: at baseband a normal line's burst (135 deg
+diff --git a/native/dsp/burst_lock.h b/native/dsp/burst_lock.h
+index 49a0704..2280970 100644
+--- a/native/dsp/burst_lock.h
++++ b/native/dsp/burst_lock.h
+@@ -72,6 +72,7 @@ public:
+     _on = false;
+     _good = 0;
+     _last_line = -1;
++    _turn = {}, _turned = _astray = 0;
+     _snr = 0;
+     _bursts = {};
+   }
+@@ -151,6 +152,9 @@ private:
+   float _size = 0;
+   float _snr = 0;                // the sync's snr lately (0: not known)
+   bool _on = false;
++  static constexpr float kTurn = 0.125f;
++  std::complex<float> _turn;     // the last bursts' mean against the reference, and the lines since it was last set by it
++  int _turned = 0, _astray = 0;
+   int _good = 0;                 // the colour killer's count: up with a good burst, down two with a bad one
+   BurstsOverNoise _bursts;
+   // Way::mean
 diff --git a/native/dsp/demod.cpp b/native/dsp/demod.cpp
 index 7279646..c36cfa3 100644
 --- a/native/dsp/demod.cpp
@@ -1985,7 +2037,7 @@ index b084f8f..7de0186 100644
    // is the chip's DC point (Hz), and the gain the receiver had last been given (dB).
    struct Stream {
 diff --git a/native/radio/radio.cpp b/native/radio/radio.cpp
-index 0e86090..ddcbded 100644
+index 0e86090..20d4984 100644
 --- a/native/radio/radio.cpp
 +++ b/native/radio/radio.cpp
 @@ -2,20 +2,35 @@
@@ -2109,7 +2161,15 @@ index 0e86090..ddcbded 100644
  
  namespace {
  constexpr double kStep = 20e6;  // analog scan: a hump up to ~13 MHz wide is fully inside some step's span
-@@ -208,6 +290,7 @@ void Radio::on_bank(const uint8_t *b, size_t n, uint64_t seq, uint32_t gen, doub
+@@ -113,6 +195,7 @@ void Radio::open(int fd) {
+   _reopens = 0;
+   _banks = 0;
+   _dropped = 0;
++  _left_out = 0;
+   _ddropped = 0;
+   for (auto &g : _usb_gaps) g = 0;
+   _stop = false;
+@@ -208,6 +291,7 @@ void Radio::on_bank(const uint8_t *b, size_t n, uint64_t seq, uint32_t gen, doub
    }
    last = t_now, last_gen = gen;
    std::vector<uint8_t> v;
@@ -2117,7 +2177,7 @@ index 0e86090..ddcbded 100644
    {
      std::lock_guard<std::mutex> l(_qm);
      if (!_pool.empty()) {
-@@ -215,7 +298,9 @@ void Radio::on_bank(const uint8_t *b, size_t n, uint64_t seq, uint32_t gen, doub
+@@ -215,7 +299,9 @@ void Radio::on_bank(const uint8_t *b, size_t n, uint64_t seq, uint32_t gen, doub
        _pool.pop_back();
      }
    }
@@ -2128,7 +2188,7 @@ index 0e86090..ddcbded 100644
    {
      std::lock_guard<std::mutex> l(_qm);
      if (_q.size() >= _qcap) {
-@@ -223,10 +308,11 @@ void Radio::on_bank(const uint8_t *b, size_t n, uint64_t seq, uint32_t gen, doub
+@@ -223,10 +309,11 @@ void Radio::on_bank(const uint8_t *b, size_t n, uint64_t seq, uint32_t gen, doub
        _q.pop_front();
        _dropped++;
      }
@@ -2142,8 +2202,27 @@ index 0e86090..ddcbded 100644
  }
  
  void Radio::tune(double hz, int rate_sel) {
+@@ -453,7 +540,9 @@ void Radio::dsp_loop() {
+       }
+     }
+     switch (mode) {
+-    case Mode::Watch: watch_analog(b); break;
++    case Mode::Watch:
++      if (!left_out(b)) watch_analog(b);
++      break;
+     case Mode::Scan: handle_scan(b); break;
+     case Mode::Test: handle_test(b); break;
+     case Mode::Idle: break;
+@@ -636,6 +725,7 @@ std::string Radio::status_json() {
+       << ",\"fps\":" << w.fps << ",\"bars\":" << w.bars << ",\"antennas\":" << _ants.load()
+       << ",\"latency_ms\":" << w.latency_ms << ",\"load\":" << w.load
+       << ",\"dropped\":" << drops() - _dropped_at_watch << ",\"usb\":\"" << usb << "\""
++      << ",\"left_out\":" << _left_out.load()
+       << ",\"picture\":\"" << (w.poor ? "poor" : "ok") << "\"}";
+   }
+   status_analog(o);  // "video" and what the pipeline measures, of the watch last in hand
 diff --git a/native/radio/radio.h b/native/radio/radio.h
-index 4a2dc7f..1ee0b4e 100644
+index 4a2dc7f..c9e125f 100644
 --- a/native/radio/radio.h
 +++ b/native/radio/radio.h
 @@ -25,6 +25,8 @@
@@ -2176,7 +2255,17 @@ index 4a2dc7f..1ee0b4e 100644
    };
    struct ScanStep {
      double hz;  // what to tune to: the centre of a 40 MHz span
-@@ -253,11 +262,35 @@ private:
+@@ -200,6 +209,9 @@ private:
+   std::vector<std::vector<uint8_t>> _pool;
+   size_t _qcap = 512;  // 100 ms at 40 MS/s
+   std::atomic<uint64_t> _banks{0}, _dropped{0};
++  Behind _behind;
++  size_t _leave = 0;                   // samples still to leave out
++  std::atomic<uint64_t> _left_out{0};  // pictures, since open()
+   std::atomic<uint64_t> _usb_gaps[3] = {};  // times the USB thread went 2-5, 5-8, over 8 ms without a bank
+ 
+   std::thread _dsp;
+@@ -253,11 +265,36 @@ private:
    void on_frame(const Frame &f);
    bool watch_fault(double hz);
    void measure_snr(const std::vector<cf> &iq, double fs);
@@ -2203,6 +2292,7 @@ index 4a2dc7f..1ee0b4e 100644
 +  bool _direct = false;
 +  Bank _tail;
 +  void listen(const Bank &b);
++  bool left_out(Bank &b);              // uavmap: too far behind: this bank is part of a picture that is left out (rules.h: Behind)
 +  bool record_wanted() {
 +    if (_rec) return true;
 +    std::lock_guard<std::mutex> l(_m);
@@ -2213,7 +2303,7 @@ index 4a2dc7f..1ee0b4e 100644
    int _watch_rate = 2;
    bool _fallback = false;  // 40 MS/s kept faulting during a watch: watch at 20 MS/s until open() / set_watch_rate()
    bool _comb = false;
-@@ -267,6 +300,7 @@ private:
+@@ -267,6 +304,7 @@ private:
    struct DBlock {
      std::shared_ptr<FrontEnd> fe;
      std::vector<float> d;
@@ -2236,7 +2326,7 @@ index f96c5e1..2a5bcb9 100644
    if (fs < 40e6) return c0;
    double best = c0, err = 1e18;
 diff --git a/native/radio/rules.h b/native/radio/rules.h
-index ab6156c..92fd48a 100644
+index ab6156c..480f223 100644
 --- a/native/radio/rules.h
 +++ b/native/radio/rules.h
 @@ -8,6 +8,7 @@
@@ -2247,7 +2337,7 @@ index ab6156c..92fd48a 100644
  #include <deque>
  #include <string>
  #include <utility>
-@@ -15,6 +16,13 @@
+@@ -15,6 +16,38 @@
  
  namespace kp {
  
@@ -2258,10 +2348,35 @@ index ab6156c..92fd48a 100644
 +  return n;
 +}
 +
++// uavmap: how far behind the signal the work on it is. A computer that is too slow for it (hot, or busy with something
++// else) used to fill the queues and keep them full: the picture was late by all they hold, which is counted in banks
++// (0.1 s at 40 MS/s, 0.5 at 10), for as long as it was too slow. Now one whole picture is left out at a time, its samples thrown
++// away as they come (Radio::left_out): the picture stays fresh and in step, and fewer are seen.
++class Behind {
++ public:
++  static constexpr double kMost = 30;   // ms: so far behind is too much at once
++  static constexpr double kLong = 12;   // ... and this, when it was never less for kLongMs
++  static constexpr int64_t kLongMs = 250;
++  // ms: how long the samples in hand have waited, and those before them still do. True: leave a picture out now.
++  bool add(double ms, int64_t now_ms) {
++    if (_t0 < 0) _t0 = now_ms, _least = ms;
++    _least = std::min(_least, ms);
++    if (ms > kMost) return clear(), true;
++    if (now_ms - _t0 < kLongMs) return false;
++    const bool late = _least > kLong;
++    return clear(), late;
++  }
++  void clear() { _t0 = -1; }
++
++ private:
++  int64_t _t0 = -1;
++  double _least = 0;
++};
++
  // A video signal a scan found.
  struct Pilot {
    double hz = 0;         // carrier, as measured
-@@ -46,6 +54,7 @@ bool drop_gone(std::vector<Pilot> &list, double resume_hz, int64_t scan_t0_ms);
+@@ -46,6 +79,7 @@ bool drop_gone(std::vector<Pilot> &list, double resume_hz, int64_t scan_t0_ms);
  // the DC and inside the stream's flat band. At 20 MS/s: the nearest one. The stream ends 10 MHz from its centre and no
  // place beside it serves every transmitter: one that clears a sync 1.2 MHz deep has the DC on the tip of one 2 MHz
  // deep (recorded: channel_filter.cpp tip_reach).
@@ -2270,7 +2385,7 @@ index ab6156c..92fd48a 100644
  double analog_centre(double hz, double fs);
  
 diff --git a/native/radio/watch_analog.cpp b/native/radio/watch_analog.cpp
-index c70f7fa..5e02162 100644
+index c70f7fa..e355d69 100644
 --- a/native/radio/watch_analog.cpp
 +++ b/native/radio/watch_analog.cpp
 @@ -3,6 +3,7 @@
@@ -2454,7 +2569,7 @@ index c70f7fa..5e02162 100644
    {
      std::lock_guard<std::mutex> l(_dqm);
      if (_dq.size() >= 128) {  // ~26 ms behind: drop the oldest (the decoder re-phases)
-@@ -250,10 +289,62 @@ void Radio::watch_analog(Bank &b) {
+@@ -250,10 +289,87 @@ void Radio::watch_analog(Bank &b) {
        _ddropped++;
      }
      const auto t_done = Clock::now();
@@ -2466,6 +2581,31 @@ index c70f7fa..5e02162 100644
 +  if (wake) _dqcv.notify_one();
 +}
 +
++// uavmap: when the work is too far behind (rules.h: Behind), one picture of the signal is thrown away as it comes, to the sample,
++// so the lines and fields after it are where the decoder expects them. Not for the sound alone: its speaker sees to that
++// (tools/speaker.h), nor for a recording.
++bool Radio::left_out(Bank &b) {
++  const size_t n = b.data.size() / static_cast<size_t>(b.bytes);
++  if (_sound_only || record_wanted() || b.gen != _gen_seen) return _leave = 0, _behind.clear(), false;
++  if (!_leave) {
++    size_t waiting;
++    {
++      std::lock_guard<std::mutex> l(_dqm);
++      waiting = _dq.size();
++    }
++    const double ms = std::chrono::duration<double, std::milli>(Clock::now() - b.t).count() + static_cast<double>(waiting * n) / b.fs * 1e3;
++    if (!_behind.add(ms, now_ms())) return false;
++    std::lock_guard<std::mutex> l(_m);
++    _leave = static_cast<size_t>(std::lround(b.fs * (std::string_view(_vstats.std_name) == "NTSC" ? 1001 / 30e3 : 1 / 25.)));
++    _left_out++;
++  }
++  const size_t k = std::min(_leave, n);
++  _leave -= k;
++  if (k == n) return true;
++  b.data.erase(b.data.begin(), b.data.begin() + static_cast<std::ptrdiff_t>(k * static_cast<size_t>(b.bytes)));
++  return false;
++}
++
 +// uavmap: the level, from every 16th of the card's words
 +LevelReading::Looked Radio::look_words(const Bank &b) {
 +  LevelReading::Looked look;
@@ -2475,8 +2615,7 @@ index c70f7fa..5e02162 100644
 +    __builtin_memcpy(&x, b.data.data() + step * i, 4);
 +    const float r = static_cast<float>(static_cast<int32_t>(x << 20) >> 20), q = static_cast<float>(static_cast<int32_t>(x << 8) >> 20);
 +    look.s1r += r, look.s1i += q, look.s2 += r * r + q * q, look.n++;
-   }
--  _dqcv.notify_one();
++  }
 +  return look;
 +}
 +
@@ -2501,7 +2640,8 @@ index c70f7fa..5e02162 100644
 +    std::lock_guard<std::mutex> l(_m);
 +    _sound_status = said;
 +    _dload = _dcpu = 0;
-+  }
+   }
+-  _dqcv.notify_one();
 +}
 +
 +// {"mhz":[6.5],"db":[21]}: the carriers that are heard
@@ -2519,7 +2659,7 @@ index c70f7fa..5e02162 100644
  }
  
  void Radio::decode_analog_loop() {
-@@ -262,6 +353,8 @@ void Radio::decode_analog_loop() {
+@@ -262,6 +378,8 @@ void Radio::decode_analog_loop() {
    double busy = 0, cpu_t0 = thread_cpu_s();
    int64_t t0 = now_ms(), graded_ms = 0;
    PictureGrade grade(kPoorSyncSnr, kOkSyncSnr);
@@ -2528,7 +2668,7 @@ index c70f7fa..5e02162 100644
    while (!_stop) {
      DBlock blk;
      {
-@@ -279,12 +372,21 @@ void Radio::decode_analog_loop() {
+@@ -279,12 +397,21 @@ void Radio::decode_analog_loop() {
        for (auto &s : _lat_sum) s = 0;
        _lat_n = 0;
        grade.reset(), _picture_poor = false;
@@ -2552,7 +2692,7 @@ index c70f7fa..5e02162 100644
      busy += std::chrono::duration<double>(Clock::now() - ta).count();
      if (const int64_t now = now_ms(); now - graded_ms >= 100) {  // the sync's noise, 10 times a second (0: not known)
        graded_ms = now;
-@@ -297,7 +399,9 @@ void Radio::decode_analog_loop() {
+@@ -297,7 +424,9 @@ void Radio::decode_analog_loop() {
      const int64_t t = now_ms();
      if (t - _fps_t0_ms >= 1000) {
        const auto s = cur->stats();
@@ -2562,7 +2702,7 @@ index c70f7fa..5e02162 100644
        _vstats = s;
        for (int i = 0; i < 5; i++) _lat[i] = _lat_n ? static_cast<float>(_lat_sum[i] / _lat_n) : 0, _lat_sum[i] = 0;
        _lat_n = 0;
-@@ -332,7 +436,8 @@ void Radio::on_frame(const Frame &f) {
+@@ -332,7 +461,8 @@ void Radio::on_frame(const Frame &f) {
  
  void Radio::scan_analog(Bank &b) {
    const double req = _plan[_step].hz;
@@ -2572,7 +2712,7 @@ index c70f7fa..5e02162 100644
    if (_settle < 0) {
      _settle = kSettleBanks;
      _cap.clear();
-@@ -424,6 +529,12 @@ void Radio::log_status_analog() {
+@@ -424,6 +554,12 @@ void Radio::log_status_analog() {
  // fold of the lines (holding; lock_recent is then the few lines that still find theirs).
  static bool locked(const DecoderStats &s) { return !s.acquiring && (s.lock_recent > 0.5f || s.holding); }
  
@@ -2585,7 +2725,7 @@ index c70f7fa..5e02162 100644
  Radio::WatchNow Radio::now_analog() {
    WatchNow w;
    w.locked = locked(_vstats);
-@@ -439,13 +550,18 @@ void Radio::status_analog(std::ostream &o) {
+@@ -439,13 +575,18 @@ void Radio::status_analog(std::ostream &o) {
    const bool watching = _mode == Mode::Watch;
    o << ",\"decode_load\":" << _dload;
    if (watching && _ants == 2) o << ",\"ant_snr_db\":[" << _ant_snr[0] << "," << _ant_snr[1] << "]";
@@ -2763,10 +2903,10 @@ index b315f9c..18fd9e1 100644
    return g_failed ? 1 : 0;
  }
 diff --git a/native/tests/radio_unit.cpp b/native/tests/radio_unit.cpp
-index 5a2d7eb..1389cfb 100644
+index 5a2d7eb..2123f94 100644
 --- a/native/tests/radio_unit.cpp
 +++ b/native/tests/radio_unit.cpp
-@@ -2,6 +2,7 @@
+@@ -2,14 +2,17 @@
  // exit code.
  #undef NDEBUG
  #include <cassert>
@@ -2774,7 +2914,9 @@ index 5a2d7eb..1389cfb 100644
  #include <algorithm>
  #include <cmath>
  #include <complex>
-@@ -10,6 +11,7 @@
+ #include <cstdio>
+ 
++#include "burst_lock.h"
  #include "analog_gain.h"
  #include "picture_grade.h"
  #include "rules.h"
@@ -2782,7 +2924,7 @@ index 5a2d7eb..1389cfb 100644
  
  using namespace kp;
  
-@@ -213,6 +215,13 @@ static void test_analog_gain() {
+@@ -213,6 +216,13 @@ static void test_analog_gain() {
  static void test_analog_centre() {
    assert(analog_centre(5769e6, 40e6) == 5775e6);  // R4: 6 MHz under its centre
    assert(analog_centre(5769e6, 20e6) == 5770e6);
@@ -2796,7 +2938,7 @@ index 5a2d7eb..1389cfb 100644
    for (double hz = 5362e6; hz <= 5945e6; hz += 0.5e6) {
      const double c = analog_centre(hz, 40e6), d = std::fabs(hz - c);
      assert(std::fmod(c, 5e6) == 0 && d >= 4.5e6 && d <= 7.5e6);
-@@ -220,8 +229,31 @@ static void test_analog_centre() {
+@@ -220,8 +230,80 @@ static void test_analog_centre() {
    }
  }
  
@@ -2822,7 +2964,56 @@ index 5a2d7eb..1389cfb 100644
 +  assert(s.heard(0) && before > 0.5 && loud > 0.9 * before && loud < 1.1 * before);
 +}
 +
++// A computer that is too slow: pictures are left out, and only then.
++static void test_behind() {
++  Behind b;
++  int64_t t = 0;
++  double late = 0, most = 0;
++  int out = 0;
++  const auto run = [&](double work, int ms) {  // work: ms of it for each ms of signal
++    out = 0, most = 0;
++    for (const int64_t end = t + ms; t < end; t++) {
++      late = std::max(0., late + work - 1);
++      most = std::max(most, late);
++      if (b.add(late, t)) out++, late = std::max(0., late - 40), t += 40;
++    }
++  };
++  run(.9, 10000);
++  assert(out == 0 && most == 0);
++  run(1.1, 10000);  // a tenth too much: about a tenth of the 250 pictures
++  assert(out > 15 && out < 30 && most < 31);
++  run(.9, 10000);
++  late = 20;        // a short stall that is made up for
++  run(.5, 1000);
++  assert(out == 0);
++  late = 60;        // a long one: not waited for
++  run(.9, 1000);
++  assert(out == 1 || out == 2);
++}
++
++// The subcarrier goes on at another phase (lost data, a picture left out): the colour stays, its V the right way up.
++static void test_colour_after_a_jump() {
++  for (const bool pal : {true, false})
++    for (int k = 0; k < 16; k++) {
++      BurstLock lock(true);
++      lock.set_std(pal);
++      double phase = 0.3, drift = 0.02;
++      bool v = false, on = false;
++      int wrong = 0;
++      for (int line = 0; line < 2000; line++) {
++        phase += drift;
++        if (line == 1000) phase += k * M_PI / 8;
++        const bool switched = pal && line % 2;
++        on = lock.line({std::polar(0.25f, static_cast<float>(phase + (pal ? switched ? M_PI / 4 : -M_PI / 4 : 0))), 0}, line, 1.f, v);
++        if (line > 100 && (line < 1000 || line > 1040) && (!on || v != switched || std::fabs(std::remainder(lock.phase() - phase, 2 * M_PI)) > 0.3)) wrong++;
++      }
++      assert(!wrong);
++    }
++}
++
  int main() {
++  test_colour_after_a_jump();
++  test_behind();
    test_analog_centre();
 +  test_sound_after_a_gap();
    test_analog_gain();
@@ -3170,10 +3361,10 @@ index c70cdbf..c99901a 100644
    return 0;
 diff --git a/native/tools/speaker.h b/native/tools/speaker.h
 new file mode 100644
-index 0000000..42e0e8e
+index 0000000..9b21fd6
 --- /dev/null
 +++ b/native/tools/speaker.h
-@@ -0,0 +1,487 @@
+@@ -0,0 +1,531 @@
 +// uavmap: kp_live's sound (dsp/sound.h) on this computer's speakers (KP_SOUND=1): Windows by waveOut, Linux by
 +// PulseAudio (PipeWire has it too) or ALSA, looked for when it starts: kp_live needs neither to be built or to run.
 +// Or into a file, for the tests (KP_SOUND=FILE: s16, one channel, Sound::kOut a second).
@@ -3185,7 +3376,8 @@ index 0000000..42e0e8e
 +// How late the sound is: what waits here, what waits in the device (Depth), and half a lump of samples (KP_GROUP). With
 +// the picture 100 to 130 ms. The sound alone (KP_SOUND_ONLY) has the lowest latency this computer can do (the user's
 +// choice): it starts at some 18 ms, and as long as kp_live runs, each time it runs dry here kMore more waits, and where
-+// the device ran dry kDry times in kDryS that gets its next Depth. After a moment in which the computer or the device
++// the device ran dry kDry times in kDryS that gets its next Depth. Both go back down by themselves, a step each time
++// nothing ran dry for a minute (Calm): a computer that was busy for a moment had late sound until the end. After a moment in which the computer or the device
 +// stood still too much waits, and the sound would stay late for half a minute: that is cut out (cut()).
 +#pragma once
 +#include <algorithm>
@@ -3230,6 +3422,33 @@ index 0000000..42e0e8e
 +#endif
 +    {40, 5, true}, {60, 10, false}};
 +inline constexpr int kLowest = 0, kUsual = 3;
++
++// When to try less again: after kCalm seconds without running dry. Where less was too little it waits twice as long
++// before the next try (each costs a break in the sound), up to half an hour; less that held is tried again sooner.
++class Calm {
++public:
++  using Clock = std::chrono::steady_clock;
++  explicit Calm(Clock::time_point now) : _t(now) {}
++  void dry(Clock::time_point now) {
++    if (_tried && now - _t < std::chrono::seconds(2 * _s)) _s = std::min(_s * 2, 30 * first());
++    _tried = false, _t = now;
++  }
++  bool over(Clock::time_point now) {  // true: take a step down now
++    if (now - _t < std::chrono::seconds(_s)) return false;
++    if (_tried) _s = std::max(first(), _s / 2);
++    _tried = true, _t = now;
++    return true;
++  }
++
++private:
++  static int first() {  // (KP_SOUND_CALM: for the tests)
++    static const int s = std::getenv("KP_SOUND_CALM") ? std::max(1, std::atoi(std::getenv("KP_SOUND_CALM"))) : 60;
++    return s;
++  }
++  int _s = first();
++  Clock::time_point _t;
++  bool _tried = false;
++};
 +
 +// A sound device: s16, one channel, kRate. play() waits until there is room for the block.
 +class SoundDevice {
@@ -3573,9 +3792,15 @@ index 0000000..42e0e8e
 +  void wait_more() {
 +    std::lock_guard<std::mutex> l(_m);
 +    _wait = std::min(_wait + kMore, kMostWait);
++    _calm_here.dry(Clock::now());
++  }
++  void wait_less(Clock::time_point now) {
++    std::lock_guard<std::mutex> l(_m);
++    if (_wait > kLeast && _calm_here.over(now)) _wait = std::max(_wait - kMore, kLeast);
 +  }
 +  // The device ran dry. Too often: true, the next Depth.
 +  bool too_low(Clock::time_point now) {
++    _calm_there.dry(now);
 +    if (_depth == kUsual) return false;
 +    if (_dry == 0 || now - _dry_t > std::chrono::seconds(kDryS)) _dry = 0, _dry_t = now;
 +    if (++_dry < kDry) return false;
@@ -3583,6 +3808,14 @@ index 0000000..42e0e8e
 +    _depth++;
 +    std::fprintf(stderr, "kp_live: sound: the device ran dry: now %d ms wait there\n", kDepths[_depth].device);
 +    return true;
++  }
++  // Another Depth. The new one before the old one goes: a sound system left with nothing to play may take seconds to wake up
++  void change(std::unique_ptr<SoundDevice> &dev) {
++    std::string why;
++    if (auto next = SoundDevice::open(why, kDepths[_depth])) dev = std::move(next);
++    else dev.reset();
++    std::lock_guard<std::mutex> l(_m);
++    newest();
 +  }
 +  void run() {
 +    if (_low) boost_thread("speaker", -19);  // (little work, but at its time)
@@ -3618,14 +3851,15 @@ index 0000000..42e0e8e
 +      auto now = Clock::now();
 +      if (filled < kSettle) {
 +        filled += d.block;
-+      } else if (now - t > std::chrono::milliseconds(d.device) + ms && too_low(now)) {
-+        // (the new one before the old one goes: a sound system left with nothing to play may take seconds to wake up)
-+        std::string why;
-+        if (auto next = SoundDevice::open(why, kDepths[_depth])) dev = std::move(next);
-+        else dev.reset();
-+        filled = 0, now = Clock::now();
-+        std::lock_guard<std::mutex> l(_m);
-+        newest();
++      } else if (now - t > std::chrono::milliseconds(d.device) + ms) {
++        if (too_low(now)) change(dev), filled = 0, now = Clock::now();
++      } else if (_low) {
++        wait_less(now);
++        if (_depth > kLowest && _calm_there.over(now)) {
++          _depth--;
++          std::fprintf(stderr, "kp_live: sound: no break for a while: now %d ms wait there\n", kDepths[_depth].device);
++          change(dev), filled = 0, now = Clock::now();
++        }
 +      }
 +      if (now - looked >= std::chrono::seconds(1)) {
 +        looked = now;
@@ -3652,6 +3886,7 @@ index 0000000..42e0e8e
 +  int _seen = 0;
 +  int _dry = 0;           // so many times since _dry_t
 +  Clock::time_point _dry_t;
++  Calm _calm_here{Clock::now()}, _calm_there{Clock::now()};  // what waits here, and in the device
 +  float _last = 0;
 +  bool _going = false;
 +  FILE *_file = nullptr;

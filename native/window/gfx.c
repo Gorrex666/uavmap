@@ -127,41 +127,61 @@ void stretch(Pic *to, double x, double y, double w, double h, const Pic *from, B
     if (mixed) over(d, row, t.w, opacity);
   }
 }
-// A grey picture of the video at another size. Its rows are made as wide as needed once each and kept until the next
-// one; the rest is done 16 dots at a time.
-void film(Pic *to, double x, double y, double w, double h, const u8 *grey, int gw, int gh, Box clip) {
+// A picture of the video (bytes a dot: 1 grey, 4 red green blue 0) at another size. Its rows are made as wide as needed once
+// each and kept until the next one, 8 (colour 2) dots at a time; between two of them it goes 16 bytes at a time.
+void film(Pic *to, double x, double y, double w, double h, const u8 *dots, int bytes, int gw, int gh, Box clip) {
   int x0 = (int)lround(x), y0 = (int)lround(y), x1 = (int)lround(x + w), y1 = (int)lround(y + h);
   Box t = cut(cut(box(x0, y0, x1 - x0, y1 - y0), clip), box(0, 0, to->w, to->h));
   if (empty(t)) return;
-  static int *sx, room; static u8 *wide[2];
-  if (room < t.w) { room = t.w + 64; sx = grow(sx, room * 4u); wide[0] = grow(wide[0], room); wide[1] = grow(wide[1], room); }
-  for (int k = 0; k < t.w; k++) { sx[k] = (int)(clampd((t.x + k + .5 - x) * gw / w - .5, 0, gw - 1) * 256); }
+  static int *sx, room; static short *part; static u8 *wide[2], *edge;   // edge: a row, and its last dot once more
+  if (room < t.w + gw) { room = t.w + gw + 64; sx = grow(sx, room * 4u); part = grow(part, room * 2u); edge = grow(edge, room * 4u); wide[0] = grow(wide[0], room * 4u); wide[1] = grow(wide[1], room * 4u); }
+  for (int k = 0; k < t.w; k++) { int s = (int)(clampd((t.x + k + .5 - x) * gw / w - .5, 0, gw - 1) * 256); sx[k] = s >> 8; part[k] = (short)(s & 255); }
   int has[2] = {-1, -1};
-  const __m128i zero = _mm_setzero_si128(), full = _mm_set1_epi8(-1);
+  const __m128i zero = _mm_setzero_si128(), full = _mm_set1_epi8(-1), one = _mm_set1_epi16(256), low = _mm_set1_epi16(255);
   for (int i = 0; i < t.h; i++) {
     int sy = (int)(clampd((t.y + i + .5 - y) * gh / h - .5, 0, gh - 1) * 256), r = sy >> 8, f = sy & 255, need_[2] = {r, r + 1 < gh ? r + 1 : r};
     for (int j = 0; j < 2; j++) {
-      int s = need_[j] & 1;
+      int s = need_[j] & 1, k = 0;
       if (has[s] == need_[j]) continue;
       has[s] = need_[j];
-      const u8 *g = grey + (size_t)need_[j] * gw; u8 *o = wide[s];
-      if (gw == t.w && w == gw && t.x == x0) memcpy(o, g, gw);
-      else for (int k = 0; k < t.w; k++) { int p = sx[k] >> 8, q = sx[k] & 255; o[k] = q ? (u8)((g[p] * (256 - q) + g[p + 1] * q) >> 8) : g[p]; }
+      const u8 *g = dots + (size_t)need_[j] * gw * bytes; u8 *o = wide[s];
+      if (bytes == 1) {
+        memcpy(edge, g, gw); edge[gw] = g[gw - 1];
+        for (; k + 8 <= t.w; k += 8) {
+          __m128i v = zero, q = _mm_loadu_si128((const __m128i *)(part + k)); unsigned short p;
+          #define TWO(n) memcpy(&p, edge + sx[k + n], 2); v = _mm_insert_epi16(v, p, n);
+          TWO(0) TWO(1) TWO(2) TWO(3) TWO(4) TWO(5) TWO(6) TWO(7)
+          v = _mm_srli_epi16(_mm_add_epi16(_mm_mullo_epi16(_mm_and_si128(v, low), _mm_sub_epi16(one, q)), _mm_mullo_epi16(_mm_srli_epi16(v, 8), q)), 8);
+          _mm_storel_epi64((__m128i *)(o + k), _mm_packus_epi16(v, v));
+        }
+        for (; k < t.w; k++) o[k] = (u8)((edge[sx[k]] * (256 - part[k]) + edge[sx[k] + 1] * part[k]) >> 8);
+      } else {
+        u32 *e = (u32 *)edge;
+        for (int n = 0; n < gw; n++) { const u8 *c = g + 4 * n; e[n] = 0xff000000 | (u32)c[0] << 16 | (u32)c[1] << 8 | c[2]; }
+        e[gw] = e[gw - 1];
+        for (; k < t.w; k++) {
+          __m128i v = _mm_unpacklo_epi8(_mm_loadl_epi64((const __m128i *)(e + sx[k])), zero), q = _mm_set1_epi16(part[k]);
+          q = _mm_unpacklo_epi64(_mm_sub_epi16(one, q), q);
+          v = _mm_mullo_epi16(v, q); v = _mm_srli_epi16(_mm_add_epi16(v, _mm_srli_si128(v, 8)), 8);
+          ((u32 *)o)[k] = (u32)_mm_cvtsi128_si32(_mm_packus_epi16(v, v));
+        }
+      }
     }
     const u8 *a = wide[r & 1], *b = wide[need_[1] & 1];
     u32 *d = to->px + (size_t)(t.y + i) * to->w + t.x;
-    const __m128i fa = _mm_set1_epi16((short)(256 - f)), fb = _mm_set1_epi16((short)f);
-    int k = 0;
-    for (; k + 16 <= t.w; k += 16) {
-      __m128i A = _mm_loadu_si128((const __m128i *)(a + k)), B = _mm_loadu_si128((const __m128i *)(b + k));
-      __m128i lo = _mm_srli_epi16(_mm_add_epi16(_mm_mullo_epi16(_mm_unpacklo_epi8(A, zero), fa), _mm_mullo_epi16(_mm_unpacklo_epi8(B, zero), fb)), 8);
-      __m128i hi = _mm_srli_epi16(_mm_add_epi16(_mm_mullo_epi16(_mm_unpackhi_epi8(A, zero), fa), _mm_mullo_epi16(_mm_unpackhi_epi8(B, zero), fb)), 8);
-      __m128i v = _mm_packus_epi16(lo, hi), vv = _mm_unpacklo_epi8(v, v), va = _mm_unpacklo_epi8(v, full);
+    const __m128i fb = _mm_set1_epi16((short)(f >> 1));
+    int k = 0, n = t.w * bytes; u8 *c = (u8 *)d;
+    for (; k + 16 <= n; k += 16) {
+      __m128i A = _mm_loadu_si128((const __m128i *)(a + k)), B = _mm_loadu_si128((const __m128i *)(b + k)), al = _mm_unpacklo_epi8(A, zero), ah = _mm_unpackhi_epi8(A, zero);
+      __m128i lo = _mm_add_epi16(al, _mm_srai_epi16(_mm_mullo_epi16(_mm_sub_epi16(_mm_unpacklo_epi8(B, zero), al), fb), 7));
+      __m128i hi = _mm_add_epi16(ah, _mm_srai_epi16(_mm_mullo_epi16(_mm_sub_epi16(_mm_unpackhi_epi8(B, zero), ah), fb), 7)), v = _mm_packus_epi16(lo, hi);
+      if (bytes == 4) { _mm_storeu_si128((__m128i *)(c + k), v); continue; }
+      __m128i vv = _mm_unpacklo_epi8(v, v), va = _mm_unpacklo_epi8(v, full);
       _mm_storeu_si128((__m128i *)(d + k), _mm_unpacklo_epi16(vv, va)); _mm_storeu_si128((__m128i *)(d + k + 4), _mm_unpackhi_epi16(vv, va));
       vv = _mm_unpackhi_epi8(v, v); va = _mm_unpackhi_epi8(v, full);
       _mm_storeu_si128((__m128i *)(d + k + 8), _mm_unpacklo_epi16(vv, va)); _mm_storeu_si128((__m128i *)(d + k + 12), _mm_unpackhi_epi16(vv, va));
     }
-    for (; k < t.w; k++) d[k] = 0xff000000 | (u32)((a[k] * (256 - f) + b[k] * f) >> 8) * 0x010101;
+    for (; k < n; k++) { u8 v = (u8)(a[k] + ((b[k] - a[k]) * (f >> 1) >> 7)); if (bytes == 4) c[k] = v; else d[k] = 0xff000000 | (u32)v * 0x010101; }
   }
 }
 void grey_out(Pic *p) {   // an old position: grey and faint

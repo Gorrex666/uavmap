@@ -511,12 +511,13 @@ class ProgramTest(WithApp):
                 then = [f[1] for f in flips if f[0] <= t - late]
                 seen.append([round(t, 2), 80 if noise is None else round(60 + 90 * (then[-1] if then else 0) + noise * (r.random() - .5), 3)])
                 t += gap
-            js = "const r=require('./static/delay.js').find(...JSON.parse(require('fs').readFileSync(0)));console.log(r.ms.toFixed(0),r.fit.toFixed(6))"
+            js = "const r=require('./static/delay.js').find(...JSON.parse(require('fs').readFileSync(0)));console.log(r.ms.toFixed(0),r.fit.toFixed(6),r.other.toFixed(6))"
             page = subprocess.run(["node", "-e", js], input=json.dumps([flips, seen]), stdout=subprocess.PIPE, text=True, cwd=ROOT, timeout=60, check=True).stdout.split()
             here = subprocess.run([PROGRAM, "--delay"], input="".join(f"{k} {a} {b}\n" for k, l in (("f", flips), ("p", seen)) for a, b in l),
                                   stdout=subprocess.PIPE, text=True, timeout=60, check=True).stdout.split()
             self.assertEqual(here[0], page[0], (late, gap))
             self.assertAlmostEqual(float(here[1]), float(page[1]), places=4)
+            self.assertAlmostEqual(float(here[2]), float(page[2]), places=4)
             if noise is not None:
                 self.assertLess(abs(float(here[0]) - late), gap / 2 + 8)
 

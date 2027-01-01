@@ -247,7 +247,14 @@ All Python files except `app.py` (which starts the program and puts `lib/` on th
   has drawn the one before: read in the page itself, a slow computer had 0.2 to 0.6 s of pictures in the buffers (a WebSocket with an answer to each
   picture was tried: three times fewer pictures, as late). `/delay` (static/delay.html, delay.js) = the whole delay with the camera: an area flashes at
   uneven times, `find()` seeks the delay at which the pictures follow it; the window does it itself (key D in the video window, `late_find()` in
-  video.c: the same numbers, test_window.py). The window was never late itself: 2 ms, 4 under valgrind. Receiver 12 ms, 9 of them the field itself; page 6, window 2 (Xvfb).
+  video.c: the same numbers, test_window.py). The window here: 2 ms, 4 under valgrind (field PC: below). Receiver 12 ms, 9 of them the field itself; page 6, window 2 (Xvfb).
+  The user's 300 ms (field PC, 20 MS/s, 600 MHz at 70 °C) were kp_live's queues, whose limits count banks: full for as long as it was too slow
+  (0.43 s at 10 MS/s). `Behind` in radio/rules.h: over 30 ms, or never under 12 in 250 ms, and `Radio::left_out()` throws away one frame of samples, exact
+  to the sample, as it comes: still in step. `left_out` in kp_live's status, `SlowLine` in video_feed.py. After it (or any gap) the burst has another
+  phase: `BurstLock::line()` takes the mean of the last bursts (`_turn`), else PAL's swing held it in the wrong place. To try it: a spin per bank in
+  watch_analog(), and kp_sim.
+  Window: `film()` (gfx.c) draws straight into the window's own picture (`own_dots()`), grey and colour, and only the picture and the strip at the top
+  are sent (`fresh`; `own.again` = all of it). Field PC, before this: picture to composited screen 28 ms (this work is about 7 times slower there).
   Left: every picture (`picture_every` 1: 10 ms fresher, kp_live 3 % more work, 8 % in colour), a picture in two halves (5 ms, window only).
   Since 0.602 kp_live draws only what is shown: `KP_EVERY` in its decoder (`DecoderOpts::every`), `KP_SMALL` (the field's own lines, every
   other dot), `KP_BYTES` (1 byte a dot), and `KP_GROUP=4` wakes its threads once per 4 banks (a quarter less work, 1 ms). The pictures are those
@@ -298,7 +305,7 @@ All Python files except `app.py` (which starts the program and puts `lib/` on th
   much work as the discriminator), no signal reading: 0.12 of a core where picture and sound at 20 take 0.30 and the picture at 10 takes 0.13.
   Lowest latency (0.612, the user's choice: as low as possible, and only here; with a picture all is as before): `Speaker(where, low)` in speaker.h
   waits for 8 ms of sound and 10 in the device (20 on Windows, by WASAPI; waveOut is the way with a picture), and grows by itself: `wait_more()` 3 ms
-  each time it runs dry, `too_low()` the next `Depth`; `cut()` drops what a stall left waiting (with a picture it still takes half a minute to go).
+  each time it runs dry, `too_low()` the next `Depth`, and back down the same steps after a minute without a break (`Calm`; `KP_SOUND_CALM` = its seconds, for tests); `cut()` drops what a stall left waiting (with a picture it still takes half a minute to go).
   `speaker_ms` in kp_live's status = what waits (`SoundLine`). `KP_GROUP` 8 for it. Measured with a real PulseAudio (null
   output, the clicks at its monitor): 14 to 18 ms, before 83 to 250. Wine needs a clean environment (`env -i`), or it ends with "invalid pointer".
   The chip stays on the carrier's centre: 5 MHz beside it the sound is 5 dB worse; only a still carrier (no camera) within some 3 kHz of the centre is lost.

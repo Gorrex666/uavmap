@@ -57,6 +57,9 @@ NO_SOUND = "Sound: the transmitter sends none, or the signal is too weak"
 AGAIN_S, AGAIN_WAITS = 300, (0.5, 5)   # a kp_live that ran and ended is started again: for so long, after so many seconds (the first time, later)
 LOST = "Sound breaks off: data from the card gets lost (is this computer too busy?)"   # kp_live began its stream again LOST_N times in LOST_S seconds
 LOST_N, LOST_S = 3, 10
+SLOW = ("Video: this computer is too slow for this quality now (hot, or busy?), so pictures are skipped and the video is not late. "
+        "Lighter: Video receiver… > Quality 10 MS/s, black and white")
+SLOW_N, SLOW_S = 10, 10   # kp_live left out so many pictures in so many seconds (rules.h: Behind)
 LATE_S = 6   # ... and so long it waits to know how late the sound alone is ("speaker_ms": what waits in kp_live and the system)
 SOUND_S, NO_SOUND_S = 2, 10   # the terminal says what it hears after so many seconds, and that there is none
 LOG = DATA / "logs" / "kp_live.log"
@@ -255,6 +258,21 @@ def sound_note(s, prog, said=None):
         return f"Sound: {said['speaker']}"
     mhz = [f"{x:.1f}" for x in said["sound"].get("mhz") or [] if number(x) is not None]
     return f"Sound: {' + '.join(mhz)} MHz" if mhz else NO_SOUND
+
+
+class SlowLine:
+    """The line in the terminal when kp_live has to leave pictures out because the computer is too slow for it."""
+
+    def __init__(self):
+        self.left_out = collections.deque([0], maxlen=SLOW_S + 1)
+        self.said = None
+
+    def next(self, st, now):
+        self.left_out.append(number((st.get("watch") or {}).get("left_out")) or 0)
+        if self.left_out[-1] - self.left_out[0] < SLOW_N or self.said is not None and now - self.said < SAME_S:
+            return None
+        self.said = now
+        return SLOW
 
 
 class SoundLine:
@@ -468,6 +486,7 @@ class Video:
     def _errors(self, mark, proc, sound):
         """kp_live's standard error: into its log, as it says it; its status (a line of JSON once a second) also
         kept for the pages (radio_status()), and what it says of the sound goes to the terminal and the settings window."""
+        slow = SlowLine()
         with open(LOG, "ab") as log:
             for line in iter(proc.stderr.readline, b""):
                 log.write(line)
@@ -478,7 +497,7 @@ class Video:
                     st = parse_status(line)
                     said = radio_status(st)
                     body = json.dumps(said, separators=(",", ":")).encode()
-                    heard = sound.next(st)
+                    heard, late = sound.next(st), slow.next(st, time.monotonic())
                 except (ValueError, TypeError, AttributeError):
                     continue   # cut, or another program's: not a status
                 with self.lock:
@@ -490,6 +509,8 @@ class Video:
                         self.sound, self.delay = sound.now, said["lat"] or None   # (0: no picture yet)
                         if heard:
                             print(heard)
+                        if late:
+                            print(late)
         proc.stderr.close()
 
     def _read(self, mark, proc, size, grey, half, small, mhz, errs):

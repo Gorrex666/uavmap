@@ -43,7 +43,7 @@ void copy(Pic *to, int x, int y, const Pic *from, Box part);     // as it is
 void blit(Pic *to, int x, int y, const Pic *from, const Box *part, Box clip, int opacity);   // over what is there; 256 = full
 void blit_part(Pic *to, double x, double y, const Pic *from, Box clip, int opacity);         // at a fraction of a pixel
 void stretch(Pic *to, double x, double y, double w, double h, const Pic *from, Box clip, int opacity, bool over);
-void film(Pic *to, double x, double y, double w, double h, const u8 *grey, int gw, int gh, Box clip);   // a grey picture of the video
+void film(Pic *to, double x, double y, double w, double h, const u8 *dots, int bytes, int gw, int gh, Box clip);   // a picture of the video
 void grey_out(Pic *p);
 u8 *png_read(const char *data, size_t n, int *w, int *h);   // png.c: red, green, blue, alpha; free() it; NULL: not a PNG
 Box cut(Box a, Box b);                 // what both hold (w or h 0: nothing)

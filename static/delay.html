@@ -48,10 +48,10 @@ async function show() {
   let st = {};
   try { st = await (await fetch('/api/video', { cache: 'no-store' })).json(); } catch (e) { /* uavmap is away */ }
   if (!timer) return;
-  $('ms').textContent = r && r.fit >= VideoDelay.SURE ? `${Math.round(r.ms)} ms` : '…';
+  $('ms').textContent = VideoDelay.sure(r) ? `${Math.round(r.ms)} ms` : '…';
   $('say').textContent = !st.running ? 'The video is off: press the camera button.'
     : !r ? 'Measuring…'
-    : r.fit < VideoDelay.SURE ? 'The picture does not follow the flashes yet. Point the camera at the area above, closer. It takes some 10 seconds.'
+    : !VideoDelay.sure(r) ? 'The picture does not follow the flashes yet. Point the camera at the area above, closer, and keep it still. It takes some 10 seconds.'
     : 'from the flash on this screen to its picture ready on this page' + (st.delay_ms ? `. Of that, the receiver takes ${Math.round(st.delay_ms)} ms.` : '.')
       + ` ${st.fps || '?'} pictures a second.`;
 }

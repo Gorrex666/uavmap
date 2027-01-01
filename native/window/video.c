@@ -5,7 +5,7 @@
 VideoState VIDEO;
 
 // ---- the stream, on its own thread
-typedef struct { u8 *dots; size_t room; int w, h, bytes; } Shot;       // bytes a dot: 1 grey, 4 red green blue 0
+typedef struct { u8 *dots; size_t room; int w, h, bytes; double came; } Shot;      // bytes a dot: 1 grey, 4 red green blue 0
 static SDL_mutex *lock; static SDL_cond *go;
 static bool want; static Stream *now_open;
 static Shot newest; static bool fresh_shot, told; static char signal_[600];
@@ -36,7 +36,7 @@ static int watching(void *unused) {
       size_t size = (size_t)w * hh * b;
       if (mine.room < size) mine.dots = grow(mine.dots, mine.room = size);
       if (!stream_read(s, mine.dots, size)) break;
-      mine.w = w; mine.h = hh; mine.bytes = b;
+      mine.w = w; mine.h = hh; mine.bytes = b; mine.came = now_s();
       SDL_LockMutex(lock);
       Shot t = newest; newest = mine; mine = t; fresh_shot = true;     // a picture nobody drew yet is skipped
       bool say = !told; told = true; stop = !want;
@@ -56,6 +56,8 @@ static Shot shown;                     // the picture on the screen; w 0: none y
 static bool on, hidden_main;           // on: the stream is wanted
 static double last_shot = -1e9, noise_at, asked;
 static struct { bool any, locked, poor; double snr, fps, lat, cpu, drop[2]; } G;
+static bool fresh;                     // only a new picture: what is round it in the window stays
+static double took = NONE;             // from a picture's arrival here until the screen has it, in ms
 static Own own = {.at = &S.video}; static bool over_button; static int NOISE_N;
 static bool noisy(void) { return on && G.any && !G.locked && now_s() - last_shot > .3; }
 
@@ -101,27 +103,23 @@ static const u8 *noise(int *w, int *h) {   // no lock: made-up static, one grey 
   for (int y = 0; y < oh; y++) { const u8 *t = tile[((int)(y / k) + 180 - at[last][1]) % 180]; for (int x = 0; x < ow; x++) out[(size_t)y * ow + x] = t[((int)(x / k) + 240 - at[last][0]) % 240]; }
   return out;
 }
-static void picture(Pic *to, Box b, bool fill) {   // fill: all of the box, what sticks out is cut
+static Box picture(Pic *to, Box b, bool fill, int low) {   // fill: all of the box, what sticks out is cut; low: what is beside it is made black down to there. -> where it is
   Page d = {to, 1, 0, 0};
-  int w = shown.w, h = shown.h; const u8 *grey = shown.bytes == 1 ? shown.dots : NULL;
-  bool rain = noisy();
-  if (rain) grey = noise(&w, &h);
-  if (!w) { prect(&d, b.x, b.y, b.w, b.h, 0, 1); return; }
+  int w = shown.w, h = shown.h; int bytes = shown.bytes; const u8 *dots = shown.dots;
+  if (noisy()) { dots = noise(&w, &h); bytes = 1; }
+  if (!w) { prect(&d, b.x, b.y, b.w, b.h, 0, 1); return b; }
   double k = fill ? fmax((double)b.w / w, (double)b.h / h) : fmin((double)b.w / w, (double)b.h / h), pw = w * k, ph = h * k, x = b.x + (b.w - pw) / 2, y = b.y + (b.h - ph) / 2;
   int x0 = (int)lround(x), y0 = (int)lround(y), x1 = (int)lround(x + pw), y1 = (int)lround(y + ph);
-  if (x0 > b.x) prect(&d, b.x, b.y, x0 - b.x, b.h, 0, 1);
-  if (x1 < b.x + b.w) prect(&d, x1, b.y, b.x + b.w - x1, b.h, 0, 1);
+  if (x0 > b.x) prect(&d, b.x, b.y, x0 - b.x, mini(b.h, low), 0, 1);
+  if (x1 < b.x + b.w) prect(&d, x1, b.y, b.x + b.w - x1, mini(b.h, low), 0, 1);
   if (y0 > b.y) prect(&d, b.x, b.y, b.w, y0 - b.y, 0, 1);
-  if (y1 < b.y + b.h) prect(&d, b.x, y1, b.w, b.y + b.h - y1, 0, 1);
-  if (grey) { film(to, x, y, pw, ph, grey, w, h, b); return; }
-  static Pic *colour;
-  pic_fit(&colour, w, h);
-  for (int i = 0; i < w * h; i++) { const u8 *p = shown.dots + 4 * i; colour->px[i] = 0xff000000 | p[0] << 16 | p[1] << 8 | p[2]; }
-  stretch(to, x, y, pw, ph, colour, b, 256, false);
+  if (y1 < b.y + b.h && y1 < b.y + low) prect(&d, b.x, y1, b.w, b.y + b.h - y1, 0, 1);
+  film(to, x, y, pw, ph, dots, bytes, w, h, b);
+  return cut(box(x0, y0, x1 - x0, y1 - y0), b);
 }
 static const char *message(void) { return on && !shown.w && !noisy() ? "Starting the video receiver…" : NULL; }
 void video_draw_panel(Pic *to, Box at) {
-  picture(to, at, !C.classic);
+  picture(to, at, !C.classic, at.h);
   if (!message()) return;
   Page d = {to, S.hud_scale * K, at.x, at.y};
   double w = pwide(&d, SANS, 11, message()) + 12, h = at.h / d.k;
@@ -132,16 +130,18 @@ void video_draw_panel(Pic *to, Box at) {
 // uneven times, the drone's camera films it, and the delay at which the pictures' brightness follows it best is the whole delay
 #define LATE_MOST 1500
 #define LATE_STEP 2
-#define LATE_SURE .6
+#define LATE_SURE .7   // it follows the flashes, and this much better than at any other delay: some delay always fits best, by chance
+#define LATE_CLEAR .2
+#define LATE_NEAR 150
 typedef struct { double at, v; } Seen;     // ms; 0 or 1 = the flash from then on, or how bright a picture was
-static struct { bool on, light; double flip, look, bright, ms, fit; Seen flips[64], seen[1024]; int nf, ns; } late = {.fit = NONE};
-static bool late_find(const Seen *f, int nf, const Seen *p, int np, double *ms, double *fit) {   // false: too little seen yet
+static struct { bool on, light; double flip, look, bright, ms, fit, other; Seen flips[64], seen[1024]; int nf, ns; } late = {.fit = NONE};
+static bool late_find(const Seen *f, int nf, const Seen *p, int np, double *ms, double *fit, double *other) {   // false: too little seen yet
   while (np && nf && p->at < f->at + LATE_MOST) { p++; np--; }
   if (np < 40 || nf < 6) return false;
   double mean = 0, vv = 0, best = -2, fits[LATE_MOST / LATE_STEP + 1];
   for (int i = 0; i < np; i++) mean += p[i].v / np;
   for (int i = 0; i < np; i++) vv += (p[i].v - mean) * (p[i].v - mean);
-  *ms = *fit = 0;
+  *ms = *fit = *other = 0;
   if (vv / np < .05) return true;      // the pictures do not change at all
   for (int l = 0; l < countof(fits); l++) {
     int k = 0, n1 = 0; double sum = 0;
@@ -154,12 +154,13 @@ static bool late_find(const Seen *f, int nf, const Seen *p, int np, double *ms, 
   for (int l = 0; l < countof(fits); l++) near += fits[l] > best - .004;
   for (int l = 0, n = 0; l < countof(fits); l++) if (fits[l] > best - .004 && n++ == near / 2) at = l;
   *ms = at * LATE_STEP; *fit = best;
+  for (int l = 0; l < countof(fits); l++) if (abs(l - at) * LATE_STEP > LATE_NEAR) *other = fmax(*other, fits[l]);
   return true;
 }
 int delay_main(void) {                 // tests: "f MS 0|1" and "p MS BRIGHTNESS" lines -> the delay and how well it fits
-  static Seen f[200], p[4000]; int nf = 0, np = 0; char c; double at, v, ms, fit;
+  static Seen f[200], p[4000]; int nf = 0, np = 0; char c; double at, v, ms, fit, other;
   while (scanf(" %c %lf %lf", &c, &at, &v) == 3) if (c == 'f' && nf < countof(f)) f[nf++] = (Seen){at, v}; else if (c == 'p' && np < countof(p)) p[np++] = (Seen){at, v};
-  if (late_find(f, nf, p, np, &ms, &fit)) printf("%.0f %.6f\n", ms, fit); else printf("none\n");
+  if (late_find(f, nf, p, np, &ms, &fit, &other)) printf("%.0f %.6f %.6f\n", ms, fit, other); else printf("none\n");
   return 0;
 }
 static void keep(Seen *s, int *n, int room, double at, double v) {
@@ -189,17 +190,17 @@ static void late_shown(void) {         // the window is on the screen: when
   int f = 0, p = 0;                    // of the last 15 seconds
   while (f < late.nf && late.flips[f].at < ms - 15000) f++;
   while (p < late.ns && late.seen[p].at < ms - 12000) p++;
-  if (!late_find(late.flips + f, late.nf - f, late.seen + p, late.ns - p, &late.ms, &late.fit)) late.fit = NONE;
+  if (!late_find(late.flips + f, late.nf - f, late.seen + p, late.ns - p, &late.ms, &late.fit, &late.other)) late.fit = NONE;
 }
 static void late_draw(Pic *p, Page *d, double w, double h) {
   double low = fmin(150, h / 2), pw = fmin(low * 1.25, w / 2);
   prect(d, 0, 0, w, h - low, late.light ? 0xffffff : 0, 1); prect(d, 0, h - low, w, low, 0x111111, 1);
-  picture(p, box((int)(8 * K), (int)((h - low + 8) * K), (int)((pw - 16) * K), (int)((low - 16) * K)), false);
-  char t[40], b[20]; double x = pw + 8, y = h - low;
-  bool sure = known(late.fit) && late.fit >= LATE_SURE;
+  picture(p, box((int)(8 * K), (int)((h - low + 8) * K), (int)((pw - 16) * K), (int)((low - 16) * K)), false, p->h);
+  char t[40], b[60]; double x = pw + 8, y = h - low;
+  bool sure = known(late.fit) && late.fit >= LATE_SURE && late.fit - late.other >= LATE_CLEAR;
   ptext(d, SANSB, 30, x, y + 38, 0xffffff, LEFT, sure ? say_to(t, sizeof t, "%.0f ms", late.ms) : "…");
-  const char *say[3] = {"Point the drone's camera at", "the area above, close to it.", "D = stop. It flashes slowly."};
-  if (sure) { say[0] = "from the flash to its picture"; say[1] = G.lat > 0 ? say_to(b, sizeof b, "(receiver: %.0f ms)", G.lat) : ""; }
+  const char *say[3] = {"Point the drone's camera at", "the area above, close, and still.", "D = stop. It flashes slowly."};
+  if (sure) { say[0] = "from the flash to its picture"; say[1] = G.lat > 0 ? say_to(b, sizeof b, known(took) ? "(receiver: %.0f ms, window: %.0f ms)" : "(receiver: %.0f ms)", G.lat, took) : ""; }
   else if (!on) say[0] = "The video is off.", say[1] = "";
   for (int i = 0; i < 3; i++) ptext(d, SANS, 13, x, y + 64 + 19 * i, 0xdddddd, LEFT, say[i]);
 }
@@ -207,16 +208,25 @@ static void late_draw(Pic *p, Page *d, double w, double h) {
 // ---- its own window
 #define SIG_FULL_DB 40.
 #define SIG_WEAK_DB 15.
+static void window_send(Pic *p, bool straight, Box a, Box b) {
+  if (straight) own_send(&own, (Box[]){a, b}, 2); else own_show(&own, p, 0, 0, both(a, b));
+  static double of;
+  if (shown.w && shown.came != of) { double ms = (now_s() - (of = shown.came)) * 1000; took = known(took) ? took + (ms - took) / 10 : ms; }
+}
 static void window_draw(void) {
-  static Pic *p;
+  static Pic *mine;
   SDL_Surface *to = SDL_GetWindowSurface(own.w);
   if (!to || to->w < 1 || to->h < 1) return;
-  own.again = false;
-  pic_fit(&p, to->w, to->h);
+  Pic *p = own_dots(&own);
+  bool straight = p, whole = own.again || !p || late.on || !shown.w;
+  if (!p) { pic_fit(&mine, to->w, to->h); p = mine; }
+  own.again = fresh = false;
   Page d = {p, K, 0, 0};
   double w = p->w / K, h = p->h / K;
-  if (late.on) { late_draw(p, &d, w, h); own_show(&own, p, 0, 0, box(0, 0, p->w, p->h)); late_shown(); return; }
-  if (on) picture(p, box(0, 0, p->w, p->h), false);
+  if (late.on) { late_draw(p, &d, w, h); window_send(p, straight, box(0, 0, p->w, p->h), box(0, 0, 0, 0)); late_shown(); return; }
+  int top = mini(p->h, (int)ceil((VIDEO.stats ? 80 : 26) * K));   // the bar, the button and the stats lie over it
+  Box at = box(0, 0, 0, 0);
+  if (on) at = picture(p, box(0, 0, p->w, p->h), false, whole ? p->h : top);
   else {
     prect(&d, 0, 0, w, h, 0, 1);
     const char *say = VIDEO.available && VIDEO.running && VIDEO.sound ? "Only the sound, no picture. (Video receiver… > Quality)" : VIDEO.available ? "Video off. Press the camera button (top right) to start the receiver." : "No video receiver here (config.ini [video], see the manual: FPV video)", *cut_ = strchr(say, VIDEO.available ? '.' : '(');
@@ -250,7 +260,8 @@ static void window_draw(void) {
     pround(&d, w - 24, 8, 16, 14, 3, r ? 0xe67e00 : over_button ? 0x5a5a5a : 0x3a3a3a, r ? 1 : .8, r ? 0xffa000 : 0x555555, 1);
     camera(&d, w - 20, 11, 8, 0xffffff);
   }
-  own_show(&own, p, 0, 0, box(0, 0, p->w, p->h));
+  if (whole) window_send(p, straight, box(0, 0, p->w, p->h), box(0, 0, 0, 0));
+  else window_send(p, straight, box(0, 0, p->w, top), cut(at, box(0, top, p->w, p->h)));
 }
 void video_window(bool open) {
   if (open == (own.w != NULL)) return;
@@ -286,7 +297,7 @@ bool video_window_event(const SDL_Event *e) {
 }
 
 // ---- the pictures come
-static void show_again(void) { if (own_seen(&own)) own.again = true; else if (video_in_panel()) hud_draw(); }
+static void show_again(void) { if (own_seen(&own)) fresh = true; else if (video_in_panel()) hud_draw(); }
 void video_event(int code) {
   if (code == 1) {
     SDL_LockMutex(lock);
@@ -319,9 +330,9 @@ void video_tick(void) {
   sync();
   late_tick();
   if (noisy() && now_s() >= noise_at) { noise_at = now_s() + .05; NOISE_N = (NOISE_N + 1) & 7; show_again(); }
-  if (own.again && own_seen(&own)) window_draw();
+  if ((own.again || fresh) && own_seen(&own)) window_draw();
 }
-static double pictures_wake(void) { return own.again && own_seen(&own) ? now_s() : noisy() ? noise_at : on && G.any && !G.locked ? last_shot + .31 : 0; }
+static double pictures_wake(void) { return (own.again || fresh) && own_seen(&own) ? now_s() : noisy() ? noise_at : on && G.any && !G.locked ? last_shot + .31 : 0; }
 double video_wake(void) { double f = late_wake(), w = pictures_wake(); return f && (!w || f < w) ? f : w; }
 void video_late(const char *file) {    // tests: measure, or write what was measured
   if (!late.on) { late_start(true); return; }

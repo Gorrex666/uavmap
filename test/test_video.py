@@ -110,6 +110,16 @@ class VideoSettingsTest(unittest.TestCase):
             self.assertIn("none", say(on, new, {"sound": {"mhz": []}, "speaker": ""}))
             self.assertEqual(say(on, new, {"sound": {"mhz": [6.5]}, "speaker": "no sound device"}), "Sound: no sound device")
 
+    def test_too_slow_for_the_video(self):
+        """kp_live leaves pictures out to stay on time: one line, not again for some minutes; now and then is no matter."""
+        def lines(counts):
+            slow = video_feed.SlowLine()
+            return [now for now, n in enumerate(counts) if slow.next({"watch": {"left_out": n}}, now)]
+        self.assertEqual(lines(n // 5 for n in range(60)), [])
+        self.assertEqual(lines(range(0, 60, 2)), [5])
+        self.assertEqual(lines(range(0, 2 * video_feed.SAME_S)), [10, 10 + video_feed.SAME_S])
+        self.assertIsNone(video_feed.SlowLine().next({"watch": None}, 0))
+
     def test_the_sound_in_the_terminal(self):
         with tempfile.TemporaryDirectory() as d:
             prog = Path(d) / "kp_live"

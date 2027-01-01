@@ -40,6 +40,24 @@ bool own_event(Own *o, const SDL_Event *e) {   // true: it was for this window; 
   if (e->type == SDL_KEYDOWN && e->key.keysym.sym == SDLK_ESCAPE && full) own_full(o, false);
   return e->type == SDL_KEYDOWN || e->type == SDL_KEYUP || e->type == SDL_TEXTINPUT || e->type == SDL_MOUSEMOTION || e->type == SDL_MOUSEBUTTONDOWN || e->type == SDL_MOUSEBUTTONUP || e->type == SDL_MOUSEWHEEL;
 }
+// Its picture itself, to draw in without a copy; NULL: its dots are of another kind, draw elsewhere and own_show()
+Pic *own_dots(Own *o) {
+  static Pic p;                        // (of one window: the video's)
+  SDL_Surface *to = SDL_GetWindowSurface(o->w);
+  if (!to || to->format->BytesPerPixel != 4 || to->format->Rmask != 0xff0000 || to->format->Bmask != 0xff || to->pitch != to->w * 4) return NULL;
+  if (p.px != to->pixels || p.w != to->w || p.h != to->h) {
+    if (p.s) { plutovg_canvas_destroy(p.g); plutovg_surface_destroy(p.s); }
+    p.w = to->w; p.h = to->h; p.px = to->pixels;
+    p.s = plutovg_surface_create_for_data(to->pixels, p.w, p.h, to->pitch); p.g = plutovg_canvas_create(p.s);
+    o->again = true;                   // nothing is in it yet
+  }
+  return &p;
+}
+void own_send(Own *o, const Box *b, int n) {
+  SDL_Rect r[4]; int k = 0;
+  for (int i = 0; i < n && k < 4; i++) if (!empty(b[i])) r[k++] = (SDL_Rect){b[i].x, b[i].y, b[i].w, b[i].h};
+  if (k) SDL_UpdateWindowSurfaceRects(o->w, r, k);
+}
 void own_show(Own *o, Pic *p, int x, int y, Box part) {   // that part of p; p's corner lies at x, y of the window
   SDL_Surface *to = SDL_GetWindowSurface(o->w);
   if (!to) return;
