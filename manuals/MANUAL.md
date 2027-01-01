@@ -158,7 +158,7 @@ receiver. Nothing is sent to the drone.
 - The bar over the picture is the signal: green = good, yellow = weak, red and empty = no picture.
 - As big as the screen: the square button in the browser (that window does not stay on top), a double-click or **F11** in the standalone version.
 - **Video receiver… > Stats box** shows pictures a second, delay, processor use and lost data.
-- How late is the video? Open http://127.0.0.1:8766/delay, point the drone's camera at it, press **Start**. It flashes slowly.
+- How late is the video? Point the drone's camera at the video window. Standalone version: press **D** in that window. Browser: open http://127.0.0.1:8766/delay and press **Start**. It flashes slowly.
 
 **Sound** (off until you tick it, for a VTX with a microphone)
 

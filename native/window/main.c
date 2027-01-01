@@ -280,7 +280,7 @@ static void event(const SDL_Event *e) {
   }
 }
 
-// ---- tests: a list of steps (--steps FILE): wait S, move X Y, click X Y [button], drag X Y X2 Y2, wheel N, key NAME, type TEXT, open FILE, import FILE, save FILE (Save mission, to that file), twice X Y (a double click), wp N (click waypoint N, from 0), wpdrag N DX DY, wptwice N DX DY, told FILE (what it says, once all is worked out), shot FILE, video FILE (the video's own window), panel FILE (the flight panel's), panelsize W H, size W H, quit
+// ---- tests: a list of steps (--steps FILE): wait S, move X Y, click X Y [button], drag X Y X2 Y2, wheel N, key NAME, type TEXT, open FILE, import FILE, save FILE (Save mission, to that file), twice X Y (a double click), wp N (click waypoint N, from 0), wpdrag N DX DY, wptwice N DX DY, told FILE (what it says, once all is worked out), shot FILE, video FILE (the video's own window), delay FILE (measure the video's delay; the second time: write it there), panel FILE (the flight panel's), panelsize W H, size W H, quit
 static char **step; static int steps, step_at; static double step_due;
 static void steps_read(const char *f) {
   size_t n; char *t = SDL_LoadFile(f, &n);
@@ -355,6 +355,7 @@ static double steps_do(void) {   // -> when to go on
       free(s.s);
     }
     if (!strcmp(what, "video")) video_shot(file);
+    if (!strcmp(what, "delay")) video_late(file);
     if (!strcmp(what, "panel")) panel_shot(file);
     if (!strcmp(what, "panelsize")) { panel_size((int)a, (int)b); step_due = now_s() + .8; }
     if (!strcmp(what, "quit")) running = false;
@@ -366,6 +367,7 @@ int main(int argc, char **argv) {
   const char *stamp = STAMP;
   bool look = false;
   if (argc > 1 && !strcmp(argv[1], "--numbers")) { if (argc > 9) PORT = atoi(argv[9]); net_start(); return argc < 9 ? 2 : numbers_main(argv + 2); }
+  if (argc > 1 && !strcmp(argv[1], "--delay")) return delay_main();
   for (int i = 1; i < argc; i++) {
     if (!strcmp(argv[i], "--port") && i + 1 < argc) PORT = atoi(argv[++i]);
     else if (!strcmp(argv[i], "--steps") && i + 1 < argc) steps_read(argv[++i]);

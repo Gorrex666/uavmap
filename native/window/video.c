@@ -128,6 +128,82 @@ void video_draw_panel(Pic *to, Box at) {
   pround(&d, 8, h - 27, w, 19, 4, 0, .7, 0, 0); ptext(&d, SANS, 11, 14, h - 14, 0xffffff, LEFT, message());
 }
 
+// ---- how late it is, all of it (key D in its window): the page's /delay (static/delay.js). The upper part turns light and dark at
+// uneven times, the drone's camera films it, and the delay at which the pictures' brightness follows it best is the whole delay
+#define LATE_MOST 1500
+#define LATE_STEP 2
+#define LATE_SURE .6
+typedef struct { double at, v; } Seen;     // ms; 0 or 1 = the flash from then on, or how bright a picture was
+static struct { bool on, light; double flip, look, bright, ms, fit; Seen flips[64], seen[1024]; int nf, ns; } late = {.fit = NONE};
+static bool late_find(const Seen *f, int nf, const Seen *p, int np, double *ms, double *fit) {   // false: too little seen yet
+  while (np && nf && p->at < f->at + LATE_MOST) { p++; np--; }
+  if (np < 40 || nf < 6) return false;
+  double mean = 0, vv = 0, best = -2, fits[LATE_MOST / LATE_STEP + 1];
+  for (int i = 0; i < np; i++) mean += p[i].v / np;
+  for (int i = 0; i < np; i++) vv += (p[i].v - mean) * (p[i].v - mean);
+  *ms = *fit = 0;
+  if (vv / np < .05) return true;      // the pictures do not change at all
+  for (int l = 0; l < countof(fits); l++) {
+    int k = 0, n1 = 0; double sum = 0;
+    for (int i = 0; i < np; i++) { while (k + 1 < nf && f[k + 1].at <= p[i].at - l * LATE_STEP) k++; if (f[k].v) { n1++; sum += p[i].v - mean; } }
+    double spread = (double)n1 * (np - n1) / np;
+    fits[l] = spread > 0 ? sum / sqrt(spread * vv) : 0;
+    best = fmax(best, fits[l]);
+  }
+  int near = 0, at = 0;                // the middle of a flat top: pictures come 20 or 40 ms apart
+  for (int l = 0; l < countof(fits); l++) near += fits[l] > best - .004;
+  for (int l = 0, n = 0; l < countof(fits); l++) if (fits[l] > best - .004 && n++ == near / 2) at = l;
+  *ms = at * LATE_STEP; *fit = best;
+  return true;
+}
+int delay_main(void) {                 // tests: "f MS 0|1" and "p MS BRIGHTNESS" lines -> the delay and how well it fits
+  static Seen f[200], p[4000]; int nf = 0, np = 0; char c; double at, v, ms, fit;
+  while (scanf(" %c %lf %lf", &c, &at, &v) == 3) if (c == 'f' && nf < countof(f)) f[nf++] = (Seen){at, v}; else if (c == 'p' && np < countof(p)) p[np++] = (Seen){at, v};
+  if (late_find(f, nf, p, np, &ms, &fit)) printf("%.0f %.6f\n", ms, fit); else printf("none\n");
+  return 0;
+}
+static void keep(Seen *s, int *n, int room, double at, double v) {
+  if (*n == room) { memmove(s, s + room / 4, (room - room / 4) * sizeof *s); *n -= room / 4; }
+  s[(*n)++] = (Seen){at, v};
+}
+static double brightness(void) {       // of the picture shown
+  double sum = 0; int n = 0, b = shown.bytes, all = shown.w * shown.h;
+  for (int i = 0; i < all; i += 97) { sum += shown.dots[i * b + (b == 4)]; n++; }
+  return n ? sum / n : 0;
+}
+static void late_start(bool yes) { memset(&late, 0, sizeof late); late.on = yes; late.fit = NONE; late.flip = now_s(); late.bright = -1; own.again = true; }
+static double late_wake(void) { return late.on && own_seen(&own) ? late.flip : 0; }
+static void late_tick(void) {
+  double now = now_s();
+  if (!late_wake() || now < late.flip) return;
+  late.light = !late.light; late.flip = now + .35 + .55 * (rand() / (RAND_MAX + 1.));   // at most 1.5 flashes a second: 3 and more are bad for some people
+  own.again = true;
+}
+static void late_shown(void) {         // the window is on the screen: when
+  double ms = now_s() * 1000;
+  if (!late.nf || late.flips[late.nf - 1].v != late.light) keep(late.flips, &late.nf, countof(late.flips), ms, late.light);
+  if (late.bright >= 0) keep(late.seen, &late.ns, countof(late.seen), ms, late.bright);
+  late.bright = -1;
+  if (ms < late.look) return;
+  late.look = ms + 1000;
+  int f = 0, p = 0;                    // of the last 15 seconds
+  while (f < late.nf && late.flips[f].at < ms - 15000) f++;
+  while (p < late.ns && late.seen[p].at < ms - 12000) p++;
+  if (!late_find(late.flips + f, late.nf - f, late.seen + p, late.ns - p, &late.ms, &late.fit)) late.fit = NONE;
+}
+static void late_draw(Pic *p, Page *d, double w, double h) {
+  double low = fmin(150, h / 2), pw = fmin(low * 1.25, w / 2);
+  prect(d, 0, 0, w, h - low, late.light ? 0xffffff : 0, 1); prect(d, 0, h - low, w, low, 0x111111, 1);
+  picture(p, box((int)(8 * K), (int)((h - low + 8) * K), (int)((pw - 16) * K), (int)((low - 16) * K)), false);
+  char t[40], b[20]; double x = pw + 8, y = h - low;
+  bool sure = known(late.fit) && late.fit >= LATE_SURE;
+  ptext(d, SANSB, 30, x, y + 38, 0xffffff, LEFT, sure ? say_to(t, sizeof t, "%.0f ms", late.ms) : "…");
+  const char *say[3] = {"Point the drone's camera at", "the area above, close to it.", "D = stop. It flashes slowly."};
+  if (sure) { say[0] = "from the flash to its picture"; say[1] = G.lat > 0 ? say_to(b, sizeof b, "(receiver: %.0f ms)", G.lat) : ""; }
+  else if (!on) say[0] = "The video is off.", say[1] = "";
+  for (int i = 0; i < 3; i++) ptext(d, SANS, 13, x, y + 64 + 19 * i, 0xdddddd, LEFT, say[i]);
+}
+
 // ---- its own window
 #define SIG_FULL_DB 40.
 #define SIG_WEAK_DB 15.
@@ -139,6 +215,7 @@ static void window_draw(void) {
   pic_fit(&p, to->w, to->h);
   Page d = {p, K, 0, 0};
   double w = p->w / K, h = p->h / K;
+  if (late.on) { late_draw(p, &d, w, h); own_show(&own, p, 0, 0, box(0, 0, p->w, p->h)); late_shown(); return; }
   if (on) picture(p, box(0, 0, p->w, p->h), false);
   else {
     prect(&d, 0, 0, w, h, 0, 1);
@@ -177,6 +254,7 @@ static void window_draw(void) {
 }
 void video_window(bool open) {
   if (open == (own.w != NULL)) return;
+  late_start(false);
   if (!open) own_close(&own);
   else if (!own_open(&own, "UAV video", (int)(640 * K), (int)(512 * K), SDL_WINDOW_ALWAYS_ON_TOP, 160, 128)) return;
   VIDEO.window = open;
@@ -203,6 +281,7 @@ bool video_window_event(const SDL_Event *e) {
     if (on_button(e->button.x, e->button.y)) video_button();
     else if (e->button.clicks == 2) own_full(&own, !(SDL_GetWindowFlags(own.w) & SDL_WINDOW_FULLSCREEN_DESKTOP));
   }
+  if (e->type == SDL_KEYDOWN && e->key.keysym.sym == SDLK_d && !e->key.repeat) late_start(!late.on);
   return true;
 }
 
@@ -217,6 +296,7 @@ void video_event(int code) {
     SDL_UnlockMutex(lock);
     if (!any || !on) { if (!on) shown.w = 0; return; }
     last_shot = now_s();
+    if (late.on) late.bright = brightness();
     show_again();
   }
   if (code == 2) {
@@ -237,8 +317,15 @@ void video_event(int code) {
 }
 void video_tick(void) {
   sync();
+  late_tick();
   if (noisy() && now_s() >= noise_at) { noise_at = now_s() + .05; NOISE_N = (NOISE_N + 1) & 7; show_again(); }
   if (own.again && own_seen(&own)) window_draw();
 }
-double video_wake(void) { return own.again && own_seen(&own) ? now_s() : noisy() ? noise_at : on && G.any && !G.locked ? last_shot + .31 : 0; }
+static double pictures_wake(void) { return own.again && own_seen(&own) ? now_s() : noisy() ? noise_at : on && G.any && !G.locked ? last_shot + .31 : 0; }
+double video_wake(void) { double f = late_wake(), w = pictures_wake(); return f && (!w || f < w) ? f : w; }
+void video_late(const char *file) {    // tests: measure, or write what was measured
+  if (!late.on) { late_start(true); return; }
+  SDL_RWops *f = SDL_RWFromFile(file, "wb"); char t[60]; snprintf(t, sizeof t, "%.0f %.3f\n", late.ms, known(late.fit) ? late.fit : 0);
+  if (f) { SDL_RWwrite(f, t, 1, strlen(t)); SDL_RWclose(f); }
+}
 void video_shot(const char *file) { own_shot(&own, file); }   // tests: its window as it is

@@ -496,6 +496,30 @@ act A_CALC 0\ntold {told[4]}\nact A_SECTION 0\nact A_SECTION 0\nwait 1\nact A_SA
 @unittest.skipUnless(PROGRAM, "no window for this system (native/window/build.py)")
 class ProgramTest(WithApp):
     @unittest.skipUnless(shutil.which("node"), "needs node")
+    def test_the_measured_video_delay_is_the_pages(self):
+        """Key D in the video window and the page's /delay: the same flashes and pictures, the same delay."""
+        import random
+        r = random.Random(3)
+        for late, gap, noise in ((0, 40, 5), (137, 40, 30), (304, 20, 60), (900, 33.4, 10), (200, 40, None)):
+            flips, seen, t, on = [], [], 1000.0, 0
+            while t < 14000:
+                on ^= 1
+                flips.append([round(t, 2), on])
+                t += 350 + r.random() * 550
+            t = 1000.0
+            while t < 14000:
+                then = [f[1] for f in flips if f[0] <= t - late]
+                seen.append([round(t, 2), 80 if noise is None else round(60 + 90 * (then[-1] if then else 0) + noise * (r.random() - .5), 3)])
+                t += gap
+            js = "const r=require('./static/delay.js').find(...JSON.parse(require('fs').readFileSync(0)));console.log(r.ms.toFixed(0),r.fit.toFixed(6))"
+            page = subprocess.run(["node", "-e", js], input=json.dumps([flips, seen]), stdout=subprocess.PIPE, text=True, cwd=ROOT, timeout=60, check=True).stdout.split()
+            here = subprocess.run([PROGRAM, "--delay"], input="".join(f"{k} {a} {b}\n" for k, l in (("f", flips), ("p", seen)) for a, b in l),
+                                  stdout=subprocess.PIPE, text=True, timeout=60, check=True).stdout.split()
+            self.assertEqual(here[0], page[0], (late, gap))
+            self.assertAlmostEqual(float(here[1]), float(page[1]), places=4)
+            if noise is not None:
+                self.assertLess(abs(float(here[0]) - late), gap / 2 + 8)
+
     def test_numbers_are_the_pages(self):
         joined = beside = 0   # obstacles of several buildings, numbers beside a part that would hit one
         low = "".join(f'<missionitem no="{k}" action="WAYPOINT" lat="{lat}" lon="{lon}" alt="25" parameter1="0" parameter2="0" parameter3="0" flag="{165 if k == 3 else 0}"/>'
