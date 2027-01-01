@@ -242,6 +242,12 @@ All Python files except `app.py` (which starts the program and puts `lib/` on th
   and altitude numbers (a black outline, `OUTLINE`, no box) and the vertical speed bar, nothing behind it, over the picture, the user's choice; the line under it
   stays and the classic style keeps the horizon's height (`fit()`): the panel does not change size). `[video]` settings in config_layout.py, read
   with los_settings.py; they become kp_live options and the `KP_*` variables of the user's patched kp_live (`command()`).
+  Delay (0.616, the user's wish: as little as possible without more work): `Pace` = which pictures go (`max_fps`), never when: a wait of its own
+  clock made all of them 20 ms old. The page reads the stream in a worker (`static/video_worker.js`), which keeps the newest and gives it when the page
+  has drawn the one before: read in the page itself, a slow computer had 0.2 to 0.6 s of pictures in the buffers (a WebSocket with an answer to each
+  picture was tried: three times fewer pictures, as late). `/delay` (static/delay.html, delay.js) = the whole delay with the camera: an area flashes at
+  uneven times, `find()` seeks the delay at which the pictures follow it. Receiver 12 ms, 9 of them the field itself; page 6, window 2 (Xvfb).
+  Left: every picture (`picture_every` 1: 10 ms fresher, kp_live 3 % more work, 8 % in colour), a picture in two halves (5 ms, window only).
   Since 0.602 kp_live draws only what is shown: `KP_EVERY` in its decoder (`DecoderOpts::every`), `KP_SMALL` (the field's own lines, every
   other dot), `KP_BYTES` (1 byte a dot), and `KP_GROUP=4` wakes its threads once per 4 banks (a quarter less work, 1 ms). The pictures are those
   `shrink()` made, bit for bit. `makes_small()` looks for `KP_SMALL` in the program's file: an older one sends whole pictures, shrunk here.

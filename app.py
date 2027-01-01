@@ -75,12 +75,15 @@ FILES = {"/": ("index.html", "text/html; charset=utf-8"),
          "/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json"),   # installs as an app
          "/panel": ("panel.html", "text/html; charset=utf-8"),
          "/video": ("video.html", "text/html; charset=utf-8"),   # the FPV video in its own window
+         "/delay": ("delay.html", "text/html; charset=utf-8"),   # measures the video's whole delay with the camera
+         "/delay.js": ("delay.js", "text/javascript"),
          "/panel.js": ("panel.js", "text/javascript"),
          "/panel.css": ("panel.css", "text/css"),
          "/images/layers.png": ("images/layers.png", "image/png"),
          "/images/layers-2x.png": ("images/layers-2x.png", "image/png")}
 FILES.update(ADSB_FILES)
 FILES["/adsb_icons.js"] = ("adsb_icons.js", "text/javascript")
+FILES["/video_worker.js"] = ("video_worker.js", "text/javascript")
 FILES["/video_settings.js"] = ("video_settings.js", "text/javascript")
 args = None
 live_adsb = None

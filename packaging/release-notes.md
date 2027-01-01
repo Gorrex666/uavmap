@@ -19,6 +19,13 @@ The 32-bit version can use at most 2 GB of memory on 32-bit Windows (4 GB on 64-
 
 ### New in VERSION
 
+- **FPV video with less delay:** with the normal settings every picture waited 20 ms on average (up to 40) in uavmap before it went on. Now it goes at once, at any "Panel FPS limit".
+- **On a slow computer old pictures no longer pile up in the browser:** in colour at full size that could be 0.2 to 0.6 seconds of delay (tried with a page slowed down 20 times and made-up pictures: 335 ms before, 19 ms now).
+- **A page that measures the whole delay**, from the camera to the screen: open `http://127.0.0.1:8766/delay`, point the drone's camera at it and press Start.
+- The video receiver itself is the one of 0.615: on Linux nothing to build again if you have that one.
+
+### New in 0.615
+
 - **FPV video in colour is much lighter:** 40 % less of the processor at 10 MS/s, 31 % less at 20 MS/s with sound (measured on a slow computer with a real transmitter). Black and white is still the lightest, by a little.
 - **Colour at 10 MS/s no longer has orange and green stripes** over the whole picture. Leave "Colour stripe filter" off: it takes a lot of work in colour and is only for false colours on small text.
 - **Linux: the video receiver must be built again once** (about 20 minutes on a slow computer): `sh packaging/linux/1install.sh` does it, or `sh packaging/linux/2video_setup.sh update`. On Windows it comes with the installer.

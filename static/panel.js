@@ -545,7 +545,7 @@ window.TelemetryPanel = (() => {
     const doc = root.ownerDocument, win = doc.defaultView || window;
     if (pop) pop.onclick = toggleVideo;
     if (!alone) VideoWindows.watch(() => sync());
-    let avail = false, running = false, soundOnly = false, error = null, ctrl = null, fitted = false, retry = null, img = null, d32 = null, ready = null, drawn = true;
+    let avail = false, running = false, soundOnly = false, error = null, ctrl = null, fitted = false, retry = null, ready = null, reader = null;
     let sig = null, lastPic = -1e9, noise = null, noiseTimer = null, noiseN = 0, stats = false;   // the signal: see signalLevel()
     // nothing is fetched or drawn while the page is hidden (another tab, minimised) or the panel folded
     // (Quality = Sound only: no pictures come, the flight display stays)
@@ -555,60 +555,30 @@ window.TelemetryPanel = (() => {
     let said = null;
     function say(t) { t = t || ''; if (t === said) return; said = t; msg.textContent = t; msg.style.display = t ? 'block' : 'none'; }
     function draw() {
-      drawn = true;
       const f = ready;
-      if (!f || !ctrl) return;
-      if (cv.width !== f.w || cv.height !== f.h) { cv.width = f.w; cv.height = f.h; img = null; }
-      const g = ink();
-      if (!img) { img = g.createImageData(f.w, f.h); d32 = new Uint32Array(img.data.buffer); }
-      const d = d32, n = f.w * f.h, p = f.pix;
-      if (f.bpp === 1) for (let i = 0; i < n; i++) d[i] = 0xFF000000 | (p[i] * 0x010101);   // grey
-      else { const p4 = new Uint32Array(p.buffer, p.byteOffset, n); for (let i = 0; i < n; i++) d[i] = p4[i] | 0xFF000000; }
-      g.putImageData(img, 0, 0);
+      ready = null;
+      if (!f || !reader) return;
+      if (cv.width !== f.w || cv.height !== f.h) { cv.width = f.w; cv.height = f.h; }
+      ink().putImageData(new ImageData(new Uint8ClampedArray(f.buf), f.w, f.h), 0, 0);
+      reader.postMessage(f.buf, [f.buf]);   // drawn: the next one may come
       fit();
       say('');
     }
-    async function run(c) {
+    // The stream is read beside the page (video_worker.js), which hands over the newest picture each time one is drawn
+    function run(c) {
       say('Starting the video receiver…');
-      const r = await fetch('/video/stream', { signal: c.signal, cache: 'no-store' });
-      const rd = r.body.getReader();
-      const head = new Uint8Array(16);
-      let hn = 0, need = 0, have = 0, cur = null, spare = null, w = 0, h = 0, bpp = 0, kind = null, sbuf = null;
-      for (;;) {
-        const { value, done } = await rd.read();
-        if (done) return;
-        let i = 0;
-        while (i < value.length) {
-          if (hn < 16) {
-            const k = Math.min(16 - hn, value.length - i);
-            head.set(value.subarray(i, i + k), hn); hn += k; i += k;
-            if (hn < 16) break;
-            const dv = new DataView(head.buffer), magic = String.fromCharCode(...head.subarray(0, 4));
-            have = 0;
-            if (magic === 'UMS1') {   // the receiver's signal: JSON, its length in place of the picture number
-              kind = 's'; need = dv.getUint32(12, true); sbuf = new Uint8Array(need);
-            } else if (magic === 'UMV1') {
-              kind = 'v'; w = dv.getUint16(4, true); h = dv.getUint16(6, true); bpp = dv.getUint8(8);
-              need = w * h * bpp;
-              if (!cur || cur.length !== need) { cur = new Uint8Array(need); spare = new Uint8Array(need); }
-            } else throw new Error('not a video stream');
-          }
-          const k = Math.min(need - have, value.length - i);
-          (kind === 's' ? sbuf : cur).set(value.subarray(i, i + k), have); have += k; i += k;
-          if (have === need && kind === 's') {
-            hn = 0;
-            let st = null;
-            try { st = JSON.parse(new TextDecoder().decode(sbuf)); } catch (e) { /* cut: the next one comes in a second */ }
-            if (st) signal(st);
-          } else if (have === need) {   // a whole picture: drawn at the next screen frame, older ones skipped
-            lastPic = performance.now();
-            ready = { w, h, bpp, pix: cur };
-            [cur, spare] = [spare, cur];
-            hn = 0;
-            if (drawn) { drawn = false; win.requestAnimationFrame(draw); }
-          }
-        }
-      }
+      return new Promise((done, failed) => {
+        const w = reader = new Worker('/video_worker.js');
+        c.signal.addEventListener('abort', () => { w.terminate(); reader = null; done(); });
+        w.onerror = () => failed(new Error('video_worker.js'));
+        w.onmessage = ({ data }) => {
+          if (data.end != null) return data.end ? failed(new Error(data.end)) : done();
+          if (data.signal) return signal(data.signal);
+          lastPic = performance.now();
+          ready = data;
+          win.requestAnimationFrame(draw);
+        };
+      });
     }
     // classic style: the video takes the height of the horizon and the line under it, so the panel keeps its
     // size (the flight display style keeps it by itself). Measured with the video off for a moment, not painted.

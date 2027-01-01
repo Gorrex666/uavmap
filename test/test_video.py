@@ -457,6 +457,59 @@ class VideoStreamTest(unittest.TestCase):
             self.assertIn("kp_live not found", v.status()["error"])
 
 
+class PaceTest(unittest.TestCase):
+    """Which pictures a page gets with a limit (max_fps): as many as it allows, and never one that waited."""
+    def taken(self, camera, limit, seconds=60, uneven=0.004):
+        pace, n = video_feed.Pace(limit), int(camera * seconds)
+        return sum(pace.takes(100 + i / camera + uneven * (i * 7 % 5 - 2) / 2) for i in range(n)) / seconds
+
+    def test_a_limit_at_or_over_the_camera_drops_none(self):
+        for camera, limit in ((25, 25), (25, 60), (24.98, 25), (29.97, 30), (50, 50), (50, 60)):
+            self.assertAlmostEqual(self.taken(camera, limit), camera, delta=0.05, msg=f"{camera} {limit}")
+
+    def test_a_lower_limit_is_kept(self):
+        for camera, limit in ((50, 25), (29.97, 25), (59.94, 25), (25, 10), (50, 30), (25, 1)):
+            self.assertAlmostEqual(self.taken(camera, limit), limit, delta=limit * 0.03, msg=f"{camera} {limit}")
+
+    def test_a_break_is_not_made_up_for(self):
+        pace = video_feed.Pace(10)
+        self.assertTrue(pace.takes(1))
+        self.assertEqual(sum(pace.takes(50 + i * 0.02) for i in range(50)), 11)   # one second of 50 after 49 without (the first and ten more)
+
+
+class FreshTest(unittest.TestCase):
+    def test_a_picture_goes_the_moment_it_is_there(self):
+        """25 pictures a second and the limit of 25 (the normal settings): they waited 20 ms on average, up to 40."""
+        v, ages, limit = video_feed.Video(), [], {"max_fps": 25}
+        v.on = object()
+
+        class Out:
+            def write(self, b):
+                if len(b) == 8:
+                    ages.append(time.monotonic() - struct.unpack("d", b)[0])
+
+            def flush(self):
+                pass
+        handler = type("H", (), {"wfile": Out(), "send_response": lambda *a: None, "send_header": lambda *a: None,
+                                 "end_headers": lambda *a: None})()
+        with patch.object(video_feed, "VIDEO", v), patch.object(video_feed, "settings", lambda: limit):
+            t = threading.Thread(target=video_feed.serve, args=(handler,), daemon=True)
+            t.start()
+            start = time.monotonic()
+            for i in range(1, 76):
+                time.sleep(max(0, start + i * 0.0399 - time.monotonic()))   # a camera a little quicker than the limit
+                with v.lock:
+                    v.number = i
+                    v.frame = b"", struct.pack("d", time.monotonic())
+                    v.lock.notify_all()
+            with v.lock:
+                v.on = v.frame = None
+                v.lock.notify_all()
+            t.join(5)
+        self.assertGreater(len(ages), 65)
+        self.assertLess(sorted(ages)[len(ages) // 2], 0.008)
+
+
 class VideoSignalTest(unittest.TestCase):
     """kp_live's status (a line of JSON once a second on its standard error) to the page: the signal bar and stats."""
     LINE = ('{"open":true,"dsp_load":0.43,"dropped":0,"decode_dropped":211,"gain_db":15,"ant_active":0,'

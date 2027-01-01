@@ -1,6 +1,6 @@
 # uavmap version history
 
-Every version, newest first, and what it changed. Current version: **0.615** (31 Dec 2026).
+Every version, newest first, and what it changed. Current version: **0.616** (1 Jan 2027).
 
 Made on 16 Dec 2026 from the git tags, commits and release notes of this repository, and the author's development notes. Dates are Buenos Aires time. "PR" is the pull request on GitHub. For a new version: add a line to the table and a section above the last one.
 
@@ -8,7 +8,8 @@ Made on 16 Dec 2026 from the git tags, commits and release notes of this reposit
 
 | Version | Date | Main change |
 |---|---|---|
-| **0.615** | 31 Dec | **FPV video in colour much lighter**, and without the stripes it had at 10 MS/s |
+| **0.616** | 1 Jan | **FPV video with less delay**: pictures no longer wait in uavmap or pile up in the browser. A page that measures the whole delay |
+| 0.615 | 31 Dec | **FPV video in colour much lighter**, and without the stripes it had at 10 MS/s |
 | 0.614 | 31 Dec | **FPV video in black and white with a third less work**, on a slow computer the picture holds better |
 | 0.613 | 30 Dec | **The transmitter's sound comes back by itself** after the video card's data broke off for a moment. Sound only is lighter |
 | 0.612 | 30 Dec | **Video receiver, sound only: the shortest delay** |
@@ -76,6 +77,13 @@ Made on 16 Dec 2026 from the git tags, commits and release notes of this reposit
 ---
 
 ## December 14 to 31: speed, fixes, mission making
+
+### 0.616 (1 Jan 2027)
+
+- **FPV video with less delay.** With the normal settings (25 pictures a second, a limit of 25) every picture waited in uavmap for the limit's own clock, 20 ms on average, up to 40. A picture now goes the moment it is there, whatever "Panel FPS limit" says; the same number of pictures, no more work. In the page and in the standalone version.
+- **Old pictures no longer pile up in the browser when the computer cannot keep up.** The page took them out of a queue one after the other, in colour at full size 0.2 to 0.6 seconds of them. They are now read beside the page, which always gets the newest. Tried with made-up pictures and the page slowed down: 20 times, colour, full size: 335 ms before, 19 now, and all pictures drawn instead of half; 12 times: 180 and 14. Black and white at half size was never that late: 14 ms without this, 10 with it.
+- While uavmap calculates something, a picture waits 4 ms for it instead of 16.
+- **A page that measures the whole delay** (camera, transmitter, receiver, uavmap, screen) with the drone's camera: http://127.0.0.1:8766/delay.
 
 ### 0.615 (31 Dec 2026)
 
